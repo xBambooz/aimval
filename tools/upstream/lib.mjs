@@ -77,6 +77,14 @@ export function showFile(dir, ref, path) {
   try { return git(dir, 'show', `${ref}:${path}`); } catch { return null; }
 }
 
+export function upstreamVersion(dir, ref) {
+  try {
+    const version = JSON.parse(showFile(dir, ref, 'app/package.json')).version;
+    if (typeof version === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) return version;
+  } catch {}
+  return (showFile(dir, ref, 'CHANGELOG.md') || '').match(/^## \[([^\]]+)\]/m)?.[1] || null;
+}
+
 export function listFiles(dir, ref) {
   return git(dir, 'ls-tree', '-r', '--long', ref)
     .split('\n')
