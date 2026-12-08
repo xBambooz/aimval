@@ -17,6 +17,7 @@ Evidence labels:
 | 4 | 2 KAY/O head | Blank dome, no face | The agent pack has no face mesh, material, or state machine |
 | 5 | 6 Map materials and VFX | Diffuse-only maps, no crate glow, no Bind dust or steam | Upstream GLBs ship no normal, MRA, or emissive textures, and the map shader ignores emissive textures on baked maps and has no panners |
 | 6 | 4 Ability bar | C, Q, E, X row sits high | `icon_cy` is 111 px above the bottom, the UMG reference is about 62 px |
+| 7 | Death puck and ragdoll | Rigid tilt or vanish on death, no corpse puck | No `bot-death-clips.json` loader or `FXC_CorpseReplace` (`ChinaCorpse_SM`) renderer |
 
 Order of work: 5 then 4 then 1 then 2 then 3 then 6. Items 5 and 4 are small data/shader fixes that make every later capture easier to judge. Item 1 changes the lighting model that items 2 and 3 are graded in. Items 2 and 3 need new extraction and pack plumbing. Item 6 needs an importer and a new VFX path.
 
