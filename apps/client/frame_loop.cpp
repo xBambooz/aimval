@@ -520,7 +520,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                    const nlohmann::json& binds)
 {
     const auto exit_keys = binds.at("exit").get<std::vector<unsigned>>();
-    const auto cap = options.cap_fps.value_or(options.smoke ? settings.smoke_cap_fps
+    const auto cap = options.cap_fps.value_or(options.perf_idle ? 0U
+        : options.smoke ? settings.smoke_cap_fps
                                                            : settings.cap_fps);
     av::Window window(options.window);
     av::RawInput input(&window);
@@ -1299,7 +1300,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const bool buy_menu = menus && menus->buy_menu_open();
         const bool ui_overlay = match_overlay || buy_menu;
         const auto& player = player_settings();
-        const auto new_background_cap = !focused && player.limit_fps_background
+        const auto new_background_cap = !focused && !options.perf_idle && player.limit_fps_background
             ? static_cast<unsigned>(player.max_fps_background) : 0U;
         if (new_background_cap != background_cap || focused != foreground) {
             next_background_frame = 0;
