@@ -823,8 +823,7 @@ void update_bot(Bot& bot, const Frame& frame)
     const bool wasMoving = bot.moving;
     bot.moving = std::hypot(moved.x, moved.z) > frame.settings.movingThreshold * tick_seconds;
     bot.view.poseMoving = bot.moving;
-    if (bot.tagType >= 0 && !bot.path.airborne && !bot.cross.airborne
-        && !bot.replayAir && bot.jumpStart < 0) {
+    if (bot.tagType >= 0 && !bot.path.airborne && !bot.cross.airborne) {
         bot.tagTime += tick_seconds;
     }
     if (bot.crouchBorn != bot.view.bornTick) {
