@@ -128,14 +128,15 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file,
 }
 
 CollisionWorld CollisionWorld::load_map(const std::filesystem::path& file,
-                                        std::span<const Triangle> blocks)
+                                        std::span<const Triangle> blocks, bool decorFilter)
 {
-    return load(file, blocks, true);
+    return load(file, blocks, true, decorFilter);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 42340-42370) @f74986c
 CollisionWorld CollisionWorld::load(const std::filesystem::path& file,
-                                    std::span<const Triangle> blocks, bool withArt)
+                                    std::span<const Triangle> blocks, bool withArt,
+                                    bool decorFilter)
 {
     const auto doc = read_json(file);
     if (doc.at("space") != "studio-m") {
@@ -143,7 +144,7 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file,
     }
     std::optional<TerrainArt> art;
     if (withArt) {
-        art = load_terrain_art(file, doc);
+        art = load_terrain_art(file, doc, decorFilter);
     }
     return load(file, doc, blocks, art ? &*art : nullptr);
 }
