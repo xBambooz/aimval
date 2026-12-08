@@ -325,7 +325,17 @@ public:
                     if (zone < shotStats_[1 - i].zoneHits.size())
                         ++shotStats_[1 - i].zoneHits[zone];
                 }
-                if (lost > 0 && health_[i] <= 0) headshots[i] = hit.zone == sim::HitZone::head;
+                if (lost > 0 && health_[i] <= 0) {
+                    headshots[i] = hit.zone == sim::HitZone::head;
+                    state_.deathRegion[i] = static_cast<std::uint8_t>(hit.zone);
+                    state_.deathDamage[i] = static_cast<std::uint8_t>(
+                        std::clamp(std::lround(hit.damage), 0L, 255L));
+                    const auto& position = players_[i].movement.position;
+                    const auto yaw = players_[i].movement.view.yaw + std::numbers::pi;
+                    const auto angle = std::atan2(hit.origin[0] - position.x, hit.origin[2] - position.z) - yaw;
+                    state_.deathFrom[i] = static_cast<std::int8_t>(std::lround(
+                        std::atan2(std::sin(angle), std::cos(angle)) * 127 / std::numbers::pi));
+                }
                 events_.emplace_back(HitEvent{hit.shot, static_cast<std::uint8_t>(1 - i),
                     static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(hit.zone),
                     hundredths(lost + absorbed), hundredths(absorbed), hit.point, hit.origin});
@@ -596,6 +606,9 @@ private:
         const auto freeze = timing_.freeze.value_or(scene_.freeze);
         state_.deadline = now_ + (state_.round == 1 || anyLoadout_ ? freeze : decltype(freeze){});
         state_.deathTick = state_.nextFreeze = 0;
+        state_.deathRegion = {1, 1};
+        state_.deathDamage = {};
+        state_.deathFrom = {};
         state_.votes = state_.flags = state_.flagFailures = 0;
         fightStart_ = 0;
         firstSight_ = {};

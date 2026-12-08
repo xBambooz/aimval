@@ -446,6 +446,9 @@ pub struct AvDuelState {
     pub flag_failures: u8,
     pub any_loadout: bool,
     pub other_weapon: AvStr24,
+    pub death_region: [u8; 2],
+    pub death_damage: [u8; 2],
+    pub death_from: [i8; 2],
 }
 
 #[repr(C)]
@@ -769,6 +772,9 @@ fn snapshot_from_c(s: &AvSnapshot) -> Option<Snapshot> {
             flag_failures: d.flag_failures,
             any_loadout: d.any_loadout,
             other_weapon: d.other_weapon.as_slice().to_vec(),
+            death_region: d.death_region,
+            death_damage: d.death_damage,
+            death_from: d.death_from,
         })
     } else {
         None
@@ -834,6 +840,9 @@ fn snapshot_to_c(s: &Snapshot) -> AvSnapshot {
                 flag_failures: d.flag_failures,
                 any_loadout: d.any_loadout,
                 other_weapon: AvStr24::from_slice(&d.other_weapon),
+                death_region: d.death_region,
+                death_damage: d.death_damage,
+                death_from: d.death_from,
             },
         ),
         None => (false, AvDuelState::default()),
