@@ -5,6 +5,7 @@
 #include "av/sim/drill_body.hpp"
 
 #include <numbers>
+#include <optional>
 
 namespace av::net {
 
@@ -20,6 +21,7 @@ struct DuelSetup {
     std::array<DuelSide, roomCapacity> sides; // Attacker, defender.
     Tick freeze, limit;
     double weight;
+    std::optional<bool> playerAttacker{};
 };
 
 struct DuelSceneList {
