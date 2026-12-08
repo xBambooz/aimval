@@ -645,9 +645,11 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     if (weapon().id != "melee") {
         if (click_ || reload_ || ads_down || pending_slot_ || gun.adsAmount > 0 || gun.zoomLevel > 0) {
             inspect_start_.reset();
+            gun_inspect_audio_ = false;
         } else if (inspect_down && inspect_clips_[loadout_.active()] &&
                    gun.tick >= gun.equipReadyTick && !gun.reloadEndTick) {
             inspect_start_ = result().time;
+            gun_inspect_audio_ = true;
         }
     }
     // port: app/site/next/js/OkAdunfX.js:540 (inspectHeld) and 948 (inspect edge) @91eb5be
@@ -765,11 +767,8 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         input.reload = std::exchange(reload_, false);
         input.alternate = std::exchange(alternate_, false);
         input.inspect = std::exchange(inspect_, false);
-        const auto& inspect_gun = round_.weapon_state();
-        if (audio && input.inspect && weapon().id != "melee" && !input.fire && !input.reload &&
-            !input.alternate && !inspect_gun.reloadEndTick && !inspect_gun.zoomLevel &&
-            inspect_gun.adsAmount <= 0 && inspect_gun.tick >= inspect_gun.equipReadyTick)
-            audio->gun_inspect(weapon().id);
+        // The gun inspect starts in apply_input; its sound starts with it.
+        if (std::exchange(gun_inspect_audio_, false) && audio) audio->gun_inspect(weapon().id);
         intent_.zoom.reset();
         if (release_fire_) {
             release_fire_ = false;

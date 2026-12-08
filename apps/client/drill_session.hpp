@@ -366,6 +366,7 @@ private:
     DrillShotEffects shot_effects_;
     std::array<std::string, 3> tracer_skins_;
     std::array<bool, 3> inspect_clips_{};
+    bool gun_inspect_audio_{};
     std::map<std::uint32_t, CombatParticipantReport> combat_participants_;
     CombatReport combat_report_;
     std::uint32_t killer_id_{};
