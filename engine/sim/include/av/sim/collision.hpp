@@ -46,8 +46,11 @@ public:
     [[nodiscard]] static CollisionWorld load(const std::filesystem::path& file,
                                              std::span<const Triangle> blocks = {});
     // Loads the collision sidecar and sibling GLB, with optional surface and rope sidecars.
+    // decorFilter drops VALORANT decor meshes that do not block the pawn. Upstream parity
+    // replays pass false because the reference traces were recorded with every art mesh solid.
     [[nodiscard]] static CollisionWorld load_map(const std::filesystem::path& file,
-                                                 std::span<const Triangle> blocks = {});
+                                                 std::span<const Triangle> blocks = {},
+                                                 bool decorFilter = true);
     [[nodiscard]] static StudioLevels load_studio_levels(const std::filesystem::path& file);
 
     [[nodiscard]] CollisionResult move(Vec3 center, Vec3 displacement, const Capsule& capsule,
@@ -72,7 +75,8 @@ private:
         const std::filesystem::path&, std::span<const Triangle>,
         std::span<const Triangle>, double);
     static CollisionWorld load(const std::filesystem::path& file,
-                               std::span<const Triangle> blocks, bool withArt);
+                               std::span<const Triangle> blocks, bool withArt,
+                               bool decorFilter = true);
     static CollisionWorld load(const std::filesystem::path& file, const nlohmann::json& doc,
                                std::span<const Triangle> blocks, const TerrainArt* art);
 

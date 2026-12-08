@@ -124,7 +124,8 @@ Fixture fixture(const fs::path& upstream, const fs::path& tape, const MovementRu
     const auto blocks = fixture_blocks(doc.at("blocks"));
     const auto map = doc.at("environment").at("map").get<std::string>();
     const auto weapon = doc.at("rules").at("weapon").get<std::string>();
-    return {CollisionWorld::load_map(upstream / "app/site/aim-maps" / (map + ".collision.json"), blocks),
+    return {CollisionWorld::load_map(upstream / "app/site/aim-maps" / (map + ".collision.json"), blocks,
+                                    false),
             spawn, rules.weapon_run_speed(weapon)};
 }
 
