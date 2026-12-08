@@ -140,8 +140,15 @@ public:
     void skip_scene() { client_.duel_control(av::net::DuelControl::skip); }
     void flag_scene(av::net::DuelFlagReason reason);
     void buy_weapon(std::string_view weapon) { client_.buy_weapon(weapon); }
+    void buy_armor(std::string_view kind)
+    {
+        client_.buy_armor(kind);
+        bought_armor_ = kind;
+    }
+    [[nodiscard]] const std::string& bought_armor() const { return bought_armor_; }
 
 private:
+    std::string bought_armor_;
     void reconcile_weapon(const av::net::Snapshot&, const av::net::PlayerState&);
     av::net::PlayerState predict(av::net::PlayerState, const av::sim::PlayerInput&);
     void combat_feedback(DrillAudio*);
