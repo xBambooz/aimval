@@ -41,6 +41,9 @@ struct Geometry {
     // Baked PVS batch names that match no merged draw group. Upstream turns PVS off when any
     // name is missing, so a non-zero count here means culling is not trustworthy.
     unsigned pvs_unmatched{};
+    // Names each side has that the other lacks, for --verify-pvs --dump.
+    std::vector<std::string> pvs_baked_only;
+    std::vector<std::string> pvs_group_only;
     unsigned pvs_total{};
 };
 

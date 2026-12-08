@@ -40,7 +40,6 @@ constexpr const char* shader =
 constexpr DXGI_FORMAT color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT depth_format = DXGI_FORMAT_D32_FLOAT;
 // Batches smaller than this half diagonal in metres are always drawn, see the PVS note below.
-constexpr float pvs_min_radius = 3;
 
 void require(HRESULT result, const char* operation)
 {
@@ -650,6 +649,7 @@ struct StaticMap::Impl {
     std::vector<unsigned> visible_opaque;
     unsigned pvs_names{};
     unsigned pvs_missing{};
+    std::pair<std::vector<std::string>, std::vector<std::string>> pvs_dump;
     ComPtr<ID3D11InputLayout> layout;
     std::array<std::array<ComPtr<ID3D11RasterizerState>, 2>, 3> raster;
     std::array<ComPtr<ID3D11BlendState>, 3> blend;
@@ -721,6 +721,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     batches = geometry.batches;
     pvs_names = geometry.pvs_total;
     pvs_missing = geometry.pvs_unmatched;
+    pvs_dump = {geometry.pvs_baked_only, geometry.pvs_group_only};
     transparent.reserve(batches.size());
     create_shadow();
     const SmallDecoder decoder(dev, screen_vs.Get(), decode_ps.Get());
@@ -783,13 +784,11 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         visual_materials.push_back(visual != visual_lookup.end() ? visual->second : entry->second);
     }
     // The baked PVS comes from 384 px ID renders where only opaque batches occlude. It misses
-    // coplanar overlays and cutouts, non-opaque surfaces and small props that never fill a
-    // pixel from the sample points (checked with --verify-pvs). These batches are always drawn.
+    // blended surfaces and coplanar overlays, so those are always drawn. Cutouts and small props
+    // follow the bake: --verify-pvs shows no changed pixels for them on the checked maps.
     for (unsigned i = 0; i < batches.size(); ++i) {
         const auto& state = materials[draw_materials[i]];
-        const auto& box = batches[i].box;
-        const float radius = XMVectorGetX(XMVector3Length(XMLoadFloat3(&box.Extents)));
-        if (state.blend || state.mask || state.bias || radius < pvs_min_radius) {
+        if (state.blend || state.bias) {
             batches[i].pvs_bits.clear();
         }
     }
@@ -1257,6 +1256,11 @@ StaticMap::~StaticMap() = default;
 unsigned StaticMap::pvs_batch_names() const { return impl_->pvs_names; }
 
 unsigned StaticMap::pvs_unmatched_names() const { return impl_->pvs_missing; }
+
+std::pair<std::vector<std::string>, std::vector<std::string>> StaticMap::pvs_name_dump() const
+{
+    return impl_->pvs_dump;
+}
 
 std::vector<unsigned> StaticMap::pvs_hidden_batches(const std::array<float, 3>& eye) const
 {

@@ -123,6 +123,9 @@ public:
     // Distinct baked PVS batch names, and how many of them found no draw group.
     [[nodiscard]] unsigned pvs_batch_names() const;
     [[nodiscard]] unsigned pvs_unmatched_names() const;
+    // {baked names without a group, group names without a bake entry}.
+    [[nodiscard]] std::pair<std::vector<std::string>, std::vector<std::string>>
+        pvs_name_dump() const;
 
     // Batch diagnostics for validation tools. A hidden batch is one that PVS removes at the eye.
     [[nodiscard]] std::vector<unsigned> pvs_hidden_batches(const std::array<float, 3>& eye) const;

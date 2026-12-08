@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <numbers>
 #include <ranges>
 #include <stdexcept>
@@ -546,6 +547,16 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     }
     result.pvs_total = static_cast<unsigned>(pvs_indices.size());
     result.pvs_unmatched = result.pvs_total - static_cast<unsigned>(matched.size());
+    std::set<std::string> baked_only;
+    std::set<std::string> group_only;
+    for (const auto& [name, unused] : pvs_indices) {
+        if (!matched.contains(name)) baked_only.insert(name);
+    }
+    for (const auto& [group, name] : pvs_names) {
+        if (!pvs_indices.contains(name)) group_only.insert(name);
+    }
+    result.pvs_baked_only.assign(baked_only.begin(), baked_only.end());
+    result.pvs_group_only.assign(group_only.begin(), group_only.end());
     return result;
 }
 

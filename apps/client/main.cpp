@@ -223,6 +223,8 @@ Options parse(int argc, wchar_t** argv)
             result.play_test = std::filesystem::path(arg()).string();
         } else if (flag == L"--play-test-fixed-step") {
             result.play_test_fixed_step = true;
+        } else if (flag == L"--dump") {
+            result.pvs_dump = true;
         } else if (flag == L"--perf-idle") {
             result.perf_idle = true;
         } else if (flag == L"--profile-passes") {
