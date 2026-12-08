@@ -76,10 +76,17 @@ DuelSetup read_setup(const Json& entry)
     auto id = entry.at("id").get<std::string>();
     if (id.empty() || id.size() > maxDuelSceneId) throw std::runtime_error("Invalid scene ID");
     const auto& sides = entry.at("sides");
+    std::optional<bool> player_attacker;
+    if (entry.contains("playerSide")) {
+        const auto& side = entry.at("playerSide").get_ref<const std::string&>();
+        if (side == "attacker") player_attacker = true;
+        else if (side == "defender") player_attacker = false;
+        else throw std::runtime_error("Invalid playerSide");
+    }
     return {std::move(id), {read_side(sides.at("attacker")), read_side(sides.at("defender"))},
             time_ticks(entry.at("freezeSeconds"), 0),
             time_ticks(entry.at("timeLimit"), 1.0 / tickRate),
-            number(entry.value("weight", Json(1)), 0.000001, 1e6)};
+            number(entry.value("weight", Json(1)), 0.000001, 1e6), player_attacker};
 }
 
 const Json& scene_entries(const Json& doc, std::string_view map)

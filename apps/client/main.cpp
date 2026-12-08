@@ -108,6 +108,25 @@ Options parse(int argc, wchar_t** argv)
             result.weapon_view.left_handed = true;
         } else if (flag == L"--crosshair") {
             result.crosshair = std::filesystem::path(arg());
+        } else if (flag == L"--auto-walk") {
+            const std::wstring direction(arg());
+            Options::AutoWalk walk;
+            if (direction == L"forward") walk.forward = 1;
+            else if (direction == L"back") walk.forward = -1;
+            else if (direction == L"left") walk.strafe = -1;
+            else if (direction == L"right") walk.strafe = 1;
+            else throw std::runtime_error("--auto-walk must be forward, back, left or right");
+            walk.seconds = real(arg());
+            if (walk.seconds <= 0 || walk.seconds > 60) {
+                throw std::runtime_error("--auto-walk seconds must be between 0 and 60");
+            }
+            if (result.auto_walk) walk.view = result.auto_walk->view;
+            result.auto_walk = walk;
+        } else if (flag == L"--auto-walk-view") {
+            const double yaw = real(arg());
+            const double pitch = real(arg());
+            if (!result.auto_walk) result.auto_walk.emplace();
+            result.auto_walk->view = std::array{yaw, pitch};
         } else if (flag == L"--sequence") {
             result.sequence = std::filesystem::path(arg());
         } else if (flag == L"--agent-shot") {
@@ -320,9 +339,13 @@ Options parse(int argc, wchar_t** argv)
     if (result.switch_test && !result.play_test) {
         throw std::runtime_error("--switch-test requires --play-test");
     }
-    if (result.sequence && (result.map_mode != MapMode::shot || result.agent_shot ||
-                            result.viewmodel_state)) {
-        throw std::runtime_error("--sequence requires --shot without --agent-shot or --state");
+    if (result.sequence && (result.map_mode != MapMode::shot || result.viewmodel_state)) {
+        throw std::runtime_error("--sequence requires --shot without --state");
+    }
+    if (result.auto_walk && (result.auto_walk->seconds <= 0 ||
+        (!result.play_test && result.online.solo.map.empty() && !result.join_code &&
+         !result.duel_preview))) {
+        throw std::runtime_error("--auto-walk needs a direction and --play-test, --solo-duel, --duel-preview or --join");
     }
     if (result.agent_shot && result.map_mode != MapMode::shot) {
         throw std::runtime_error("--agent-shot requires --shot");
@@ -604,7 +627,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             defaults.sensitivity = settings.sens;
             defaults.cap = static_cast<int>(settings.cap_fps);
             defaults.binds = binds;
-            if (options.menu_capture || options.menu_flow || options.play_test || options.death_shot ||
+            if (options.menu_capture || options.menu_flow || options.play_test || options.auto_walk || options.death_shot ||
                 ((options.join_code || options.duel_preview) && options.smoke) ||
                 (solo && !options.capture) || !options.online.smoke_role.empty()) {
                 defaults.volume = 0;
@@ -614,7 +637,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 // Play-test captures start from defaults so they stay deterministic. A capture
                 // that needs a non default player setting (tracers, shooting error, angle aids)
                 // points AIMVAL_PLAYER_SETTINGS at its own settings file.
-                const auto* capture_settings = options.play_test
+                const auto* capture_settings = options.play_test || options.auto_walk
                     ? _wgetenv(L"AIMVAL_PLAYER_SETTINGS") : nullptr;
                 options.player = capture_settings && *capture_settings
                     ? aimval::load_player_settings(capture_settings, defaults) : defaults;

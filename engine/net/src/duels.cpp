@@ -594,7 +594,8 @@ private:
         setup_ = static_cast<std::uint16_t>(selected - list_->scenes.begin());
         used_.insert(std::move(deck_.back()));
         deck_.pop_back();
-        attacker_ = state_.round % 2 == 0 ? random_() & 1 : 1 - attacker_;
+        attacker_ = scene_.playerAttacker ? (*scene_.playerAttacker ? 0 : 1)
+            : (state_.round % 2 == 0 ? random_() & 1 : 1 - attacker_);
         ++state_.round;
         transition(freeze);
         const auto freeze = timing_.freeze.value_or(scene_.freeze);

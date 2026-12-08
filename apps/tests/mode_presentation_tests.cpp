@@ -318,6 +318,44 @@ TEST_CASE("H4 drill enemy portrait count rule")
     CHECK(drill_enemy_portrait_count(0, true, true, false) == 0);
 }
 
+TEST_CASE("Duel camera interpolates movement between ticks")
+{
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    const std::array floor{
+        Triangle{{{-20, 0, -20}, {20, 0, 20}, {20, 0, -20}}},
+        Triangle{{{-20, 0, -20}, {-20, 0, 20}, {20, 0, 20}}}};
+    auto terrain = std::make_shared<av::net::MovementMap>(
+        av::net::MovementMap{CollisionWorld(floor), {}, ProjectileWorld{}});
+    RoomRequest request;
+    request.map = "ascent";
+    request.mode = "duels";
+    request.weapon = "vandal";
+    request.bot = "radiant";
+    request.preview = json::parse(R"({
+        "map":"ascent", "setups":[{"id":"camera", "playerSide":"attacker", "freezeSeconds":0.25,
+        "timeLimit":15, "weight":1, "sides":{
+        "attacker":{"spawn":{"area":[[0,0,2],[0,0,2]],"yaw":[0,0]}},
+        "defender":{"spawn":{"area":[[0,0,-8],[0,0,-8]],"yaw":[0,0]}}}}]})");
+    OnlineSession duel(connect_local_duel(root, std::move(request), terrain, 105), root);
+    PlayerSettings player;
+    player.binds = av::read_json(root / "data/input/default-binds.json");
+    Settings settings{};
+    const auto& snapshot = duel.client().latest();
+    for (int i = 0; i < 128 && (!snapshot.duel || snapshot.duel->phase != av::net::DuelPhase::fight); ++i)
+        duel.step({}, player, settings, tick_seconds, {}, true);
+    REQUIRE(snapshot.duel);
+    REQUIRE(snapshot.duel->phase == av::net::DuelPhase::fight);
+    CHECK(snapshot.duel->attacker);
+    duel.set_auto_move(1, 0);
+    for (int i = 0; i < 24; ++i) duel.step({}, player, settings, tick_seconds, {}, true);
+    const auto previous = duel.camera(103, 0).eye;
+    const auto middle = duel.camera(103, .5).eye;
+    const auto current = duel.camera(103, 1).eye;
+    CHECK(std::abs(current[2] - previous[2]) > .001f);
+    for (int axis = 0; axis < 3; ++axis)
+        CHECK(middle[axis] == doctest::Approx((previous[axis] + current[axis]) * .5f));
+}
+
 TEST_CASE("D8 combat report from a scripted Duel exchange")
 {
     const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
@@ -353,6 +391,7 @@ TEST_CASE("D8 combat report from a scripted Duel exchange")
         duel.step({}, player, settings, tick_seconds, {}, true);
     REQUIRE(snapshot.duel);
     REQUIRE(snapshot.duel->phase == av::net::DuelPhase::fight);
+    CHECK(snapshot.duel->attacker);
     const auto opponent = snapshot.players[1 - snapshot.duel->slot].movement.position;
     auto aim = aim_at(duel.camera(settings.fov_16_9), opponent + Vec3{0, 1.2, 0}, settings.yaw_per_count);
     const auto fire = player.binds.at("fire").at(0).get<unsigned>();
@@ -454,6 +493,7 @@ TEST_CASE("D8 timeout shows Time and fades into the next freeze")
         duel.step({}, player, settings, tick_seconds, {}, true);
     REQUIRE(snapshot.duel);
     REQUIRE(snapshot.duel->phase == av::net::DuelPhase::fight);
+    CHECK(snapshot.duel->attacker);
     for (int i = 0; i < 64 && snapshot.duel->phase == av::net::DuelPhase::fight; ++i)
         duel.step({}, player, settings, tick_seconds, {}, true);
     REQUIRE(snapshot.duel->phase == av::net::DuelPhase::result);
