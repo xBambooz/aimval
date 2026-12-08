@@ -549,10 +549,15 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
         const bool changed = std::ranges::any_of(probes, [](const auto& probe) {
             return probe.at("changed_pixels") != 0;
         });
-        write_json(options.output.value_or(fs::path(label + "-pvs.json")),
-                   {{"pvs_batch_names", map.pvs_batch_names()},
+        json report{{"pvs_batch_names", map.pvs_batch_names()},
                     {"unmatched_names", map.pvs_unmatched_names()},
-                    {"probes", std::move(probes)}});
+                    {"probes", std::move(probes)}};
+        if (options.pvs_dump) {
+            const auto [baked, groups] = map.pvs_name_dump();
+            report["baked_only"] = baked;
+            report["group_only"] = groups;
+        }
+        write_json(options.output.value_or(fs::path(label + "-pvs.json")), report);
         if (changed) {
             throw std::runtime_error("PVS changed visible pixels");
         }
