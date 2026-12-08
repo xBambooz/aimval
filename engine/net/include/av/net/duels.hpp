@@ -47,6 +47,9 @@ inline constexpr Tick duelLoadTimeout = 90 * tickRate;
 [[nodiscard]] DuelSceneList validate_duel_list(const nlohmann::json& doc, std::string_view map,
     const MovementMap& movement, const sim::MovementRules& rules,
     const std::function<void(std::string_view, std::string_view)>& invalid);
+void validate_duel_spawns(const nlohmann::json& doc, std::string_view map,
+    const sim::CollisionWorld& collision, const sim::MovementRules& rules,
+    const std::function<void(std::string_view, std::string_view)>& invalid);
 [[nodiscard]] std::shared_ptr<DuelSceneLists> load_duel_scene_lists(
     const std::filesystem::path& folder, std::string_view map, bool drafts,
     const MovementMap& movement, const sim::MovementRules& rules,

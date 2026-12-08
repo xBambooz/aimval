@@ -1,4 +1,5 @@
 #include "av/net/duels.hpp"
+#include "av/core/log.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/net/moves.hpp"
 #include "av/sim/scene_doc.hpp"
@@ -588,6 +589,9 @@ private:
         setup_ = static_cast<std::uint16_t>(selected - list_->scenes.begin());
         used_.insert(std::move(deck_.back()));
         deck_.pop_back();
+        av::log(av::LogLevel::info, "Duel round scene=" + scene_.id
+            + " deck=" + std::to_string(deck_.size() + 1)
+            + "/" + std::to_string(list_->scenes.size()));
         attacker_ = state_.round % 2 == 0 ? random_() & 1 : 1 - attacker_;
         ++state_.round;
         transition(freeze);

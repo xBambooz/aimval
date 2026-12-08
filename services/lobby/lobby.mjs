@@ -634,7 +634,9 @@ export function createLobby({
                     gameUdpVersion: typeof status?.gameUdpVersion === 'string'
                         ? status.gameUdpVersion : null,
                     adminProtocolVersion: status?.adminProtocolVersion === adminProtocolVersion
-                        ? adminProtocolVersion : null
+                        ? adminProtocolVersion : null,
+                    ...(Array.isArray(status?.rejectedScenes) && status.rejectedScenes.length > 0
+                        ? { rejectedScenes: status.rejectedScenes } : {})
                 });
             } catch {
                 return reply(response, 503, { ok: false, lobbyApiVersion, gameUdpVersion: null,
