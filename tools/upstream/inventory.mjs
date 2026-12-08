@@ -8,7 +8,7 @@
 // Writes docs/parity/inventory.json and docs/parity/INVENTORY.md.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPO_ROOT, loadLock, upstreamDir, parseArgs, listFiles, showFile, plain, writeText, git } from './lib.mjs';
+import { REPO_ROOT, loadLock, upstreamDir, parseArgs, listFiles, showFile, plain, writeText, git, upstreamVersion } from './lib.mjs';
 import { classify } from './rules.mjs';
 
 const MAP_NAMES = ['Abyss', 'Ascent', 'Bind', 'Breeze', 'Corrode', 'Fracture', 'Haven', 'Icebox',
@@ -121,7 +121,7 @@ for (const f of files) {
   buckets[k].bytes += f.size;
 }
 
-const version = (showFile(dir, commit, 'CHANGELOG.md') || '').match(/^## \[([^\]]+)\]/m)?.[1] || null;
+const version = upstreamVersion(dir, commit);
 const inventory = {
   upstream: lock.repo,
   commit,

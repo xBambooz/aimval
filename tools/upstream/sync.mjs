@@ -7,7 +7,7 @@
 // The report goes to docs/sync/<date>-<from>-<to>.md plus a .json twin. It never edits the
 // clone's working tree and never edits AimVal source. The sync agent follows docs/UPSTREAM_SYNC.md.
 import { join } from 'node:path';
-import { REPO_ROOT, LOCK_PATH, loadLock, upstreamDir, parseArgs, git, showFile, writeJson, writeText, today, ensureClone } from './lib.mjs';
+import { REPO_ROOT, LOCK_PATH, loadLock, upstreamDir, parseArgs, git, showFile, writeJson, writeText, today, ensureClone, upstreamVersion } from './lib.mjs';
 import { classify } from './rules.mjs';
 
 const args = parseArgs(process.argv.slice(2));
@@ -31,7 +31,7 @@ const from = git(dir, 'rev-parse', args.from || lock.commit).trim();
 const to = git(dir, 'rev-parse', args.to || `${remote}/${lock.branch}`).trim();
 
 const isAncestor = (a, b) => { try { git(dir, 'merge-base', '--is-ancestor', a, b); return true; } catch { return false; } };
-const topVersion = (ref) => (showFile(dir, ref, 'CHANGELOG.md') || '').match(/^## \[([^\]]+)\]/m)?.[1] || null;
+const topVersion = (ref) => upstreamVersion(dir, ref);
 
 // The lock only ever moves forward, including through --accept. A typo or a stale clone
 // must not move it to an older commit or to an unrelated branch.
@@ -55,7 +55,7 @@ if (args.accept) {
   }
   const version = topVersion(to);
   if (!version) {
-    console.error(`No CHANGELOG version at ${to.slice(0, 10)}; refusing to move the lock without one.`);
+    console.error(`No upstream version at ${to.slice(0, 10)}; refusing to move the lock without one.`);
     process.exit(1);
   }
   writeJson(LOCK_PATH, { ...lock, commit: to, version, syncedOn: today() });
