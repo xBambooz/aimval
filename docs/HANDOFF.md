@@ -1,5 +1,14 @@
 # Handoff
 
+## Spec run 2026-12-08 (Agy Ryan Hydrogen medium workers)
+
+- Merged and pushed to main: Duel scene start, combat report icons and player hit slow (`54e825a8`); near-camera flicker fixes, Duel camera interpolation, SSAO radius clamp and fade, zero map MipLODBias, `playerSide` preview override (`e858709a`); decor collision from extracted UE BodySetup rules, Duel scene coverage with `rejectedScenes`, solo bot room timeout and `listRooms` (`9e4f8573`); death puck render, minimap pulse and tests (`5276f6f0`).
+- Game UDP is now AV15 (player hit-tag slow state plus Duel lethal hit metadata). Deployed 2026-12-08: game server through `tools/server/deploy.ps1 -ServerId 38` (sha256 `f37caeca`, live `maxLoadedMaps` stays 1 in `aimval-server.json`), lobby `lobby.mjs` and `tools/server/rooms.mjs` to `/opt/aimval` with backup in `/home/ubuntu/backups/aimval/lobby-20261208214235`; lobby health reports AV15.
+- Unit tests on merged main: 477 of 481 pass; the 4 failures are the known local ones (Switch map, PVS map pack, missing-skin-blue fixture, Creator detailed view).
+- Not verified live: two-client AV15 Duel, live high-FPS flicker capture, Duel setups rejection UI capture.
+- In progress: focus hang and ADS muzzle flash worker (`t3/focus-hang-ads-muzzle-flash`, source `t3/focus-hang-ads-muzzle-flash-1`).
+- Next specs to dispatch: DUEL_BUY_MENU (its AV15 bump must now become AV16), FPS_CULLING, GAMEUSERSETTINGS_WIZARD, LOADING_SCREEN, UPSTREAM_151, WEAPON_SKIN_COVERAGE, UI_MIGRATION. Open decisions for Ryan: import wizard startup behavior, display change restart, upstream minimum loading time, Duel screens style.
+
 ## HUD loadout, armor icon and kill banner tier
 
 - H1 (weapon inventory column): `tools/skins/extract-hud.ps1` now extracts the 19 weapon HUD silhouettes (`assets-local/ui/hud/weapons/<id>.png`) and `weapon_ornament.png`. `IngameHudData::weapons` carries non-empty slots (melee, secondary, primary) with display name, equipped skin name, player keybind label (`hud_keybind_label`), and slot-change timing for the brief highlight and idle fade (`3.0` to `3.6 s`), with text-only fallback when an icon is missing. Captures inspected in `build/validation/h1/` (`switch-1-1080p.png`, `switch-2-1080p.png`, `switch-3-1080p.png`, `idle-fade-1080p.png`, `switch-1-1440p.png`, `missing-icon-1080p.png`, `drill-1080p.png`).
