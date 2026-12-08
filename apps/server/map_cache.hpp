@@ -2,10 +2,13 @@
 
 #include "av/net/map_assets.hpp"
 #include "av/net/duels.hpp"
+#include "status.hpp"
 
 #include <functional>
 #include <future>
 #include <map>
+#include <mutex>
+#include <vector>
 
 namespace av::server {
 
@@ -27,6 +30,7 @@ public:
                                                                std::string_view mode);
     void poll_scenes();
     bool refresh_scenes(std::string_view map);
+    [[nodiscard]] std::vector<RejectedScene> rejected_scenes() const;
 
 private:
     std::filesystem::path root_;
@@ -50,6 +54,8 @@ private:
     std::future<Loaded> loading_;
     std::future<std::shared_ptr<const net::DuelSceneList>> refreshing_;
     std::string refreshingName_;
+    mutable std::mutex rejectedMutex_;
+    std::vector<RejectedScene> rejectedScenes_;
 };
 
 } // namespace av::server

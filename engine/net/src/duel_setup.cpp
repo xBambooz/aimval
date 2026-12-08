@@ -92,9 +92,11 @@ const Json& scene_entries(const Json& doc, std::string_view map)
     return entries;
 }
 
-bool check_spawns(DuelSide& side, const MovementMap& map, const sim::Capsule& capsule)
+bool check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
+                  const sim::Capsule& capsule)
 {
     const sim::Vec3 lift(0, capsule.halfHeight, 0);
+    const sim::Vec3 nudge(0, 0.45, 0);
     const auto center = (side.low + side.high) * 0.5;
     const auto positions = [&](int axis) {
         return std::array{side.low[axis], center[axis], side.high[axis]};
@@ -103,10 +105,18 @@ bool check_spawns(DuelSide& side, const MovementMap& map, const sim::Capsule& ca
         for (const auto y : positions(1)) {
             for (const auto z : positions(2)) {
                 const sim::Vec3 feet{x, y, z};
-                const auto landed = map.collision.move(feet + lift, {}, capsule, true);
-                const auto stand = landed.center - lift;
-                if (!landed.grounded || landed.hitWall || std::abs(stand.y - feet.y) > 0.16
-                    || map.collision.in_kill_volume(feet) || map.collision.in_kill_volume(stand)) {
+                auto landed = collision.move(feet + lift, {}, capsule, true);
+                auto stand = landed.center - lift;
+                bool ok = landed.grounded && !landed.hitWall
+                    && std::abs(stand.y - feet.y) <= 0.16;
+                if (!ok) {
+                    // Nudge spawns slightly upward like VALORANT placement before failing.
+                    landed = collision.move(feet + lift + nudge, {}, capsule, true);
+                    stand = landed.center - lift;
+                    ok = landed.grounded && !landed.hitWall
+                        && std::abs(stand.y - feet.y) <= 0.50;
+                }
+                if (!ok || collision.in_kill_volume(feet) || collision.in_kill_volume(stand)) {
                     return false;
                 }
                 if (std::ranges::find(side.checkedSpawns, stand) == side.checkedSpawns.end())
@@ -115,6 +125,45 @@ bool check_spawns(DuelSide& side, const MovementMap& map, const sim::Capsule& ca
         }
     }
     return true;
+}
+
+DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view map,
+    const sim::CollisionWorld& collision, const sim::MovementRules& rules,
+    const std::function<void(std::string_view, std::string_view)>& invalid)
+{
+    DuelSceneList list;
+    if (doc.contains("revision")) {
+        const auto& revision = doc.at("revision");
+        if (!revision.is_number_unsigned()) throw std::runtime_error("Invalid scene revision");
+        list.revision = revision.get<std::uint64_t>();
+    }
+    std::set<std::string> ids;
+    const auto& capsule = rules.capsule();
+    for (const auto& entry : scene_entries(doc, map)) {
+        std::string id = "<missing ID>";
+        try {
+            if (entry.is_object() && entry.contains("id") && entry.at("id").is_string())
+                id = entry.at("id").get<std::string>();
+            auto setup = read_setup(entry);
+            auto& [a, b] = setup.sides;
+            if (!check_spawns(a, collision, capsule) || !check_spawns(b, collision, capsule))
+                throw std::runtime_error("Spawn fails collision or kill-volume validation");
+            for (const auto& first : a.checkedSpawns) {
+                for (const auto& second : b.checkedSpawns) {
+                    const auto delta = first - second;
+                    const auto vertical = std::max(0.0, std::abs(delta.y)
+                        - 2 * (capsule.halfHeight - capsule.radius));
+                    if (std::hypot(delta.x, delta.z, vertical) < 2 * capsule.radius)
+                        throw std::runtime_error("Spawn capsules can overlap");
+                }
+            }
+            if (!ids.insert(setup.id).second) throw std::runtime_error("Duplicate scene ID");
+            list.scenes.push_back(std::move(setup));
+        } catch (const std::exception& error) {
+            invalid(id, error.what());
+        }
+    }
+    return list;
 }
 
 } // namespace
@@ -199,40 +248,16 @@ DuelSceneList validate_duel_list(const nlohmann::json& doc, std::string_view map
     const MovementMap& movement, const sim::MovementRules& rules,
     const std::function<void(std::string_view, std::string_view)>& invalid)
 {
-    DuelSceneList list;
-    if (doc.contains("revision")) {
-        const auto& revision = doc.at("revision");
-        if (!revision.is_number_unsigned()) throw std::runtime_error("Invalid scene revision");
-        list.revision = revision.get<std::uint64_t>();
-    }
-    std::set<std::string> ids;
-    const auto& capsule = rules.capsule();
-    for (const auto& entry : scene_entries(doc, map)) {
-        std::string id = "<missing ID>";
-        try {
-            if (entry.is_object() && entry.contains("id") && entry.at("id").is_string())
-                id = entry.at("id").get<std::string>();
-            auto setup = read_setup(entry);
-            auto& [a, b] = setup.sides;
-            if (!check_spawns(a, movement, capsule) || !check_spawns(b, movement, capsule))
-                throw std::runtime_error("Spawn fails collision or kill-volume validation");
-            for (const auto& first : a.checkedSpawns) {
-                for (const auto& second : b.checkedSpawns) {
-                    const auto delta = first - second;
-                    const auto vertical = std::max(0.0, std::abs(delta.y)
-                        - 2 * (capsule.halfHeight - capsule.radius));
-                    if (std::hypot(delta.x, delta.z, vertical) < 2 * capsule.radius)
-                        throw std::runtime_error("Spawn capsules can overlap");
-                }
-            }
-            if (!ids.insert(setup.id).second) throw std::runtime_error("Duplicate scene ID");
-            list.scenes.push_back(std::move(setup));
-        } catch (const std::exception& error) {
-            invalid(id, error.what());
-        }
-    }
+    auto list = validate_duel_entries(doc, map, movement.collision, rules, invalid);
     find_duel_peeks(list.scenes, movement, rules);
     return list;
+}
+
+void validate_duel_spawns(const nlohmann::json& doc, std::string_view map,
+    const sim::CollisionWorld& collision, const sim::MovementRules& rules,
+    const std::function<void(std::string_view, std::string_view)>& invalid)
+{
+    (void)validate_duel_entries(doc, map, collision, rules, invalid);
 }
 
 std::shared_ptr<DuelSceneLists> load_duel_scene_lists(

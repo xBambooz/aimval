@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/ui/rml_context.hpp"
+#include "av/sim/collision.hpp"
 #include "av/sim/lobby_data.hpp"
 #include "av/sim/playlist.hpp"
 #include "av/sim/studio.hpp"
@@ -97,6 +98,7 @@ private:
     void handle_creator_hunter_drag(Rml::Event& event);
     bool handle_duel_setup_action(const std::string&, Rml::Element*, Rml::Event*);
     void load_duel_setups(std::string map);
+    void validate_duel_setups();
     bool handle_creator_field(const std::string& field, const std::string& raw);
 
     void creator_new();
@@ -247,7 +249,9 @@ private:
     bool creator_cursor_top_{};
     double creator_cursor_z_{-2.0};
     CreatorMap duel_map_;
+    std::optional<av::sim::CollisionWorld> duel_collision_;
     nlohmann::json duel_drafts_, duel_approved_;
+    std::unordered_map<std::string, std::string> duel_rejected_reasons_;
     std::string duel_map_id_;
     std::size_t duel_selected_{};
     bool duel_defender_{};
