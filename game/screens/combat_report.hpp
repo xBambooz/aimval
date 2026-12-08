@@ -120,8 +120,7 @@ struct CombatReport {
         "frenzy", "ghost", "guardian", "headhunter", "judge", "marshal", "melee", "odin",
         "operator", "outlaw", "sheriff", "shorty", "spectre", "stinger", "tourdeforce", "warden"};
     if (std::ranges::find(weapons, weapon_id) == weapons.end()) return {};
-    // Bladestorm has no dedicated shipped report icon yet.
-    if (weapon_id == "bladestorm") weapon_id = "melee";
+    if (weapon_id == "bladestorm") return "/ui/hud/abilities/jett_x.png";
     return "/ui/hud/weapons/" + std::string(weapon_id) + ".png";
 }
 
