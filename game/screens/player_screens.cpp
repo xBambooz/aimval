@@ -1562,7 +1562,9 @@ void PlayerScreens::update_buy_menu()
     for (const auto& [group, weapons] : menus_.duel_buy_groups()) {
         html += std::format("<div class='buy-group'><h2 class='es-muted'>{}</h2>", markup(group));
         for (const auto& id : weapons) {
-            const auto icon = std::format("/ui/hud/weapons/{}.png", id);
+            auto icon = std::format("/local/equipment-icons/{}.png",
+                                    id == "tourdeforce" ? "tour-de-force" : id);
+            if (!has_asset(icon)) icon = std::format("/ui/hud/weapons/{}.png", id);
             const auto icon_html = has_asset(icon)
                 ? std::format("<img class='buy-weapon-icon' src='{}'/>", markup(icon))
                 : std::string{};

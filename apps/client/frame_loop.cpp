@@ -1900,8 +1900,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         if (menus && online && !menus->match_overlay_open()) {
             const auto& duel = online->client().latest().duel;
-            const bool can_buy = duel && duel->anyLoadout
-                && (duel->phase == av::net::DuelPhase::freeze || duel->phase == av::net::DuelPhase::fight);
+            const bool can_buy = duel && duel->phase == av::net::DuelPhase::freeze;
             if (menus->buy_menu_open() && !can_buy) {
                 menus->close_buy_menu();
                 first_game_frame = true;
