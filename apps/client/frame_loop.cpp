@@ -94,10 +94,10 @@ struct Frame {
     std::string room_status;
     bool room_ready{};
     std::optional<av::net::Tick> duel_smoke_tick;
-    // Dev aid (AIMVAL_FRAME_DUMP with --auto-walk): numbered PNG of this frame.
-    std::optional<unsigned> dump_index;
     OverlayNetworkStats network_stats;
     std::optional<av::net::ShotView> remote_view;
+    // Dev aid (AIMVAL_FRAME_DUMP with --auto-walk): numbered PNG of this frame.
+    std::optional<unsigned> dump_index;
 };
 
 void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes)
