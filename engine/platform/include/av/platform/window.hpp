@@ -8,8 +8,11 @@
 #endif
 #include <windows.h>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 
 namespace av {
 
@@ -31,12 +34,22 @@ public:
     [[nodiscard]] HWND handle() const noexcept { return handle_; }
     [[nodiscard]] bool pump_messages();
     [[nodiscard]] bool focused() const noexcept;
+    [[nodiscard]] std::string recent_messages_summary() const;
 
 private:
+    struct MessageLog {
+        UINT message{};
+        std::uintptr_t wp{};
+        std::intptr_t lp{};
+        std::uint64_t time_ms{};
+    };
+
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp);
     HWND handle_{};
     bool no_activate_{};
     bool closed_{};
+    std::array<MessageLog, 16> recent_messages_{};
+    std::size_t recent_message_cursor_{};
 };
 
 class RoundPriority {

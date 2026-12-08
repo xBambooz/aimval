@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <deque>
 #include <exception>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -141,13 +142,54 @@ struct Results {
     }
 };
 
+enum class RenderStage : std::uint8_t {
+    idle,
+    wait_latency,
+    resize,
+    render,
+    ui,
+    present,
+    post_present,
+};
+
+const char* stage_name(RenderStage stage) noexcept
+{
+    switch (stage) {
+    case RenderStage::idle: return "idle";
+    case RenderStage::wait_latency: return "wait_latency";
+    case RenderStage::resize: return "resize";
+    case RenderStage::render: return "render";
+    case RenderStage::ui: return "ui";
+    case RenderStage::present: return "present";
+    case RenderStage::post_present: return "post_present";
+    }
+    return "unknown";
+}
+
+struct RenderStageTracker {
+    std::atomic<RenderStage> stage{RenderStage::idle};
+    std::atomic<std::uint64_t> started_ns{0};
+    std::atomic<std::uint64_t> frame_id{0};
+
+    void set(RenderStage next, std::uint64_t id = 0) noexcept
+    {
+        if (id) {
+            frame_id.store(id, std::memory_order_relaxed);
+        }
+        started_ns.store(av::monotonic_ns(), std::memory_order_relaxed);
+        stage.store(next, std::memory_order_release);
+    }
+};
+
 // The game waits for the oldest in-flight job before sampling another frame.
 // Dispatch sent messages while waiting because DXGI can call into the window thread.
 class RenderThread {
 public:
     template<class Draw>
-    RenderThread(unsigned lag, Draw draw, std::uint64_t previous = 0)
+    RenderThread(unsigned lag, Draw draw, std::uint64_t previous = 0,
+                 const av::Window* window = nullptr, RenderStageTracker* tracker = nullptr)
         : lag_(lag), progress_(CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle),
+          window_(window), tracker_(tracker),
           submitted_(previous), completed_(previous)
     {
         if (!progress_) {
@@ -156,6 +198,9 @@ public:
         worker_ = std::thread([this, draw] {
             try {
                 for (;;) {
+                    if (tracker_) {
+                        tracker_->set(RenderStage::idle);
+                    }
                     std::unique_lock lock(mutex_);
                     ready_.wait(lock, [&] {
                         return stopping_ || (!pending_.empty() &&
@@ -167,12 +212,21 @@ public:
                     auto frame = std::move(pending_.front());
                     pending_.pop_front();
                     lock.unlock();
+                    if (tracker_) {
+                        tracker_->set(RenderStage::render, frame.id);
+                    }
                     draw(frame);
+                    if (tracker_) {
+                        tracker_->set(RenderStage::idle);
+                    }
                     lock.lock();
                     completed_ = frame.id;
                     SetEvent(progress_.get());
                 }
             } catch (...) {
+                if (tracker_) {
+                    tracker_->set(RenderStage::idle);
+                }
                 std::scoped_lock lock(mutex_);
                 error_ = std::current_exception();
                 SetEvent(progress_.get());
@@ -248,6 +302,8 @@ private:
 
     void wait_until(std::uint64_t frame)
     {
+        const auto wait_start = av::monotonic_ns();
+        std::uint64_t last_watchdog = wait_start;
         for (;;) {
             {
                 std::scoped_lock lock(mutex_);
@@ -260,9 +316,35 @@ private:
             }
             const HANDLE event = progress_.get();
             const DWORD result = MsgWaitForMultipleObjectsEx(
-                1, &event, INFINITE, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
+                1, &event, 500, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
             if (result == WAIT_OBJECT_0 + 1) {
                 dispatch_sent();
+            } else if (result == WAIT_TIMEOUT) {
+                const auto now = av::monotonic_ns();
+                if (now - wait_start >= 2'000'000'000ULL &&
+                    now - last_watchdog >= 2'000'000'000ULL) {
+                    last_watchdog = now;
+                    const auto waited_ms = (now - wait_start) / 1'000'000ULL;
+                    const auto stage = tracker_
+                        ? tracker_->stage.load(std::memory_order_acquire)
+                        : RenderStage::idle;
+                    const auto stage_start = tracker_
+                        ? tracker_->started_ns.load(std::memory_order_relaxed)
+                        : 0ULL;
+                    const auto stage_ms = stage_start && now >= stage_start
+                        ? (now - stage_start) / 1'000'000ULL : 0ULL;
+                    const auto worker_frame = tracker_
+                        ? tracker_->frame_id.load(std::memory_order_relaxed)
+                        : 0ULL;
+                    const auto messages = window_
+                        ? window_->recent_messages_summary()
+                        : std::string("unavailable");
+                    av::log(av::LogLevel::warning, std::format(
+                        "RenderThread::wait_until waited {} ms for frame {} (completed {}, submitted {}); "
+                        "worker stage={} ({} ms, frame {}); recent window msgs: {}",
+                        waited_ms, frame, completed_, submitted_,
+                        stage_name(stage), stage_ms, worker_frame, messages));
+                }
             } else if (result != WAIT_OBJECT_0) {
                 throw std::runtime_error("Render completion wait failed");
             }
@@ -271,6 +353,8 @@ private:
 
     unsigned lag_;
     std::unique_ptr<void, decltype(&CloseHandle)> progress_;
+    const av::Window* window_{};
+    RenderStageTracker* tracker_{};
     std::thread worker_;
     std::mutex mutex_;
     std::condition_variable ready_;
@@ -491,6 +575,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     bool captured = false;
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
+    RenderStageTracker stage_tracker;
 
     // Dev aids for near camera checks (docs/NEAR_CAMERA_FLICKER_SPEC.md): AIMVAL_CAMERA_TRACE
     // logs the rendered camera per frame as CSV, and AIMVAL_FRAME_DUMP saves each frame of an
@@ -518,8 +603,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
 
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
+            stage_tracker.set(RenderStage::wait_latency, frame.id);
             renderer.wait_for_frame();
         }
+        stage_tracker.set(RenderStage::resize, frame.id);
         if (!renderer.resize()) {
             return;
         }
@@ -527,9 +614,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const bool buy_menu_visible = menus && menus->buy_menu_visible();
         // Do not reveal the map until the server has every player's map-ready acknowledgement.
         if (online && menus && !frame.room_ready) {
+            stage_tracker.set(RenderStage::ui, frame.id);
             menus->draw_connecting(renderer);
             return;
         }
+        stage_tracker.set(RenderStage::render, frame.id);
         marker(frame, FrameStep::render_submit_start, LatencyMarker::render_submit_start);
         frame.trace.record(FrameStep::render);
         auto video = options.map_video;
@@ -620,6 +709,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                   layout.scene_height, weapon);
         }
         scene.finish(renderer.context(), renderer.target(), frame.fade);
+        stage_tracker.set(RenderStage::ui, frame.id);
         if (crosshair && !frame.combat_report && frame.fade == 0) {
             auto hud = frame.hud;
             hud.stretch = options.stretched ? .75f : 1.f;
@@ -714,7 +804,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
         marker(frame, FrameStep::render_submit_end, LatencyMarker::render_submit_end);
         marker(frame, FrameStep::present_start, LatencyMarker::present_start);
         frame.trace.record(FrameStep::present);
+        stage_tracker.set(RenderStage::present, frame.id);
         const bool visible = renderer.present(options.vsync);
+        stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
         if (visible && !frame.room_status.empty()) {
             std::scoped_lock lock(displayed_mutex);
@@ -755,8 +847,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
     };
 
     std::optional<RenderThread> render_thread;
+    const auto start_render_thread = [&](std::uint64_t previous) {
+        render_thread.emplace(settings.lag, draw, previous, &window, &stage_tracker);
+    };
     if (options.threaded && !menus) {
-        render_thread.emplace(settings.lag, draw);
+        start_render_thread(0);
     }
     const auto root = av::executable_folder();
     const PlayerSettings default_player;
@@ -1082,7 +1177,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         }
                         menus->close_match_overlay();
                         if (options.threaded) {
-                            render_thread.emplace(settings.lag, draw, id - 1);
+                            start_render_thread(id - 1);
                         }
                         previous_frame_time = av::monotonic_ns();
                         round_started = previous_frame_time;
@@ -1090,7 +1185,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     } catch (const std::exception& error) {
                         menus->set_match_controls(local_match_controls(error.what()));
                         if (options.threaded && !render_thread) {
-                            render_thread.emplace(settings.lag, draw, id - 1);
+                            start_render_thread(id - 1);
                         }
                     }
                 }
@@ -1249,7 +1344,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if ((online || drill || free_camera) && menus->screen() == Screen::playing &&
                 options.threaded && !render_thread) {
                 awaiting_escape_release = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-                render_thread.emplace(settings.lag, draw, id - 1);
+                start_render_thread(id - 1);
             }
             if (party_request.valid() &&
                 party_request.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1471,7 +1566,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         ingame_hud.emplace(renderer.device(), root);
                     }
                     displayed.reset();
-                    if (options.threaded) render_thread.emplace(settings.lag, draw, id - 1);
+                    if (options.threaded) start_render_thread(id - 1);
                     menus->error({});
                     menus->set_screen(Screen::playing);
                     previous_frame_time = av::monotonic_ns();
@@ -1625,7 +1720,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                     profile = menus->settings().crosshair;
                     if (options.threaded) {
-                        render_thread.emplace(settings.lag, draw, id - 1);
+                        start_render_thread(id - 1);
                     }
                     menus->error({});
                     menus->set_screen(Screen::playing);
@@ -1985,7 +2080,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                 }
                 if (options.threaded) {
-                    render_thread.emplace(settings.lag, draw, id - 1);
+                    start_render_thread(id - 1);
                     if (!pace_online) render_thread->begin(id);
                 }
             }
@@ -2001,7 +2096,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     displayed.reset();
                 }
                 if (options.threaded) {
-                    render_thread.emplace(settings.lag, draw, id - 1);
+                    start_render_thread(id - 1);
                     if (!pace_online) render_thread->begin(id);
                 }
             }
@@ -2035,7 +2130,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         online->fail_map_load(attempted_online_load);
                         av::log(av::LogLevel::warning, error.what());
                     }
-                    if (options.threaded) render_thread.emplace(settings.lag, draw, id - 1);
+                    if (options.threaded) start_render_thread(id - 1);
                     continue;
                 }
             } else if (staged_online_map && (!duel || duel->phase != av::net::DuelPhase::loading)) {
