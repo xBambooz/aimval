@@ -1690,6 +1690,19 @@ TEST_CASE("viewmodel idle breathing sways gently in idle and blends out on activ
         const bool melee = std::string_view(id) == "champions-2024-jade-sword";
         av::ViewmodelInput base;
         base.is_melee = melee;
+        if (melee) {
+            av::ViewmodelInput equip = base;
+            equip.seconds = equip.equip_seconds = .3f;
+            model.prepare(equip);
+            const auto equip_pos = model.muzzle_view_position();
+            REQUIRE(equip_pos);
+            equip.inspect_seconds = .2f;
+            model.prepare(equip);
+            const auto inspect_pos = model.muzzle_view_position();
+            REQUIRE(inspect_pos);
+            CHECK(av::melee::montage_weight(.2f, 3.f, .2f, .2f, false) > 0.f);
+            CHECK(*inspect_pos != *equip_pos);
+        }
         model.prepare(base);
         const auto p0 = model.muzzle_view_position();
         REQUIRE(p0);

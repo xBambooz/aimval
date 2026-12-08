@@ -1845,13 +1845,15 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     };
     const bool is_melee = input.is_melee || (!input.native_graph_frame && !graph && !locomotion);
     const bool shot_since_equip = input.fire_seconds >= 0 && input.fire_seconds <= input.equip_seconds;
-    const bool equip = input.equip_seconds >= 0 && !shot_since_equip &&
+    const bool inspect_since_equip = input.inspect_seconds >= 0 && input.inspect_seconds <= input.equip_seconds;
+    const bool equip_active = input.equip_seconds >= 0 && !shot_since_equip &&
         (equipping(arm_equip) || equipping(gun_equip));
+    const bool equip = equip_active && !inspect_since_equip;
     const bool reload = input.reload_seconds >= 0 &&
         ((clips.contains("armsReload") && clips.contains("gunReload")) ||
          playing("armsReload", "gunReload", input.reload_seconds));
     const auto inspect_clip = clips.find("armsInspect");
-    const bool clip_inspect = !equip && !reload && inspect_clip != clips.end() &&
+    const bool clip_inspect = !equip && !reload && ads <= 0.f && inspect_clip != clips.end() &&
         input.inspect_seconds >= 0 && input.inspect_seconds < inspect_clip->second.duration &&
         !(input.fire_seconds >= 0 && input.fire_seconds <= input.inspect_seconds);
     // port: app/site/next/js/DXHU7cEs.js:5 (br, inspecting condition) and 109 (pick) @91eb5be
@@ -1958,6 +1960,10 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         sample(arms_fire, fire_time(arms_fire), false, a);
         sample(gun_fire, fire_time(gun_fire), false, g);
     } else if (melee_inspecting || melee_swinging) {
+        if (equip_active && inspect_since_equip) {
+            if (arm_equip) apply_equip(a, *arm_equip, input.equip_seconds);
+            if (gun_equip) apply_equip(g, *gun_equip, input.equip_seconds);
+        }
         const auto& montage = melee_inspecting ? *active_inspect : *selected_melee;
         const float elapsed = melee_inspecting ? input.inspect_seconds : input.fire_seconds;
         const auto weight = av::melee::montage_weight(elapsed,
