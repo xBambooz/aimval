@@ -410,6 +410,58 @@ TEST_CASE("Arena SSAO darkens a junction and can be switched off again")
     CHECK(render(false) == baseline);
 }
 
+TEST_CASE("Arena SSAO fades out within 1 m of the camera")
+{
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    aimval::DrillDraw draw(device.Get(), std::filesystem::path(AV_TEST_SCRATCH));
+    constexpr unsigned width = 161, height = 103;
+    D3D11_TEXTURE2D_DESC desc{width, height, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture, staging;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
+    using av::sim::Triangle;
+    using av::sim::Vec3;
+    const Vec3 left{-4, 0, -3}, right{4, 0, -3};
+    const std::array blocks{
+        Triangle{left, right, Vec3{4, 0, 2}}, Triangle{left, Vec3{4, 0, 2}, Vec3{-4, 0, 2}},
+        Triangle{left, right, Vec3{4, 3, -3}}, Triangle{left, Vec3{4, 3, -3}, Vec3{-4, 3, -3}},
+    };
+    const av::MapCamera camera{{0, .15f, -2.85f}, 0, -.2f};
+    const auto render = [&](bool ssao) {
+        constexpr float sky[]{.07f, .10f, .13f, 1};
+        context->ClearRenderTargetView(target.Get(), sky);
+        draw.draw(context.Get(), target.Get(), nullptr, width, height, camera, {}, blocks, {}, 0,
+                  {}, {}, {}, {}, {}, {}, {}, 1, ssao);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(staging.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        std::vector<unsigned char> pixels;
+        for (unsigned y = 0; y < height; ++y) {
+            const auto* row = static_cast<const unsigned char*>(mapped.pData) + y * mapped.RowPitch;
+            pixels.insert(pixels.end(), row, row + width * 4);
+        }
+        context->Unmap(staging.Get(), 0);
+        return pixels;
+    };
+    const auto baseline = render(false);
+    const auto occluded = render(true);
+    int max_diff = 0;
+    for (std::size_t i = 0; i < baseline.size(); i += 4) {
+        max_diff = std::max(max_diff, std::abs(int(baseline[i]) - int(occluded[i])));
+    }
+    CHECK(max_diff <= 2);
+}
+
 TEST_CASE("Cloudburst shader renders a visible zone")
 {
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
