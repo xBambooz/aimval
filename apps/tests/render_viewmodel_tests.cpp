@@ -528,6 +528,61 @@ TEST_CASE("Melee skin receives the inspect and alternate inputs from a drill")
     CHECK(session.weapon_view(1).fire_tick == -1);
 }
 
+TEST_CASE("Gun inspect obeys equip and action cancellation in a drill")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    aimval::DrillSession session(source, {"aimval-arena", "Arena", "", "arena", "vandal", "arena.json"}, 0);
+    session.set_inspect_clips({true, false, false});
+    aimval::PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    aimval::Settings settings{};
+    const auto press = [&](const char* action) {
+        av::InputSample sample;
+        const auto key = player.binds.at(action).at(0).get<unsigned>();
+        sample.edges.push_back({key, true, 0});
+        sample.edges.push_back({key, false, 0});
+        session.apply_input(sample, player, settings);
+    };
+    press("equipMelee");
+    session.advance(.1, nullptr);
+    press("equipPrimary");
+    session.advance(.1, nullptr);
+    press("inspect");
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+    for (int i = 0; i < 20; ++i) session.advance(.1, nullptr);
+    press("inspect");
+    session.advance(.1, nullptr);
+    CHECK(session.weapon_view(1).inspect_seconds >= 0);
+    press("fire");
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+    session.advance(.1, nullptr);
+    press("inspect");
+    CHECK(session.weapon_view(1).inspect_seconds >= 0);
+    press("ads");
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+    press("equipMelee");
+    session.advance(.1, nullptr);
+    CHECK(session.weapon_view(1).is_melee);
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+}
+
+TEST_CASE("Prelude pack contains both inspect clips")
+{
+    for (const auto* variant : {"standard", "green", "white", "blue"}) {
+        const auto id = std::string("prelude-chaos-vandal-") + variant;
+        const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) /
+            "assets-local/content/viewmodels" / (id + ".pack");
+        if (!std::filesystem::exists(path)) continue;
+        const auto pack = av::assets::read_pack(path);
+        const auto manifest = std::ranges::find(pack.blobs,
+            "aim-viewmodel/" + id + ".json", &av::assets::PackedBlob::name);
+        REQUIRE(manifest != pack.blobs.end());
+        const auto json = nlohmann::json::parse(manifest->bytes.begin(), manifest->bytes.end());
+        CHECK(json.at("anims").contains("armsInspect"));
+        CHECK(json.at("anims").contains("gunInspect"));
+    }
+}
+
 TEST_CASE("Viewmodel treats null materialMaps entries as absent")
 {
     Microsoft::WRL::ComPtr<ID3D11Device> gpu;

@@ -642,8 +642,18 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     };
     const auto& gun = round_.weapon_state();
     const auto& definition = weapon();
+    if (weapon().id != "melee") {
+        if (click_ || reload_ || ads_down || pending_slot_ || gun.adsAmount > 0 || gun.zoomLevel > 0) {
+            inspect_start_.reset();
+        } else if (inspect_down && inspect_clips_[loadout_.active()] &&
+                   gun.tick >= gun.equipReadyTick && !gun.reloadEndTick) {
+            inspect_start_ = result().time;
+        }
+    }
     // port: app/site/next/js/OkAdunfX.js:540 (inspectHeld) and 948 (inspect edge) @91eb5be
-    inspect_ |= inspect_down;
+    if (weapon().id == "melee" || pending_slot_ == static_cast<int>(DrillWeaponSlot::melee)) {
+        inspect_ |= inspect_down;
+    }
     // port: openVaim 1.5.0 (crouchToggle) the toggle setting flips on each rising edge;
     // with it off the crouch key simply follows the held state.
     if (player.crouch_toggle) {

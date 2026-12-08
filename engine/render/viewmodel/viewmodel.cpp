@@ -1979,8 +1979,18 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
             }
         }
     } else if (inspect) {
-        sample("armsInspect", input.inspect_seconds, false, a);
-        sample("gunInspect", input.inspect_seconds, false, g);
+        if (equip_active && inspect_since_equip) {
+            if (arm_equip) apply_equip(a, *arm_equip, input.equip_seconds);
+            if (gun_equip) apply_equip(g, *gun_equip, input.equip_seconds);
+        }
+        const float weight = std::clamp(std::min(input.inspect_seconds / .2f,
+            (inspect_clip->second.duration - input.inspect_seconds) / .2f), 0.f, 1.f);
+        auto arms_target = a;
+        auto gun_target = g;
+        sample("armsInspect", input.inspect_seconds, false, arms_target);
+        sample("gunInspect", input.inspect_seconds, false, gun_target);
+        blend_pose(a, arms_target, weight);
+        blend_pose(g, gun_target, weight);
     } else if (native_frame && graph->has_fire() && (animated || input.fire_seconds >= 0)) {
         // The graph's fire montage is additive and blends out, so bob and aim sway keep running
         // through a spray instead of switching off for every shot.
@@ -2520,6 +2530,11 @@ void Viewmodel::prepare(const ViewmodelInput& input)
 std::optional<std::array<float, 3>> Viewmodel::muzzle_view_position() const
 {
     return impl_->muzzle_view_pos_;
+}
+
+bool Viewmodel::has_inspect() const
+{
+    return impl_->clips.contains("armsInspect");
 }
 
 std::optional<Viewmodel::SightInfo> Viewmodel::sight_info() const
