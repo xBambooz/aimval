@@ -350,6 +350,24 @@ nlohmann::json make_report(Results& results, const Options& options, const Setti
     return report;
 }
 
+glm::vec3 drop_dead_to_ground(const av::sim::ProjectileWorld* world, glm::vec3 pos, double age)
+{
+    if (!world || age <= 0.) return pos;
+    const av::sim::Vec3 origin{pos.x, pos.y + 0.1, pos.z};
+    for (const auto& hit : world->crossings(origin, {0., -1., 0.}, 20.)) {
+        if (hit.entering && hit.surface != av::sim::ShotSurface::ignored &&
+            hit.surface != av::sim::ShotSurface::free) {
+            const float floor_y = static_cast<float>(origin.y - hit.distance);
+            if (pos.y > floor_y) {
+                const float drop = 0.5f * 9.81f * static_cast<float>(age * age);
+                pos.y = std::max(floor_y, pos.y - drop);
+            }
+            break;
+        }
+    }
+    return pos;
+}
+
 }
 
 nlohmann::json run(const Options& options, const Settings& settings,
@@ -1915,8 +1933,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
             }
             for (const auto& bot : drill->bots()) {
-                if (bot.alive && bot.visible) {
-                    ++frame.visible_bots;
+                const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
+                    ? std::optional<double>((drill->round().tick() - *bot.deathTick) * av::sim::tick_seconds)
+                    : std::nullopt;
+                if (bot.visible && (bot.alive || dead_age)) {
+                    if (bot.alive) ++frame.visible_bots;
                     av::sim::DrillBodies::Shapes buffer;
                     const auto shapes =
                         drill->bodies().place(*bot.body, av::sim::bot_pose(bot), buffer);
@@ -1932,11 +1953,46 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         agent.outline_color =
                             static_cast<unsigned>(player_settings().enemy_highlight);
                         agent.xray = xray_id && bot.id == *xray_id;
-                        place_agent_head(agent, shapes);
+                        if (dead_age) {
+                            agent.dead = true;
+                            agent.death_age = static_cast<float>(*dead_age);
+                            agent.position = drop_dead_to_ground(
+                                drill->camera_world(), agent.position, *dead_age);
+                            agent.death_region = static_cast<unsigned>(bot.deathZone);
+                            agent.death_damage = static_cast<float>(bot.deathDamage);
+                            agent.death_from = glm::vec3(bot.deathFrom);
+                            agent.corpse_puck = !menus->settings().bot_ragdoll || *dead_age >= 2;
+                            agent.puck_age = static_cast<float>(std::max(0., *dead_age -
+                                (menus->settings().bot_ragdoll ? 2. : 0.)));
+                            agent.outline = false;
+                            agent.aim_pitch_enabled = false;
+                        } else {
+                            place_agent_head(agent, shapes);
+                        }
                         frame.agents.push_back(agent);
                         continue;
                     }
                     frame.shapes.insert(frame.shapes.end(), shapes.begin(), shapes.end());
+                }
+            }
+            // Cap drill corpse pucks at 16, removing the oldest first.
+            constexpr std::size_t max_drill_pucks = 16;
+            std::vector<std::pair<float, std::size_t>> pucks;
+            for (std::size_t i = 0; i < frame.agents.size(); ++i) {
+                if (frame.agents[i].corpse_puck) {
+                    pucks.emplace_back(frame.agents[i].puck_age, i);
+                }
+            }
+            if (pucks.size() > max_drill_pucks) {
+                std::ranges::sort(pucks, std::greater<>{}, &std::pair<float, std::size_t>::first);
+                std::vector<std::size_t> drop_indices;
+                drop_indices.reserve(pucks.size() - max_drill_pucks);
+                for (std::size_t k = 0; k < pucks.size() - max_drill_pucks; ++k) {
+                    drop_indices.push_back(pucks[k].second);
+                }
+                std::ranges::sort(drop_indices, std::greater<>{});
+                for (const auto idx : drop_indices) {
+                    frame.agents.erase(frame.agents.begin() + static_cast<std::ptrdiff_t>(idx));
                 }
             }
         } else if (online) {
@@ -2146,16 +2202,23 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                     place_agent_head(agent, shapes);
                     if (const auto death = online->opponent_death_age()) {
-                        // openVaim 1.5.0 bot-ragdoll-v1: Off removes the body
-                        // at the kill instead of playing the death motion.
-                        if (menus && !menus->settings().bot_ragdoll) {
-                            continue;
+                        agent.dead = true;
+                        agent.death_age = static_cast<float>(*death);
+                        agent.position = drop_dead_to_ground(
+                            online->camera_world(), agent.position, *death);
+                        agent.corpse_puck = !menus->settings().bot_ragdoll || *death >= 2;
+                        agent.puck_age = static_cast<float>(std::max(0., *death -
+                            (menus->settings().bot_ragdoll ? 2. : 0.)));
+                        if (is_duel) {
+                            const auto& duel = *snapshot.duel;
+                            const auto victim = 1 - duel.slot;
+                            const auto angle = agent.yaw + float(duel.deathFrom[victim]) *
+                                std::numbers::pi_v<float> / 127;
+                            agent.death_region = duel.deathRegion[victim];
+                            agent.death_damage = duel.deathDamage[victim];
+                            agent.death_from = agent.position + glm::vec3(std::sin(angle), 0, std::cos(angle));
                         }
-                        const auto drop = static_cast<float>(std::clamp(*death / .36, 0., 1.));
-                        agent.death_roll = drop * drop * 1.53f;
                         agent.outline = false;
-                        agent.weapon = {};
-                        agent.stock_weapon = {};
                         agent.head = {};
                         agent.aim_pitch_enabled = false;
                     }
@@ -2354,8 +2417,21 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 own.tint_enabled = own_tint_enabled;
                 own.dead = true;
                 own.aim_pitch_enabled = false;
-                const float drop = static_cast<float>(std::clamp(age / .36, 0., 1.));
-                own.death_roll = drop * drop * 1.53f;
+                own.death_age = static_cast<float>(age);
+                own.position = drop_dead_to_ground(
+                    online ? online->camera_world() : drill ? drill->camera_world() : nullptr,
+                    own.position, age);
+                own.corpse_puck = (menus && !menus->settings().bot_ragdoll) || age >= 2;
+                own.puck_age = static_cast<float>(std::max(0., age -
+                    (menus && !menus->settings().bot_ragdoll ? 0. : 2.)));
+                if (online_duel) {
+                    const auto& duel = *online->client().latest().duel;
+                    const auto angle = own.yaw + float(duel.deathFrom[duel.slot]) *
+                        std::numbers::pi_v<float> / 127;
+                    own.death_region = duel.deathRegion[duel.slot];
+                    own.death_damage = duel.deathDamage[duel.slot];
+                    own.death_from = own.position + glm::vec3(std::sin(angle), 0, std::cos(angle));
+                }
                 frame.agents.push_back(own);
             }
             frame.hud.scope = 0;
@@ -2510,6 +2586,24 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
     }
     return report;
+}
+
+glm::vec3 drop_dead_to_ground(const av::sim::ProjectileWorld* world, glm::vec3 pos, double age)
+{
+    if (!world || age <= 0.) return pos;
+    const av::sim::Vec3 origin{pos.x, pos.y + 0.1, pos.z};
+    for (const auto& hit : world->crossings(origin, {0., -1., 0.}, 20.)) {
+        if (hit.entering && hit.surface != av::sim::ShotSurface::ignored &&
+            hit.surface != av::sim::ShotSurface::free) {
+            const float floor_y = static_cast<float>(origin.y - hit.distance);
+            if (pos.y > floor_y) {
+                const float drop = 0.5f * 9.81f * static_cast<float>(age * age);
+                pos.y = std::max(floor_y, pos.y - drop);
+            }
+            break;
+        }
+    }
+    return pos;
 }
 
 }

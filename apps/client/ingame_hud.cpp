@@ -994,6 +994,28 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 ny = ny / len * 0.92f;
             }
             const ImVec2 pt(mm_cx + nx * radius_px, mm_cy + ny * radius_px);
+            if (p.death_icon) {
+                constexpr float pulse_window_seconds = 5.f;
+                constexpr float pulse_hz = 8.f;
+                if (p.age_seconds < 0.f || p.age_seconds >= pulse_window_seconds) {
+                    continue;
+                }
+                const float osc = 1.f + 0.25f *
+                    std::sin(p.age_seconds * pulse_hz * 2.f * std::numbers::pi_v<float>);
+                const float fade = std::clamp(1.f - p.age_seconds / pulse_window_seconds, 0.f, 1.f);
+                const auto alpha = static_cast<int>(std::clamp(220.f * fade, 0.f, 255.f));
+                const float r = 4.5f * osc * scale;
+                const float cross = 3.2f * osc * scale;
+                const ImU32 fill = p.enemy ? IM_COL32(255, 70, 85, alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
+                const ImU32 edge = p.enemy ? IM_COL32(255, 70, 85, alpha) : IM_COL32(86, 232, 184, alpha);
+                dl->AddCircleFilled(pt, r, fill, 16);
+                dl->AddCircle(pt, r, edge, 16, 1.4f * scale);
+                dl->AddLine({pt.x - cross, pt.y - cross}, {pt.x + cross, pt.y + cross},
+                            IM_COL32(255, 255, 255, alpha), 1.4f * scale);
+                dl->AddLine({pt.x - cross, pt.y + cross}, {pt.x + cross, pt.y - cross},
+                            IM_COL32(255, 255, 255, alpha), 1.4f * scale);
+                continue;
+            }
             const float phase = std::fmod(std::max(0.f, p.age_seconds), 1.0f);
             const float fade = 1.0f - phase;
             const auto alpha = static_cast<int>(std::clamp(fade * 200.f, 0.f, 255.f));

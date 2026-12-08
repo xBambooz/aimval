@@ -1104,6 +1104,13 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         direct_sight = av::net::duel_can_see(world, rules_, viewer, target);
     }
     enemy_visible_on_minimap_ = sight_tracker_.update(snapshot.tick, direct_sight);
+    if (!opponent_death_age()) {
+        enemy_death_minimap_latched_ = false;
+        enemy_death_minimap_visible_ = false;
+    } else if (!enemy_death_minimap_latched_) {
+        enemy_death_minimap_latched_ = true;
+        enemy_death_minimap_visible_ = enemy_visible_on_minimap_;
+    }
     return fired;
 }
 
@@ -1127,6 +1134,8 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
         inspect_start_.reset();
         melee_inspect_start_ = -1;
         replicated_abilities_ = {};
+        enemy_death_minimap_latched_ = false;
+        enemy_death_minimap_visible_ = false;
     }
     if (!snapshot.duel) {
         scene_fade_hold_ = false;
@@ -1550,9 +1559,15 @@ SessionPresentation OnlineSession::presentation(
             h.enemy_portraits.push_back({HudPortraitKind::kayo, enemy_alive});
         }
     }
-    if (remote && enemy_visible_on_minimap_) {
+    const auto opp_death = opponent_death_age();
+    if (remote && enemy_visible_on_minimap_ && !opp_death) {
         h.markers.push_back({static_cast<float>(remote->player.x),
                              static_cast<float>(remote->player.z), true});
+    }
+    if (remote && opp_death && *opp_death < 5.0 && enemy_death_minimap_visible_) {
+        h.pulses.push_back({static_cast<float>(remote->player.x),
+                            static_cast<float>(remote->player.z), 0.f,
+                            static_cast<float>(*opp_death), true, true});
     }
     // D13 supplies the result to record when the server session completes.
     return out;

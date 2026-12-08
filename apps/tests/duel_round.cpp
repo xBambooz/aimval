@@ -586,6 +586,8 @@ TEST_CASE("D13 scene result records first shot, counter strafe and zone hits")
     REQUIRE(f.room->fire(f.moves[0], {}, f.room->hitboxes(f.players)) == f.moves[1].id);
     f.room->finish_tick();
     REQUIRE(f.state().phase == death);
+    CHECK(f.state().deathRegion[1] <= 2);
+    CHECK(f.state().deathDamage[1] > 0);
     const auto& sceneResult = f.state().result;
     CHECK(sceneResult.reason == net::DuelEnd::elimination);
     CHECK(sceneResult.winner == 1);

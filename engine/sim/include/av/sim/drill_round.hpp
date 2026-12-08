@@ -31,6 +31,10 @@ struct DrillBot {
     bool hasWalkVelocity = false;
     int airPhase = 0;
     double airTime = 0;
+    std::optional<std::uint64_t> deathTick;
+    HitZone deathZone = HitZone::body;
+    double deathDamage = 0;
+    Vec3 deathFrom{};
 };
 
 [[nodiscard]] inline DrillBodies::Pose bot_pose(const DrillBot& bot)

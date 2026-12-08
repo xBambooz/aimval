@@ -308,6 +308,9 @@ fn oversized_event_burst_respects_budget_and_round_trips_all_variants() {
         ..DuelState::default()
     };
     duel.result.round = 5;
+    duel.death_region = [2, 0];
+    duel.death_damage = [42, 160];
+    duel.death_from = [-127, 97];
     duel.result.setup = 4;
     duel.result.winner = 2;
     duel.result.damage = [1800, 15000];
