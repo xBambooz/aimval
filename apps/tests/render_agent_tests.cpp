@@ -64,8 +64,58 @@ TEST_CASE("corpse puck initializes with extracted assets")
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
     REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
                                         D3D11_SDK_VERSION, &device, nullptr, &context)));
-    const av::vfx::CorpsePuck puck(device.Get(), AV_TEST_SOURCE_ROOT);
-    CHECK(puck.available());
+    av::vfx::CorpsePuck puck(device.Get(), AV_TEST_SOURCE_ROOT);
+    REQUIRE(puck.available());
+
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    const float bg[]{0.f, 0.f, 0.f, 1.f};
+    context->ClearRenderTargetView(rtv.Get(), bg);
+    context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+    const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+    context->RSSetViewports(1, &vp);
+
+    av::agents::Instance actor{};
+    actor.id = 1;
+    actor.position = {0.f, 0.f, -1.6f};
+    actor.look = "jett";
+    actor.dead = true;
+    actor.corpse_puck = true;
+    actor.puck_age = 0.5f;
+    const av::MapCamera camera{{0.f, 0.7f, 0.f}, 0.f, -0.35f};
+    puck.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, {&actor, 1});
+
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->CopyResource(staging_tex.Get(), color_tex.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    const auto* src = static_cast<const unsigned char*>(mapped.pData);
+    unsigned lit_pixels = 0;
+    for (unsigned y = 0; y < size; ++y) {
+        const auto* row = src + y * mapped.RowPitch;
+        for (unsigned x = 0; x < size; ++x) {
+            if (row[x * 4] > 10 || row[x * 4 + 1] > 10 || row[x * 4 + 2] > 10) {
+                ++lit_pixels;
+            }
+        }
+    }
+    context->Unmap(staging_tex.Get(), 0);
+    CHECK(lit_pixels > 50);
 }
 
 TEST_CASE("agent packs fall back to repo content when the launcher pack root has no agents")

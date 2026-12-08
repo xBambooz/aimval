@@ -632,9 +632,22 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
     ID3D11Buffer* constants[]{d.scene_cb.Get(), d.actor_cb.Get()};
     context->VSSetConstantBuffers(0, 2, constants);
     context->PSSetConstantBuffers(0, 2, constants);
+    const auto select_death_clip = [&](const Instance& bot) -> std::string {
+        if (!bot.dead) return {};
+        if (!bot.death_clip.empty()) return std::string(bot.death_clip);
+        if (!d.death_pack.is_null()) {
+            return pick_death_clip(d.death_pack,
+                bot.death_region == 0 ? "Headshot" : bot.death_region == 2 ? "Legshot" : "Normal",
+                damage_side(bot.yaw, bot.death_from.x - bot.position.x,
+                            bot.death_from.z - bot.position.z),
+                bot.death_damage);
+        }
+        return {};
+    };
     const auto prepare_actor = [&](const Instance& bot, Animation& animation, const Model*& out_model,
                                    ActorConstants& out_actor,
-                                   std::array<glm::mat4, max_bones>& out_joints) -> bool {
+                                   std::array<glm::mat4, max_bones>& out_joints,
+                                   std::string& out_death_clip) -> bool {
         auto clip = advance(animation, bot, seconds, d.rig,
                             resolve_weapon_pack(d.weapons, bot.weapon, bot.stock_weapon));
         // port: app/site/next/js/CnrSARj_.js (beautified 6388-6389, 6722-6744) @f74986c
@@ -643,19 +656,15 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         if (!frustum.Intersects(bounds)) {
             return false;
         }
-        const auto selected = bot.dead && !d.death_pack.is_null()
-            ? pick_death_clip(d.death_pack, bot.death_region == 0 ? "Headshot" :
-                bot.death_region == 2 ? "Legshot" : "Normal",
-                damage_side(bot.yaw, bot.death_from.x - bot.position.x,
-                            bot.death_from.z - bot.position.z), bot.death_damage)
-            : std::string(bot.death_clip);
-        const auto pose = bot.dead && d.rig.has_death_clip(selected)
-            ? d.rig.pose("death:" + selected, bot.death_age, 0)
+        out_death_clip = select_death_clip(bot);
+        const bool use_death_clip = bot.dead && d.rig.has_death_clip(out_death_clip);
+        const auto pose = use_death_clip
+            ? d.rig.pose("death:" + out_death_clip, bot.death_age, 0)
             : animate(animation, bot, std::move(clip), d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
         out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground,
-                                bot.dead && d.rig.has_death_clip(selected) ? 0 : bot.death_roll);
+                                use_death_clip ? 0 : bot.death_roll);
         out_joints = {};
         d.rig.matrices(pose, out_joints);
         if (bot.aim_pitch_enabled) {
@@ -705,7 +714,8 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
             }
             Data::PreparedXray cached;
             cached.index = i;
-            if (!prepare_actor(bot, animation, cached.model, cached.actor, cached.joints)) {
+            std::string unused_death_clip;
+            if (!prepare_actor(bot, animation, cached.model, cached.actor, cached.joints, unused_death_clip)) {
                 continue;
             }
             d.actor = cached.actor;
@@ -723,6 +733,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         if (bot.corpse_puck) continue;
         const Model* model_ptr = nullptr;
         std::array<glm::mat4, max_bones> joints{};
+        std::string selected_death_clip;
         if (bot.xray) {
             const auto it = std::ranges::find(d.xray_cache, i, &Data::PreparedXray::index);
             if (it == d.xray_cache.end()) {
@@ -731,13 +742,14 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
             model_ptr = it->model;
             d.actor = it->actor;
             joints = it->joints;
+            selected_death_clip = select_death_clip(bot);
         } else {
             auto [entry, created] = d.animations.try_emplace(bot.id);
             auto& anim = entry->second;
             if (created) {
                 anim.gait.at = -1;
             }
-            if (!prepare_actor(bot, anim, model_ptr, d.actor, joints)) {
+            if (!prepare_actor(bot, anim, model_ptr, d.actor, joints, selected_death_clip)) {
                 continue;
             }
         }
@@ -798,13 +810,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                 context->PSSetShader(d.ps.Get(), nullptr, 0);
             }
         }
-        const auto selected = bot.dead && !d.death_pack.is_null()
-            ? pick_death_clip(d.death_pack, bot.death_region == 0 ? "Headshot" :
-                bot.death_region == 2 ? "Legshot" : "Normal",
-                damage_side(bot.yaw, bot.death_from.x - bot.position.x,
-                            bot.death_from.z - bot.position.z), bot.death_damage)
-            : std::string(bot.death_clip);
-        const auto gun = bot.dead && d.rig.death_hides_gun(selected, bot.death_age)
+        const auto gun = bot.dead && d.rig.death_hides_gun(selected_death_clip, bot.death_age)
             ? std::span<const Model>{} : d.gun(context, bot.weapon, bot.stock_weapon, bot.skin);
         if (!gun.empty()) {
             d.actor.bones = joints;

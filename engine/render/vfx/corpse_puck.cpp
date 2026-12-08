@@ -33,6 +33,7 @@ Texture2D baseTex : register(t0);
 Texture2D alphaTex : register(t1);
 Texture2D noiseTex : register(t2);
 SamplerState samp : register(s0);
+SamplerState clamped : register(s1);
 struct Vertex { float3 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD; };
 struct Pixel { float4 pos : SV_POSITION; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float2 uv : TEXCOORD2; };
 Pixel vs(Vertex v) {
@@ -40,26 +41,31 @@ Pixel vs(Vertex v) {
     o.normal = v.normal; o.uv = v.uv; return o;
 }
 float4 ps(Pixel p) : SV_TARGET {
-    float4 c = baseTex.Sample(samp, p.uv + (settings.x > 0.5 && settings.x < 1.5 ? float2(0, settings.y * 0.5) : 0));
     if (settings.x < 0.5) {
+        float4 c = baseTex.Sample(samp, p.uv);
         float mask = alphaTex.Sample(samp, p.uv).r;
         return float4(c.rgb * (0.55 + 0.45 * saturate(p.normal.y)) + c.rgb * mask * 0.1, 1);
     }
-    float noise = noiseTex.Sample(samp, p.uv * 30 + float2(0, settings.y * 10)).r;
     float fade = settings.z;
     if (settings.x < 1.5) {
-        float rim = 1 - abs(dot(normalize(p.normal), normalize(eye.xyz - p.world)));
-        float a = alphaTex.Sample(samp, p.uv).r * noise * rim * fade * settings.w;
-        return float4(c.rgb * c.rgb * 0.5, a);
+        float4 c = baseTex.Sample(samp, p.uv + float2(0, settings.y * 0.5));
+        float noise = noiseTex.Sample(samp, p.uv * 20 + float2(0, settings.y * 10)).r;
+        float rim = abs(dot(normalize(p.normal), normalize(eye.xyz - p.world)));
+        float a = saturate(alphaTex.Sample(clamped, p.uv).r * noise * rim * fade * settings.w);
+        return float4(pow(max(c.rgb, 0), 0.5) * float3(0.55, 0.88, 1.0), a);
     }
     if (settings.x < 2.5) {
-        float a = alphaTex.Sample(samp, p.uv).r * noise * c.a * fade;
+        float4 c = baseTex.Sample(clamped, float2(p.uv.x, p.uv.y - 0.1));
+        float noise = noiseTex.Sample(samp, p.uv * 30 + float2(0, settings.y * 10)).r;
+        float2 auv = float2(1 - p.uv.y, p.uv.x);
+        float beam = pow(max(alphaTex.Sample(clamped, auv).r, 0), 1.1);
+        float a = saturate(beam * noise * c.a * fade);
         return float4(c.rgb * 2, a);
     }
-    float2 q = p.uv * 2 - 1;
-    float2 polar = float2(atan2(q.y, q.x) / 6.2831853 + 0.5, length(q));
-    float ring = alphaTex.Sample(samp, polar * float2(3, 0.3)).r;
-    return float4(0.45, 0.85, 1, ring * 0.2 * fade);
+    float2 d = (p.uv - 0.5) * 4.0;
+    float2 polar = float2(atan2(d.y, d.x) / 6.2831853 + 0.5, length(d));
+    float ring = alphaTex.Sample(clamped, float2(polar.x * 3, saturate(polar.y * 0.3))).r;
+    return float4(0.45, 0.85, 1, saturate(ring * 0.2 * fade));
 }
 )";
 
@@ -137,7 +143,7 @@ struct CorpsePuck::Data {
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> constants, quad;
-    ComPtr<ID3D11SamplerState> sampler;
+    ComPtr<ID3D11SamplerState> sampler, clamped_sampler;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11DepthStencilState> depth;
     ComPtr<ID3D11DepthStencilState> opaque_depth;
@@ -168,8 +174,15 @@ CorpsePuck::CorpsePuck(ID3D11Device* device, const fs::path& root) {
         d->beam = image(device, resolve(tex / "AlphaGradient/Gradient3soft_Beam_TEX.png"), false);
         d->ring = image(device, resolve(tex / "Mask/BeamGlow_TEX.png"), false);
         const fs::path thumbs = "textures/ShooterGame/Content/UI/Shared/Icons/Character/Thumbnails";
-        for (const auto& [id, name] : {std::pair{"jett", "Wushu"}, {"neon", "Neon"},
-             {"chamber", "Chamber"}, {"kayo", "Grenadier"}, {"bot", "Bot"}, {"phoenix", "Phoenix"}}) {
+        for (const auto& [id, name] : {
+                 std::pair{"breach", "Breach"}, {"brimstone", "Sarge"}, {"chamber", "Chamber"},
+                 {"clove", "Clove"}, {"cypher", "Gumshoe"}, {"deadlock", "Deadlock"},
+                 {"fade", "Fade"}, {"gekko", "Gekko"}, {"harbor", "Mage"}, {"iso", "Iso"},
+                 {"jett", "Wushu"}, {"kayo", "Grenadier"}, {"killjoy", "Killjoy"},
+                 {"miks", "Miks"}, {"neon", "Neon"}, {"omen", "Wraith"},
+                 {"phoenix", "Phoenix"}, {"raze", "Raze"}, {"reyna", "Reyna"},
+                 {"sage", "Thorne"}, {"skye", "Guide_256"}, {"sova", "Hunter"},
+                 {"vyse", "Vyse"}, {"yoru", "Stealth"}, {"bot", "Bot"}}) {
             const auto file = layers.resolve(fs::path("vfx/corpse") / thumbs / (std::string("TX_Character_Thumb_") + name + ".png"));
             if (file) d->portraits.emplace(id, image(device, *file, true));
         }
@@ -189,6 +202,8 @@ CorpsePuck::CorpsePuck(ID3D11Device* device, const fs::path& root) {
         sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
         sampler.MaxLOD = D3D11_FLOAT32_MAX;
         require(device->CreateSamplerState(&sampler, &d->sampler), "Create corpse sampler");
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        require(device->CreateSamplerState(&sampler, &d->clamped_sampler), "Create corpse clamped sampler");
         D3D11_RASTERIZER_DESC raster{}; raster.FillMode = D3D11_FILL_SOLID; raster.CullMode = D3D11_CULL_NONE; raster.DepthClipEnable = TRUE;
         require(device->CreateRasterizerState(&raster, &d->raster), "Create corpse raster");
         D3D11_DEPTH_STENCIL_DESC depth{}; depth.DepthEnable = TRUE; depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; depth.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
@@ -227,11 +242,11 @@ void CorpsePuck::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
     context->VSSetShader(d.vs.Get(), nullptr, 0); context->PSSetShader(d.ps.Get(), nullptr, 0);
     context->VSSetConstantBuffers(0, 1, d.constants.GetAddressOf());
     context->PSSetConstantBuffers(0, 1, d.constants.GetAddressOf());
-    context->PSSetSamplers(0, 1, d.sampler.GetAddressOf());
+    ID3D11SamplerState* samplers[]{d.sampler.Get(), d.clamped_sampler.Get()};
+    context->PSSetSamplers(0, 2, samplers);
     constexpr UINT stride = sizeof(Vertex), offset = 0;
     for (const auto& actor : instances) {
         if (!actor.corpse_puck) continue;
-        cb.origin = {actor.position.x, actor.position.y + .03f, actor.position.z, 0};
         const auto age = actor.puck_age;
         const auto fade = std::lerp(1.f, .45f, std::clamp((age - 1) / 2, 0.f, 1.f));
         const auto fresnel = std::lerp(1.f, .3f, std::clamp((age - 1) / 2, 0.f, 1.f));
@@ -241,9 +256,11 @@ void CorpsePuck::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
             context->IASetVertexBuffers(0, 1, mesh.vertices.GetAddressOf(), &stride, &offset);
             context->IASetIndexBuffer(mesh.indices.Get(), DXGI_FORMAT_R32_UINT, 0); context->DrawIndexed(mesh.count, 0, 0);
         };
+        cb.origin = {actor.position.x, actor.position.y, actor.position.z, 0};
         context->OMSetDepthStencilState(d.opaque_depth.Get(), 0);
         context->OMSetBlendState(nullptr, nullptr, UINT_MAX);
         draw_mesh(d.puck, 0, d.base.Get(), d.mask.Get());
+        cb.origin = {actor.position.x, actor.position.y + .03f, actor.position.z, 0};
         context->OMSetDepthStencilState(d.depth.Get(), 0);
         context->OMSetBlendState(d.additive.Get(), nullptr, UINT_MAX);
         draw_mesh(d.cone, 1, d.edge.Get(), d.gradient.Get());
