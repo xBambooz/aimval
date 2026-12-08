@@ -69,6 +69,15 @@ so they confirm the camera timing difference, not a controlled visual comparison
 that it explains every reported blur or flicker. The sunlit shadow and near-bot checks remain
 open. A drill comparison ran at only 9.7 FPS and was inconclusive.
 
+The fixed preview at `build/validation/near-flicker-preview.json` removed random setup selection,
+but the server still assigned different sides. `fixed-before2/trace.csv` began at (-81.4, -12)
+and ran at 146 FPS; `fixed-after/trace.csv` began at (-95.2, -35.8) and ran at 176 FPS.
+The baseline's first 24 moving steps include two zeroes and steps approaching 4.22 cm; the
+candidate's first 24 are all nonzero, from 1.98 to 3.53 cm. Both paths have PrintWindow
+captures under `build/validation/near-flicker/`. Since the start positions differ, they do not
+establish a same-scene visual A/B. The preview needed `--auto-walk` to select the isolated
+player settings; otherwise the background cap limited it to 30 FPS.
+
 On 2026-12-08, 160 offscreen frames were rendered with the installed 64c6cac client (`--shot ascent 0 --eye -60 5.0 -49 --yaw 72 --pitch 12 --shot-size 1280x720`), a pose with a wall at arm's length on the left. Each frame came from a fresh process, and nothing touched VALORANT, the Riot Client or Vanguard. Two sequences of 8 frames were rendered: eye steps of 1 cm along x, and yaw steps of 0.1 degree. Each ran with Ryan's video flags (`--aa msaa4 --af 16 --valorant-lighting`) and with `--no-ssao`, `--no-shadow-cascades`, `--no-shadows`, and `--no-ssao --no-shadows`.
 
 | Variant | Move: mean abs luma change per step | Turn: mean abs luma change per step | Frame 0 vs default |
