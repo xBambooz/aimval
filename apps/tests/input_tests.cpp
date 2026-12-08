@@ -1,9 +1,13 @@
 #include "av/input/raw_input.hpp"
+#include "av/platform/window.hpp"
 
 #include <doctest/doctest.h>
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <random>
+#include <thread>
 
 namespace {
 unsigned clip_calls{};
@@ -30,7 +34,11 @@ TEST_CASE("Raw input releases mouse clipping on focus loss and minimize")
     REQUIRE(mouse_clipped);
     clip.on_window_message(WM_SIZE, SIZE_MINIMIZED, record_clip);
     CHECK_FALSE(mouse_clipped);
-    CHECK(clip_calls == 4);
+    clip.update(&bounds, record_clip);
+    REQUIRE(mouse_clipped);
+    clip.on_window_message(WM_ENTERMENULOOP, 0, record_clip);
+    CHECK_FALSE(mouse_clipped);
+    CHECK(clip_calls == 6);
 }
 
 TEST_CASE("Buffered raw input preserves 64-bit counts and timestamped edges")
@@ -175,4 +183,67 @@ TEST_CASE("Smooth aim preserves total movement across many reports")
     applied += retimer.take(1e9, true).dx;
     CHECK(applied == fed);
 }
+
+TEST_CASE("Bounded wait pumps posted messages and exits on timeout or signal")
+{
+    std::unique_ptr<void, decltype(&CloseHandle)> event(
+        CreateEventW(nullptr, TRUE, FALSE, nullptr), &CloseHandle);
+    REQUIRE(event);
+
+    // Timeout path fires watchdog and returns timed_out without blocking forever.
+    unsigned watchdog_calls = 0;
+    const auto timed = av::wait_bounded_pumping(
+        event.get(), 80, 15, 25,
+        [] { return false; },
+        [&](std::uint64_t) { ++watchdog_calls; });
+    CHECK(timed == av::WaitResult::timed_out);
+    CHECK(watchdog_calls >= 1);
+
+    // Posted messages are pumped while waiting, and a signaled handle returns signaled.
+    const DWORD main_thread_id = GetCurrentThreadId();
+    std::atomic<bool> posted{false};
+    std::jthread notifier([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        posted = PostThreadMessageW(main_thread_id, WM_APP + 1, 0, 0) != FALSE;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        SetEvent(event.get());
+    });
+
+    bool saw_posted = false;
+    const auto signaled = av::wait_bounded_pumping(
+        event.get(), 1000, 10, 500,
+        nullptr, nullptr,
+        [&] {
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0, WM_INPUT - 1, PM_REMOVE) ||
+                   PeekMessageW(&msg, nullptr, WM_INPUT + 1, 0xffff, PM_REMOVE)) {
+                if (msg.message == WM_APP + 1) {
+                    saw_posted = true;
+                }
+            }
+            return true;
+        });
+    CHECK(signaled == av::WaitResult::signaled);
+    CHECK(posted.load());
+    CHECK(saw_posted);
+
+    // Ready predicate short-circuits without waiting.
+    const auto immediate = av::wait_bounded_pumping(
+        event.get(), 10, 5, 0, [] { return true; });
+    CHECK(immediate == av::WaitResult::signaled);
+
+    // WM_CLOSE posted to a hidden borderless window returns WaitResult::quit via pump_posted.
+    av::Window window(av::WindowOptions{1, true, true, true});
+    PostMessageW(window.handle(), WM_NCRBUTTONDOWN, HTCAPTION, 0);
+    PostMessageW(window.handle(), WM_NCRBUTTONUP, HTCAPTION, 0);
+    PostMessageW(window.handle(), WM_CLOSE, 0, 0);
+    const auto quit = av::wait_bounded_pumping(
+        event.get(), 500, 10, 0,
+        [] { return false; },
+        nullptr,
+        [&] { return window.pump_messages(); });
+    CHECK(quit == av::WaitResult::quit);
+    CHECK(window.closed());
+}
+
 
