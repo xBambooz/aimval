@@ -480,11 +480,21 @@ public:
         }
         if (seat == 0 && command == DuelControl::resume && phase == paused && !state_.deadline)
             state_.deadline = now + resumeCountdown;
-        if (command == DuelControl::buyWeapon && anyLoadout_ && (phase == freeze || phase == fight)
-            && rules_->loadoutArmor.contains(map)) {
+        constexpr std::array<std::string_view, 22> guns{
+            "classic", "shorty", "frenzy", "ghost", "bandit", "sheriff", "headhunter",
+            "stinger", "spectre", "bucky", "judge", "bulldog", "guardian", "warden",
+            "phantom", "vandal", "marshal", "outlaw", "operator", "tourdeforce", "ares", "odin"};
+        const auto tier = rules_->loadoutTiers.find(loadoutChoice_);
+        const bool allowed = tier == rules_->loadoutTiers.end()
+            || std::ranges::find(tier->second, map) != tier->second.end();
+        if (command == DuelControl::buyWeapon && phase == freeze && allowed
+            && std::ranges::find(guns, map) != guns.end()) {
             seatWeapons_[seat] = std::string(map);
+            boughtWeapons_[seat] = seatWeapons_[seat];
+            boughtWeaponOwners_[seat] = moves_[seat].id;
             loadouts_[seat].reset(seatWeapons_[seat]);
-            if (phase == freeze) armor_[seat] = rules_->loadoutArmor.at(seatWeapons_[seat]);
+            const auto armor = rules_->loadoutArmor.find(map);
+            armor_[seat] = armor == rules_->loadoutArmor.end() ? rules_->armor : armor->second;
             foley(seat, FoleyCue::equip);
         }
     }
@@ -627,6 +637,9 @@ private:
         shotStats_ = {};
         previousVelocity_ = {};
         health_.fill(rules_->health);
+        for (std::size_t i = 0; i < roomCapacity; ++i) {
+            if (boughtWeaponOwners_[i] != moves_[i].id) boughtWeapons_[i].clear();
+        }
         if (anyLoadout_) {
             state_.anyLoadout = true;
             state_.weapon = "vandal";
@@ -639,10 +652,11 @@ private:
                 std::uniform_int_distribution<std::size_t> index(0, tier.size() - 1);
                 state_.weapon = tier[index(random_)];
             }
-            seatWeapons_.fill(state_.weapon);
         }
         for (std::size_t i = 0; i < roomCapacity; ++i) {
-            armor_[i] = rules_->loadoutArmor.at(seatWeapons_[i]);
+            seatWeapons_[i] = boughtWeapons_[i].empty() ? state_.weapon : boughtWeapons_[i];
+            const auto armor = rules_->loadoutArmor.find(seatWeapons_[i]);
+            armor_[i] = armor == rules_->loadoutArmor.end() ? rules_->armor : armor->second;
         }
         const auto& capsule = movement_.capsule();
         const sim::Vec3 lift(0, capsule.halfHeight, 0);
@@ -847,6 +861,8 @@ private:
     std::string loadoutChoice_;
     bool anyLoadout_ = false;
     std::array<std::string, roomCapacity> seatWeapons_{"vandal", "vandal"};
+    std::array<std::string, roomCapacity> boughtWeapons_{};
+    std::array<std::uint64_t, roomCapacity> boughtWeaponOwners_{};
     bool freePlay_;
     sim::ActorBody body_;
     std::size_t attacker_{};
