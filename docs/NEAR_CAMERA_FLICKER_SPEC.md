@@ -56,6 +56,19 @@ With `valorant_lighting`, the map sampler is anisotropic 16 with `MipLODBias = -
 
 ## Measurement so far
 
+On 2026-12-08, Debug Solo Duel captures used scripted sideways movement, PrintWindow on
+the secondary monitor, and isolated settings with the background FPS limit disabled. The
+requested installed pack root had an empty maps directory, so these runs used the local
+`C:/Users/Ryan/source/repos/AimVal/content` pack root. The baseline trace at
+`build/validation/near-flicker/duel-before5/trace.csv` reached 163 FPS and, while moving,
+showed repeated positions followed by steps of about 4.2 cm. With position interpolation,
+`build/validation/near-flicker/duel-after/trace.csv` reached 164 FPS and its first 24
+moving steps were all nonzero, mostly 2.0 to 2.8 cm. PrintWindow captures are in those
+directories. The runs picked different random Duel scenes and collided at different times,
+so they confirm the camera timing difference, not a controlled visual comparison or proof
+that it explains every reported blur or flicker. The sunlit shadow and near-bot checks remain
+open. A drill comparison ran at only 9.7 FPS and was inconclusive.
+
 On 2026-12-08, 160 offscreen frames were rendered with the installed 64c6cac client (`--shot ascent 0 --eye -60 5.0 -49 --yaw 72 --pitch 12 --shot-size 1280x720`), a pose with a wall at arm's length on the left. Each frame came from a fresh process, and nothing touched VALORANT, the Riot Client or Vanguard. Two sequences of 8 frames were rendered: eye steps of 1 cm along x, and yaw steps of 0.1 degree. Each ran with Ryan's video flags (`--aa msaa4 --af 16 --valorant-lighting`) and with `--no-ssao`, `--no-shadow-cascades`, `--no-shadows`, and `--no-ssao --no-shadows`.
 
 | Variant | Move: mean abs luma change per step | Turn: mean abs luma change per step | Frame 0 vs default |
