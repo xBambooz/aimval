@@ -353,4 +353,14 @@ float4 ps_emissive(Pixel i) : SV_Target {
     }
     return float4(emissive.rgb * emitTint * emitMask, 0);
 }
+
+// Skin ADS ring: white core and tinted glow from a soft mask. emissive is hue and visibility.
+float4 ps_ads_ring(Pixel i) : SV_Target {
+    float m = colorMap.Sample(materialSampler, i.uv).r;
+    float core = smoothstep(.55, .95, m);
+    float lum = dot(emissive.rgb, float3(.3, .59, .11));
+    float lo = lerp(.04, .34, smoothstep(.25, .7, lum));
+    float3 c = lerp(emissive.rgb * 1.25, float3(1, 1, 1), core * .85);
+    return float4(c, clamp(smoothstep(lo, .62, m) * emissive.w, 0, .97));
+}
 )HLSL"

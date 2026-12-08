@@ -12,6 +12,7 @@
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "av/core/melee_motion.hpp"
+#include "av/core/skin_family.hpp"
 #include "av/core/sight.hpp"
 #include "av/render/d3d11_renderer.hpp"
 
@@ -842,6 +843,7 @@ struct SightData {
     Mesh body;
     Mesh glow;
     Mesh reticle;
+    Mesh ring;
 };
 
 ViewTexture sight_view(ID3D11Device* gpu, const assets::Pack* source, const std::string& name,
@@ -1113,7 +1115,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     case av::sight::Device::champions: roughness = 1.f; metalness = 1.f; break;
     case av::sight::Device::evori: roughness = 1.f; metalness = .25f; break;
     case av::sight::Device::oni: roughness = .8f; metalness = .3f; break;
-    case av::sight::Device::kuronami: roughness = 1.f; metalness = 1.f; break;
+    case av::sight::Device::kuronami:
+    case av::sight::Device::mystbloom: roughness = 1.f; metalness = 1.f; break;
     default: break;
     }
     Material body;
@@ -1175,6 +1178,22 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             sight.reticle = sight_reticle(gpu, data, lens, material);
         }
     }
+    if (const auto lens = sight.rig.index("Lens"); !sight.route.ring_texture.empty() && lens >= 0) {
+        // port: app/site/aim-ads/reflex/oni-runtime.mjs addRing @e2f5531
+        sight.views.push_back(sight_view(gpu, sight_pack, sight.route.ring_texture, false));
+        Material material = glow;
+        const std::array<float, 3> hue =
+            sight.route.variant == "blue" ? std::array{.35f, 1.f, .892f}
+            : sight.route.variant == "orange" ? std::array{1.f, .3625f, .15f}
+            : sight.route.variant == "purple" ? std::array{.15f, .15f, 1.f}
+                                              : std::array{1.f, .783f, .35f};
+        material.emissive = {hue[0], hue[1], hue[2], 0.f};
+        material.textures[0] = sight.views.back().legacy.Get();
+        material.valorant_textures[0] = sight.views.back().enhanced();
+        constexpr float width = 4.55f;
+        const json plane{{"reticle", {{"width", width}, {"height", width}}}};
+        sight.ring = sight_reticle(gpu, plane, lens, material);
+    }
     return sight;
 }
 
@@ -1202,6 +1221,7 @@ const char* sight_device_name(av::sight::Device device)
     case av::sight::Device::evori: return "evori";
     case av::sight::Device::oni: return "oni";
     case av::sight::Device::champions: return "champions";
+    case av::sight::Device::mystbloom: return "mystbloom";
     default: return "none";
     }
 }
@@ -1272,6 +1292,7 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11PixelShader> emissive_ps;
+    ComPtr<ID3D11PixelShader> ring_ps;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
@@ -1541,8 +1562,8 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
         }
     }
     auto equip = animation_pack(pack, layers, stem + ".equip");
-    if (!equip && av::melee::is_naru_kami(id)) {
-        equip = animation_pack(pack, layers, "aim-viewmodel/naru-kami.equip");
+    if (const std::string family(av::skin::shared_stem(id)); !equip && family != id) {
+        equip = animation_pack(pack, layers, "aim-viewmodel/" + family + ".equip");
     }
     if (!equip && weapon != id) {
         equip = animation_pack(pack, layers, "aim-viewmodel/" + weapon + ".equip");
@@ -1694,7 +1715,15 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                                  {"roughness", .1f}, {"metalness", .6f}, {"alphaMode", "BLEND"}};
                 parts = materials(json::object(), json::array({glass}));
             } else if (part != "gun" && spec.contains("texture")) {
-                parts = materials(spec, manifest.value(part + "Materials", default_material));
+                // A part whose groups index past one material (Smite Ghost's silencer uses
+                // slot 2) indexes the skin's material table with its own diffuse map.
+                const auto groups = spec.value("groups", json::array());
+                const bool indexed = std::ranges::any_of(groups, [](const json& group) {
+                    return group.value("materialIndex", 0) > 0;
+                });
+                parts = materials(spec, manifest.value(part + "Materials",
+                    indexed ? manifest.value("skinMaterials", default_material)
+                            : default_material));
             }
             meshes.push_back(mesh(gpu, manifest, payload, part, gun, false, parts));
         }
@@ -1793,6 +1822,10 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     require(gpu->CreatePixelShader(emissive_pixel->GetBufferPointer(),
                                    emissive_pixel->GetBufferSize(), nullptr, &emissive_ps),
             "Create viewmodel emissive shader");
+    const auto ring_pixel = compile("ps_ads_ring", "ps_5_0");
+    require(gpu->CreatePixelShader(ring_pixel->GetBufferPointer(), ring_pixel->GetBufferSize(),
+                                   nullptr, &ring_ps),
+            "Create viewmodel sight ring shader");
     constexpr D3D11_INPUT_ELEMENT_DESC elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, position)},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, normal)},
@@ -2429,13 +2462,15 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             context->IASetVertexBuffers(0, 1, mesh.vertices.GetAddressOf(), &stride, &offset);
             context->IASetIndexBuffer(mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
         };
-        const auto draw_group = [&](const Group& group, bool emissive_pass) {
+        const auto draw_group = [&](const Group& group, bool emissive_pass,
+                                    ID3D11PixelShader* shader = nullptr) {
             if (emissive_pass) {
-                context->PSSetShader(emissive_ps.Get(), nullptr, 0);
+                context->PSSetShader(shader ? shader : emissive_ps.Get(), nullptr, 0);
                 context->OMSetBlendState(blend.Get(), nullptr, UINT_MAX);
                 context->OMSetDepthStencilState(blend_depth.Get(), 0);
                 cb.emissive = {group.material.emissive.x, group.material.emissive.y,
-                               group.material.emissive.z, 0.f};
+                               group.material.emissive.z,
+                               shader ? group.material.emissive.w : 0.f};
             } else {
                 context->PSSetShader(ps.Get(), nullptr, 0);
                 context->OMSetBlendState(group.material.transparent ? blend.Get() : nullptr,
@@ -2476,6 +2511,17 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             bind_sight(sight->reticle);
             for (const auto& group : sight->reticle.groups) {
                 draw_group(group, true);
+            }
+        }
+        // The ring fades in over .12 s, .15 s after the sight starts to open.
+        const float ring_fade = pose.sight_open
+            ? std::clamp((input.seconds - sight_open.open_at - .15f) / .12f, 0.f, 1.f) : 0.f;
+        if (!sight->ring.groups.empty() && ring_fade > 0.f) {
+            bind_sight(sight->ring);
+            for (const auto& group : sight->ring.groups) {
+                auto faded = group;
+                faded.material.emissive.w = ring_fade;
+                draw_group(faded, true, ring_ps.Get());
             }
         }
         context->PSSetShader(ps.Get(), nullptr, 0);

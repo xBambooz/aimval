@@ -31,6 +31,7 @@ enum class Device {
     evori,
     oni,
     champions,
+    mystbloom,
 };
 
 // The skin rigs carry a `<flag>Reflex: true` marker and are always mounted; the shared red dot is
@@ -46,6 +47,7 @@ enum class Device {
     case Device::evori:
     case Device::oni:
     case Device::champions:
+    case Device::mystbloom:
         return true;
     default:
         return false;
@@ -62,6 +64,7 @@ struct Route {
     std::string emissive_texture;  // skin emissive map, empty when the device has none
     std::string orm_texture;
     std::string reticle_texture;   // Kuronami's own lens reticle mask
+    std::string ring_texture;      // Mystbloom's soft ADS ring mask on the Lens bone
     bool mesh_visible{};           // upstream DXHU7cEs.js:182 device mesh rule
     bool reticle{};                // upstream DXHU7cEs.js:33 red dot fallback rule
     float mount_z{};               // upstream DXHU7cEs.js:35 rail offset in centimetres
@@ -189,6 +192,11 @@ struct Route {
         out.device = Device::champions;
     } else if (stem == "phantom" && skin == "oni-phantom") {
         out.device = Device::oni;
+    } else if (stem == "phantom" && skin.starts_with("mystbloom-phantom")) {
+        // port: app/site/aim-ads/reflex/gaia-runtime.mjs (mystbloom-ads-v1) @e2f5531
+        out.device = Device::mystbloom;
+        constexpr std::string_view base = "mystbloom-phantom";
+        out.variant = skin.size() > base.size() ? skin.substr(base.size() + 1) : "";
     } else if (vandal_stem && kuronami_skinned(skin)) {
         out.device = Device::kuronami;
         out.variant = skin.substr(std::string_view{"kuronami-vandal-"}.size());
@@ -224,6 +232,7 @@ struct Route {
         case Device::evori: return std::string{"evori-reflex"};
         case Device::oni: return std::string{"oni-reflex"};
         case Device::champions: return std::string{"champions-2021-reflex"};
+        case Device::mystbloom: return std::string{"mystbloom-reflex"};
         default: return std::string{};
         }
     }();
@@ -246,9 +255,13 @@ struct Route {
         out.orm_texture = out.manifest + suffix + "-orm.png";
     }
     if (out.device == Device::prime || out.device == Device::rogue ||
-        out.device == Device::evori || out.device == Device::primordium) {
+        out.device == Device::evori || out.device == Device::primordium ||
+        out.device == Device::mystbloom) {
         const std::string suffix = out.variant.empty() ? "" : "-" + out.variant;
         out.emissive_texture = out.manifest + suffix + "-emissive.png";
+    }
+    if (out.device == Device::mystbloom) {
+        out.ring_texture = "aim-viewmodel/mystbloom-ads-ring.png";
     }
     if (out.device == Device::kuronami) {
         out.reticle_texture = out.manifest + "-reticle.png";
@@ -352,7 +365,7 @@ struct DevicePack {
     files.push_back(route.binary);
     for (const auto* texture : {&route.body_texture, &route.normal_texture,
                                 &route.orm_texture, &route.emissive_texture,
-                                &route.reticle_texture}) {
+                                &route.reticle_texture, &route.ring_texture}) {
         if (!texture->empty()) {
             files.push_back(*texture);
         }
@@ -385,6 +398,10 @@ struct DevicePack {
         {"viewmodel", "rogue-vandal-white"},
         {"viewmodel", "evori-vandal-pink"},
         {"phantom", "oni-phantom"},
+        {"phantom", "mystbloom-phantom"},
+        {"phantom", "mystbloom-phantom-blue"},
+        {"phantom", "mystbloom-phantom-orange"},
+        {"phantom", "mystbloom-phantom-purple"},
         {"viewmodel", "champions-vandal"},
         {"viewmodel", "champions-vandal-mvp"},
     };
