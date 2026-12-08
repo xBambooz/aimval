@@ -461,6 +461,13 @@ Renderer::Renderer(ID3D11Device* device, const fs::path& root)
     if (!folder.empty() && fs::is_regular_file(folder / "default.pack")) {
         data_ = std::make_unique<Data>(device, folder);
         data_->root = root;
+        if (const auto clips = FileLayers::upward(root).resolve("local/bot-death-clips.json")) {
+            try {
+                data_->rig.add_clips(read_json(*clips));
+            } catch (const std::exception& error) {
+                av::log(av::LogLevel::warning, std::string("Could not load death clips: ") + error.what());
+            }
+        }
         if (const auto* hdr = std::getenv("render.yellow_outline_hdr")) {
             data_->yellow_outline_hdr = std::string_view(hdr) == "1";
         }
@@ -633,7 +640,9 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         if (!frustum.Intersects(bounds)) {
             return false;
         }
-        const auto& pose = animate(animation, bot, std::move(clip), d.rig, seconds);
+        const auto pose = bot.dead && d.rig.has_death_clip(bot.death_clip)
+            ? d.rig.pose("death:" + std::string(bot.death_clip), bot.death_age, 0)
+            : animate(animation, bot, std::move(clip), d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
         out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground, bot.death_roll);
@@ -778,7 +787,8 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                 context->PSSetShader(d.ps.Get(), nullptr, 0);
             }
         }
-        const auto gun = d.gun(context, bot.weapon, bot.stock_weapon, bot.skin);
+        const auto gun = bot.dead && d.rig.death_hides_gun(bot.death_clip, bot.death_age)
+            ? std::span<const Model>{} : d.gun(context, bot.weapon, bot.stock_weapon, bot.skin);
         if (!gun.empty()) {
             d.actor.bones = joints;
             d.actor.outline_rgb = {0, 0, 0, 0};

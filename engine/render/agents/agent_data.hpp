@@ -48,6 +48,9 @@ struct Pose {
 class Rig {
 public:
     explicit Rig(const std::filesystem::path& file);
+    void add_clips(const nlohmann::json& pack);
+    [[nodiscard]] bool has_death_clip(std::string_view name) const;
+    [[nodiscard]] bool death_hides_gun(std::string_view name, double age) const;
     [[nodiscard]] Mesh mesh(const std::filesystem::path& file) const;
     [[nodiscard]] std::vector<Mesh> weapon(const std::filesystem::path& file) const;
     [[nodiscard]] std::string clip(std::string_view motion, bool armed, bool ads) const;
@@ -71,6 +74,7 @@ private:
         float ground;
         const std::vector<Joint>* base;
         const Track* track;
+        bool once{};
     };
 
     Rig(const Rig&) = delete;
@@ -84,6 +88,8 @@ private:
     std::map<std::string, std::vector<Joint>, std::less<>> bases_;
     std::map<std::string, Track, std::less<>> tracks_;
     std::map<std::string, Clip, std::less<>> clips_;
+    struct DeathInfo { double settle{}; std::array<double, 2> hide_gun{}; };
+    std::map<std::string, DeathInfo, std::less<>> death_info_;
     nlohmann::json fallback_;
     std::vector<std::byte> model_bytes_;
     unsigned head_{};

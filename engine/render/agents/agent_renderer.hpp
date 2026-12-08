@@ -42,6 +42,8 @@ struct Instance {
     float death_roll{};
     // Equipped skin id for a remote player. Only an exact local 3P pack is used.
     std::string_view skin;
+    std::string_view death_clip;
+    float death_age{};
 };
 
 class Renderer {

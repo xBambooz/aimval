@@ -3,6 +3,7 @@
 #endif
 
 #include "agents/agent_data.hpp"
+#include "agents/death_clips.hpp"
 #include "agents/agent_renderer.hpp"
 #include "agents/ground_shadows.hpp"
 #include "agents/kayo_face.hpp"
@@ -151,6 +152,38 @@ TEST_CASE("local upstream agent packs decode and share animated poses")
     };
     CHECK(head_y(stand) > head_y(mix));
     CHECK(head_y(mix) > head_y(crouch));
+}
+
+TEST_CASE("death clips hold the last sample")
+{
+    using namespace av::agents;
+    const auto rig_path = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents/rig.pack";
+    const auto clips_path = av::FileLayers::upward(AV_TEST_SOURCE_ROOT).resolve("local/bot-death-clips.json");
+    if (!std::filesystem::is_regular_file(rig_path) || !clips_path) {
+        MESSAGE("Death clips test requires upstream clips and agent rig pack");
+        return;
+    }
+    Rig rig(rig_path);
+    const auto pack = av::read_json(*clips_path);
+    REQUIRE(pack.at("clips").size() == 27);
+    CHECK(pick_death_clip(pack, "Headshot", "Front", 79) == "Head_Front_SM");
+    CHECK(pick_death_clip(pack, "Headshot", "Front", 80) == "Head_Front_LG");
+    CHECK(pick_death_clip(pack, "Legshot", "Left", 1) == "Leg_Left_LG");
+    CHECK(damage_side(0, 0, 1) == "Front");
+    CHECK(damage_side(0, 0, -1) == "Rear");
+    CHECK(damage_side(0, 1, 0) == "Left");
+    CHECK(damage_side(0, -1, 0) == "Right");
+    rig.add_clips(pack);
+    for (const auto& [name, clip] : pack.at("clips").items()) {
+        const auto duration = clip.at("duration").get<double>();
+        const auto frames = clip.at("frames").get<unsigned>();
+        const auto last = rig.pose("death:" + name, duration * (frames - 1) / frames, 0);
+        const auto held = rig.pose("death:" + name, duration + 5, 0);
+        for (unsigned i = 0; i < max_bones; ++i) {
+            CHECK(last.joints[i].translation == held.joints[i].translation);
+            CHECK(last.joints[i].rotation == held.joints[i].rotation);
+        }
+    }
 }
 
 TEST_CASE("agent idle and crouch head roots match drill head volumes")
