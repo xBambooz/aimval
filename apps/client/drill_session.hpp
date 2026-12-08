@@ -13,7 +13,9 @@
 #include "viewmodel/procedural.hpp"
 
 #include <array>
+#include <fstream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -325,6 +327,7 @@ public:
     [[nodiscard]] double equip_seconds() const;
     [[nodiscard]] double equip_ready_at() const { return equip_ready_; }
     [[nodiscard]] int magazine() const { return round_.weapon_state().magazine; }
+    void set_walk_log(const std::filesystem::path& path);
 
 private:
     struct InitState;
@@ -390,6 +393,7 @@ private:
     std::uint64_t previous_shots_{};
     bool script_fire_{}, script_walk_{};
     std::optional<double> script_target_since_;
+    std::unique_ptr<std::ofstream> walk_log_;
 };
 
 DrillResult save_drill_result(std::string_view id, const av::sim::DrillResult&,

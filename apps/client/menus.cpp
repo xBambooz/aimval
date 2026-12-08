@@ -833,9 +833,32 @@ void Menus::results(DrillResult result)
 
 void Menus::select_drill(std::string_view file)
 {
-    const auto found = std::ranges::find(drills_, file, &Drill::file);
+    auto found = std::ranges::find(drills_, file, &Drill::file);
     if (found == drills_.end()) {
-        throw std::runtime_error("Unknown drill file: " + std::string(file));
+        const std::filesystem::path path(file);
+        if (!std::filesystem::is_regular_file(path)) {
+            throw std::runtime_error("Unknown drill file: " + std::string(file));
+        }
+        const auto drill = av::sim::load_drill(path);
+        std::string type = std::string(av::sim::to_string(drill.item.type));
+        drills_.push_back({
+            drill.item.shareCode,
+            drill.item.name,
+            drill.doc.environment.map.value_or(""),
+            type,
+            drill.doc.rules.weapon,
+            path.string(),
+            0,
+            0,
+            drill.item.description,
+            drill.doc.rules.extras.value("buyMenu", true) && drill.doc.rules.weapon != "melee",
+            drill.doc.rules.duration,
+            drill.doc.rules.extras.value("trackNoFire", false),
+            true,
+        });
+        selected_ = drills_.size() - 1;
+        lobby_selection_dirty_ = true;
+        return;
     }
     selected_ = static_cast<std::size_t>(found - drills_.begin());
     lobby_selection_dirty_ = true;
