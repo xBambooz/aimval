@@ -222,6 +222,8 @@ private:
     std::optional<std::uint32_t> round_;
     av::net::SightTracker sight_tracker_;
     bool enemy_visible_on_minimap_{false};
+    bool enemy_death_minimap_latched_{false};
+    bool enemy_death_minimap_visible_{false};
     av::sim::Vec3 round_spawn_{};
     av::net::Tick round_start_tick_{0};
     std::future<std::vector<std::uint32_t>> history_write_;
