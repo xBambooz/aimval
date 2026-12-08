@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -38,6 +39,8 @@ struct Frame {
     std::span<const std::string> arms_bones{};
     std::span<const glm::mat4> arms_bone_world{};
     bool fire_heavy{};
+    std::optional<glm::vec3> muzzle_override{};
+    float muzzle_ads_scale{1.f};
 };
 
 // One effect's resolved placement in view space, for the dev diagnostic and tests. `center` is the
