@@ -38,6 +38,7 @@ struct MinimapPulse {
     float radius_meters{0.f};
     float age_seconds{0.f};
     bool enemy{false};
+    bool death_icon{false};
 };
 
 struct AbilitySlotHud {

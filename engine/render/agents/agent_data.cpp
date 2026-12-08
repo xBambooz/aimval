@@ -249,6 +249,45 @@ Rig::Rig(const std::filesystem::path& file)
     fallback_ = {{"phoenix", description.at("phoenix")}, {"bot", description.at("bot")}};
 }
 
+void Rig::add_clips(const nlohmann::json& pack)
+{
+    for (const auto& [name, clip] : pack.at("clips").items()) {
+        const auto key = "death:" + name;
+        require(!clips_.contains(key), "Duplicate death clip");
+        const auto& base = clip.at("base");
+        auto pose = joints(base64(base.at("t")), base64(base.at("q")));
+        require(pose.size() == animated_.size(), "Invalid death base pose size");
+        auto moving = clip.at("moving").get<std::vector<unsigned>>();
+        for (const auto bone : moving) {
+            require(bone < animated_.size(), "Invalid death track bone");
+        }
+        auto samples = joints(base64(clip.at("t")), base64(clip.at("q")));
+        const auto frames = clip.at("frames").get<unsigned>();
+        const auto duration = clip.at("duration").get<double>();
+        require(frames > 0 && duration > 0 && std::isfinite(duration) &&
+                samples.size() == std::size_t(frames) * moving.size(),
+                "Invalid death track size");
+        const auto hide = clip.at("hideGun").is_null() ? std::array<double, 2>{0, 0}
+            : clip.at("hideGun").get<std::array<double, 2>>();
+        const auto settle = clip.at("settle").get<double>();
+        auto& stored_base = bases_.emplace(key, std::move(pose)).first->second;
+        auto& stored_track = tracks_.emplace(key, Track{std::move(moving), std::move(samples)}).first->second;
+        clips_.emplace(key, Clip{frames, duration, 0, &stored_base, &stored_track, true});
+        death_info_.emplace(key, DeathInfo{settle, hide});
+    }
+}
+
+bool Rig::has_death_clip(std::string_view name) const
+{
+    return death_info_.contains(std::string("death:") + std::string(name));
+}
+
+bool Rig::death_hides_gun(std::string_view name, double age) const
+{
+    const auto it = death_info_.find(std::string("death:") + std::string(name));
+    return it != death_info_.end() && age >= it->second.hide_gun[0] && age < it->second.hide_gun[1];
+}
+
 // port: app/site/next/js/CnrSARj_.js (beautified 4514-4528, 5210-5228, 5036-5050) @f74986c
 Mesh Rig::mesh(const std::filesystem::path& file) const
 {
@@ -384,10 +423,11 @@ Pose Rig::sample(const Clip& clip, double seconds) const
         pose.joints[animated_[i]] = (*clip.base)[i];
     }
     if (clip.track && clip.frames > 1 && clip.duration > 0) {
-        const double frame = (seconds / clip.duration - std::floor(seconds / clip.duration))
-                             * clip.frames;
+        const double frame = clip.once
+            ? std::clamp(seconds / clip.duration * clip.frames, 0., double(clip.frames - 1))
+            : (seconds / clip.duration - std::floor(seconds / clip.duration)) * clip.frames;
         const auto index = static_cast<unsigned>(frame) % clip.frames;
-        const auto next = (index + 1) % clip.frames;
+        const auto next = clip.once ? std::min(index + 1, clip.frames - 1) : (index + 1) % clip.frames;
         const auto fraction = static_cast<float>(frame - std::floor(frame));
         const auto& [moving, samples] = *clip.track;
         for (unsigned i = 0; i < moving.size(); ++i) {

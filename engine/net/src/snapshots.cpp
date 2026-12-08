@@ -194,6 +194,9 @@ AvSnapshot to_av_snapshot(const Snapshot& s)
         dst.flag_failures = d.flagFailures;
         dst.any_loadout = d.anyLoadout;
         copy_to_av_str(d.otherWeapon, dst.other_weapon);
+        std::copy(d.deathRegion.begin(), d.deathRegion.end(), dst.death_region);
+        std::copy(d.deathDamage.begin(), d.deathDamage.end(), dst.death_damage);
+        std::copy(d.deathFrom.begin(), d.deathFrom.end(), dst.death_from);
     }
     return out;
 }
@@ -247,6 +250,9 @@ Snapshot from_av_snapshot(const AvSnapshot& s)
         d.flagFailures = src.flag_failures;
         d.anyLoadout = src.any_loadout;
         d.otherWeapon = from_av_str(src.other_weapon);
+        std::copy_n(src.death_region, 2, d.deathRegion.begin());
+        std::copy_n(src.death_damage, 2, d.deathDamage.begin());
+        std::copy_n(src.death_from, 2, d.deathFrom.begin());
     }
     return out;
 }
