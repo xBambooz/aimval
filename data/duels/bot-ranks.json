@@ -1,5 +1,5 @@
 {
-  "note": "Starting values to tune, not measured data. Ranks run loose to tight from Iron to Radiant. Times are seconds, angles are degrees, chances are probabilities in [0,1]. The duel bot reads these fields directly so Ryan can change them without a build.",
+  "note": "Starting values to tune, not measured data. Ranks run loose to tight from Iron to Radiant. Times are seconds, angles are degrees, chances are probabilities in [0,1]. The duel bot reads these fields directly so users can change them without a build.",
   "ranks": {
     "iron": {
       "name": "Iron",

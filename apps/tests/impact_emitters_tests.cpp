@@ -18,7 +18,7 @@ using aimval::EmitterVertex;
 using aimval::ImpactEmitters;
 using aimval::Vec3;
 
-const fs::path kImpactRoot = "C:/Users/Ryan/.t3/upstream-150/open-aim/app/site/aim-impact";
+const fs::path kImpactRoot = "upstream/app/site/aim-impact";
 
 nlohmann::json load_blood_json(const char* folder)
 {
