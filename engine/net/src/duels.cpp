@@ -463,11 +463,11 @@ public:
         }
         if (seat == 0 && command == DuelControl::resume && phase == paused && !state_.deadline)
             state_.deadline = now + resumeCountdown;
-        if (command == DuelControl::buyWeapon && anyLoadout_ && phase == freeze
+        if (command == DuelControl::buyWeapon && anyLoadout_ && (phase == freeze || phase == fight)
             && rules_->loadoutArmor.contains(map)) {
             seatWeapons_[seat] = std::string(map);
             loadouts_[seat].reset(seatWeapons_[seat]);
-            armor_[seat] = rules_->loadoutArmor.at(seatWeapons_[seat]);
+            if (phase == freeze) armor_[seat] = rules_->loadoutArmor.at(seatWeapons_[seat]);
             foley(seat, FoleyCue::equip);
         }
     }
@@ -591,10 +591,8 @@ private:
         attacker_ = state_.round % 2 == 0 ? random_() & 1 : 1 - attacker_;
         ++state_.round;
         transition(freeze);
-        // Only the first scene holds players in freeze. Any rooms keep it because the buy
-        // menu opens only during freeze.
         const auto freeze = timing_.freeze.value_or(scene_.freeze);
-        state_.deadline = now_ + (state_.round == 1 || anyLoadout_ ? freeze : decltype(freeze){});
+        state_.deadline = now_ + (state_.round == 1 ? freeze : decltype(freeze){});
         state_.deathTick = state_.nextFreeze = 0;
         state_.votes = state_.flags = state_.flagFailures = 0;
         fightStart_ = 0;

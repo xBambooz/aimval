@@ -258,7 +258,7 @@ TEST_CASE("D7 Duel random tier draws one shared weapon, armor and slot layout")
     verify("random-end", 1, 50);
 }
 
-TEST_CASE("P5 Any loadout starts with Vandal, accepts buyWeapon in freeze, rejects in fight/fixed/unknown, and persists")
+TEST_CASE("P5 Any loadout accepts buying in freeze and fight, rejects fixed and unknown, and persists")
 {
     using net::DuelControl;
     Scenes f;
@@ -295,13 +295,14 @@ TEST_CASE("P5 Any loadout starts with Vandal, accepts buyWeapon in freeze, rejec
     CHECK(v0.players[1].weapon.magazine == f.rules->weapons.weapon("spectre").magazineSize);
     CHECK(v0.players[1].weapon.armor == 25 * 100);
 
-    // Advance to fight; buyWeapon must be rejected in fight
+    // Later scenes have no buy freeze, so an Any room can buy during fight.
     f.at(f.state().deadline);
     REQUIRE(f.state().phase == net::DuelPhase::fight);
-    f.command(0, DuelControl::buyWeapon, f.tick + 1, "phantom");
+    f.command(0, DuelControl::buyWeapon, f.tick + 1, "spectre");
     f.at(f.tick + 1);
     v0 = snapshot_for(0);
-    CHECK(v0.duel->weapon == "operator");
+    CHECK(v0.duel->weapon == "spectre");
+    CHECK(v0.players[0].weapon.armor == 50 * 100);
 
     // Advance to next round; picks persist
     f.command(0, DuelControl::skip, f.tick + 1);
@@ -311,10 +312,12 @@ TEST_CASE("P5 Any loadout starts with Vandal, accepts buyWeapon in freeze, rejec
     f.at(f.state().deadline);
     REQUIRE(f.state().phase == net::DuelPhase::freeze);
     CHECK(f.state().round == 2);
+    f.at(f.tick + 1);
+    CHECK(f.state().phase == net::DuelPhase::fight);
     v0 = snapshot_for(0);
-    CHECK(v0.duel->weapon == "operator");
+    CHECK(v0.duel->weapon == "spectre");
     CHECK(v0.duel->otherWeapon == "spectre");
-    CHECK(v0.players[0].weapon.magazine == f.rules->weapons.weapon("operator").magazineSize);
+    CHECK(v0.players[0].weapon.magazine == f.rules->weapons.weapon("spectre").magazineSize);
     CHECK(v0.players[1].weapon.magazine == f.rules->weapons.weapon("spectre").magazineSize);
 
     // Fixed room rejects buyWeapon even in freeze

@@ -91,7 +91,6 @@ struct Frame {
     double drill_seconds{};
     unsigned visible_bots{};
     bool script_target{};
-    std::uint32_t tmp_scene{};
     std::string room_status;
     bool room_ready{};
     std::optional<av::net::Tick> duel_smoke_tick;
@@ -668,21 +667,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 save_render_target_png(temporary, renderer.device(), renderer.context(), renderer.target());
                 std::filesystem::rename(temporary, *options.output);
                 captured = true;
-            }
-        }
-        if (const char* dir = std::getenv("AIMVAL_TMP_SCENES"); dir && frame.room_ready && frame.tmp_scene && frame.tmp_scene <= 3) {
-            static unsigned scene = 0;
-            static double started = 0;
-            static int next = 0;
-            if (frame.tmp_scene != scene) { scene = frame.tmp_scene; started = frame.drill_seconds; next = 0; }
-            constexpr std::array<double, 5> ages{0, .1, .25, .5, 1.5};
-            const double age = frame.drill_seconds - started;
-            if (next < 5 && age >= ages[next]) {
-                const auto name = std::format("scene{}-{}ms", scene, static_cast<int>(std::lround(ages[next] * 1000)));
-                save_render_target_png(std::filesystem::path(dir) / (name + ".png"), renderer.device(), renderer.context(), renderer.target());
-                std::ofstream log(std::filesystem::path(dir) / "frames.log", std::ios::app);
-                log << name << " age=" << age << " ads=" << frame.weapon.ads << " equip_seconds=" << frame.weapon.equip_seconds << '\n';
-                ++next;
             }
         }
         if (frame.duel_smoke_tick && duel_smoke_image.is_null()) {
@@ -1749,7 +1733,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         if (menus && online && !menus->match_overlay_open()) {
             const auto& duel = online->client().latest().duel;
-            const bool can_buy = duel && duel->anyLoadout && duel->phase == av::net::DuelPhase::freeze;
+            const bool can_buy = duel && duel->anyLoadout
+                && (duel->phase == av::net::DuelPhase::freeze || duel->phase == av::net::DuelPhase::fight);
             if (menus->buy_menu_open() && !can_buy) {
                 menus->close_buy_menu();
                 first_game_frame = true;
@@ -1894,12 +1879,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 std::scoped_lock lock(displayed_mutex);
                 seen = displayed;
             }
-            av::InputSample tmp_input = game_input;
-            const bool tmp_hold = std::getenv("AIMVAL_TMP_SCENES") != nullptr;
-            if (tmp_hold) tmp_input.edges.push_back({2, true, 0});
-            fired = online->step(tmp_input, menus->settings(), settings,
+            fired = online->step(game_input, menus->settings(), settings,
                 static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, tmp_hold || (options.capture && window.focused() && !suppress_game_input),
+                seen, options.capture && window.focused() && !suppress_game_input,
                 audio ? &*audio : nullptr);
             frame.drill_seconds = online->seconds();
             previous_frame_time = now;
@@ -2020,7 +2002,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
             const auto ready = client.snapshot_count() && (!snapshot.duel ||
                 (snapshot.duel->phase != av::net::DuelPhase::waiting && snapshot.duel->round));
             frame.room_ready = ready;
-            frame.tmp_scene = snapshot.duel ? snapshot.duel->round : 0;
             const double alpha = online->alpha();
             frame.map_camera = ready ? online->camera(settings.fov_16_9, alpha)
                                      : *online_wait_camera;
