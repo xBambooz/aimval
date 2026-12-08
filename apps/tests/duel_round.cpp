@@ -370,6 +370,36 @@ TEST_CASE("Duel buying accepts freeze picks, rejects fight picks, and persists b
     CHECK(tv.duel->weapon == "sheriff");
 }
 
+TEST_CASE("Buy menu armor is accepted in freeze only and survives the next scene")
+{
+    Scenes tier;
+    REQUIRE(tier.publish(1, {Scenes::scene("one"), Scenes::scene("two")}));
+    tier.start({}, {}, 0, "random-early");
+    tier.at(1);
+    REQUIRE(tier.state().phase == net::DuelPhase::freeze);
+    const auto armor = [&] {
+        net::Snapshot view{tier.tick, tier.players};
+        tier.room->personalize(view, 0);
+        return view.players[0].weapon.armor;
+    };
+    tier.command(0, net::DuelControl::buyArmor, 2, "heavy");
+    tier.command(0, net::DuelControl::buyWeapon, 2, "sheriff");
+    tier.at(3);
+    CHECK(armor() == 50 * 100);
+    tier.at(tier.state().deadline);
+    REQUIRE(tier.state().phase == net::DuelPhase::fight);
+    tier.command(0, net::DuelControl::buyArmor, tier.tick + 1, "light");
+    tier.at(tier.tick + 1);
+    CHECK(armor() == 50 * 100);
+    const auto round = tier.state().round;
+    tier.command(0, net::DuelControl::skip, tier.tick + 1);
+    tier.command(1, net::DuelControl::skip, tier.tick + 1);
+    tier.at(tier.tick + 2);
+    for (int i = 0; i < 2000 && tier.state().round == round; ++i) tier.at(tier.tick + 1);
+    REQUIRE(tier.state().round > round);
+    CHECK(armor() == 50 * 100);
+}
+
 TEST_CASE("D7 Duel zoom works during freeze and Classic alternate traces three pellets")
 {
     Scenes scope;

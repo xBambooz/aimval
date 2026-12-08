@@ -105,7 +105,7 @@ public:
                     players_[i] = {id, map_.movement->spawns[i]};
                     loadouts_[i].reset(loadoutChoice_);
                     health_[i] = rules_->health;
-                    armor_[i] = rules_->loadoutArmor.at(loadoutChoice_);
+                    equip_armor(i, loadoutChoice_);
                     damage_[i] = 0;
                     stepTime_[i] = 0;
                     foley(i, FoleyCue::equip);
@@ -316,14 +316,16 @@ public:
         for (std::size_t i = 0; i < players_.size(); ++i) {
             if (!players_[i].id || health_[i] <= 0) continue;
             if (!fired_[i]) static_cast<void>(advance_weapon(i, false));
+            regenerate_armor(i, now_);
             if (state_.phase != fight) continue;
             for (const auto& hit : pendingHits_[i]) {
                 const auto absorbed = health_[i] > 0
-                    ? std::min(armor_[i], hit.damage * rules_->absorption) : 0;
+                    ? std::min(armor_[i], hit.damage * absorb_[i]) : 0;
                 const auto lost = std::min(health_[i], hit.damage - absorbed);
                 health_[i] -= lost;
                 armor_[i] -= absorbed;
                 damage_[1 - i] += lost + absorbed;
+                if (lost + absorbed > 0) hurtAt_[i] = now_;
                 if (lost + absorbed > 0) {
                     if (health_[i] > 0) {
                         sim::apply_hit_tag(players_[i].movement, hit.tagType);
@@ -487,14 +489,22 @@ public:
         const auto tier = rules_->loadoutTiers.find(loadoutChoice_);
         const bool allowed = tier == rules_->loadoutTiers.end()
             || std::ranges::find(tier->second, map) != tier->second.end();
+        const bool sameOwner = boughtWeaponOwners_[seat] == moves_[seat].id;
+        if (command == DuelControl::buyArmor && phase == freeze
+            && rules_->armorKinds.contains(map)
+            && !(sameOwner && boughtArmor_[seat] == map)) {
+            claim_seat(seat);
+            boughtArmor_[seat] = std::string(map);
+            equip_armor(seat, seatWeapons_[seat]);
+            foley(seat, FoleyCue::equip);
+        }
         if (command == DuelControl::buyWeapon && phase == freeze && allowed
             && std::ranges::find(guns, map) != guns.end()) {
+            claim_seat(seat);
             seatWeapons_[seat] = std::string(map);
             boughtWeapons_[seat] = seatWeapons_[seat];
-            boughtWeaponOwners_[seat] = moves_[seat].id;
             loadouts_[seat].reset(seatWeapons_[seat]);
-            const auto armor = rules_->loadoutArmor.find(map);
-            armor_[seat] = armor == rules_->loadoutArmor.end() ? rules_->armor : armor->second;
+            equip_armor(seat, seatWeapons_[seat]);
             foley(seat, FoleyCue::equip);
         }
     }
@@ -607,6 +617,44 @@ private:
             std::swap(deck_.front(), deck_.back());
     }
 
+    // Purchases belong to the player in the seat, not to the seat.
+    void claim_seat(std::size_t seat)
+    {
+        if (boughtWeaponOwners_[seat] != moves_[seat].id) {
+            boughtWeapons_[seat].clear();
+            boughtArmor_[seat].clear();
+        }
+        boughtWeaponOwners_[seat] = moves_[seat].id;
+    }
+
+    void equip_armor(std::size_t seat, const std::string& weapon)
+    {
+        hurtAt_[seat] = 0;
+        const auto kind = rules_->armorKinds.find(boughtArmor_[seat]);
+        if (kind != rules_->armorKinds.end()) {
+            const auto& [points, absorb, pool] = kind->second;
+            armor_[seat] = armorMax_[seat] = points;
+            absorb_[seat] = absorb;
+            pool_[seat] = pool;
+            return;
+        }
+        const auto found = rules_->loadoutArmor.find(weapon);
+        armor_[seat] = armorMax_[seat] =
+            found == rules_->loadoutArmor.end() ? rules_->armor : found->second;
+        absorb_[seat] = rules_->absorption;
+        pool_[seat] = 0;
+    }
+
+    // Regen armor refills 10 per second, 3 s after the last hit.
+    void regenerate_armor(std::size_t seat, Tick now)
+    {
+        if (pool_[seat] <= 0 || !hurtAt_[seat] || now < hurtAt_[seat] + 3 * tickRate) return;
+        const double restored = std::max(0.0, std::min(
+            {armorMax_[seat] - armor_[seat], pool_[seat], 10.0 / tickRate}));
+        armor_[seat] += restored;
+        pool_[seat] -= restored;
+    }
+
     void begin_round()
     {
         refresh_deck();
@@ -638,7 +686,10 @@ private:
         previousVelocity_ = {};
         health_.fill(rules_->health);
         for (std::size_t i = 0; i < roomCapacity; ++i) {
-            if (boughtWeaponOwners_[i] != moves_[i].id) boughtWeapons_[i].clear();
+            if (boughtWeaponOwners_[i] != moves_[i].id) {
+                boughtWeapons_[i].clear();
+                boughtArmor_[i].clear();
+            }
         }
         if (anyLoadout_) {
             state_.anyLoadout = true;
@@ -655,8 +706,7 @@ private:
         }
         for (std::size_t i = 0; i < roomCapacity; ++i) {
             seatWeapons_[i] = boughtWeapons_[i].empty() ? state_.weapon : boughtWeapons_[i];
-            const auto armor = rules_->loadoutArmor.find(seatWeapons_[i]);
-            armor_[i] = armor == rules_->loadoutArmor.end() ? rules_->armor : armor->second;
+            equip_armor(i, seatWeapons_[i]);
         }
         const auto& capsule = movement_.capsule();
         const sim::Vec3 lift(0, capsule.halfHeight, 0);
@@ -879,6 +929,9 @@ private:
     std::array<CombatLoadout, roomCapacity> loadouts_;
     std::array<SlotSkins, roomCapacity> skins_;
     std::array<double, roomCapacity> health_{}, armor_{}, damage_{};
+    std::array<double, roomCapacity> armorMax_{}, absorb_{}, pool_{};
+    std::array<Tick, roomCapacity> hurtAt_{};
+    std::array<std::string, roomCapacity> boughtArmor_;
     std::array<Tick, roomCapacity> respawnAt_{};
     std::array<double, roomCapacity> stepTime_{};
     std::array<DuelShotStats, roomCapacity> shotStats_{};
