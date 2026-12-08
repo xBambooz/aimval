@@ -16,9 +16,15 @@ Ryan's report (8 Dec 2026): at the start of a scene there is a locked movement s
 2. The scene start re-equips or rebuilds the weapon (new `prepare_weapon` slot, a skin or loadout rebase via `rebaseWeapon_`, or the viewmodel reloading its pack), which restarts the equip animation. ADS is refused while equipping, and `sight_open` resets, so the reticle appears late. Log `pose.ads`, `sight_open.open`, the equip state and any viewmodel reload around each `begin_round`.
 3. The `ads` value the viewmodel gets at scene start comes from the server weapon state (`weapon.ads`, interpolated in `client.cpp` 288) rather than the predicted local loadout, so it lags by the network delay. Compare with drills, where `ads` comes straight from input.
 
+## Investigation, 8 Dec 2026
+
+The local viewmodel reads `gun_.adsAmount` from the predicted `CombatLoadout`; the `client.cpp` interpolation cited above is for remote players. The previous scene reset equipped a fresh loadout and reset the desired zoom on a round change. The current work preserves the held weapon's equip age and a held ADS input, and the focused session test passes. A Solo Duel capture and scene-start trace are still needed to distinguish the reported reticle symptom and verify the fix.
+
+Any-weapon rooms now accept weapon purchases during fight as well as freeze so later scenes can start without a buy freeze. A fight purchase preserves the current armor instead of restoring it. This change still needs a live parity check.
+
 ## Change
 
-1. Keep the freeze only for `state_.round == 1`. Remove `anyLoadout_` from the freeze condition once the buy menu works outside freeze (docs/DUEL_BUY_MENU_SPEC.md). Until that lands, keep the Any room freeze and say so in the commit.
+1. Keep the freeze only for `state_.round == 1`. Any-weapon rooms can buy during fight so this does not remove their existing buy access.
 2. Fix whichever cause the logs confirm so that ADS pressed at any moment of a scene start shows the reticle on the same frame it would in a drill: drive the viewmodel `ads` from the locally predicted loadout in Duels, and do not restart the equip animation when the weapon does not change between scenes.
 3. Drills and Duels must match: if a drill round start has an equip, the Duel scene start has the same one, and no more.
 

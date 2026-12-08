@@ -280,6 +280,8 @@ struct DrillRound::State {
         player.jumpHighY = player.position.y;
         player.landSlowElapsed = 0;
         player.landSlowIntensity = 0;
+        player.hitTagType = -1;
+        player.hitTagElapsed = 0;
     }
 
     // port: app/site/next/js/BiMsX6Xn.js (b5 fall respawn) @f74986c
@@ -744,6 +746,9 @@ struct DrillRound::State {
         health -= lost;
         if (absorbed + lost > 0) {
             lastHurt = tick;
+            if (health > 0) {
+                apply_hit_tag(player, 0);
+            }
         }
         return absorbed + lost;
     }

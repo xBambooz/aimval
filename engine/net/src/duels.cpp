@@ -29,6 +29,7 @@ struct PendingHit {
     sim::HitZone zone;
     double damage;
     EventPoint point, origin;
+    std::int8_t tagType = 0;
 };
 
 using enum DuelPhase;
@@ -292,8 +293,10 @@ public:
             }
             const auto hit = [&](const sim::ShotImpact& impact) {
                 if (impact.actor && impact.zone && impact.damage > 0) {
+                    const auto tagType = static_cast<std::int8_t>(impact.wallMultiplier < 1 ? 2
+                        : (resolved.pellets.size() > 1 && impact.distance > 10.0 ? 1 : 0));
                     pendingHits_[other].push_back({shotId, *impact.zone, impact.damage,
-                                                 event_point(impact.point), trace.origin});
+                                                 event_point(impact.point), trace.origin, tagType});
                     damage += impact.damage;
                 }
             };
@@ -321,6 +324,9 @@ public:
                 armor_[i] -= absorbed;
                 damage_[1 - i] += lost + absorbed;
                 if (lost + absorbed > 0) {
+                    if (health_[i] > 0) {
+                        sim::apply_hit_tag(players_[i].movement, hit.tagType);
+                    }
                     const auto zone = static_cast<std::size_t>(hit.zone);
                     if (zone < shotStats_[1 - i].zoneHits.size())
                         ++shotStats_[1 - i].zoneHits[zone];
@@ -463,11 +469,11 @@ public:
         }
         if (seat == 0 && command == DuelControl::resume && phase == paused && !state_.deadline)
             state_.deadline = now + resumeCountdown;
-        if (command == DuelControl::buyWeapon && anyLoadout_ && phase == freeze
+        if (command == DuelControl::buyWeapon && anyLoadout_ && (phase == freeze || phase == fight)
             && rules_->loadoutArmor.contains(map)) {
             seatWeapons_[seat] = std::string(map);
             loadouts_[seat].reset(seatWeapons_[seat]);
-            armor_[seat] = rules_->loadoutArmor.at(seatWeapons_[seat]);
+            if (phase == freeze) armor_[seat] = rules_->loadoutArmor.at(seatWeapons_[seat]);
             foley(seat, FoleyCue::equip);
         }
     }
@@ -591,10 +597,8 @@ private:
         attacker_ = state_.round % 2 == 0 ? random_() & 1 : 1 - attacker_;
         ++state_.round;
         transition(freeze);
-        // Only the first scene holds players in freeze. Any rooms keep it because the buy
-        // menu opens only during freeze.
         const auto freeze = timing_.freeze.value_or(scene_.freeze);
-        state_.deadline = now_ + (state_.round == 1 || anyLoadout_ ? freeze : decltype(freeze){});
+        state_.deadline = now_ + (state_.round == 1 ? freeze : decltype(freeze){});
         state_.deathTick = state_.nextFreeze = 0;
         state_.votes = state_.flags = state_.flagFailures = 0;
         fightStart_ = 0;
@@ -673,8 +677,7 @@ private:
             p.view.yaw = sample(side.yawLow, side.yawHigh);
             players_[i] = {moves_[i].id, p};
             previousIds_[i] = moves_[i].id;
-            loadouts_[i].reset(seatWeapons_[i]);
-            foley(i, FoleyCue::equip);
+            if (loadouts_[i].rearm(seatWeapons_[i]) || state_.round == 1) foley(i, FoleyCue::equip);
         }
         constexpr double pulseScatterMeters = 4.5;
         for (std::size_t i = 0; i < players_.size(); ++i) {

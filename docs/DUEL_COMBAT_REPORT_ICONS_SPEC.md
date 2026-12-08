@@ -14,6 +14,10 @@ Ryan's report (8 Dec 2026): in Duels the combat report shows no agent portrait, 
 
 `has_asset` returns false in Duels, so every image is skipped (the screenshot is missing all of them, including the decal, which does not depend on agent or weapon). Check what `has_asset` resolves against and whether the online session's UI context or file layers differ from the drill's (for example the asset index built only for the drill menu context, or the overrides layer not mounted for the online HUD). Capture the same report in a drill and a Solo Duel with the installed build and log `has_asset` results.
 
+## Investigation, 8 Dec 2026
+
+`PlayerScreens` passes the executable's `data` directory to `FileLayers::from_content`, which searches `data/data/overrides` and does not check `AIMVAL_CONTENT` or ancestor roots. The RmlUi file interface starts from the parent directory and checks those additional layers. The report check now uses the same `RmlContext::has_asset` resolver as RmlUi. The weapon catalog and agent portraits map to HUD assets; a catalog test checks every weapon mapping against a configured asset directory. Bladestorm uses the existing Jett dagger ability icon, extracted from `TX_Wushu_Daggers`; its appearance in the report still needs visual verification. A drill and Solo Duel capture is still needed to confirm the reported runtime symptom.
+
 ## Change
 
 1. Make the Duel report resolve the same assets as the drill report.

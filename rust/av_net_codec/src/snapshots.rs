@@ -6,7 +6,7 @@ use crate::transport::{Tick, MAX_SEALED_BODY};
 use bytes::{Buf, BufMut, BytesMut};
 
 pub const ROOM_CAPACITY: usize = 2;
-pub const PLAYER_FIELD_COUNT: usize = 30;
+pub const PLAYER_FIELD_COUNT: usize = 32;
 pub const MISSING_REACTION: u32 = 0xffff_ffff;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,6 +40,8 @@ pub struct PlayerState {
     pub jump_high_y: f64,
     pub land_slow_elapsed: f64,
     pub land_slow_intensity: f64,
+    pub hit_tag_type: i8,
+    pub hit_tag_elapsed: f64,
     pub in_kill_volume: bool,
     pub weapon: WeaponSnapshot,
 }
@@ -59,6 +61,8 @@ impl Default for PlayerState {
             jump_high_y: 0.0,
             land_slow_elapsed: 0.0,
             land_slow_intensity: 0.0,
+            hit_tag_type: -1,
+            hit_tag_elapsed: 0.0,
             in_kill_volume: false,
             weapon: WeaponSnapshot::default(),
         }
@@ -241,6 +245,20 @@ fn put_u8_if_changed(
     *bit <<= 1;
 }
 
+fn put_i8_if_changed(
+    buf: &mut BytesMut,
+    val: i8,
+    prev: i8,
+    mask: &mut u64,
+    bit: &mut u64,
+) {
+    if val != prev {
+        buf.put_i8(val);
+        *mask |= *bit;
+    }
+    *bit <<= 1;
+}
+
 fn put_bool_if_changed(
     buf: &mut BytesMut,
     val: bool,
@@ -278,6 +296,8 @@ fn encode_player_delta(
     put_f64_if_changed(buf, p.jump_high_y, prev.jump_high_y, mask, bit);
     put_f64_if_changed(buf, p.land_slow_elapsed, prev.land_slow_elapsed, mask, bit);
     put_f64_if_changed(buf, p.land_slow_intensity, prev.land_slow_intensity, mask, bit);
+    put_i8_if_changed(buf, p.hit_tag_type, prev.hit_tag_type, mask, bit);
+    put_f64_if_changed(buf, p.hit_tag_elapsed, prev.hit_tag_elapsed, mask, bit);
     put_bool_if_changed(buf, p.in_kill_volume, prev.in_kill_volume, mask, bit);
     put_u8_if_changed(buf, p.weapon.stance, prev.weapon.stance, mask, bit);
     put_u8_if_changed(buf, p.weapon.slot, prev.weapon.slot, mask, bit);
@@ -363,6 +383,19 @@ fn get_u8_if_set(rest: &mut &[u8], val: &mut u8, mask: &mut u64) -> bool {
     true
 }
 
+fn get_i8_if_set(rest: &mut &[u8], val: &mut i8, mask: &mut u64) -> bool {
+    let set = (*mask & 1) != 0;
+    *mask >>= 1;
+    if !set {
+        return true;
+    }
+    if rest.is_empty() {
+        return false;
+    }
+    *val = rest.get_i8();
+    true
+}
+
 fn get_bool_if_set(rest: &mut &[u8], val: &mut bool, mask: &mut u64) -> bool {
     let set = (*mask & 1) != 0;
     *mask >>= 1;
@@ -397,6 +430,8 @@ fn decode_player_delta(rest: &mut &[u8], p: &mut PlayerState, mask: &mut u64) ->
         && get_f64_if_set(rest, &mut p.jump_high_y, mask)
         && get_f64_if_set(rest, &mut p.land_slow_elapsed, mask)
         && get_f64_if_set(rest, &mut p.land_slow_intensity, mask)
+        && get_i8_if_set(rest, &mut p.hit_tag_type, mask)
+        && get_f64_if_set(rest, &mut p.hit_tag_elapsed, mask)
         && get_bool_if_set(rest, &mut p.in_kill_volume, mask)
         && get_u8_if_set(rest, &mut p.weapon.stance, mask)
         && get_u8_if_set(rest, &mut p.weapon.slot, mask)
@@ -411,7 +446,8 @@ fn decode_player_delta(rest: &mut &[u8], p: &mut PlayerState, mask: &mut u64) ->
         && get_u16_if_set(rest, &mut p.weapon.armor, mask)
         && get_u32_if_set(rest, &mut p.weapon.magazines, mask)
         && get_u16_if_set(rest, &mut p.weapon.fire_age, mask);
-    ok && p.weapon.slot <= 3 && !(p.id == 0 && *p != PlayerState::default())
+    ok && p.weapon.slot <= 3 && (-1..=2).contains(&p.hit_tag_type)
+        && !(p.id == 0 && *p != PlayerState::default())
 }
 
 pub fn encode_snapshot(
@@ -555,7 +591,8 @@ where
         return None;
     }
     let mut mask = rest.get_u64_le();
-    if (mask >> (PLAYER_FIELD_COUNT * ROOM_CAPACITY)) != 0 {
+    let total_bits = (PLAYER_FIELD_COUNT * ROOM_CAPACITY) as u32;
+    if total_bits < 64 && (mask >> total_bits) != 0 {
         return None;
     }
     let prior = if baseline == 0 {

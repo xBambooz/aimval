@@ -60,8 +60,12 @@ void update_movement_error(WeaponState& state, const WeaponDefinition::Model& mo
     const auto error_for = [&](WeaponDecay& decay, const MovementErrorModel& error,
                                const SprayState& spray) {
         double target = sample_weapon_curve(error.move[state.stance], ratio);
-        if (input.taggedStance && *input.taggedStance < error.tag.size()) {
-            const double taggedRatio = speed_ratio(model, *input.taggedStance, input.taggedSpeed);
+        const std::optional<unsigned> taggedStance = input.taggedStance
+            ? input.taggedStance
+            : (player.hitTagType >= 0 ? std::optional<unsigned>(state.stance) : std::nullopt);
+        const double taggedSpeed = input.taggedStance ? input.taggedSpeed : speed;
+        if (taggedStance && *taggedStance < error.tag.size()) {
+            const double taggedRatio = speed_ratio(model, *taggedStance, taggedSpeed);
             const double tagged = sample_weapon_curve(error.tag[state.stance], taggedRatio);
             if (tagged > 0 && ratio >= error.tagMin) {
                 target = tagged;
