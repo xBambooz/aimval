@@ -627,7 +627,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             defaults.sensitivity = settings.sens;
             defaults.cap = static_cast<int>(settings.cap_fps);
             defaults.binds = binds;
-            if (options.menu_capture || options.menu_flow || options.play_test || options.death_shot ||
+            if (options.menu_capture || options.menu_flow || options.play_test || options.auto_walk || options.death_shot ||
                 ((options.join_code || options.duel_preview) && options.smoke) ||
                 (solo && !options.capture) || !options.online.smoke_role.empty()) {
                 defaults.volume = 0;
