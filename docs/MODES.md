@@ -202,7 +202,7 @@ Keybind rows cover both binding slots. Primary, ADS and sniper controls are eval
 | Bind Map | Missing (M6.3, binding saved but no action) | Missing (M6.3, binding saved but no action) | Missing (M6.3, binding saved but no action) | Missing (M6.3, binding saved but no action) | Missing (M6.3, binding saved but no action) |
 | Bind Inspect | Missing (M4.3) | Missing (M4.3) | Missing (M4.3) | Missing (M4.3) | Missing (M4.3) |
 | Bind Spike | N/A (no bomb objective) | N/A (no bomb objective) | N/A (no bomb objective) | N/A (no bomb objective) | N/A (no bomb objective) |
-| Bind Buy menu | N/A (no buy phase) | N/A (no buy phase) | N/A (no buy phase) | N/A (no buy phase) | N/A (no buy phase) |
+| Bind Buy menu | Opens in running or paused drill | Opens in running or paused drill | Opens in running or paused drill | Opens in running or paused drill | Opens in running or paused drill |
 | Bind Ability 1 | Shared | Shared | N/A (no utility) | N/A (no utility) | N/A (no utility) |
 | Bind Ability 2 | Shared | Shared | N/A (no utility) | N/A (no utility) | N/A (no utility) |
 | Bind Ability 3 | Shared | Shared | N/A (no utility) | N/A (no utility) | N/A (no utility) |
