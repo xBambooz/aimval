@@ -5,9 +5,10 @@ use bytes::{Buf, BufMut, BytesMut};
 pub const MOVE_REDUNDANCY: usize = 4;
 pub const MAX_SHOTS_PER_MOVE: usize = 4;
 pub const NO_VIEW: Tick = u64::MAX;
-pub const MAX_DUEL_CONTROL: u8 = 13;
+pub const MAX_DUEL_CONTROL: u8 = 14;
 pub const DUEL_CONTROL_CHANGE_MAP: u8 = 11;
 pub const DUEL_CONTROL_BUY_WEAPON: u8 = 13;
+pub const DUEL_CONTROL_BUY_ARMOR: u8 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ShotView {
@@ -87,7 +88,9 @@ pub fn encode_moves(batch: &MoveBatch) -> Option<Vec<u8>> {
         buf.put_u8(batch.map.len() as u8);
         buf.put_slice(&batch.map);
     }
-    if batch.control == DUEL_CONTROL_BUY_WEAPON {
+    if batch.control == DUEL_CONTROL_BUY_WEAPON
+        || batch.control == DUEL_CONTROL_BUY_ARMOR
+    {
         if batch.weapon.is_empty() || batch.weapon.len() > MAX_DUEL_WEAPON_ID {
             return None;
         }
@@ -184,7 +187,7 @@ pub fn decode_moves(mut rest: &[u8]) -> Option<MoveBatch> {
         batch.map = rest[..length].to_vec();
         rest.advance(length);
     }
-    if control == DUEL_CONTROL_BUY_WEAPON {
+    if control == DUEL_CONTROL_BUY_WEAPON || control == DUEL_CONTROL_BUY_ARMOR {
         if rest.is_empty() {
             return None;
         }
