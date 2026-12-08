@@ -361,14 +361,19 @@ Options parse(int argc, wchar_t** argv)
             throw std::runtime_error("--state requires --shot/--free-camera and --viewmodel or a solo Duel PNG capture");
         }
         if (solo_capture && *result.viewmodel_state != L"idle" &&
-            *result.viewmodel_state != L"fire" && *result.viewmodel_state != L"reload") {
-            throw std::runtime_error("Solo Duel --state must be idle, fire or reload");
+            *result.viewmodel_state != L"fire" && *result.viewmodel_state != L"reload" &&
+            *result.viewmodel_state != L"ads" && *result.viewmodel_state != L"ads-fire") {
+            throw std::runtime_error("Solo Duel --state must be idle, fire, reload, ads or ads-fire");
         }
-        if (*result.viewmodel_state == L"fire" || *result.viewmodel_state == L"alt-fire" ||
+        if (*result.viewmodel_state == L"fire" || *result.viewmodel_state == L"ads-fire" ||
+            *result.viewmodel_state == L"alt-fire" ||
             *result.viewmodel_state == L"fire2" || *result.viewmodel_state == L"heavy") {
             result.weapon_view.fire_heavy = *result.viewmodel_state == L"alt-fire";
             result.weapon_view.melee_combo = *result.viewmodel_state == L"fire2" ? 1 : 0;
             result.weapon_view.melee_heavy = *result.viewmodel_state == L"heavy";
+            if (*result.viewmodel_state == L"ads-fire") {
+                result.weapon_view.ads = 1;
+            }
             if (!view_seconds_set) {
                 result.weapon_view.seconds = 1.f / 30.f;
             }
@@ -610,7 +615,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         settings.kayo_arms_override = options.kayo_arms;
         if (!options.online.solo.map.empty() && options.output && options.viewmodel_state) {
             settings.duel_capture_pose = {options.weapon_view.fire_seconds,
-                                          options.weapon_view.reload_seconds};
+                                          options.weapon_view.reload_seconds,
+                                          options.weapon_view.ads};
         }
         if (options.map_mode != aimval::MapMode::none &&
             options.map_mode != aimval::MapMode::free_camera) {
