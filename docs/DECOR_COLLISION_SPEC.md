@@ -42,6 +42,11 @@ The two trace summaries are `trace-baseline.log` and `trace-excluded.log` in the
 validation folder. Their test exits are 1 because the synthetic tape uses dummy x/z
 expectations; compare the reported `player.position.y` maxima.
 
+Implementation constraint: `walk_surfaces` validates its baked triangle count against
+the expanded art. Adding names to `noCollision` before surface decoding makes that
+table stale and silently falls back to unlabelled surfaces. A production fix must retain
+the original triangle-to-surface alignment while removing the selected art triangles.
+
 1. Find which meshes go into our collision (the pack's collision blobs and how the map importer chose them) and whether upstream uses the same set. Check upstream's map loader and collision build in the bundles (`app/site/next/js`, search for collision, BVH, `noCollision`, `Collision`, `BlockAll`, `NoCollision` profiles) and its 1.4.x "Less stutter from movement and collision" change in CHANGELOG.md.
 2. Check how VALORANT marks decorative meshes in the local extraction (collision profile names such as NoCollision or OverlapAll, `bUseComplexAsSimple`, or no simple collision on the static mesh) through repo tooling only (tools/asset_index, the valorant-assets MCP). Never touch VALORANT, the Riot Client or Vanguard.
 3. Reproduce: walk over three known props on Ascent and Sunset with the scripted walk on `--monitor secondary` and log the camera height per tick.
