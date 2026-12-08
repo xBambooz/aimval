@@ -30,7 +30,7 @@ public:
     void listen(const av::sim::MovementPose&);
     void positioned(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source, bool occluded = false);
     void enemy_fire(std::string_view weapon, av::sim::Vec3 source, av::sim::Vec3 direction,
-                    bool occluded = false, bool drill = false);
+                    bool occluded = false);
     void round_cue(av::audio::Cue cue) { emit(cue, {}); }
     void melee_inspect(av::melee::NaruForm form);
     void gun_inspect(std::string_view weapon) { emit(av::audio::Cue::inspect, weapon); }

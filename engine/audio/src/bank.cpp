@@ -282,9 +282,10 @@ Bank::Bank(const std::filesystem::path& root)
         occluded_gain_ = spatial.at("occluded_gain").get<float>();
         occlusion_enabled_ = spatial.at("occlusion_enabled").get<bool>();
         enemy_equip_enabled_ = spatial.at("enemy_equip_enabled").get<bool>();
-        drill_gunfire_linear_falloff_ = spatial.value("drill_gunfire_linear_falloff", false);
+        enemy_fire_linear_falloff_ = spatial.value("enemy_fire_linear_falloff", false);
         reference_falloff_ = spatial.value("reference_falloff", false);
         directional_gunfire_ = spatial.value("directional_gunfire", false);
+        enemy_fire_spatial_ = spatial.value("enemy_fire_spatial", false);
         direction_angle_deg_ = spatial.value("direction_angle_deg", 45.f);
         if (const auto gains = spatial.find("direction_gain"); gains != spatial.end()) {
             for (unsigned i = 0; i < static_cast<unsigned>(GunfireAspect::count); ++i) {
@@ -813,7 +814,7 @@ bool Bank::play_melee(Mixer& mixer, std::string_view skin, bool transform, bool 
 }
 
 SpatialMix Bank::spatial_mix(Cue cue, glm::vec3 listener, glm::vec3 source, bool occluded,
-                             std::string_view weapon, bool drill_fire,
+                             std::string_view weapon,
                              std::optional<glm::vec3> shot_direction) const
 {
     const auto delta = source - listener;
@@ -824,7 +825,9 @@ SpatialMix Bank::spatial_mix(Cue cue, glm::vec3 listener, glm::vec3 source, bool
     const auto* curve = reference_falloff_
         ? cue_curves_[static_cast<unsigned>(cue)] : nullptr;
     float gain = 0;
-    if (cue == Cue::enemy && drill_fire && !drill_gunfire_linear_falloff_ && !curve) {
+    // Upstream OkAdunfX.js @ 91eb5be: jp(d) = .7 / (1 + max(0, d) / 14) for every enemy shot,
+    // drills and Duels alike. The .7 is the enemy clip gain in play().
+    if (cue == Cue::enemy && !enemy_fire_linear_falloff_ && !curve) {
         gain = 1.f / (1.f + distance / 14.f);
     } else if (curve) {
         gain = curve->sample(distance);
@@ -892,6 +895,9 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
                 unsigned stage, std::optional<glm::vec3> position, SpatialMix mix, bool preload,
                 bool stock_actions)
 {
+    // Upstream OkAdunfX.js:72 @ 91eb5be (playEnemyFire) connects the shot straight to the
+    // master bus, so enemy fire plays centered unless enemy_fire_spatial opts into panning.
+    if (cue == Cue::enemy && !enemy_fire_spatial_) position.reset();
     const bool feedback = cue == Cue::head || cue == Cue::body;
     const bool action = cue == Cue::equip || cue == Cue::reload || cue == Cue::inspect;
     const auto group = feedback ? VoiceGroup::feedback : cue == Cue::kill ? VoiceGroup::kill :
@@ -904,8 +910,14 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
         const auto [entry, inserted] = resolved_.try_emplace(clip.path);
         if (inserted) entry->second = resolve(clip.path);
         const auto& path = entry->second;
-        return path && (preload ? mixer.preload(*path) :
-            mixer.play(*path, clip.gain * mix.gain, pitch * mix.pitch, position, group, clip.delay_ms));
+        if (!path) return false;
+        if (preload) return mixer.preload(*path);
+        const auto gain = clip.gain * mix.gain;
+        if (!mixer.play(*path, gain, pitch * mix.pitch, position, group, clip.delay_ms)) {
+            return false;
+        }
+        last_clip_ = {clip.path, gain, pitch * mix.pitch, position.has_value()};
+        return true;
     };
     const auto& fallback = extra_clips_[static_cast<unsigned>(cue)];
     if (cue >= Cue::jump) return emit(fallback);
@@ -1046,12 +1058,17 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
     if (weapon == "bandit") {
         return emit_variants(bandit_fire, true);
     }
+    // Upstream Dc2Dm9E6.js:3-11 @ 91eb5be (__aimPlayBotWeapon): a bot Vandal plays the
+    // default-weapons clip, every other bot weapon its base clip.
+    if (cue == Cue::enemy && weapon == "vandal" && emit({vandal_fallback, gain}, pitch)) {
+        return true;
+    }
     for (std::string_view path : base_fire) {
         if (path.substr(6, path.find('.') - 6) == weapon && emit({std::string(path), gain}, pitch)) {
             return true;
         }
     }
-    return weapon == "vandal" && emit({vandal_fallback, gain}, pitch);
+    return weapon == "vandal" && cue != Cue::enemy && emit({vandal_fallback, gain}, pitch);
 }
 
 }

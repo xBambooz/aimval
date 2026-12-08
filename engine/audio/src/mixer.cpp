@@ -189,6 +189,9 @@ bool Mixer::play(const std::filesystem::path& path, float gain, float pitch,
             ma_sound_set_rolloff(sound, 1.f);
         } else {
             ma_sound_set_rolloff(sound, 0);
+            // Upstream places these with an HRTF panner at rolloffFactor 0, which keeps a side or
+            // rear source audible in both ears. miniaudio's default floor of 0.2 does not.
+            sound->engineNode.spatializer.minSpatializationChannelGain = .5f;
         }
     }
     if (delay_ms) {

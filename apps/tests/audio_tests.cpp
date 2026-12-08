@@ -727,11 +727,15 @@ TEST_CASE("Positioned footstep mixer pans and fades to silence at the configured
     CHECK(bank.spatial_mix(Cue::step, {}, {0, 3, -6}, false).pitch > 1);
     CHECK(bank.spatial_mix(Cue::step, {}, {0, -3, -6}, false).pitch < 1);
     CHECK(bank.spatial_mix(Cue::equip, {}, {0, 0, -1}, false).gain == 0);
-    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "phantom").gain == 0);
-    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "vandal").gain > 0);
-    const auto drill = bank.spatial_mix(Cue::enemy, {}, {0, 0, -112}, false, "phantom", true);
-    CHECK(drill.gain == doctest::Approx(1.f / 9.f));
-    CHECK(drill.pitch == 1.f);
+    // Upstream jp(d) = .7 / (1 + d / 14) for drills and Duels, with no silenced range cut.
+    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -20}, false, "vandal").gain ==
+          doctest::Approx(1.f / (1.f + 20.f / 14.f)));
+    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "phantom").gain ==
+          doctest::Approx(1.f / (1.f + 60.f / 14.f)));
+    const auto distant = bank.spatial_mix(Cue::enemy, {}, {0, 0, -112}, false, "phantom");
+    CHECK(distant.gain == doctest::Approx(1.f / 9.f));
+    CHECK(distant.pitch == 1.f);
+    CHECK(bank.spatial_mix(Cue::enemy, {}, {}, false, "vandal").gain == doctest::Approx(1));
 }
 
 TEST_CASE("Map ambience matches extracted clips and stays outside gameplay voices")
@@ -923,6 +927,7 @@ TEST_CASE("Measured Wwise attenuation curves and directional gunfire follow the 
     cues["spatial"]["reference_falloff"] = true;
     cues["spatial"]["occlusion_enabled"] = true;
     cues["spatial"]["directional_gunfire"] = true;
+    cues["spatial"]["enemy_fire_linear_falloff"] = true;
     std::ofstream(root / "data/audio/duel-cues.json") << cues.dump(2) << '\n';
     REQUIRE(fs::copy_file(test::root / "data/audio/spatial-reference.json",
                           root / "data/audio/spatial-reference.json"));
@@ -949,29 +954,28 @@ TEST_CASE("Measured Wwise attenuation curves and directional gunfire follow the 
     CHECK(reference_bank.gunfire_aspect({}, source, {1, 0, 0}) == GunfireAspect::beside);
     CHECK(reference_bank.gunfire_aspect({}, source, {0, 0, -1}) == GunfireAspect::away);
     const auto toward = reference_bank.spatial_mix(Cue::enemy, {}, source, false, "vandal",
-                                                  false, glm::vec3{0, 0, 1}).gain;
+                                                  glm::vec3{0, 0, 1}).gain;
     const auto beside = reference_bank.spatial_mix(Cue::enemy, {}, source, false, "vandal",
-                                                  false, glm::vec3{1, 0, 0}).gain;
+                                                  glm::vec3{1, 0, 0}).gain;
     const auto away = reference_bank.spatial_mix(Cue::enemy, {}, source, false, "vandal",
-                                                false, glm::vec3{0, 0, -1}).gain;
+                                                glm::vec3{0, 0, -1}).gain;
     CHECK(toward > beside);
     CHECK(beside > away);
     CHECK(toward == doctest::Approx(1 - 10.f / 90));
     CHECK(beside == doctest::Approx(toward * .8f));
     CHECK(away == doctest::Approx(toward * .62f));
     const auto suppressed_toward = reference_bank.spatial_mix(Cue::enemy, {}, source, false,
-                                                              "phantom", false,
-                                                              glm::vec3{0, 0, 1}).gain;
+                                                              "phantom", glm::vec3{0, 0, 1}).gain;
     const auto suppressed_beside = reference_bank.spatial_mix(Cue::enemy, {}, source, false,
-                                                              "phantom", false,
-                                                              glm::vec3{1, 0, 0}).gain;
+                                                              "phantom", glm::vec3{1, 0, 0}).gain;
+    CHECK(reference_bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "phantom").gain == 0);
     CHECK(suppressed_beside == doctest::Approx(suppressed_toward * .8f * .8f));
 
     av::audio::Bank legacy(test::root);
     CHECK(legacy.spatial_mix(Cue::step, {}, {0, 0, -10}, false).gain ==
           doctest::Approx(1 - 10.f / 52.5f));
-    CHECK(legacy.spatial_mix(Cue::enemy, {}, source, false, "vandal", false,
-                             glm::vec3{0, 0, 1}).gain == doctest::Approx(1 - 10.f / 90));
+    CHECK(legacy.spatial_mix(Cue::enemy, {}, source, false, "vandal",
+                             glm::vec3{0, 0, 1}).gain == doctest::Approx(1.f / (1.f + 10.f / 14.f)));
     fs::remove_all(root);
 }
 
@@ -993,6 +997,75 @@ TEST_CASE("Audio bank plays Warden and Bandit fire variants offline")
         REQUIRE(mixer.render(samples));
         CHECK(std::ranges::any_of(samples, [](float sample) { return std::abs(sample) > .01f; }));
     }
+}
+
+TEST_CASE("Enemy fire plays the upstream bot clips")
+{
+    if (!have_upstream()) return;
+    using av::audio::Cue;
+    av::audio::Bank bank(test::root);
+    Mixer mixer;
+    const glm::vec3 source{0, 0, -10};
+    const av::audio::SpatialMix mix{.5f, 1};
+    // Upstream Dc2Dm9E6.js:3-11 @ 91eb5be: a bot Vandal plays default-weapons/vandal.ogg.
+    REQUIRE(bank.play(mixer, Cue::enemy, "vandal", {}, 1, source, mix));
+    CHECK(bank.last_clip().path == "aim-audio/default-weapons/vandal.ogg");
+    CHECK(bank.last_clip().gain == doctest::Approx(.5f * .7f * .5f));
+    CHECK(bank.last_clip().pitch >= .97f);
+    CHECK(bank.last_clip().pitch <= 1.03f);
+    // Other bot weapons play their base clip (cb and Ge in Dc2Dm9E6.js).
+    REQUIRE(bank.play(mixer, Cue::enemy, "phantom", {}, 1, source, mix));
+    CHECK(bank.last_clip().path == "media/phantom.DuBbxa-f.ogg");
+    REQUIRE(bank.play(mixer, Cue::enemy, "sheriff", {}, 1, source, mix));
+    CHECK(bank.last_clip().path == "media/sheriff.d3cDEaxR.ogg");
+    // The local stock Vandal keeps the base clip.
+    REQUIRE(bank.play(mixer, Cue::fire, "vandal", "default"));
+    CHECK(bank.last_clip().path == "media/vandal.rgT5EY0P.ogg");
+}
+
+TEST_CASE("Remote voices keep the far ear audible and enemy fire plays centered")
+{
+    const auto path = test::root / "build/validation/enemy-pan.wav";
+    fs::create_directories(path.parent_path());
+    const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 2, .25f);
+    REQUIRE(av::audio::write_wave(path, tone));
+    const auto render = [](Mixer& mixer) {
+        std::vector<float> samples(Mixer::sample_rate * Mixer::channels / 4);
+        REQUIRE(mixer.render(samples));
+        std::array<double, 2> channels{};
+        for (std::size_t i = 0; i < samples.size(); ++i) channels[i % 2] += std::abs(samples[i]);
+        return channels;
+    };
+    const auto energy = [&](glm::vec3 position,
+                            av::audio::VoiceGroup group = av::audio::VoiceGroup::general) {
+        Mixer mixer;
+        mixer.listener({}, {0, 0, -1});
+        REQUIRE(mixer.play(path, 1, 1, position, group));
+        return render(mixer);
+    };
+    // A source at 90 degrees plays at full level in the near ear and at the floor in the far
+    // one. Ambience keeps miniaudio's 0.2 floor.
+    const auto side = energy({6, 0, 0});
+    CHECK(side[0] / side[1] == doctest::Approx(.5).epsilon(.02));
+    const auto ambient = energy({6, 0, 0}, av::audio::VoiceGroup::ambience);
+    CHECK(ambient[0] / ambient[1] == doctest::Approx(.2).epsilon(.02));
+    const auto front = energy({0, 0, -6});
+    const auto behind = energy({0, 0, 6});
+    CHECK(front[0] == doctest::Approx(front[1]));
+    CHECK(behind[0] == doctest::Approx(front[0]));
+    CHECK(behind[1] == doctest::Approx(front[1]));
+    fs::remove(path);
+
+    if (!have_upstream()) return;
+    // Upstream OkAdunfX.js:72 @ 91eb5be: playEnemyFire connects straight to the master bus.
+    av::audio::Bank bank(test::root);
+    Mixer mixer;
+    mixer.listener({}, {0, 0, -1});
+    REQUIRE(bank.play(mixer, av::audio::Cue::enemy, "vandal", {}, 1, glm::vec3(6, 0, 0)));
+    CHECK_FALSE(bank.last_clip().spatial);
+    const auto shot = render(mixer);
+    REQUIRE(shot[1] > 0);
+    CHECK(shot[0] == doctest::Approx(shot[1]));
 }
 
 TEST_CASE("Naru Kami melee audio selects melee-naru-kami pack and kunai variants by event form")
