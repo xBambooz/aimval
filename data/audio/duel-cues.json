@@ -12,6 +12,7 @@
     "drill_gunfire_linear_falloff": false,
     "reference_falloff": false,
     "directional_gunfire": false,
+    "enemy_fire_spatial": false,
     "direction_angle_deg": 45,
     "direction_gain": { "toward": 1.0, "beside": 0.8, "away": 0.62 }
   },
