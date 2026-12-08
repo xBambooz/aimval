@@ -81,7 +81,7 @@ float horizon_ssao(float2 position, SsaoParams params) {
         return 1;
     }
     normal *= rsqrt(normalSq);
-    float2 pixelRadius = radius * params.extent.xy / (2 * params.projection.xy * center.z);
+    float2 pixelRadius = min(radius * params.extent.xy / (2 * params.projection.xy * center.z), 64.0);
     float occlusion = 0;
     [loop] for (uint direction = 0; direction < 8; ++direction) {
         float horizon = 0;
@@ -104,6 +104,7 @@ float horizon_ssao(float2 position, SsaoParams params) {
         occlusion += horizon;
     }
     float visibility = pow(saturate(1 - intensity * (occlusion / 8)), power);
+    visibility = lerp(1, visibility, smoothstep(.1, 1., center.z));
     return lerp(visibility, 1, smoothstep(.8 * fade, fade, center.z));
 }
 

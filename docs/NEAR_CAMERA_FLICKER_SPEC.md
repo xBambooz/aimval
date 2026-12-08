@@ -90,6 +90,16 @@ On 2026-12-08, 160 offscreen frames were rendered with the installed 64c6cac cli
 
 The steps are flat in every variant, with no frame jumping above its neighbours. For a still camera at this pose, SSAO, cascades and shadows do not pop under 1 cm or 0.1 degree steps. Cascades barely change this view (0.003), because the near wall is in shade. This lowers H2 and H3 for shaded walls only. Sunlit walls, a bot near the camera, and real per-frame state (far cache, frame pacing) are untested. H1 cannot show up in offscreen frames.
 
+Later on 2026-12-08, the offscreen `--sequence` extension ran on `ascent` A-main (`--eye -44.7 5.55 -58.5 --yaw 115 --pitch 0`) facing a sunlit brick wall with a Jett agent at `(-46.2, 4.0, -58.8)` (`velocity [-4.5, 0, -2.5]`, `yaw_rate 15`, 60 fps, 0.5 s), plus a 240 fps `tick_hz: 128` vs `tick_hz: 0` comparison:
+
+- `tick_hz: 128` vs `tick_hz: 0` at 240 fps: `tick_hz: 128` alternated `0.0` and `5.9` to `9.4` luma per step (`cv: 1.032`, `max: 15.844`); `tick_hz: 0` progressed smoothly (`3.82` to `6.57`, `cv: 0.325`). Confirms H1.
+- `default vs no-cascades` (sunlit wall + rotation): `contribution` mean `0.0024` full frame, `0.0001` wall crop (`200,100,700,500`). Rules out H3.
+- `default vs no-far-cache`: `contribution` mean `0.0017` full frame.
+- `default vs no-ssao`: `contribution` mean `0.885`, `contribution_change` mean `0.404` (max `0.547` near the wall/agent) full frame; wall crop `contribution_change` mean `0.295`, max `0.431`. Confirms H2 near-camera SSAO variation.
+- `default vs no-val-light` on wall crop: `contribution_change` mean `0.660`, max `0.907` before vs `0.498` mean, `0.808` max after setting `MipLODBias = 0.0f` and clamping/fading SSAO.
+
+Live `--duel-preview` now supports `"playerSide": "attacker"|"defender"` in `DuelSetup` so both A/B runs render the same side; live `duel-live-trace.csv` with `playerSide: "attacker"` recorded `zero_steps: 0`. Fixed in both Drill and Duel paths via `OnlineSession::camera` interpolation (`8eeca6b0`), `ssao_shader.inc` (`pixelRadius` clamped to `64.0`, near fade `smoothstep(.1, 1., center.z)`), and `static_map.cpp` (`MipLODBias = 0.0f`).
+
 ## A/B plan
 
 Run every live step with `node tools/game-guard.mjs` first, `--monitor secondary`, no real mouse, keyboard or focus, and stop each client by its exact PID.

@@ -1310,7 +1310,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             if (!state) {
                 desc.Filter = D3D11_FILTER_ANISOTROPIC;
                 desc.MaxAnisotropy = D3D11_REQ_MAXANISOTROPY;
-                desc.MipLODBias = -.5f;
+                desc.MipLODBias = 0.0f;
                 desc.MaxLOD = D3D11_FLOAT32_MAX;
                 require(m.device->CreateSamplerState(&desc, &state), "Create map detail sampler");
             }
