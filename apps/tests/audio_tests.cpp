@@ -962,6 +962,51 @@ TEST_CASE("Enemy fire plays the upstream bot clips")
     CHECK(bank.last_clip().path == "media/vandal.rgT5EY0P.ogg");
 }
 
+TEST_CASE("Remote voices keep the far ear audible and enemy fire plays centered")
+{
+    const auto path = test::root / "build/validation/enemy-pan.wav";
+    fs::create_directories(path.parent_path());
+    const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 2, .25f);
+    REQUIRE(av::audio::write_wave(path, tone));
+    const auto render = [](Mixer& mixer) {
+        std::vector<float> samples(Mixer::sample_rate * Mixer::channels / 4);
+        REQUIRE(mixer.render(samples));
+        std::array<double, 2> channels{};
+        for (std::size_t i = 0; i < samples.size(); ++i) channels[i % 2] += std::abs(samples[i]);
+        return channels;
+    };
+    const auto energy = [&](glm::vec3 position,
+                            av::audio::VoiceGroup group = av::audio::VoiceGroup::general) {
+        Mixer mixer;
+        mixer.listener({}, {0, 0, -1});
+        REQUIRE(mixer.play(path, 1, 1, position, group));
+        return render(mixer);
+    };
+    // A source at 90 degrees plays at full level in the near ear and at the floor in the far
+    // one. Ambience keeps miniaudio's 0.2 floor.
+    const auto side = energy({6, 0, 0});
+    CHECK(side[0] / side[1] == doctest::Approx(.5).epsilon(.02));
+    const auto ambient = energy({6, 0, 0}, av::audio::VoiceGroup::ambience);
+    CHECK(ambient[0] / ambient[1] == doctest::Approx(.2).epsilon(.02));
+    const auto front = energy({0, 0, -6});
+    const auto behind = energy({0, 0, 6});
+    CHECK(front[0] == doctest::Approx(front[1]));
+    CHECK(behind[0] == doctest::Approx(front[0]));
+    CHECK(behind[1] == doctest::Approx(front[1]));
+    fs::remove(path);
+
+    if (!have_upstream()) return;
+    // Upstream OkAdunfX.js:72 @ 91eb5be: playEnemyFire connects straight to the master bus.
+    av::audio::Bank bank(test::root);
+    Mixer mixer;
+    mixer.listener({}, {0, 0, -1});
+    REQUIRE(bank.play(mixer, av::audio::Cue::enemy, "vandal", {}, 1, glm::vec3(6, 0, 0)));
+    CHECK_FALSE(bank.last_clip().spatial);
+    const auto shot = render(mixer);
+    REQUIRE(shot[1] > 0);
+    CHECK(shot[0] == doctest::Approx(shot[1]));
+}
+
 TEST_CASE("Naru Kami melee audio selects melee-naru-kami pack and kunai variants by event form")
 {
     using av::audio::Bank;

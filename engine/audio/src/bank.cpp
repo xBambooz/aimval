@@ -277,6 +277,7 @@ Bank::Bank(const std::filesystem::path& root)
         drill_gunfire_linear_falloff_ = spatial.value("drill_gunfire_linear_falloff", false);
         reference_falloff_ = spatial.value("reference_falloff", false);
         directional_gunfire_ = spatial.value("directional_gunfire", false);
+        enemy_fire_spatial_ = spatial.value("enemy_fire_spatial", false);
         direction_angle_deg_ = spatial.value("direction_angle_deg", 45.f);
         if (const auto gains = spatial.find("direction_gain"); gains != spatial.end()) {
             for (unsigned i = 0; i < static_cast<unsigned>(GunfireAspect::count); ++i) {
@@ -825,6 +826,9 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
                 unsigned stage, std::optional<glm::vec3> position, SpatialMix mix, bool preload,
                 bool stock_actions)
 {
+    // Upstream OkAdunfX.js:72 @ 91eb5be (playEnemyFire) connects the shot straight to the
+    // master bus, so enemy fire plays centered unless enemy_fire_spatial opts into panning.
+    if (cue == Cue::enemy && !enemy_fire_spatial_) position.reset();
     const bool feedback = cue == Cue::head || cue == Cue::body;
     const bool action = cue == Cue::equip || cue == Cue::reload;
     const auto group = feedback ? VoiceGroup::feedback : cue == Cue::kill ? VoiceGroup::kill :
