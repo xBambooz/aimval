@@ -235,12 +235,18 @@ TEST_CASE("death clips hold the last sample")
     REQUIRE(pack.at("clips").size() == 27);
     CHECK(pick_death_clip(pack, "Headshot", "Front", 79) == "Head_Front_SM");
     CHECK(pick_death_clip(pack, "Headshot", "Front", 80) == "Head_Front_LG");
+    CHECK(pick_death_clip(pack, "Normal", "Front", 29) == "Body_Front_SM");
+    CHECK(pick_death_clip(pack, "Normal", "Front", 30) == "Body_Front_LG");
     CHECK(pick_death_clip(pack, "Legshot", "Left", 1) == "Leg_Left_LG");
     CHECK(damage_side(0, 0, 1) == "Front");
     CHECK(damage_side(0, 0, -1) == "Rear");
     CHECK(damage_side(0, 1, 0) == "Left");
     CHECK(damage_side(0, -1, 0) == "Right");
     rig.add_clips(pack);
+    CHECK(rig.has_death_clip("Head_Front_SM"));
+    CHECK_FALSE(rig.has_death_clip("Missing_Clip"));
+    CHECK(rig.death_hides_gun("Head_Front_SM", 0.5));
+    CHECK_FALSE(rig.death_hides_gun("Head_Front_SM", 2.0));
     for (const auto& [name, clip] : pack.at("clips").items()) {
         const auto duration = clip.at("duration").get<double>();
         const auto frames = clip.at("frames").get<unsigned>();
@@ -942,4 +948,102 @@ TEST_CASE("KAY/O face supports separate flipbooks for ADS fire and hides on deat
     CHECK(step_face_state(runtime, config, 0, 1, true, true, false, false) == FaceState::ads_fire);
     CHECK(step_face_state(runtime, config, 1, 1, false, true, false, false) == FaceState::fire);
     CHECK(step_face_state(runtime, config, 2, 1, false, false, false, true) == FaceState::death);
+}
+
+TEST_CASE("death puck swap timing and fade render across ragdoll and 2s swap")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto assets = av::FileLayers::upward(root).resolve(
+        "vfx/corpse/gltf/ShooterGame/Content/VFX/Meshes/ChinaCorpse_SM.glb");
+    const auto packs = find_packs(root);
+    if (!assets || packs.empty() || !fs::is_regular_file(packs / "default.pack")) {
+        MESSAGE("Death puck swap timing test requires corpse assets and default.pack");
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    Renderer agents(device.Get(), root);
+    av::vfx::CorpsePuck puck(device.Get(), root);
+    REQUIRE(agents.available());
+    REQUIRE(puck.available());
+
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    const av::MapCamera camera{{0.f, 0.85f, 0.f}, 0.f, -0.35f};
+    const av::MapEnvironment env{};
+    const auto render_sum = [&](const Instance& inst, bool draw_agent, bool draw_puck) {
+        const float bg[]{0.f, 0.f, 0.f, 1.f};
+        context->ClearRenderTargetView(rtv.Get(), bg);
+        context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+        const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+        context->RSSetViewports(1, &vp);
+        if (draw_agent) {
+            agents.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, env, false, 1.0,
+                        {&inst, 1});
+        }
+        if (draw_puck) {
+            puck.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, {&inst, 1});
+        }
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(staging_tex.Get(), color_tex.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* src = static_cast<const unsigned char*>(mapped.pData);
+        std::uint64_t sum = 0;
+        for (unsigned y = 0; y < size; ++y) {
+            const auto* row = src + y * mapped.RowPitch;
+            for (unsigned x = 0; x < size; ++x) {
+                sum += row[x * 4] + row[x * 4 + 1] + row[x * 4 + 2];
+            }
+        }
+        context->Unmap(staging_tex.Get(), 0);
+        return sum;
+    };
+
+    Instance pre_swap{};
+    pre_swap.id = 7;
+    pre_swap.born = 1;
+    pre_swap.position = {0.f, 0.f, -1.8f};
+    pre_swap.look = "jett";
+    pre_swap.weapon = "vandal";
+    pre_swap.dead = true;
+    pre_swap.death_age = 0.5f;
+    pre_swap.corpse_puck = false;
+    CHECK(render_sum(pre_swap, true, false) > 0);
+    CHECK(render_sum(pre_swap, false, true) == 0);
+
+    Instance at_swap = pre_swap;
+    at_swap.death_age = 2.0f;
+    at_swap.corpse_puck = true;
+    at_swap.puck_age = 0.0f;
+    CHECK(render_sum(at_swap, true, false) == 0);
+    const auto fresh_puck = render_sum(at_swap, false, true);
+    CHECK(fresh_puck > 0);
+
+    Instance faded = at_swap;
+    faded.death_age = 5.0f;
+    faded.puck_age = 3.0f;
+    const auto faded_puck = render_sum(faded, false, true);
+    CHECK(faded_puck > 0);
+    CHECK(faded_puck < fresh_puck);
 }

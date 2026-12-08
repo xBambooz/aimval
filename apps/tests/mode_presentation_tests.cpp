@@ -2151,3 +2151,109 @@ TEST_CASE("Weapon inventory column populates slots, keybinds, and renders switch
         CHECK(stbi_write_png(drill_png.c_str(), 1920, 1080, 4, pixels.data(), 1920 * 4) != 0);
     }
 }
+
+TEST_CASE("D8 Duel presenter driven past the swap time holds death age and minimap pulse")
+{
+    using namespace av::net;
+    SnapshotFeed feed;
+
+    auto alive = feed.duel(1, DuelPhase::fight, false);
+    alive.players[0].movement.position = {0, 0, 2};
+    alive.players[1].movement.position = {0, 0, -4};
+    feed.send(std::move(alive));
+    REQUIRE(feed.session->minimap_enemy_visible());
+
+    auto make_death = [&](Tick tick, bool enemy_dead, bool self_dead) {
+        auto s = feed.duel(tick, DuelPhase::death, self_dead);
+        s.players[0].movement.position = {0, 0, 2};
+        s.players[1].movement.position = {0, 0, -4};
+        s.players[1].weapon.health = enemy_dead ? 0 : 10000;
+        s.duel->deathTick = 10;
+        s.duel->nextFreeze = 10 + 256;
+        s.duel->deathRegion = {0, 1};
+        s.duel->deathDamage = {160, 40};
+        s.duel->deathFrom = {0, 0};
+        return s;
+    };
+
+    // Drive opponent death from t = 0.0 s past the 2.0 s swap threshold (256 ticks).
+    feed.send(make_death(10, true, false));
+    REQUIRE(feed.session->opponent_death_age().has_value());
+    CHECK(*feed.session->opponent_death_age() == doctest::Approx(0.0));
+    {
+        const auto pres = feed.frame();
+        CHECK(pres.hud.markers.empty());
+        REQUIRE(pres.hud.pulses.size() == 1);
+        CHECK(pres.hud.pulses.front().death_icon);
+        CHECK(pres.hud.pulses.front().enemy);
+        CHECK(pres.hud.pulses.front().age_seconds == doctest::Approx(0.0f));
+    }
+
+    feed.send(make_death(10 + 256, true, false));
+    REQUIRE(feed.session->opponent_death_age().has_value());
+    CHECK(*feed.session->opponent_death_age() == doctest::Approx(2.0));
+    {
+        const auto pres = feed.frame();
+        REQUIRE(pres.hud.pulses.size() == 1);
+        CHECK(pres.hud.pulses.front().age_seconds == doctest::Approx(2.0f));
+    }
+
+    // Drive past 2.5 s while death phase continues (e.g., before round reset).
+    feed.send(make_death(10 + 320, true, false));
+    REQUIRE(feed.session->opponent_death_age().has_value());
+    CHECK(*feed.session->opponent_death_age() == doctest::Approx(2.5));
+    {
+        const auto pres = feed.frame();
+        REQUIRE(pres.hud.pulses.size() == 1);
+        CHECK(pres.hud.pulses.front().age_seconds == doctest::Approx(2.5f));
+    }
+
+    // Past MinimapPulseTime (5.0 s), the minimap death pulse stops.
+    feed.send(make_death(10 + 640, true, false));
+    REQUIRE(feed.session->opponent_death_age().has_value());
+    CHECK(*feed.session->opponent_death_age() == doctest::Approx(5.0));
+    CHECK(feed.frame().hud.pulses.empty());
+
+    // Local death driven past 2.0 s also advances death_age cleanly until freeze resets it.
+    auto reset = feed.duel(10 + 641, DuelPhase::freeze, false, 0, 2);
+    reset.players[0].movement.position = {0, 0, 2};
+    reset.players[1].movement.position = {0, 0, -4};
+    feed.send(std::move(reset));
+    CHECK_FALSE(feed.session->opponent_death_age().has_value());
+
+    feed.send(make_death(10 + 642, false, true));
+    auto self_past_swap = make_death(10 + 642 + 280, false, true);
+    self_past_swap.duel->deathTick = 10 + 642;
+    self_past_swap.duel->nextFreeze = 10 + 642 + 256;
+    feed.send(std::move(self_past_swap));
+    const auto self_pres = feed.frame();
+    REQUIRE(self_pres.death_age.has_value());
+    CHECK(*self_pres.death_age >= 2.0);
+}
+
+TEST_CASE("Minimap death pulse skips when enemy was not visible on minimap")
+{
+    using namespace av::net;
+    SnapshotFeed feed;
+
+    auto unseen = feed.duel(1, DuelPhase::fight, false);
+    unseen.players[0].movement.position = {0, 0, 2};
+    unseen.players[0].movement.view.yaw = 0;
+    // Place opponent behind the viewer so SightTracker never sees them.
+    unseen.players[1].movement.position = {0, 0, 12};
+    for (Tick t = 1; t <= 80; ++t) {
+        auto step_snap = unseen;
+        step_snap.tick = t;
+        feed.send(std::move(step_snap));
+    }
+    REQUIRE_FALSE(feed.session->minimap_enemy_visible());
+
+    auto killed = unseen;
+    killed.tick = 81;
+    killed.duel->phase = DuelPhase::death;
+    killed.duel->deathTick = 81;
+    killed.players[1].weapon.health = 0;
+    feed.send(std::move(killed));
+    REQUIRE(feed.session->opponent_death_age().has_value());
+    CHECK(feed.frame().hud.pulses.empty());
+}

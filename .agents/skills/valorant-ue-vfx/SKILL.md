@@ -97,3 +97,4 @@ Shader constant buffers:
 - `ParticleModulePivotOffset` is baked by Cascade even when `bEnabled == false`; all other disabled modules are skipped (`tools/skins/lib/cascade.cjs`).
 - Axis-locked sprites pointing down the barrel (`"axis": "x"`) must project `along` onto the camera plane in `vs_main` to avoid foreshortening (`engine/render/vfx/shader.inc`).
 - FXC `ParticleSpawnRotationOffset` (`[-90, 0, 0]`) and `2.54` inch-to-cm `StartSize` on bind-pose glTF meshes can rotate/scale inspect ribbons off-screen; normalize per-system when `boneLocal` already puts vertices in gun space (`tools/skins/lib/ninja-mesh-vfx.cjs`).
+- Corpse swap (`FXC_CorpseReplace`): `DefaultSwapDelay` is 2.0 s; `ChinaCorpse_SM` sits at root Y=0 while `ChinaCorpse_Light_SM` (`0.4` scale), hologram (`Alpha_Rotate=0.25` on `Gradient3soft_Beam_TEX`, `Emissive_OffsetV=-0.1`), and `MultiCircles_MI` ground ring (`UVPolar` `4*(uv-0.5)`) sit at +3 cm (`engine/render/vfx/corpse_puck.cpp`).
