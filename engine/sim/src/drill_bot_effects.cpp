@@ -154,16 +154,7 @@ bool smoke_blocks(Vec3 from, Vec3 to, const Frame& frame)
 // port: app/site/next/js/CnrSARj_.js (beautified 600-655) @f74986c
 double tag_scale(const Bot& bot, const Settings& settings)
 {
-    if (bot.tagType < 0) {
-        return 1;
-    }
-    const auto [duration, start, startTangent, endTangent] = settings.tag[bot.tagType];
-    const double t = std::clamp(bot.tagTime / duration, 0.0, 1.0);
-    const double squared = t * t;
-    const double cubed = squared * t;
-    return start * (2 * cubed - 3 * squared + 1)
-        + startTangent * (cubed - 2 * squared + t)
-        - 2 * cubed + 3 * squared + endTangent * (cubed - squared);
+    return eval_tag_scale(static_cast<std::int8_t>(bot.tagType), bot.tagTime, settings.tag);
 }
 
 }

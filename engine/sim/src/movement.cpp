@@ -200,8 +200,9 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
             const double t = player.landSlowElapsed / landSlowDuration_;
             landMultiplier = 1 + (curve(landCurve_, t) - 1) * player.landSlowIntensity;
         }
+        const double tagMultiplier = tag_scale(player);
         ground_velocity(player, wish, magnitude > 0, mode,
-                        gunRatio * (modifiers.zoomMoveRatio * landMultiplier), input.crouch);
+                        gunRatio * (modifiers.zoomMoveRatio * landMultiplier * tagMultiplier), input.crouch);
     }
 
     // port: BiMsX6Xn.js:48 (__aimBotClip) @91eb5be.
@@ -271,6 +272,16 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
     if (player.landSlowElapsed >= landSlowDuration_) {
         player.landSlowIntensity = 0;
     }
+    if (player.hitTagType >= 0) {
+        if (player.grounded) {
+            player.hitTagElapsed += tick_seconds;
+        }
+        if (static_cast<std::size_t>(player.hitTagType) >= hitTagCurves.size()
+            || player.hitTagElapsed >= hitTagCurves[player.hitTagType][0]) {
+            player.hitTagType = -1;
+            player.hitTagElapsed = 0;
+        }
+    }
     const bool stationary = length(player.velocity.x, player.velocity.z) == 0
         && player.velocity.y == 0;
     player.stationaryTicks = stationary ? player.stationaryTicks + 1 : 0;
@@ -317,6 +328,40 @@ int TickAccumulator::advance(double seconds)
     remainder_ = std::max(0.0, remainder_ - ticks * tick_seconds);
     constexpr double maxTicks = 8;
     return static_cast<int>(std::min(ticks, maxTicks));
+}
+
+double eval_tag_scale(std::int8_t tagType, double tagTime,
+                      std::span<const std::array<double, 4>> curves)
+{
+    if (tagType < 0 || static_cast<std::size_t>(tagType) >= curves.size()) {
+        return 1;
+    }
+    const auto [duration, start, startTangent, endTangent] = curves[tagType];
+    if (duration <= 0) {
+        return 1;
+    }
+    const double t = std::clamp(tagTime / duration, 0.0, 1.0);
+    const double squared = t * t;
+    const double cubed = squared * t;
+    return start * (2 * cubed - 3 * squared + 1)
+        + startTangent * (cubed - 2 * squared + t)
+        - 2 * cubed + 3 * squared + endTangent * (cubed - squared);
+}
+
+double tag_scale(const PlayerState& player)
+{
+    return eval_tag_scale(player.hitTagType, player.hitTagElapsed);
+}
+
+void apply_hit_tag(PlayerState& player, int type)
+{
+    if (type < 0 || static_cast<std::size_t>(type) >= hitTagCurves.size()) {
+        return;
+    }
+    if (hitTagCurves[type][1] <= tag_scale(player)) {
+        player.hitTagType = static_cast<std::int8_t>(type);
+        player.hitTagElapsed = 0;
+    }
 }
 
 }
