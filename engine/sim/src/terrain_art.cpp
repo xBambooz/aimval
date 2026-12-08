@@ -196,6 +196,7 @@ Piece split(const Face& face, int depth, bool floorFilter, const Contains& conta
 std::vector<Triangle> remove_buried_art(std::span<const Triangle> pawn,
                                         std::span<const Triangle> art,
                                         std::span<const std::uint8_t> surfaces,
+                                        std::span<const std::uint8_t> ignorePawn,
                                         double minNormal)
 {
     const double flatNormal = std::cos(degrees);
@@ -212,7 +213,8 @@ std::vector<Triangle> remove_buried_art(std::span<const Triangle> pawn,
         std::vector<Triangle> kept;
         kept.reserve(pawn.size() + art.size());
         for (std::size_t i = 0; i < art.size(); ++i) {
-            if (surfaces.empty() || surfaces[i] != 0) {
+            if ((surfaces.empty() || surfaces[i] != 0)
+                && (ignorePawn.empty() || ignorePawn[i] == 0)) {
                 kept.push_back(art[i]);
             }
         }
@@ -274,7 +276,8 @@ std::vector<Triangle> remove_buried_art(std::span<const Triangle> pawn,
     std::vector<Triangle> output;
     output.reserve(pawn.size() + art.size());
     for (std::size_t i = 0; i < art.size(); ++i) {
-        if (!surfaces.empty() && surfaces[i] == 0) {
+        if ((!surfaces.empty() && surfaces[i] == 0)
+            || (!ignorePawn.empty() && ignorePawn[i] != 0)) {
             continue;
         }
         const Face face = to_face(art[i]);
@@ -372,13 +375,24 @@ std::vector<Triangle> remove_ramp_art(std::span<const Triangle> pawn,
 std::vector<Triangle> filter_terrain_art(std::span<const Triangle> pawn,
                                          std::vector<Triangle> art,
                                          std::span<const std::uint8_t> surfaces,
-                                         double clearance, double margin)
+                                         double clearance, double margin,
+                                         std::span<const std::uint8_t> ignorePawn)
 {
     if (pawn.empty()) {
-        return art;
+        if (ignorePawn.empty()) {
+            return art;
+        }
+        std::vector<Triangle> kept;
+        kept.reserve(art.size());
+        for (std::size_t i = 0; i < art.size(); ++i) {
+            if (ignorePawn[i] == 0) {
+                kept.push_back(art[i]);
+            }
+        }
+        return kept;
     }
     const double minNormal = std::cos(44.765 * std::numbers::pi / 180);
-    auto filtered = remove_buried_art(pawn, art, surfaces, minNormal);
+    auto filtered = remove_buried_art(pawn, art, surfaces, ignorePawn, minNormal);
     art = std::vector<Triangle>{};
     return remove_ramp_art(pawn, std::move(filtered), clearance, margin, minNormal);
 }
