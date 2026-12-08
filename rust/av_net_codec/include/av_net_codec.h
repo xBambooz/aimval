@@ -244,6 +244,8 @@ typedef struct AvDuelState {
     uint8_t flag_failures;
     bool any_loadout;
     AvStr24 other_weapon;
+    uint8_t death_region[2], death_damage[2];
+    int8_t death_from[2];
 } AvDuelState;
 
 typedef struct AvSnapshot {

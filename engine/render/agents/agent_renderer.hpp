@@ -44,6 +44,9 @@ struct Instance {
     std::string_view skin;
     std::string_view death_clip;
     float death_age{};
+    unsigned death_region{1};
+    float death_damage{999};
+    glm::vec3 death_from{};
 };
 
 class Renderer {
