@@ -48,11 +48,25 @@ struct PlayerState {
     double jumpHighY = 0;
     double landSlowElapsed = 0;
     double landSlowIntensity = 0;
+    std::int8_t hitTagType = -1; // -1 none, 0 heavy, 1 light/far-shotgun, 2 wallpen.
+    double hitTagElapsed = 0;
     bool inKillVolume = false;
     // Set by the last movement step for ability wall handling.
     bool hitWall = false;
     Vec3 wallNormal{};
 };
+
+// VALORANT ForceModule_Tag_{Heavy,lIGHT,WallPen} curves (duration, start, startTangent, endTangent).
+inline constexpr std::array<std::array<double, 4>, 3> hitTagCurves{{
+    {0.75, 0.275, 0.0, 1.439593},
+    {0.5, 0.7, 0.05695083, 0.772504},
+    {0.35, 0.75, 0.0, 0.63453996},
+}};
+
+[[nodiscard]] double eval_tag_scale(std::int8_t tagType, double tagTime,
+                                    std::span<const std::array<double, 4>> curves = hitTagCurves);
+[[nodiscard]] double tag_scale(const PlayerState& player);
+void apply_hit_tag(PlayerState& player, int type);
 
 struct MovementPose {
     Vec3 feet{};
