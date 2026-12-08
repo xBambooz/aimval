@@ -4,11 +4,18 @@ Ryan's report (8 Dec 2026): playing a bot, some scenes made in the Duel editor n
 
 ## What the code does now
 
-- The live game server loads each map's scenes from the scene URL (`apps/server/map_cache.cpp`, `refresh_scenes` at 371 and `poll_scenes` at 379), not from the player's local files. The in-game editor (`game/screens/screen_duel_setups.cpp` 22 to 24, 152 to 176) only writes `%APPDATA%/AimVal/duels/<map>.json` and `.draft.json` locally; Ryan has no such folder, so his scenes come from the website Duel editor.
+- The live game server has no scene URL and starts with `--dev-duel-drafts`; its volume holds draft scenes. The in-game editor (`game/screens/screen_duel_setups.cpp` 22 to 24, 152 to 176) writes `%APPDATA%/AimVal/duels/<map>.json` and `.draft.json` locally. Those local files are not the server's scene set.
 - `engine/net/src/duel_setup.cpp` `validate_duel_list` (198 to 236) silently drops a scene and only calls `invalid(id, reason)` when: a spawn fails collision or kill volume validation (`check_spawns`), spawn capsules overlap, or the ID repeats. The movement capsule changed on 8 Dec (the valorant.json overlay was removed, so upstream capsule and step values apply), and the decoration collision work (docs/DECOR_COLLISION_SPEC.md) can change which spawns pass.
 - `engine/net/src/duels.cpp` `refresh_deck` (555 to 580) and `begin_round` (583 to 592) shuffle a deck of all valid scenes and play each once before repeating, and keep new scenes when the list refreshes mid session. A session ends at `sceneLimit` (50, 100, 200 or the rules default), and a map change clears the deck (line 541).
 
 ## Likely cause, to confirm first
+
+Investigation in progress: `scene_list` logs each rejection to server stderr, and
+`fetch_scenes` keeps a fetched revision only when validation leaves at least one scene.
+Ryan confirmed on 8 Dec 2026 that the live server has no scene URL and starts with
+`--dev-duel-drafts`. The volume holds drafts, so use the repository's
+`data/duels/*.draft.json` as the live scene set for this investigation. Rejection is
+not yet confirmed as the cause of the report.
 
 Scenes rejected by `validate_duel_list` on the server. Confirm by:
 1. Fetching the scene list the server uses for a map (the scene URL in the server config, read only) and counting scenes.
