@@ -104,20 +104,19 @@ void PlayerScreens::update_duel_setups()
     auto& drafts = duel_drafts_.at("setups");
     auto& approved = duel_approved_.at("setups");
     std::string entries, markers, fields;
+    const auto rejected_reason = [&](const auto& draft) {
+        const auto id = draft.value("id", std::string{});
+        if (const auto it = duel_rejected_reasons_.find(id); it != duel_rejected_reasons_.end()) return it->second;
+        if (draft.contains("reason") && draft["reason"].is_string()) return draft["reason"].template get<std::string>();
+        return std::string{};
+    };
     for (std::size_t i = 0; i < drafts.size(); ++i) {
-        const auto id = drafts[i].value("id", std::string{});
-        const auto name = drafts[i].value("name", id);
-        std::string reason;
-        if (const auto it = duel_rejected_reasons_.find(id); it != duel_rejected_reasons_.end()) {
-            reason = it->second;
-        } else if (drafts[i].contains("reason") && drafts[i]["reason"].is_string()) {
-            reason = drafts[i]["reason"].get<std::string>();
-        }
-        const auto reasonHtml = reason.empty() ? std::string{}
-            : std::format(" <span class='es-red-2'>({})</span>", markup(reason));
+        const auto name = drafts[i].value("name", drafts[i].value("id", std::string{}));
+        const auto tag = rejected_reason(drafts[i]).empty() ? std::string{}
+            : std::string("<span class='duel-rejected-tag es-red-2'>Rejected</span>");
         entries += std::format("<button action='duel-select' index='{}' class='creator-item {}'>"
-            "<span class='creator-item-name'>{}{}</span></button>",
-            i, i == duel_selected_ ? "is-on" : "", markup(name), reasonHtml);
+            "<span class='creator-item-name'>{}</span>{}</button>",
+            i, i == duel_selected_ ? "is-on" : "", markup(name), tag);
     }
     if (duel_selected_ < drafts.size()) {
         const auto& setup = drafts[duel_selected_];
@@ -135,7 +134,10 @@ void PlayerScreens::update_duel_setups()
         const auto& area = spawn.at("area");
         const auto& yaw = spawn.at("yaw");
         const auto found = find_setup(approved, setup.at("id"));
-        fields = std::format(
+        if (const auto reason = rejected_reason(setup); !reason.empty()) {
+            fields = std::format("<p class='duel-rejected-reason es-red-2'>Rejected: {}</p>", markup(reason));
+        }
+        fields += std::format(
             "<button action='duel-side' class='es-control'>Editing spawn {}</button>"
             "<label for='duel-name'>Setup name</label>"
             "<input id='duel-name' class='es-control' type='text' maxlength='80'/>"
