@@ -370,6 +370,8 @@ pub struct AvPlayerState {
     pub jump_high_y: f64,
     pub land_slow_elapsed: f64,
     pub land_slow_intensity: f64,
+    pub hit_tag_type: i8,
+    pub hit_tag_elapsed: f64,
     pub in_kill_volume: bool,
     pub weapon: AvWeaponSnapshot,
 }
@@ -389,6 +391,8 @@ impl Default for AvPlayerState {
             jump_high_y: 0.0,
             land_slow_elapsed: 0.0,
             land_slow_intensity: 0.0,
+            hit_tag_type: -1,
+            hit_tag_elapsed: 0.0,
             in_kill_volume: false,
             weapon: AvWeaponSnapshot::default(),
         }
@@ -665,6 +669,8 @@ fn player_from_c(p: &AvPlayerState) -> PlayerState {
         jump_high_y: p.jump_high_y,
         land_slow_elapsed: p.land_slow_elapsed,
         land_slow_intensity: p.land_slow_intensity,
+        hit_tag_type: p.hit_tag_type,
+        hit_tag_elapsed: p.hit_tag_elapsed,
         in_kill_volume: p.in_kill_volume,
         weapon: WeaponSnapshot {
             stance: p.weapon.stance,
@@ -698,6 +704,8 @@ fn player_to_c(p: &PlayerState) -> AvPlayerState {
         jump_high_y: p.jump_high_y,
         land_slow_elapsed: p.land_slow_elapsed,
         land_slow_intensity: p.land_slow_intensity,
+        hit_tag_type: p.hit_tag_type,
+        hit_tag_elapsed: p.hit_tag_elapsed,
         in_kill_volume: p.in_kill_volume,
         weapon: AvWeaponSnapshot {
             stance: p.weapon.stance,

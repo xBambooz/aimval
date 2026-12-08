@@ -3,6 +3,7 @@
 #include "av/sim/weapons.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <string>
@@ -94,15 +95,20 @@ struct CombatReport {
     return name;
 }
 
-[[nodiscard]] inline std::string_view combat_report_agent_texture(std::string_view agent_id) noexcept
+[[nodiscard]] inline std::string combat_report_agent_texture(std::string_view agent_id)
 {
     if (agent_id == "kayo" || agent_id == "grenadier") {
         return "/ui/hud/combat_report/agent_kayo.png";
     }
-    return {};
+    constexpr std::array agents{"astra", "bot", "breach", "brimstone", "chamber", "clove",
+        "cypher", "deadlock", "fade", "gekko", "harbor", "iso", "jett", "killjoy", "miks",
+        "neon", "omen", "phoenix", "raze", "reyna", "sage", "skye", "sova", "tejo", "veto",
+        "viper", "vyse", "waylay", "yoru"};
+    if (std::ranges::find(agents, agent_id) == agents.end()) return {};
+    return "/ui/hud/portraits/" + std::string(agent_id) + ".png";
 }
 
-[[nodiscard]] inline std::string_view combat_report_weapon_texture(std::string_view weapon_id) noexcept
+[[nodiscard]] inline std::string combat_report_weapon_texture(std::string_view weapon_id)
 {
     if (weapon_id == "vandal") {
         return "/ui/hud/combat_report/weapon_vandal.png";
@@ -110,7 +116,14 @@ struct CombatReport {
     if (weapon_id == "phantom") {
         return "/ui/hud/combat_report/weapon_phantom.png";
     }
-    return {};
+    constexpr std::array weapons{"ares", "bandit", "bladestorm", "bucky", "bulldog", "classic",
+        "frenzy", "ghost", "guardian", "headhunter", "judge", "marshal", "melee", "odin",
+        "operator", "outlaw", "sheriff", "shorty", "spectre", "stinger", "tourdeforce", "warden"};
+    if (std::ranges::find(weapons, weapon_id) == weapons.end()) return {};
+    if (weapon_id == "bladestorm") return "/ui/hud/abilities/jett_x.png";
+    if (weapon_id == "headhunter") return "/ui/hud/abilities/chamber_q.png";
+    if (weapon_id == "tourdeforce") return "/ui/hud/abilities/chamber_x.png";
+    return "/ui/hud/weapons/" + std::string(weapon_id) + ".png";
 }
 
 [[nodiscard]] inline CombatReport combat_report_fixture()

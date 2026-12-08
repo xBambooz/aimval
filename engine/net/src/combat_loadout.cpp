@@ -63,6 +63,16 @@ void CombatLoadout::reset(std::string_view start)
     gun_ = sim::equip_weapon(weapon());
 }
 
+bool CombatLoadout::rearm(std::string_view start)
+{
+    const auto* held = slots_[active_];
+    const auto age = gun_.tick;
+    reset(start);
+    if (held != slots_[active_]) return true;
+    gun_.tick = age;
+    return false;
+}
+
 bool CombatLoadout::select(int slot)
 {
     if (slot < 0 || slot >= static_cast<int>(slots_.size()) || slot == active_ || !slots_[slot])

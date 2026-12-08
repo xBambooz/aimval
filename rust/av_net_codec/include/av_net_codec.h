@@ -195,6 +195,8 @@ typedef struct AvPlayerState {
     double jump_high_y;
     double land_slow_elapsed;
     double land_slow_intensity;
+    int8_t hit_tag_type;
+    double hit_tag_elapsed;
     bool in_kill_volume;
     AvWeaponSnapshot weapon;
 } AvPlayerState;

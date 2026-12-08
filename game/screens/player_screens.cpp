@@ -454,8 +454,7 @@ bool PlayerScreens::has_asset(std::string_view virtual_path) const
     if (virtual_path.empty()) {
         return false;
     }
-    const auto rel = virtual_path.front() == '/' ? virtual_path.substr(1) : virtual_path;
-    return av::FileLayers::from_content(data_).resolve(std::filesystem::path(rel)).has_value();
+    return ui_.has_asset(virtual_path);
 }
 
 void PlayerScreens::update_duel_lobby()
