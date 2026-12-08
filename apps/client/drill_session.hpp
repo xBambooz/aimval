@@ -252,6 +252,9 @@ public:
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
     void resume();
+    // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
+    void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
+    void set_view_angles(double yaw, double pitch);
     [[nodiscard]] double alpha() const;
     [[nodiscard]] av::MapCamera camera(double fov) const;
     [[nodiscard]] av::MapCamera camera(double fov, double alpha) const;
@@ -383,6 +386,7 @@ private:
     av::vm::AimSway aim_spring_;
     av::vm::LandingCameraShake land_shake_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
+    std::array<int, 2> auto_move_{};
     bool jump_{}, reload_{}, alternate_{}, inspect_{}, click_{}, release_fire_{}, ads_held_{}, zoom2_held_{};
     double scope_opened_at_{-1e9};
     bool crouch_last_pressed_{}, crouch_toggled_{};
