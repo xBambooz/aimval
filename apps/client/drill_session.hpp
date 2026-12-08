@@ -249,6 +249,7 @@ public:
     void apply_input(const av::InputSample&, const PlayerSettings&, const Settings&);
     void set_headshot_effect(HeadshotEffect effect) { shot_effects_.set_headshot_effect(effect); }
     void set_tracer_skins(std::array<std::string, 3> skins) { tracer_skins_ = std::move(skins); }
+    void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
     void resume();
     [[nodiscard]] double alpha() const;
@@ -364,6 +365,7 @@ private:
     std::array<std::string, 3> slot_keys_{"1", "2", "3"};
     DrillShotEffects shot_effects_;
     std::array<std::string, 3> tracer_skins_;
+    std::array<bool, 3> inspect_clips_{};
     std::map<std::uint32_t, CombatParticipantReport> combat_participants_;
     CombatReport combat_report_;
     std::uint32_t killer_id_{};
