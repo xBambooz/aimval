@@ -782,7 +782,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             state.remove(room, peer, now);
             if (!room.endedAt && (room.seats[0] != Tag{} || room.bot)) {
                 if (!room.initialJoinUntil && !room.reconnectUntil)
-                    room.reconnectUntil = now + (has_human(room) ? emptyRoomTimeout : noHumanTimeout);
+                    room.reconnectUntil = now + (room.bot ? noHumanTimeout : emptyRoomTimeout);
                 room.simulation->wait_for_reconnect(now);
                 for (auto& member : room.players) member.moves = {};
                 room.hitboxes = {};
@@ -790,7 +790,8 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 room.end(now);
             }
         }
-        if (!room.endedAt && room.noHumanSince && now - *room.noHumanSince >= noHumanTimeout)
+        if (!room.endedAt && (room.bot || room.seats[0] == Tag{})
+            && room.noHumanSince && now - *room.noHumanSince >= noHumanTimeout)
             room.end(now);
         if (const auto deadline = room.admission_deadline(); deadline && now >= *deadline)
             room.end(now);
