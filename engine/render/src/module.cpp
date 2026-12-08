@@ -1,5 +1,7 @@
 #include "av/render/d3d11_renderer.hpp"
 
+#include "av/core/log.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -28,6 +30,16 @@ SIZE render_size(HWND window, bool stretched)
     return {width, height};
 }
 
+bool is_swapchain_lost(HRESULT hr) noexcept
+{
+    return hr == DXGI_ERROR_DEVICE_REMOVED ||
+           hr == DXGI_ERROR_DEVICE_RESET ||
+           hr == DXGI_ERROR_DEVICE_HUNG ||
+           hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ||
+           hr == DXGI_ERROR_INVALID_CALL ||
+           hr == DXGI_STATUS_MODE_CHANGED;
+}
+
 }
 
 D3D11Renderer::D3D11Renderer(HWND window, bool stretched, SIZE fixed_size)
@@ -38,13 +50,20 @@ D3D11Renderer::D3D11Renderer(HWND window, bool stretched, SIZE fixed_size)
                               D3D11_SDK_VERSION, &device_, nullptr, &context),
             "D3D11CreateDevice");
     require(context.As(&context_), "Query ID3D11DeviceContext1");
+    create_swapchain();
+}
 
-    ComPtr<IDXGIDevice> dxgi_device;
-    require(device_.As(&dxgi_device), "Query IDXGIDevice");
-    ComPtr<IDXGIAdapter> adapter;
-    require(dxgi_device->GetAdapter(&adapter), "GetAdapter");
+D3D11Renderer::~D3D11Renderer()
+{
+    if (frame_ready_) {
+        CloseHandle(frame_ready_);
+    }
+}
+
+void D3D11Renderer::create_swapchain()
+{
     ComPtr<IDXGIFactory2> factory;
-    require(adapter->GetParent(IID_PPV_ARGS(&factory)), "GetFactory");
+    require(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
 
     flags_ = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     ComPtr<IDXGIFactory5> factory5;
@@ -82,11 +101,36 @@ D3D11Renderer::D3D11Renderer(HWND window, bool stretched, SIZE fixed_size)
     if (!frame_ready_) {
         throw std::runtime_error("DXGI frame latency event is unavailable");
     }
+    factory_ = std::move(factory);
+    occluded_ = false;
 }
 
-D3D11Renderer::~D3D11Renderer()
+bool D3D11Renderer::recreate_swapchain()
 {
-    CloseHandle(frame_ready_);
+    if (context_) {
+        context_->ClearState();
+        context_->Flush();
+    }
+    target_.Reset();
+    swapchain_.Reset();
+    if (frame_ready_) {
+        CloseHandle(frame_ready_);
+        frame_ready_ = nullptr;
+    }
+    factory_.Reset();
+    occluded_ = false;
+    const auto size = fixed_size_.cx ? fixed_size_ : render_size(window_, stretched_);
+    if (!fixed_size_.cx && (size.cx <= 0 || size.cy <= 0 || IsIconic(window_))) {
+        return false;
+    }
+    try {
+        create_swapchain();
+        return true;
+    } catch (const std::exception& error) {
+        av::log(av::LogLevel::warning,
+                std::string("Swap chain recreation deferred: ") + error.what());
+        return false;
+    }
 }
 
 void D3D11Renderer::create_target()
@@ -103,13 +147,35 @@ bool D3D11Renderer::resize()
     if (size.cx <= 0 || size.cy <= 0 || IsIconic(window_)) {
         return false;
     }
+    if (!swapchain_ || (factory_ && !factory_->IsCurrent())) {
+        if (!recreate_swapchain()) {
+            return false;
+        }
+    }
+    if (occluded_) {
+        const HRESULT test = swapchain_->Present(0, DXGI_PRESENT_TEST);
+        if (test == DXGI_STATUS_OCCLUDED) {
+            return false;
+        }
+        if (is_swapchain_lost(test)) {
+            if (!recreate_swapchain()) {
+                return false;
+            }
+        } else if (SUCCEEDED(test)) {
+            occluded_ = false;
+        }
+    }
     const auto width = static_cast<UINT>(fixed_size_.cx ? fixed_size_.cx : size.cx);
     const auto height = static_cast<UINT>(fixed_size_.cy ? fixed_size_.cy : size.cy);
     if (width != width_ || height != height_) {
         context_->ClearState();
         target_.Reset();
-        require(swapchain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, flags_),
-                "ResizeBuffers");
+        const HRESULT hr = swapchain_->ResizeBuffers(
+            0, width, height, DXGI_FORMAT_UNKNOWN, flags_);
+        if (is_swapchain_lost(hr)) {
+            return recreate_swapchain();
+        }
+        require(hr, "ResizeBuffers");
         width_ = width;
         height_ = height;
         create_target();
@@ -119,7 +185,10 @@ bool D3D11Renderer::resize()
 
 void D3D11Renderer::wait_for_frame() const
 {
-    if (WaitForSingleObject(frame_ready_, 1000) == WAIT_FAILED) {
+    if (!frame_ready_ || IsIconic(window_) || occluded_) {
+        return;
+    }
+    if (WaitForSingleObject(frame_ready_, 250) == WAIT_FAILED) {
         throw std::runtime_error("DXGI frame latency wait failed");
     }
 }
@@ -176,9 +245,24 @@ void D3D11Renderer::draw_reference(double yaw, double pitch, double fov_16_9,
 
 bool D3D11Renderer::present(bool vsync)
 {
+    if (!swapchain_) {
+        return false;
+    }
     const auto result = swapchain_->Present(vsync ? 1 : 0,
         !vsync && tearing() ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    if (result == DXGI_STATUS_OCCLUDED) {
+        occluded_ = true;
+        return false;
+    }
+    if (is_swapchain_lost(result)) {
+        (void)recreate_swapchain();
+        return false;
+    }
+    if (result == DXGI_ERROR_WAS_STILL_DRAWING) {
+        return false;
+    }
     require(result, "Present");
+    occluded_ = false;
     return result == S_OK;
 }
 

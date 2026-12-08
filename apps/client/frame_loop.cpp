@@ -187,7 +187,7 @@ class RenderThread {
 public:
     template<class Draw>
     RenderThread(unsigned lag, Draw draw, std::uint64_t previous = 0,
-                 const av::Window* window = nullptr, RenderStageTracker* tracker = nullptr)
+                 av::Window* window = nullptr, RenderStageTracker* tracker = nullptr)
         : lag_(lag), progress_(CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle),
           window_(window), tracker_(tracker),
           submitted_(previous), completed_(previous)
@@ -239,9 +239,9 @@ public:
         finish();
     }
 
-    void wait_for_slot(std::uint64_t id)
+    [[nodiscard]] bool wait_for_slot(std::uint64_t id)
     {
-        wait_until(id > lag_ ? id - lag_ - 1 : 0);
+        return wait_until(id > lag_ ? id - lag_ - 1 : 0);
     }
 
     void begin(std::uint64_t id)
@@ -266,8 +266,11 @@ public:
     void flush()
     {
         stop();
-        wait_until(submitted_);
-        worker_.join();
+        if (wait_until(submitted_)) {
+            worker_.join();
+        } else {
+            finish();
+        }
     }
 
 private:
@@ -284,76 +287,85 @@ private:
     {
         if (worker_.joinable()) {
             stop();
-            // Also dispatch sent messages if unwinding from a game-thread exception.
-            const HANDLE handle = worker_.native_handle();
-            while (MsgWaitForMultipleObjectsEx(1, &handle, INFINITE, QS_SENDMESSAGE,
-                                               MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0 + 1) {
-                dispatch_sent();
+            // Bounded wait so shutdown never hangs if the render worker is stalled.
+            const auto pump = [this] {
+                return window_ ? window_->pump_messages() : true;
+            };
+            const auto result = av::wait_bounded_pumping(
+                worker_.native_handle(), 5000, 50, 2000, {},
+                [this](std::uint64_t waited_ms) { log_watchdog("finish", submitted_, waited_ms); },
+                pump);
+            if (result == av::WaitResult::signaled) {
+                worker_.join();
+            } else {
+                av::log(av::LogLevel::warning,
+                        "RenderThread::finish timed out waiting for worker; detaching");
+                worker_.detach();
             }
-            worker_.join();
         }
     }
 
-    static void dispatch_sent()
+    void log_watchdog(const char* context, std::uint64_t frame, std::uint64_t waited_ms)
     {
-        MSG message{};
-        PeekMessageW(&message, nullptr, WM_NULL, WM_NULL, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        std::uint64_t completed{};
+        std::uint64_t submitted{};
+        {
+            std::scoped_lock lock(mutex_);
+            completed = completed_;
+            submitted = submitted_;
+        }
+        const auto now = av::monotonic_ns();
+        const auto stage = tracker_
+            ? tracker_->stage.load(std::memory_order_acquire)
+            : RenderStage::idle;
+        const auto stage_start = tracker_
+            ? tracker_->started_ns.load(std::memory_order_relaxed)
+            : 0ULL;
+        const auto stage_ms = stage_start && now >= stage_start
+            ? (now - stage_start) / 1'000'000ULL : 0ULL;
+        const auto worker_frame = tracker_
+            ? tracker_->frame_id.load(std::memory_order_relaxed)
+            : 0ULL;
+        const auto messages = window_
+            ? window_->recent_messages_summary()
+            : std::string("unavailable");
+        av::log(av::LogLevel::warning, std::format(
+            "RenderThread::{} waited {} ms for frame {} (completed {}, submitted {}); "
+            "worker stage={} ({} ms, frame {}); recent window msgs: {}",
+            context, waited_ms, frame, completed, submitted,
+            stage_name(stage), stage_ms, worker_frame, messages));
     }
 
-    void wait_until(std::uint64_t frame)
+    bool wait_until(std::uint64_t frame)
     {
-        const auto wait_start = av::monotonic_ns();
-        std::uint64_t last_watchdog = wait_start;
-        for (;;) {
-            {
-                std::scoped_lock lock(mutex_);
-                if (error_) {
-                    std::rethrow_exception(error_);
-                }
-                if (completed_ >= frame) {
-                    return;
-                }
+        std::exception_ptr pending_error;
+        const auto ready = [&] {
+            std::scoped_lock lock(mutex_);
+            if (error_) {
+                pending_error = error_;
+                return true;
             }
-            const HANDLE event = progress_.get();
-            const DWORD result = MsgWaitForMultipleObjectsEx(
-                1, &event, 500, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
-            if (result == WAIT_OBJECT_0 + 1) {
-                dispatch_sent();
-            } else if (result == WAIT_TIMEOUT) {
-                const auto now = av::monotonic_ns();
-                if (now - wait_start >= 2'000'000'000ULL &&
-                    now - last_watchdog >= 2'000'000'000ULL) {
-                    last_watchdog = now;
-                    const auto waited_ms = (now - wait_start) / 1'000'000ULL;
-                    const auto stage = tracker_
-                        ? tracker_->stage.load(std::memory_order_acquire)
-                        : RenderStage::idle;
-                    const auto stage_start = tracker_
-                        ? tracker_->started_ns.load(std::memory_order_relaxed)
-                        : 0ULL;
-                    const auto stage_ms = stage_start && now >= stage_start
-                        ? (now - stage_start) / 1'000'000ULL : 0ULL;
-                    const auto worker_frame = tracker_
-                        ? tracker_->frame_id.load(std::memory_order_relaxed)
-                        : 0ULL;
-                    const auto messages = window_
-                        ? window_->recent_messages_summary()
-                        : std::string("unavailable");
-                    av::log(av::LogLevel::warning, std::format(
-                        "RenderThread::wait_until waited {} ms for frame {} (completed {}, submitted {}); "
-                        "worker stage={} ({} ms, frame {}); recent window msgs: {}",
-                        waited_ms, frame, completed_, submitted_,
-                        stage_name(stage), stage_ms, worker_frame, messages));
-                }
-            } else if (result != WAIT_OBJECT_0) {
-                throw std::runtime_error("Render completion wait failed");
-            }
+            return completed_ >= frame;
+        };
+        const auto pump = [this] {
+            return window_ ? window_->pump_messages() : true;
+        };
+        const auto result = av::wait_bounded_pumping(
+            progress_.get(), 5000, 50, 2000, ready,
+            [this, frame](std::uint64_t waited_ms) { log_watchdog("wait_until", frame, waited_ms); },
+            pump);
+        if (pending_error) {
+            std::rethrow_exception(pending_error);
         }
+        if (result == av::WaitResult::timed_out) {
+            log_watchdog("wait_until_timeout", frame, 5000);
+        }
+        return result == av::WaitResult::signaled;
     }
 
     unsigned lag_;
     std::unique_ptr<void, decltype(&CloseHandle)> progress_;
-    const av::Window* window_{};
+    av::Window* window_{};
     RenderStageTracker* tracker_{};
     std::thread worker_;
     std::mutex mutex_;
@@ -1745,7 +1757,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
         Frame frame{id};
         frame.viewmodel = viewmodel;
         if (!pace_online && render_thread) {
-            render_thread->wait_for_slot(id);
+            if (!render_thread->wait_for_slot(id)) {
+                if (window.closed()) {
+                    break;
+                }
+                input.drain(false);
+                Sleep(16);
+                continue;
+            }
         } else if (!pace_online && !minimized) {
             renderer.wait_for_frame();
         }
@@ -2143,7 +2162,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 next_background_frame = now - next_background_frame >= interval
                     ? now + interval : next_background_frame + interval;
                 if (render_thread) {
-                    render_thread->wait_for_slot(id);
+                    if (!render_thread->wait_for_slot(id)) {
+                        if (window.closed()) {
+                            break;
+                        }
+                        input.drain(false);
+                        Sleep(16);
+                        continue;
+                    }
                     render_thread->begin(id);
                 }
             }

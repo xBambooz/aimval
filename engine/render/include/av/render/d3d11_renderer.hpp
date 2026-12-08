@@ -27,6 +27,7 @@ public:
     [[nodiscard]] bool tearing() const noexcept;
     [[nodiscard]] bool resize();
     [[nodiscard]] bool present(bool vsync);
+    [[nodiscard]] bool recreate_swapchain();
     void wait_for_frame() const;
     void clear(const float (&color)[4]);
     void draw_reference(double yaw, double pitch, double fov_16_9,
@@ -34,6 +35,7 @@ public:
                         unsigned width = 0, unsigned height = 0);
 
 private:
+    void create_swapchain();
     void create_target();
 
     HWND window_;
@@ -47,6 +49,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context_;
     Microsoft::WRL::ComPtr<IDXGISwapChain2> swapchain_;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target_;
+    Microsoft::WRL::ComPtr<IDXGIFactory2> factory_;
+    bool occluded_{};
 };
 
 }
