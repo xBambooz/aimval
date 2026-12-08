@@ -393,8 +393,6 @@ void PlayerScreens::apply_translations()
         translate_id("btn-overlay-settings", "Settings");
         translate_id("btn-overlay-leave", "Leave");
     } else if (screen_ == Screen::buy_menu) {
-        translate_id("buy-title", "Buy");
-        translate_id("buy-close", "Close");
     } else if (screen_ == Screen::settings) {
         translate_id("settings-title", "Settings");
         translate_id("nav-back", "Back");
@@ -951,6 +949,14 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             update_ = true;
         }
     }
+    if (screen == Screen::buy_menu) {
+        const std::array<unsigned, 2> size{renderer.width(), renderer.height()};
+        if (size != buy_size_ || !buy_menu_drawn_ ||
+            !(*buy_menu_drawn_ == menus_.buy_state())) {
+            buy_size_ = size;
+            update_ = true;
+        }
+    }
     if (std::abs(fov_ - fov) > 1e-6 || reflex_available_ != reflex_available) {
         fov_ = fov;
         reflex_available_ = reflex_available;
@@ -1003,6 +1009,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             document_->AddEventListener("mousemove", this);
             document_->AddEventListener("mousescroll", this);
             document_->AddEventListener("keyup", this);
+        }
+        if (screen == Screen::buy_menu) {
+            document_->AddEventListener("mouseover", this);
+            buy_menu_drawn_.reset();
+            buy_hover_.clear();
         }
         if (screen == Screen::drills) {
             document_->AddEventListener("mouseover", this);
@@ -1160,7 +1171,11 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         return;
     }
     if (event.GetId() == Rml::EventId::Mouseover) {
-        handle_lobby_hover(event.GetTargetElement());
+        if (screen_ == Screen::buy_menu) {
+            hover_buy(event.GetTargetElement());
+        } else {
+            handle_lobby_hover(event.GetTargetElement());
+        }
         return;
     }
     if (event.GetId() == Rml::EventId::Keydown) {
@@ -1511,8 +1526,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
             value == "seen" ? MatchOverlayAction::flag_seen :
             value == "angle" ? MatchOverlayAction::flag_angle : MatchOverlayAction::flag_other;
         menus_.request_match_overlay(command);
-    } else if (action == "buy-weapon") {
-        menus_.request_buy_weapon(element->GetAttribute<Rml::String>("weapon", {}));
+    } else if (action == "buy-weapon" || action == "buy-armor") {
+        menus_.request_buy(element->GetAttribute<Rml::String>("item", {}));
     } else if (action == "buy-close") {
         menus_.close_buy_menu();
     } else if (action == "resume") {
@@ -1553,29 +1568,188 @@ bool PlayerScreens::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
     return ui_.process_message(menus_.window_, msg, wp, lp);
 }
 
-void PlayerScreens::update_buy_menu()
+std::string PlayerScreens::buy_icon(std::string_view id) const
 {
-    const auto active = menus_.buy_weapon();
-    if (buy_menu_weapon_ == active) return;
-    buy_menu_weapon_ = active;
-    std::string html;
-    for (const auto& [group, weapons] : menus_.duel_buy_groups()) {
-        html += std::format("<div class='buy-group'><h2 class='es-muted'>{}</h2>", markup(group));
-        for (const auto& id : weapons) {
-            auto icon = std::format("/local/equipment-icons/{}.png",
-                                    id == "tourdeforce" ? "tour-de-force" : id);
-            if (!has_asset(icon)) icon = std::format("/ui/hud/weapons/{}.png", id);
-            const auto icon_html = has_asset(icon)
-                ? std::format("<img class='buy-weapon-icon' src='{}'/>", markup(icon))
-                : std::string{};
+    auto icon = std::format("/local/equipment-icons/{}.png",
+                            id == "tourdeforce" ? "tour-de-force" : id);
+    if (!has_asset(icon)) icon = std::format("/ui/hud/weapons/{}.png", id);
+    return has_asset(icon) ? icon : std::string{};
+}
+
+namespace {
+
+std::string buy_number(double value)
+{
+    auto text = std::format("{:.2f}", value);
+    while (text.back() == '0') text.pop_back();
+    if (text.back() == '.') text.pop_back();
+    return text;
+}
+
+std::string buy_bar(std::string_view label, const std::string& value, double fill)
+{
+    return std::format(
+        "<div class='buy-bar'><span class='es-muted'>{}</span><span>{}</span></div>"
+        "<div class='buy-track'><div style='width: {:.1f}%;'></div></div>",
+        label, value, std::clamp(fill, 0.0, 1.0) * 100);
+}
+
+}
+
+std::string PlayerScreens::buy_detail(const std::string& id, const BuyState& state) const
+{
+    const bool armor = av::sim::buy_is_armor(id);
+    auto html = std::format("<div class='buy-dname'>{}</div><div class='buy-dcat es-muted'>{}</div>",
+                            markup(av::sim::buy_name(id)), av::sim::buy_category(id));
+    if (const auto icon = buy_icon(id); !icon.empty()) {
+        html += std::format("<div class='buy-dicon'><img src='{}' style='max-width: {}px; "
+                            "max-height: 56px;'/></div>", markup(icon), armor ? 56 : 116);
+    }
+    const auto& data = menus_.buy_data();
+    if (armor) {
+        const auto& values = data.at("armor").at(id);
+        const double points = values.at(0), absorb = values.at(1), pool = values.at(2);
+        html += buy_bar("Armor value", std::format("{} points", buy_number(points)), points / 50);
+        html += buy_bar("Damage absorbed", std::format("{}%", std::lround(absorb * 100)), absorb);
+        html += std::format("<div class='buy-note es-muted'>{}</div>", pool > 0
+            ? std::format("Armor takes damage first; 3 s after leaving combat it refills from a "
+                          "{}-point regeneration pool.", buy_number(pool))
+            : std::format("Armor absorbs {}% of each hit and breaks after absorbing {} points.",
+                          std::lround(absorb * 100), buy_number(points)));
+    } else if (data.at("weapons").contains(id)) {
+        const auto& stats = data.at("weapons").at(id);
+        const double rate = stats.at("fireRatePerSecond"), magazine = stats.at("magazineSize");
+        const double run = stats.at("baseRunSpeedMetersPerSecond");
+        const int pellets = stats.at("pelletsPerShot");
+        const auto& ranges = stats.at("damageByDistance");
+        const double body = ranges.at(0).at("body");
+        html += buy_bar("Fire rate", std::format("{} /s", buy_number(rate)), rate / 16);
+        html += buy_bar("Body damage",
+            pellets > 1 ? std::format("{}x{}", std::lround(body), pellets)
+                        : std::format("{}", std::lround(body)), body * pellets / 150);
+        html += buy_bar("Magazine", std::format("{} rounds", buy_number(magazine)), magazine / 50);
+        html += buy_bar("Run speed", std::format("{:.2f} m/s", run), run / 5.74);
+        html += std::format("<div class='buy-bar'><span class='es-muted'>Reload</span>"
+                            "<span>{} s</span></div>",
+                            buy_number(stats.at("reloadSeconds")));
+        html += "<div class='buy-table'><div class='buy-row es-muted'>"
+                "<span class='buy-range'>Range</span><span>Head</span><span>Body</span>"
+                "<span>Legs</span></div>";
+        for (const auto& band : ranges) {
             html += std::format(
-                "<button action='buy-weapon' weapon='{}' class='buy-weapon es-control{}'>"
-                "<span>{}</span>{}</button>",
-                markup(id), id == active ? " es-red-wash" : "", markup(title_case(id)), icon_html);
+                "<div class='buy-row'><span class='buy-range'>{}-{}</span>"
+                "<span class='es-red'>{}</span><span>{}</span><span class='es-muted'>{}</span></div>",
+                buy_number(band.at("startMeters")), buy_number(band.at("endMeters")),
+                std::lround(band.at("head").get<double>()),
+                std::lround(band.at("body").get<double>()),
+                std::lround(band.at("legs").get<double>()));
         }
         html += "</div>";
+        if (pellets > 1) {
+            html += std::format("<div class='buy-note es-muted'>Damage per pellet; {} pellets "
+                                "per shot</div>", pellets);
+        }
     }
-    set_text(document_, "buy-groups", html);
+    const bool owned = id == (armor ? state.armor : state.gun);
+    html += std::format("<div class='buy-dfoot {}'>{}</div>", owned ? "es-owned" : "es-muted",
+        owned ? (armor ? "Already equipped" : "Using this one")
+              : (armor ? "Click a slot to equip" : "Click a slot to switch"));
+    return html;
+}
+
+void PlayerScreens::fit_buy_stage(unsigned width, unsigned height)
+{
+    auto* stage = document_->GetElementById("buy-stage");
+    if (!stage) return;
+    const double fit = std::min(width / 1116.0, height / 677.0);
+    const double scale = fit > 0 ? std::min(fit, std::max(fit * .75, .85)) : 1;
+    stage->SetProperty("transform", std::format("scale({:.4f})", scale));
+}
+
+void PlayerScreens::hover_buy(Rml::Element* element)
+{
+    while (element && !element->HasAttribute("item")) element = element->GetParentNode();
+    if (!element) return;
+    const auto id = element->GetAttribute<Rml::String>("item", {});
+    if (id == buy_hover_) return;
+    buy_hover_ = id;
+    set_text(document_, "buy-detail", buy_detail(id, menus_.buy_state()));
+}
+
+void PlayerScreens::update_buy_menu()
+{
+    const auto state = menus_.buy_state();
+    fit_buy_stage(buy_size_[0], buy_size_[1]);
+    if (buy_menu_drawn_ && *buy_menu_drawn_ == state) return;
+    buy_menu_drawn_ = state;
+    constexpr std::array<std::array<int, 2>, 5> columns{
+        {{20, 136}, {174, 200}, {379, 225}, {609, 205}, {832, 122}}};
+    std::string html;
+    const auto head = [&](std::string_view title, int x, int y, int width) {
+        html += std::format("<div class='buy-head es-muted' style='left: {}px; top: {}px; "
+                            "width: {}px;'>{}</div>", x, y, width, title);
+    };
+    int previous = -1;
+    for (const auto& group : av::sim::buy_groups()) {
+        const auto [x, width] = columns[static_cast<std::size_t>(group.column)];
+        const bool split = group.column == 1 || group.column == 3;
+        const bool lower = group.column == previous;
+        previous = group.column;
+        head(group.title, x, lower ? 345 : 8, width);
+        const double top = lower ? 373 : 37;
+        const double bottom = split && !lower ? 335 : 630;
+        const auto count = static_cast<double>(group.items.size());
+        const double height = (bottom - top - 6 * (count - 1)) / count;
+        double y = top;
+        for (const auto item : group.items) {
+            const std::string id(item);
+            const bool armor = group.column == 4;
+            const bool owned = id == (armor ? state.armor : state.gun);
+            const bool original =
+                id == (armor ? state.original.armor : state.original.gun);
+            html += std::format(
+                "<button action='{}' item='{}' class='buy-tile{}' style='left: {}px; "
+                "top: {:.1f}px; width: {}px; height: {:.1f}px;'>",
+                armor ? "buy-armor" : "buy-weapon", id, owned ? " es-owned-wash" : "",
+                x, y, width, height);
+            if (const auto icon = buy_icon(id); !icon.empty()) {
+                html += std::format(
+                    "<div class='buy-icon-box{}'><img src='{}' style='max-width: {:.0f}px; "
+                    "max-height: {:.0f}px;'/></div>", armor ? " gear" : "", markup(icon),
+                    width * (armor ? .46 : .76), height * (armor ? .46 : .44));
+            }
+            if (owned || original) {
+                html += "<div class='buy-chips'>";
+                if (owned) {
+                    html += std::format("<div class='es-owned-chip'>{}</div>",
+                                        armor ? "Equipped" : "In use");
+                }
+                if (original) html += "<div class='buy-orig'>Default</div>";
+                html += "</div>";
+            }
+            html += std::format("<div class='buy-name'>{}</div></button>",
+                                markup(av::sim::buy_name(id)));
+            y += height + 6;
+        }
+    }
+    head("Details", 966, 8, 144);
+    const auto shown = buy_hover_.empty()
+        ? (av::sim::buy_is_gun(state.gun) ? state.gun : std::string("vandal")) : buy_hover_;
+    html += std::format("<div id='buy-detail'>{}</div><div class='buy-line'></div>",
+                        buy_detail(shown, state));
+    if (!state.notice.empty()) {
+        html += std::format("<div class='buy-foot single es-red'><span>{}</span></div>", markup(state.notice));
+    } else if (state.carry.empty()) {
+        html += std::format(
+            "<div class='buy-foot single es-muted'><span>Clicking a gun equips it and resumes "
+            "play; buying armor keeps the menu open; [{}] or Esc closes</span></div>", markup(state.key));
+    } else {
+        html += std::format(
+            "<div class='buy-foot es-muted'><span class='es-text'>{}</span><span>Clicking a gun "
+            "resumes play, armor keeps the menu open; [{}] closes, Esc goes back to pause</span>"
+            "</div>", markup(state.carry), markup(state.key));
+    }
+    set_text(document_, "buy-stage", html);
 }
 
 }

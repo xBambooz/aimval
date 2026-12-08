@@ -29,6 +29,10 @@ body.es-ui-performance .es-scrim { background-color: #0e1117; }
 .es-red-2      { color: #ff6b77; }
 .es-red-d      { background-color: #c42f3c; }
 .es-red-wash   { background-color: rgba(255, 70, 85, 0.14); }
+/* buy-menu-v1 (app/theme-esports.css:2644-2773 @91eb5be). */
+.es-owned      { color: #22ffc4; }
+.es-owned-wash { background-color: #22ffc421; border-color: #22ffc4b3; }
+.es-owned-chip { background-color: #22ffc4; color: #06231b; }
 .es-green      { color: #4ade80; }
 .es-amber      { color: #ffd23f; }
 .es-head       { font-family: Bahnschrift; }
