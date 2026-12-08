@@ -696,6 +696,14 @@ TEST_CASE("Texture filtering changes preserve addressing and mip limits")
 
 TEST_CASE("D3D11Renderer recreates its swap chain and recovers cleanly")
 {
+    // A scheduled task under an S4U logon has no visible window station, and DXGI refuses
+    // window swap chains there with DXGI_ERROR_NOT_CURRENTLY_AVAILABLE.
+    USEROBJECTFLAGS flags{};
+    if (!GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &flags, sizeof(flags), nullptr)
+        || !(flags.dwFlags & WSF_VISIBLE)) {
+        MESSAGE("Swap chain test requires an interactive window station");
+        return;
+    }
     av::Window window(av::WindowOptions{1, true, true, true});
     av::D3D11Renderer renderer(window.handle(), false, SIZE{320, 180});
     REQUIRE(renderer.target() != nullptr);
