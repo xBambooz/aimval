@@ -603,6 +603,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     unsigned peak_visible_bots = 0;
     std::optional<double> capture_started;
     bool captured = false;
+    int buy_menu_frames = 0;
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
     RenderStageTracker stage_tracker;
@@ -805,7 +806,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 death_captured = true;
             }
         }
-        if (solo && options.output && !captured && frame.room_ready && frame.network_stats.rtt_ms) {
+        if (solo && options.output && !captured && frame.room_ready && frame.network_stats.rtt_ms
+            && (!options.buy_menu || (buy_menu_visible && ++buy_menu_frames > 4))) {
             if (!capture_started) capture_started = frame.drill_seconds;
             if (frame.drill_seconds - *capture_started >= options.weapon_view.seconds) {
                 auto temporary = *options.output;
@@ -979,6 +981,72 @@ nlohmann::json run(const Options& options, const Settings& settings,
             [&](int slot) { return session.viewmodel_weapon(slot); },
             session.active_slot(), active_ui_prefs());
     };
+    int armor_points = 0;
+    const auto buy_key_label = [&] {
+        const auto& binds = menus->settings().binds;
+        const auto it = binds.find("buyMenu");
+        if (it != binds.end() && it->is_array() && !it->empty() && it->front().is_number_integer()) {
+            const int code = it->front().get<int>();
+            if (code >= '0' && code <= 'Z') return std::string(1, static_cast<char>(code));
+        }
+        return std::string("B");
+    };
+    const auto buy_pressed = [&](const av::InputSample& sample) {
+        const auto& binds = menus->settings().binds;
+        const auto it = binds.find("buyMenu");
+        return it != binds.end() && it->is_array() &&
+            std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
+                return edge.down && std::ranges::any_of(*it, [&](const auto& code) {
+                    return code.is_number_integer() && code.template get<int>() == edge.key;
+                });
+            });
+    };
+    const auto drill_buy_state = [&] {
+        BuyState state;
+        state.gun = drill->active_weapon();
+        state.armor = drill->armor_kind();
+        state.original = drill->buy_original();
+        state.carry = av::sim::buy_carry_text(av::sim::carried_buy(
+            menus->settings().drill_loadouts, drill->id(), state.original));
+        state.key = buy_key_label();
+        return state;
+    };
+    const auto duel_buy_state = [&] {
+        BuyState state;
+        state.gun = std::string(online->start_weapon());
+        state.armor = !online->bought_armor().empty() ? online->bought_armor()
+            : armor_points > 25 ? "heavy" : armor_points > 0 ? "light" : "";
+        state.key = buy_key_label();
+        return state;
+    };
+    // Load packs for every slot after a purchase changed one of them.
+    const auto reload_drill_weapons = [&] {
+        preload_slot_viewmodels(
+            [&](int slot) -> std::string_view { return drill->slot_weapon(slot); },
+            [&](int slot) { return drill->skin_key(slot); },
+            [&](int slot) { return drill->viewmodel_weapon(slot); },
+            -1, active_ui_prefs());
+        drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+        drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
+            slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
+            slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
+        for (int slot = 0; audio && slot < 3; ++slot) {
+            if (!drill->slot_weapon(slot).empty()) {
+                audio->preload(drill->slot_weapon(slot), slot_skins[slot].id);
+            }
+        }
+        const auto& held = drill->active_weapon();
+        crosshair.emplace(renderer.device(), root,
+                          av::sniper_scope(std::wstring(held.begin(), held.end())));
+    };
+    const auto start_with_carry = [&] {
+        if (drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
+                drill->id(), drill->buy_original()))) {
+            reload_drill_weapons();
+            return;
+        }
+        preload_viewmodels(*drill);
+    };
     bool record_saved = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         const auto& result = run.stats;
@@ -1018,6 +1086,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (audio) audio->stop_ambience();
     };
     bool awaiting_escape_release = false;
+    bool buy_from_pause = false;
+    bool buy_capture_opened = false;
+    std::uint64_t buy_notice_until = 0;
+    const auto refuse_buy = [&] { buy_notice_until = av::monotonic_ns() + 2'000'000'000; };
     bool awaiting_agent_release = false;
     unsigned menu_frames = 0;
     std::string creator_ambience_map;
@@ -1109,9 +1181,48 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 online.reset();
                 online_in_summary = false;
             }
-            if (const auto picked = menus->poll_buy_weapon(); !picked.empty() && online) {
-                online->buy_weapon(picked);
-                first_game_frame = true;
+            if (const auto item = menus->poll_buy(); !item.empty() && menus->buy_menu_open()) {
+                const bool armor = av::sim::buy_is_armor(item);
+                if (online) {
+                    const auto& duel = online->client().latest().duel;
+                    if (!duel || duel->phase != av::net::DuelPhase::freeze) {
+                        refuse_buy();
+                        menus->close_buy_menu();
+                    } else if (armor) {
+                        online->buy_armor(item);
+                        menus->set_buy_state(duel_buy_state());
+                    } else {
+                        if (item != online->start_weapon()) online->buy_weapon(item);
+                        menus->close_buy_menu();
+                    }
+                    first_game_frame = true;
+                } else if (drill) {
+                    bool bought = true;
+                    if (armor) {
+                        bought = drill->buy_armor(item);
+                        if (bought) {
+                            menus->remember_drill_buy(drill->id(), item, drill->buy_original());
+                        }
+                    } else if (item != drill->active_weapon()) {
+                        stop_render_thread();
+                        bought = drill->buy_weapon(item);
+                        if (bought) {
+                            menus->remember_drill_buy(drill->id(), item, drill->buy_original());
+                            load_off_window_thread(reload_drill_weapons);
+                            if (quit_during_load) break;
+                        }
+                        if (options.threaded) start_render_thread(id - 1);
+                    }
+                    auto state = drill_buy_state();
+                    if (!bought) state.notice = std::string(av::sim::buyRefusedNotice);
+                    menus->set_buy_state(std::move(state));
+                    if (bought && !armor) {
+                        menus->close_buy_menu();
+                        drill->resume();
+                        previous_frame_time = av::monotonic_ns();
+                        first_game_frame = true;
+                    }
+                }
             }
             const auto request = menus->poll_match_overlay();
             const auto overlay_action = request.action;
@@ -1186,7 +1297,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             load_off_window_thread([&] {
                                 drill.emplace(root, chosen, menus->settings().rank,
                                     menus->ui_prefs().agent, menus->movement_ruleset());
-                                preload_viewmodels(*drill);
+                                start_with_carry();
                                 if (!drill_draw) {
                                     drill_draw.emplace(renderer.device(), root);
                                 }
@@ -1703,6 +1814,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         (void)audio->start_ambience(menus->selected().map);
                     }
                     if (action == MenuAction::start) {
+                        menus->close_buy_menu();
                         const auto chosen = menus->selected();
                         const auto launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
@@ -1720,7 +1832,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
-                            preload_viewmodels(*drill);
+                            start_with_carry();
                             drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                             drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
                                 slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
@@ -1865,8 +1977,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 input.drain(false);
                 continue;
             }
-            if (online && menus->buy_menu_open()) {
+            if (menus->buy_menu_open()) {
                 menus->close_buy_menu();
+                if (drill) {
+                    menus->set_match_controls(local_match_controls());
+                    menus->open_match_overlay();
+                }
                 first_game_frame = true;
                 awaiting_escape_release = true;
                 input.drain(false);
@@ -1898,31 +2014,54 @@ nlohmann::json run(const Options& options, const Settings& settings,
             awaiting_agent_release = true;
             continue;
         }
-        if (menus && online && !menus->match_overlay_open()) {
+        if (menus && online) {
             const auto& duel = online->client().latest().duel;
-            const bool can_buy = duel && duel->phase == av::net::DuelPhase::freeze;
-            if (menus->buy_menu_open() && !can_buy) {
-                menus->close_buy_menu();
-                first_game_frame = true;
-            } else if (can_buy) {
-                const auto& binds = menus->settings().binds;
-                const auto it = binds.find("buyMenu");
-                if (it != binds.end() && it->is_array() &&
-                    std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
-                        return edge.down && std::ranges::any_of(*it, [&](const auto& code) {
-                            return code.is_number_integer() && code.template get<int>() == edge.key;
-                        });
-                    })) {
-                    if (menus->buy_menu_open()) {
-                        menus->close_buy_menu();
-                        first_game_frame = true;
-                    } else {
-                        menus->set_buy_weapon(std::string(online->start_weapon()));
-                        menus->open_buy_menu();
-                    }
+            const bool freeze = duel && duel->phase == av::net::DuelPhase::freeze;
+            const bool pressed = buy_pressed(sample);
+            if (options.buy_menu && !buy_capture_opened && freeze && online->client().snapshot_count()) {
+                buy_capture_opened = true;
+                menus->set_buy_state(duel_buy_state());
+                menus->open_buy_menu();
+            } else if (menus->buy_menu_open()) {
+                if (!freeze || pressed) {
+                    menus->close_buy_menu();
+                    first_game_frame = true;
                     input.drain(false);
                     continue;
                 }
+            } else if (pressed && duel && !menus->match_overlay_open()) {
+                if (freeze) {
+                    menus->set_buy_state(duel_buy_state());
+                    menus->open_buy_menu();
+                    input.drain(false);
+                    continue;
+                }
+                refuse_buy();
+            }
+        } else if (menus && drill && buy_pressed(sample)) {
+            if (menus->buy_menu_open()) {
+                menus->close_buy_menu();
+                if (buy_from_pause) {
+                    menus->set_match_controls(local_match_controls());
+                    menus->open_match_overlay();
+                } else {
+                    drill->resume();
+                    previous_frame_time = av::monotonic_ns();
+                }
+                first_game_frame = true;
+                input.drain(false);
+                continue;
+            }
+            if (!drill->result().complete && !drill->result().playerDied) {
+                if (drill->buy_allowed()) {
+                    buy_from_pause = menus->match_overlay_open();
+                    if (buy_from_pause) menus->close_match_overlay();
+                    menus->set_buy_state(drill_buy_state());
+                    menus->open_buy_menu();
+                    input.drain(false);
+                    continue;
+                }
+                refuse_buy();
             }
         }
         if (options.auto_walk && (drill || online)) {
@@ -1984,7 +2123,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (audio) update_audio_volume();
         if (drill) {
             const auto now = av::monotonic_ns();
-            if (!match_overlay) {
+            if (!match_overlay && !buy_menu) {
                 const auto switch_start = av::monotonic_ns();
                 const int previous_slot = drill->active_slot();
                 const bool fast_test = options.play_test && !options.smoke && !options.auto_walk &&
@@ -2355,12 +2494,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
         }
         frame.weapon.left_handed = left_handed;
+        if (av::monotonic_ns() < buy_notice_until) {
+            frame.room_status = std::string(av::sim::buyRefusedNotice);
+        }
         if (presentation) {
             const auto& p = *presentation;
             frame.viewmodel = slot_viewmodels[p.slot];
             active_skin = slot_skins[p.slot].id;
             frame.kill_skin = active_skin;
             frame.hud = p.crosshair;
+            armor_points = presentation->hud.armor.value_or(0);
             frame.damage_angle = p.damage_angle;
             frame.ingame_hud = std::move(presentation->hud);
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))

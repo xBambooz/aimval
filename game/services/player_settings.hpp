@@ -55,6 +55,8 @@ struct AngleAidPresets {
 }
 
 struct PlayerSettings {
+    // Per drill buy menu picks (upstream drill-loadout-v1).
+    nlohmann::json drill_loadouts = nlohmann::json::object();
     double sensitivity{1};
     double ads{1};
     double scope{1};
