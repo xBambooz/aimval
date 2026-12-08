@@ -660,7 +660,7 @@ void exclude_corrode_grass(std::unordered_set<std::string>& excluded)
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 41533-41542, 43016-43046) @f74986c
-TerrainArt load_terrain_art(const fs::path& file, const json& doc)
+TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFilter)
 {
     constexpr std::string_view suffix = ".collision.json";
     const auto filename = file.filename().string();
@@ -724,7 +724,7 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc)
     std::size_t cableTriangles = 0;
     const auto mapId = doc.at("map").get<std::string>();
     auto expanded = expand_art(parsed.get(), glb_document(glb), excluded, cables,
-                               decor_exclusions_for(mapId), cableTriangles);
+                               decorFilter ? decor_exclusions_for(mapId) : nullptr, cableTriangles);
     if (fs::exists(surfaces)) {
         // Upstream falls back to unlabelled art when the surface bake cannot be used.
         try {
