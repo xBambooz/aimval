@@ -66,12 +66,12 @@ void DrillAudio::positioned(av::audio::Cue cue, std::string_view weapon,
 }
 
 void DrillAudio::enemy_fire(std::string_view weapon, av::sim::Vec3 source,
-                            av::sim::Vec3 direction, bool occluded, bool drill)
+                            av::sim::Vec3 direction, bool occluded)
 {
     const auto point = position(source);
     const auto shot = position(direction);
     const auto mix = bank_.spatial_mix(av::audio::Cue::enemy, listener_, point, occluded,
-                                       weapon, drill, shot);
+                                       weapon, shot);
     play(av::audio::Cue::enemy, weapon, {}, 1, point, mix);
     if (trace_enabled_) {
         const auto aspect = bank_.gunfire_aspect(listener_, point, shot);
@@ -572,7 +572,7 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
         if (bot != round.bots().end()) {
             const auto& equipped = bot->body->weapon;
             const auto weapon = equipped ? std::string_view(*equipped) : "vandal";
-            enemy_fire(weapon, shot.origin, shot.direction, false, true);
+            enemy_fire(weapon, shot.origin, shot.direction);
         }
     }
 }
