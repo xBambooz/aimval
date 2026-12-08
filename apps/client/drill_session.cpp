@@ -1059,6 +1059,24 @@ void DrillSession::write_minimap_markers(std::vector<MinimapMarker>& markers, bo
     }
 }
 
+void DrillSession::write_minimap_pulses(std::vector<MinimapPulse>& pulses) const
+{
+    pulses.clear();
+    if (!drill_.doc.environment.map || drill_.doc.environment.map->empty()) {
+        return;
+    }
+    constexpr double kMinimapPulseTime = 5.0;
+    for (const auto& bot : bots()) {
+        if (bot.alive || !bot.visible || !bot.deathTick || *bot.deathTick < bot.bornTick) continue;
+        const double age = (round_.tick() - *bot.deathTick) * av::sim::tick_seconds;
+        if (age >= 0.0 && age < kMinimapPulseTime) {
+            pulses.push_back({static_cast<float>(bot.position.x + bot.offset.x),
+                              static_cast<float>(bot.position.z + bot.offset.z),
+                              0.f, static_cast<float>(age), true, true});
+        }
+    }
+}
+
 AngleAidSettings DrillSession::active_angle_aids(const PlayerSettings& player) const
 {
     if (drill_.item.type != DrillType::aim) {
@@ -1385,6 +1403,7 @@ SessionPresentation DrillSession::presentation() const
     const bool show_minimap_order = route_session_ && route_session_->ready() &&
         angle_aids_.kill_order && !result().complete && !result().playerDied;
     write_minimap_markers(h.markers, show_minimap_order);
+    write_minimap_pulses(h.pulses);
     return out;
 }
 

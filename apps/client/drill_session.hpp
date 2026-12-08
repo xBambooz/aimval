@@ -356,6 +356,7 @@ private:
     std::shared_ptr<const std::vector<HeadWallLine>> head_wall_lines_;
     std::array<double, 3> wall_lines_view_{};
     void write_minimap_markers(std::vector<MinimapMarker>& markers, bool with_order) const;
+    void write_minimap_pulses(std::vector<MinimapPulse>& pulses) const;
     std::string agent_;
     av::sim::DrillRound round_;
     DrillLoadout loadout_;
