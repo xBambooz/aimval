@@ -330,3 +330,69 @@ TEST_CASE("Duel wide and jiggle peek stay smooth without jumps and match shared 
         CHECK(occludedFrames > 0);
     }
 }
+
+TEST_CASE("Duel hit slow replicates in snapshot and matches client prediction")
+{
+    using namespace av;
+    using namespace av::net;
+    const auto data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    const std::array floor{
+        sim::Triangle{{{-20, 0, -20}, {20, 0, 20}, {20, 0, -20}}},
+        sim::Triangle{{{-20, 0, -20}, {-20, 0, 20}, {20, 0, 20}}}};
+    const auto map = std::make_shared<const MovementMap>(MovementMap{
+        sim::CollisionWorld(floor), {}, sim::ProjectileWorld()});
+    auto rules = std::make_shared<DuelRules>(data / "rulesets");
+    const auto movement = network_movement_rules();
+    auto setups = std::make_shared<std::vector<DuelSetup>>();
+    setups->push_back({"tag",
+        {{{{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 0.0, 0.0, {0.0, 0.0, 0.0}},
+          {{0.0, 0.0, -8.0}, {0.0, 0.0, -8.0}, 0.0, 0.0, {0.0, 0.0, -8.0}}}},
+        2, tickRate * 10, 1});
+
+    const auto secret = random_secret();
+    Rooms rooms(1, secret, [&](std::string_view, std::string_view) {
+        return make_duel_simulation(map, movement, rules, setups, 107, "classic", 1);
+    });
+    const auto room = create_test_room(rooms, secret);
+    auto make_client = [&] {
+        return Client(issue_token(secret, room, 1030),
+            [&](PlayerState p, const sim::PlayerInput& in) {
+                return predict_movement(p, in, movement, map->collision, "classic");
+            });
+    };
+    std::array clients{make_client(), make_client()};
+    constexpr std::array<UdpEndpoint, 2> endpoints{{{10, 9100}, {10, 9101}}};
+    Tick tGlobal = 0;
+    const SendPacket serverSend = [&](UdpEndpoint to, std::string_view bytes) {
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (to == endpoints[i]) clients[i].receive(bytes, tGlobal);
+        }
+    };
+    for (Tick t = 0; t < 400; ++t) {
+        tGlobal = t;
+        for (std::size_t i = 0; i < 2; ++i) {
+            sim::PlayerInput in;
+            const auto duel = clients[i].latest().duel;
+            if (duel && duel->phase == DuelPhase::fight) {
+                if (i == 0 && clients[0].latest().players[1].weapon.health == 10000) {
+                    in.shotCount = 1;
+                } else if (i == 1) {
+                    in.moveAxes[1] = 127;
+                }
+            }
+            const auto msg = clients[i].step(t, in, {});
+            if (!msg.empty()) rooms.receive(endpoints[i], msg, t, t * 1000, serverSend);
+        }
+        (void)rooms.step(t, serverSend);
+        if (clients[1].latest().players[1].movement.hitTagType == 0) {
+            const auto& pred = clients[1].predicted().movement;
+            const auto& auth = clients[1].latest().players[1].movement;
+            CHECK(pred.hitTagType == 0);
+            CHECK(pred.hitTagElapsed >= auth.hitTagElapsed);
+            CHECK(pred.hitTagElapsed <= auth.hitTagElapsed + 0.1);
+            CHECK(std::hypot(pred.velocity.x, pred.velocity.z) < movement.weapon_run_speed("classic") * 0.5);
+            break;
+        }
+    }
+    CHECK(clients[1].latest().players[1].movement.hitTagType == 0);
+}
