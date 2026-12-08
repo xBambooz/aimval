@@ -282,6 +282,10 @@ struct Playback {
 
 Playback playback(const Effect& effect, const Frame& frame)
 {
+    if ((effect.hip_only && frame.ads >= 0.5f) ||
+        (effect.ads_only && frame.ads < 0.5f)) {
+        return {false};
+    }
     if (effect.on_ads) return {frame.ads > 0, frame.ads, 1 - frame.ads};
     if (effect.on_idle) return {};
     float elapsed;
@@ -300,6 +304,34 @@ Playback playback(const Effect& effect, const Frame& frame)
     }
     return {timed_active(effect, elapsed), timed_life(effect, elapsed),
             std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f)};
+}
+
+bool is_muzzle_effect(const Effect& effect)
+{
+    return !effect.arms && (effect.bone == "Muzzle" || effect.bone == "MuzzlePoint");
+}
+
+glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4& mount,
+                       const glm::mat4& bone_world)
+{
+    const bool muzzle = is_muzzle_effect(effect);
+    const float scale = muzzle ? frame.muzzle_ads_scale : 1.f;
+    Effect scaled = effect;
+    if (scale != 1.f) {
+        scaled.location *= scale;
+    }
+    glm::mat4 world = mount * bone_world * local_matrix(scaled);
+    if (muzzle && frame.muzzle_override) {
+        const glm::vec3 target = *frame.muzzle_override +
+            glm::mat3(mount * bone_world) * (scaled.location * .01f);
+        if (effect.hip_only || effect.ads_only) {
+            world[3] = glm::vec4(target, 1.f);
+        } else if (frame.ads > 0.f) {
+            const float blend = std::clamp(frame.ads, 0.f, 1.f);
+            world[3] = glm::vec4(glm::mix(glm::vec3(world[3]), target, blend), 1.f);
+        }
+    }
+    return world;
 }
 
 
@@ -608,17 +640,19 @@ std::vector<Placement> System::placements(const Frame& frame) const
         const auto& bone_world = effect.arms && !frame.arms_bone_world.empty() ? frame.arms_bone_world : frame.bone_world;
         const auto& mount = effect.arms && !frame.arms_bones.empty() ? frame.arms_mount : frame.mount;
         const int bone = find_effect_bone(bones, effect.bone);
-        if (bone < 0) {
+        const bool use_override = is_muzzle_effect(effect) &&
+            (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
+        if (bone < 0 && !use_override) {
             placement.active = false;
             result.push_back(std::move(placement));
             continue;
         }
-        placement.bone = bones[static_cast<std::size_t>(bone)];
-        const auto index = static_cast<std::size_t>(bone);
-        const auto world = mount * bone_world[index] * local_matrix(effect);
+        placement.bone = bone >= 0 ? bones[static_cast<std::size_t>(bone)] : effect.bone;
+        const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
+        const auto world = effect_world(effect, frame, mount, bw);
         placement.center = glm::vec3{world[3]};
         placement.axis_locked = !effect.axis.empty();
-        placement.extent = effect.extent;
+        placement.extent = effect.extent * (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
         placement.pivot = effect.pivot;
         placement.sprite = effect.kind == Kind::sprite;
         if (placement.axis_locked) {
@@ -671,11 +705,13 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         const auto& bone_world = effect.arms && !frame.arms_bone_world.empty() ? frame.arms_bone_world : frame.bone_world;
         const auto& mount = effect.arms && !frame.arms_bones.empty() ? frame.arms_mount : frame.mount;
         const auto bone = find_effect_bone(bones, effect.bone);
-        if (bone < 0) {
+        const bool use_override = is_muzzle_effect(effect) &&
+            (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
+        if (bone < 0 && !use_override) {
             continue;
         }
-        const auto index = static_cast<std::size_t>(bone);
-        const auto world = mount * bone_world[index] * local_matrix(effect);
+        const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
+        const auto world = effect_world(effect, frame, mount, bw);
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)
                          : effect.kind == Kind::sprite ? s.sprite : s.beam;
 
@@ -692,7 +728,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                    lut ? 1.f : gradient ? 2.f : 0.f};
         cb.shape = {effect.fresnel.x, effect.fresnel.y, effect.gradient.x, effect.gradient.y};
         // Sprite and beam sizes are given in centimeters and the view space is in meters.
-        const float extent_scale = effect.scale_curve.empty() ? 1.f : curve_at(effect.scale_curve, state.age);
+        const float extent_scale = (effect.scale_curve.empty() ? 1.f : curve_at(effect.scale_curve, state.age)) *
+            (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
         cb.extent = {effect.extent * (.01f * extent_scale), effect.pivot, effect.jitter * .01f};
         cb.style = {effect.additive ? 1.f : 0.f, effect.ribbon * .01f, effect.mote_loop};
         cb.mote_offset = {effect.mote_offset, 0};

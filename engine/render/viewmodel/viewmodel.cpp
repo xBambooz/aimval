@@ -1322,6 +1322,8 @@ struct Viewmodel::Impl {
     std::vector<Mesh> meshes;
     ViewTextures textures;
     std::unique_ptr<vfx::System> effects;
+    std::optional<vfx::MuzzleSpec> muzzle_spec_;
+    bool generic_muzzle_{};
     std::optional<av::agents::KayoTintTable> tints;
     std::array<std::filesystem::path, 4> kayo_pack_candidates;
     bool kayo_load_attempted{};
@@ -1700,16 +1702,84 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
 
     // Skin effects (docs/SKINS_VFX.md): skins listed in data/skins/registry.json bring a descriptor
     // and the meshes the importer packed next to the viewmodel.
+    std::string weapon_key(id);
+    if (weapon_key == "viewmodel" || weapon_key == "default-vandal") {
+        weapon_key = "vandal";
+    } else if (weapon_key.starts_with("default-")) {
+        weapon_key.erase(0, 8);
+    }
     const auto registry_path = root / "data/skins/registry.json";
     if (std::filesystem::is_regular_file(registry_path)) {
-        if (const auto entry = vfx::find_skin(read_json(registry_path), id);
-            entry && !entry->vfx.empty() && std::filesystem::is_regular_file(root / entry->vfx)) {
-            effects = std::make_unique<vfx::System>(gpu,
-                vfx::parse_descriptor(read_json(root / entry->vfx), entry->chroma),
-                parse(blob(pack, stem + ".vfx.json")), blob(pack, stem + ".vfx.bin").bytes,
-                [&](const std::string& name, bool color) {
-                    return texture(name, color, {255, 255, 255, 255}).legacy.Get();
-                });
+        const auto registry = read_json(registry_path);
+        if (const auto entry = vfx::find_skin(registry, id)) {
+            if (registry.contains("skins") && registry.at("skins").is_array()) {
+                for (const auto& skin : registry.at("skins")) {
+                    if (skin.value("family", std::string{}) == entry->family &&
+                        skin.contains("weapon") && skin.at("weapon").is_string()) {
+                        weapon_key = skin.at("weapon").get<std::string>();
+                        break;
+                    }
+                }
+            }
+            if (!entry->vfx.empty() && std::filesystem::is_regular_file(root / entry->vfx)) {
+                effects = std::make_unique<vfx::System>(gpu,
+                    vfx::parse_descriptor(read_json(root / entry->vfx), entry->chroma),
+                    parse(blob(pack, stem + ".vfx.json")), blob(pack, stem + ".vfx.bin").bytes,
+                    [&](const std::string& name, bool color) {
+                        return texture(name, color, {255, 255, 255, 255}).legacy.Get();
+                    });
+            }
+        }
+    }
+    const auto muzzle_path = root / "data/weapons/muzzle.json";
+    if (std::filesystem::is_regular_file(muzzle_path)) {
+        muzzle_spec_ = vfx::find_muzzle_spec(read_json(muzzle_path), weapon_key);
+    }
+    if (!effects) {
+        std::filesystem::path upstream_root;
+        char* upstream_env = nullptr;
+        std::size_t upstream_len = 0;
+        if (_dupenv_s(&upstream_env, &upstream_len, "AIMVAL_UPSTREAM") == 0 && upstream_env) {
+            upstream_root = upstream_env;
+            std::free(upstream_env);
+        } else {
+            upstream_root = root / ".upstream/open-aim";
+        }
+        const auto vm_dir = upstream_root / "app/site/aim-viewmodel";
+        const auto upstream_muzzle_path = vm_dir / "muzzle.5073054cbb.json";
+        if (std::filesystem::is_regular_file(upstream_muzzle_path)) {
+            if (auto generic_desc = vfx::build_generic_muzzle_descriptor(
+                    read_json(upstream_muzzle_path), weapon_key)) {
+                auto load_upstream_tex = [&](const std::string& name, bool color) -> ID3D11ShaderResourceView* {
+                    if (name.empty()) {
+                        return texture("", color, {255, 255, 255, 255}).legacy.Get();
+                    }
+                    const auto key = "upstream:" + name + (color ? ":color" : ":linear");
+                    if (const auto it = textures.find(key); it != textures.end()) {
+                        return it->second.legacy.Get();
+                    }
+                    auto tex_file = vm_dir / name;
+                    if (!std::filesystem::is_regular_file(tex_file)) {
+                        tex_file = upstream_root / "base/aim-viewmodel" / name;
+                    }
+                    if (!std::filesystem::is_regular_file(tex_file)) {
+                        return texture("", color, {255, 255, 255, 255}).legacy.Get();
+                    }
+                    std::ifstream in(tex_file, std::ios::binary | std::ios::ate);
+                    const auto size = static_cast<std::size_t>(in.tellg());
+                    in.seekg(0);
+                    std::vector<std::byte> bytes(size);
+                    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
+                    const auto decoded = av::assets::decode_image(
+                        bytes, name, color ? av::assets::ImageUsage::color : av::assets::ImageUsage::linear);
+                    return textures.emplace(key, upload(gpu, decoded, color, false))
+                        .first->second.legacy.Get();
+                };
+                effects = std::make_unique<vfx::System>(
+                    gpu, std::move(*generic_desc), json::object(), std::span<const std::byte>{},
+                    load_upstream_tex);
+                generic_muzzle_ = true;
+            }
         }
     }
 
@@ -2491,10 +2561,16 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         const auto& arms_rig_ref = use_kayo_arms ? kayo_arms->rig : arms;
         const auto& arms_world_ref = use_kayo_arms ? kaw : aw;
         const std::vector<glm::mat4> arms_bones(arms_world_ref.begin(), arms_world_ref.end());
+        std::optional<glm::vec3> muzzle_override;
+        if (muzzle_spec_) {
+            muzzle_override = vfx::blend_muzzle_point(*muzzle_spec_, ads, input.left_handed);
+        }
+        const float muzzle_ads_scale = generic_muzzle_ ? 1.f : glm::mix(1.f, 0.35f, ads);
         const vfx::Frame effect_frame{cb.projection, gun_mount, gun.names, gun_bones,
                                       input.seconds, input.fire_seconds, input.equip_seconds,
                                       input.reload_seconds, pose.inspect_seconds, ads,
-                                      mount, arms_rig_ref.names, arms_bones, input.fire_heavy};
+                                      mount, arms_rig_ref.names, arms_bones, input.fire_heavy,
+                                      muzzle_override, muzzle_ads_scale};
         // Dev aid: AIMVAL_VFX_DIAG=<path> prints the animated Muzzle frame next to every effect's
         // resolved center and long axis at the captured fire time, so a muzzle offset can be measured
         // instead of guessed.

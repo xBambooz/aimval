@@ -1,4 +1,6 @@
+#include "av/render/d3d11_renderer.hpp"
 #include "av/render/scene_target.hpp"
+#include "av/platform/window.hpp"
 #include "av/assets/pack.hpp"
 #include "av/core/file_layers.hpp"
 #include "agents/ground_shadows.hpp"
@@ -690,4 +692,20 @@ TEST_CASE("Texture filtering changes preserve addressing and mip limits")
         CHECK(desc.AddressW == D3D11_TEXTURE_ADDRESS_CLAMP);
         CHECK(desc.MaxLOD == D3D11_FLOAT32_MAX);
     }
+}
+
+TEST_CASE("D3D11Renderer recreates its swap chain and recovers cleanly")
+{
+    av::Window window(av::WindowOptions{1, true, true, true});
+    av::D3D11Renderer renderer(window.handle(), false, SIZE{320, 180});
+    REQUIRE(renderer.target() != nullptr);
+    const auto* before_target = renderer.target();
+    REQUIRE(renderer.recreate_swapchain());
+    CHECK(renderer.target() != nullptr);
+    CHECK(renderer.target() != before_target);
+    CHECK(renderer.resize());
+    renderer.wait_for_frame();
+    const float bg[]{0.1f, 0.2f, 0.3f, 1.0f};
+    renderer.clear(bg);
+    (void)renderer.present(false);
 }

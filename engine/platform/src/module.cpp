@@ -1,7 +1,10 @@
 #include "av/platform/window.hpp"
 
+#include "av/core/clock.hpp"
+
 #include <algorithm>
 #include <array>
+#include <format>
 #include <stdexcept>
 #include <system_error>
 
@@ -49,9 +52,31 @@ MONITORINFO get_monitor(std::optional<unsigned> index)
     throw std::system_error(GetLastError(), std::system_category(), operation);
 }
 
+bool pump_posted_non_raw_input()
+{
+    MSG message{};
+    // Leave WM_INPUT in the queue for the buffered read.
+    while (PeekMessageW(&message, nullptr, 0, WM_INPUT - 1, PM_REMOVE) ||
+           PeekMessageW(&message, nullptr, WM_INPUT + 1, 0xffff, PM_REMOVE)) {
+        if (message.message == WM_QUIT) {
+            return false;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return true;
 }
 
-Window::Window(const WindowOptions& options) : no_activate_(options.no_activate)
+void dispatch_sent_messages()
+{
+    MSG message{};
+    PeekMessageW(&message, nullptr, WM_NULL, WM_NULL, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+}
+
+}
+
+Window::Window(const WindowOptions& options)
+    : no_activate_(options.no_activate), borderless_(options.borderless)
 {
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) &&
         !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),
@@ -109,22 +134,95 @@ Window::~Window()
 
 bool Window::pump_messages()
 {
-    MSG message{};
-    // Leave WM_INPUT in the queue for the buffered read.
-    while (PeekMessageW(&message, nullptr, 0, WM_INPUT - 1, PM_REMOVE) ||
-           PeekMessageW(&message, nullptr, WM_INPUT + 1, 0xffff, PM_REMOVE)) {
-        if (message.message == WM_QUIT) {
-            return false;
-        }
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+    if (!pump_posted_non_raw_input()) {
+        return false;
     }
     return !closed_;
+}
+
+WaitResult wait_bounded_pumping(
+    HANDLE handle,
+    std::uint64_t timeout_ms,
+    std::uint64_t slice_ms,
+    std::uint64_t watchdog_ms,
+    const std::function<bool()>& ready,
+    const std::function<void(std::uint64_t waited_ms)>& on_watchdog,
+    const std::function<bool()>& pump_posted)
+{
+    const auto pump = [&] {
+        dispatch_sent_messages();
+        return pump_posted ? pump_posted() : pump_posted_non_raw_input();
+    };
+    if (ready && ready()) {
+        return WaitResult::signaled;
+    }
+    const auto start_ns = av::monotonic_ns();
+    const auto timeout_ns = timeout_ms * 1'000'000ULL;
+    const auto watchdog_ns = watchdog_ms * 1'000'000ULL;
+    std::uint64_t last_watchdog_ns = start_ns;
+    // Exclude QS_RAWINPUT so buffered WM_INPUT records do not spin the wait loop.
+    constexpr DWORD wake_mask =
+        QS_SENDMESSAGE | QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | QS_PAINT | QS_TIMER | QS_MOUSE | QS_KEY;
+    for (;;) {
+        if (!pump()) {
+            return WaitResult::quit;
+        }
+        if (ready && ready()) {
+            return WaitResult::signaled;
+        }
+        const auto now_ns = av::monotonic_ns();
+        const auto elapsed_ns = now_ns >= start_ns ? (now_ns - start_ns) : 0ULL;
+        if (watchdog_ns > 0 && on_watchdog && elapsed_ns >= watchdog_ns &&
+            now_ns - last_watchdog_ns >= watchdog_ns) {
+            last_watchdog_ns = now_ns;
+            on_watchdog(elapsed_ns / 1'000'000ULL);
+        }
+        if (elapsed_ns >= timeout_ns) {
+            return WaitResult::timed_out;
+        }
+        const auto remaining_ms = (timeout_ns - elapsed_ns + 999'999ULL) / 1'000'000ULL;
+        const auto step_ms = std::max<std::uint64_t>(
+            1ULL, slice_ms ? std::min(slice_ms, remaining_ms) : remaining_ms);
+        const DWORD wait_result = MsgWaitForMultipleObjectsEx(
+            handle ? 1 : 0, handle ? &handle : nullptr,
+            static_cast<DWORD>(step_ms), wake_mask, MWMO_INPUTAVAILABLE);
+        if (wait_result == WAIT_OBJECT_0 && handle) {
+            if (!ready) {
+                return WaitResult::signaled;
+            }
+            if (ready()) {
+                return WaitResult::signaled;
+            }
+        } else if (wait_result == WAIT_FAILED) {
+            return WaitResult::timed_out;
+        }
+    }
 }
 
 bool Window::focused() const noexcept
 {
     return !no_activate_ && GetForegroundWindow() == handle_ && !IsIconic(handle_);
+}
+
+std::string Window::recent_messages_summary() const
+{
+    const auto now_ms = GetTickCount64();
+    const std::size_t count = std::min(recent_message_cursor_, recent_messages_.size());
+    if (count == 0) {
+        return "none";
+    }
+    const std::size_t start = recent_message_cursor_ - count;
+    std::string out;
+    for (std::size_t i = start; i < recent_message_cursor_; ++i) {
+        if (!out.empty()) {
+            out += "; ";
+        }
+        const auto& entry = recent_messages_[i % recent_messages_.size()];
+        const auto age_ms = now_ms >= entry.time_ms ? (now_ms - entry.time_ms) : 0;
+        out += std::format("0x{:04x}(wp=0x{:x},lp=0x{:x},-{}ms)",
+                           entry.message, entry.wp, entry.lp, age_ms);
+    }
+    return out;
 }
 
 LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -135,6 +233,13 @@ LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wp, LPARAM 
     }
     const auto self = reinterpret_cast<Window*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (self) {
+        if (message != WM_MOUSEMOVE && message != WM_SETCURSOR &&
+            message != WM_NCHITTEST && message != WM_NCMOUSEMOVE) {
+            self->recent_messages_[self->recent_message_cursor_++ % self->recent_messages_.size()] = {
+                message, static_cast<std::uintptr_t>(wp), static_cast<std::intptr_t>(lp),
+                GetTickCount64(),
+            };
+        }
         switch (message) {
         case WM_CLOSE:
             self->closed_ = true;
@@ -142,6 +247,12 @@ LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wp, LPARAM 
         case WM_MOUSEACTIVATE:
             if (self->no_activate_) {
                 return MA_NOACTIVATE;
+            }
+            break;
+        case WM_NCRBUTTONUP:
+        case WM_CONTEXTMENU:
+            if (self->borderless_) {
+                return 0;
             }
             break;
         case WM_DPICHANGED: {
