@@ -7,6 +7,7 @@
 
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
+#include "av/core/sight.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/net/simulation.hpp"
 
@@ -1219,14 +1220,14 @@ TEST_CASE("Duels confirmed body and leg hits spawn blood and the winner's viewmo
     CAPTURE(last_result_equip);
     CHECK(last_result_equip > first_result_equip);
 
-    // The next scene starts with a clean equip and idle, not stuck fire, reload or inspect.
+    // The next scene starts idle, not stuck in fire, reload or inspect, and the gun that stayed
+    // in hand does not equip again.
     const auto vm = first.weapon_view(1.0);
     CAPTURE(vm.equip_seconds);
     CAPTURE(vm.fire_seconds);
     CAPTURE(vm.reload_seconds);
     CAPTURE(vm.inspect_seconds);
-    CHECK(vm.equip_seconds >= 0.f);
-    CHECK(vm.equip_seconds < 1.5f);
+    CHECK(vm.equip_seconds >= last_result_equip);
     CHECK(vm.fire_seconds < 0.f);
     CHECK(vm.reload_seconds < 0.f);
     CHECK(vm.inspect_seconds < 0.f);
@@ -2150,4 +2151,69 @@ TEST_CASE("Weapon inventory column populates slots, keybinds, and renders switch
         const auto drill_png = (out_dir / "drill-1080p.png").string();
         CHECK(stbi_write_png(drill_png.c_str(), 1920, 1080, 4, pixels.data(), 1920 * 4) != 0);
     }
+}
+
+TEST_CASE("A later Duel scene keeps the gun in hand, so aim opens at once")
+{
+    using namespace av::net;
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    const std::array floor{
+        Triangle{{{-20, 0, -20}, {20, 0, 20}, {20, 0, -20}}},
+        Triangle{{{-20, 0, -20}, {-20, 0, 20}, {20, 0, 20}}}};
+    auto terrain = std::make_shared<av::net::MovementMap>(
+        av::net::MovementMap{CollisionWorld(floor), {}, ProjectileWorld{}});
+    RoomRequest request;
+    request.map = "ascent";
+    request.mode = "duels";
+    request.weapon = "vandal";
+    request.bot = "iron";
+    request.preview = json::parse(R"({
+        "map": "ascent", "setups": [{
+            "id": "start", "freezeSeconds": 0.5, "timeLimit": 20, "weight": 1,
+            "sides": {
+                "attacker": {"spawn":{"area":[[0,0,2],[0,0,2]],"yaw":[0,0]}},
+                "defender": {"spawn":{"area":[[0,0,-8],[0,0,-8]],"yaw":[3.14159,3.14159]}}
+            }
+        }]
+    })");
+    OnlineSession duel(connect_local_duel(root, std::move(request), terrain, 105), root);
+    PlayerSettings player;
+    player.binds = av::read_json(root / "data/input/default-binds.json");
+    player.ads_toggle = false;
+    Settings settings{};
+    settings.yaw_per_count = .01;
+    settings.pitch_limit = 89;
+    settings.fov_16_9 = 103;
+    const auto& snapshot = duel.client().latest();
+    const auto tick = [&](const av::InputSample& sample = {}) {
+        duel.step(sample, player, settings, tick_seconds, {}, true);
+    };
+    const auto key = [&](const char* action, bool down) {
+        av::InputSample sample;
+        sample.edges.push_back({player.binds.at(action).at(0).get<unsigned>(), down, 0});
+        tick(sample);
+    };
+    for (int i = 0; i < 256 && (!snapshot.duel || !snapshot.duel->round); ++i) tick();
+    REQUIRE(snapshot.duel);
+    REQUIRE(snapshot.duel->round == 1);
+    CHECK(snapshot.duel->phase == DuelPhase::freeze);
+    for (int i = 0; i < 4; ++i) tick();
+    CHECK(duel.weapon_view(1).equip_seconds < .2f); // The first scene equips, as a drill does.
+    for (int i = 0; i < 192; ++i) tick();
+    REQUIRE(snapshot.duel->phase == DuelPhase::fight);
+    key("skipVote", true);
+    key("skipVote", false);
+    for (int i = 0; i < 64; ++i) tick();
+    REQUIRE(snapshot.duel->round == 1);
+    key("ads", true); // Held across the scene change.
+    for (int i = 0; i < 512 && snapshot.duel->round == 1; ++i) tick();
+    REQUIRE(snapshot.duel->round == 2);
+    for (int i = 0; i < 8; ++i) tick();
+    CHECK(snapshot.duel->phase == DuelPhase::fight);
+    const auto view = duel.weapon_view(1);
+    CHECK(view.equip_seconds > 1.2f); // No equip replay, so the aim pose is not held back.
+    CHECK(av::sight::ads_open(view.ads));
+    key("ads", false);
+    for (int i = 0; i < 64; ++i) tick();
+    CHECK_FALSE(av::sight::ads_open(duel.weapon_view(1).ads));
 }

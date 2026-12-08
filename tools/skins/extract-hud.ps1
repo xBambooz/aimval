@@ -5,7 +5,9 @@
 param(
     [string]$Assets = $(if ($env:AIMVAL_ASSETS) { $env:AIMVAL_ASSETS } else { 'C:/Users/Ryan/source/repos/AimVal/assets-local' }),
     [string]$GameGuard = '',
-    [string]$Cue4ParseDir = ''
+    [string]$Cue4ParseDir = '',
+    # Only the combat report agent portraits, leaving every other HUD texture as it is.
+    [switch]$PortraitsOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -48,7 +50,8 @@ try {
         'UI/Screens/Shared/Icons/Armor/TX_UI_HUD_Shield_ChannelPack|' +
         'UI/Screens/Shared/Icons/Weapons/Icons/TX_Hud_|' +
         'UI/InGame/HUD/Shared/Textures/(AbilityCharges/TX_UI_|TX_bottomhud_|TX_hud_bottom_|TX_character_container_(endpoint_top|socrebg)|TX_ammo_health_container|TX_top_ornamate_TRGA|TX_Healthbar|TX_UI_WeaponWheelOrnament)|' +
-        'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_(Wushu|Neon|Chamber|Grenadier|Bot)'
+        'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_'
+    if ($PortraitsOnly) { $pattern = 'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_' }
     Push-Location -LiteralPath $bin
     try {
         & $exe export $pattern $work ue
@@ -72,6 +75,7 @@ try {
         Write-Host "  $to"
     }
 
+    if (-not $PortraitsOnly) {
     & $copy 'UI/InGame/HUD/Abilities/Assets/ShippingIcons/Wushu/TX_Wushu_Smoke.png'   (Join-Path $abilities 'jett_c.png')
     & $copy 'UI/InGame/HUD/Abilities/Assets/ShippingIcons/Wushu/TX_Wushu_Boost.png'   (Join-Path $abilities 'jett_q.png')
     & $copy 'UI/InGame/HUD/Abilities/Assets/ShippingIcons/Wushu/TX_Wushu_Dash.png'    (Join-Path $abilities 'jett_e.png')
@@ -169,6 +173,8 @@ try {
         }
     }
 
+    }
+
     $portraits = Join-Path $dst 'portraits'
     [void](New-Item -ItemType Directory -Path $portraits -Force)
     & $copy 'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_Wushu.png'     (Join-Path $portraits 'jett.png')
@@ -176,6 +182,29 @@ try {
     & $copy 'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_Chamber.png'   (Join-Path $portraits 'chamber.png')
     & $copy 'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_Grenadier.png' (Join-Path $portraits 'kayo.png')
     & $copy 'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_Bot.png'       (Join-Path $portraits 'bot.png')
+    # The combat report also names every other agent a drill bot can wear. It draws them small,
+    # so they ship at 256 px.
+    $reportAgents = [ordered]@{
+        astra = 'Rift'; breach = 'Breach'; brimstone = 'Sarge'; clove = 'Clove'; cypher = 'Gumshoe'
+        deadlock = 'Deadlock'; fade = 'Fade'; gekko = 'Gekko'; harbor = 'Mage'; iso = 'Iso'
+        killjoy = 'Killjoy'; miks = 'Miks'; omen = 'Wraith'; phoenix = 'Phoenix'; raze = 'Raze'
+        reyna = 'Reyna'; sage = 'Thorne'; skye = 'Guide_256'; sova = 'Hunter'; tejo = 'Cashew'
+        veto = 'Pine'; viper = 'Pandemic'; vyse = 'Vyse'; waylay = 'Terra'; yoru = 'Stealth'
+    }
+    Add-Type -AssemblyName System.Drawing
+    foreach ($agent in $reportAgents.GetEnumerator()) {
+        $full = Join-Path $src "UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_$($agent.Value).png"
+        if (!(Test-Path -LiteralPath $full -PathType Leaf)) { throw "Missing exported HUD texture: $full" }
+        $image = [System.Drawing.Bitmap]::new($full)
+        try {
+            $small = [System.Drawing.Bitmap]::new($image, 256, 256)
+            try {
+                $to = Join-Path $portraits "$($agent.Key).png"
+                $small.Save($to, [System.Drawing.Imaging.ImageFormat]::Png)
+                Write-Host "  $to"
+            } finally { $small.Dispose() }
+        } finally { $image.Dispose() }
+    }
 
     Remove-Item -LiteralPath $work -Recurse -Force
 } finally {
