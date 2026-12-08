@@ -333,6 +333,16 @@ TEST_CASE("P5 Any loadout accepts buying in freeze and fight, rejects fixed and 
     REQUIRE(fv.duel);
     CHECK_FALSE(fv.duel->anyLoadout);
     CHECK(fv.duel->weapon == "vandal");
+
+    // Fixed room freezes on scene 1, then starts scene 2 directly in fight.
+    fixed.command(0, DuelControl::skip, fixed.tick + 1);
+    fixed.command(1, DuelControl::skip, fixed.tick + 1);
+    fixed.at(fixed.tick + 2);
+    REQUIRE(fixed.state().phase == net::DuelPhase::result);
+    fixed.at(fixed.state().deadline);
+    REQUIRE(fixed.state().round == 2);
+    fixed.at(fixed.tick + 1);
+    CHECK(fixed.state().phase == net::DuelPhase::fight);
 }
 
 TEST_CASE("D7 Duel zoom works during freeze and Classic alternate traces three pellets")

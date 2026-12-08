@@ -60,6 +60,50 @@ TEST_CASE("Bot hit slow follows the three upstream recovery curves")
     }
 }
 
+TEST_CASE("Player hit slow scales max ground speed, recovers while grounded, and feeds weapon tag accuracy")
+{
+    const test::DrillResources resources;
+    const auto& movement = resources.movement;
+    const auto& vandal = resources.weapons.weapon("vandal");
+    const std::array floor{
+        Triangle{{{-20, 0, -20}, {20, 0, 20}, {20, 0, -20}}},
+        Triangle{{{-20, 0, -20}, {-20, 0, 20}, {20, 0, 20}}}};
+    const CollisionWorld world(floor);
+
+    PlayerState player;
+    apply_hit_tag(player, 0);
+    CHECK(player.hitTagType == 0);
+    CHECK(tag_scale(player) == doctest::Approx(0.275));
+
+    PlayerInput runInput;
+    runInput.moveAxes[0] = 127;
+    const double fullSpeed = movement.weapon_run_speed("vandal");
+    for (int i = 0; i < 40; ++i) {
+        movement.step(player, runInput, world, {fullSpeed, 1.0});
+    }
+    const double taggedSpeed = std::hypot(player.velocity.x, player.velocity.z);
+    CHECK(taggedSpeed < fullSpeed * 0.7);
+    CHECK(taggedSpeed > fullSpeed * 0.25);
+
+    // Weapon accuracy uses the active player hit tag when input.taggedStance is unset.
+    auto weaponState = equip_weapon(vandal);
+    weaponState.tick = weaponState.equipReadyTick + 4;
+    WeaponInput wInput;
+    wInput.fire = true;
+    ShotRandom random(1);
+    const auto taggedShot = step_weapon(weaponState, vandal, wInput, player, {}, random);
+    REQUIRE(taggedShot);
+    CHECK(taggedShot->spreadDegrees > 1.0);
+
+    // After the 0.75s heavy tag duration elapses on the ground, speed and tag state recover.
+    for (int i = 0; i < 96; ++i) {
+        movement.step(player, runInput, world, {fullSpeed, 1.0});
+    }
+    CHECK(player.hitTagType == -1);
+    CHECK(tag_scale(player) == doctest::Approx(1.0));
+    CHECK(std::hypot(player.velocity.x, player.velocity.z) == doctest::Approx(fullSpeed).epsilon(0.02));
+}
+
 TEST_CASE("Drill bodies expose upstream sphere and humanoid hit zones")
 {
     const auto bodies = DrillBodies::load(
