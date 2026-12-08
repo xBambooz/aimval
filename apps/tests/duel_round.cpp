@@ -322,10 +322,11 @@ TEST_CASE("Duel buying accepts freeze picks, rejects fight picks, and persists b
 
     // Fixed room accepts a pick and retains it in the next scene.
     Scenes fixed;
-    REQUIRE(fixed.publish(1, {Scenes::scene("fixed")}));
+    REQUIRE(fixed.publish(1, {Scenes::scene("fixed1"), Scenes::scene("fixed2")}));
     fixed.start({}, {}, 0, "vandal");
     fixed.at(1);
     REQUIRE(fixed.state().phase == net::DuelPhase::freeze);
+    const std::string first_fixed_scene{fixed.room->setup_id()};
     fixed.command(0, DuelControl::buyWeapon, 2, "phantom");
     fixed.at(3);
     net::Snapshot fv{fixed.tick, fixed.players};
@@ -341,6 +342,7 @@ TEST_CASE("Duel buying accepts freeze picks, rejects fight picks, and persists b
     REQUIRE(fixed.state().phase == net::DuelPhase::result);
     fixed.at(fixed.state().deadline);
     REQUIRE(fixed.state().round == 2);
+    CHECK(fixed.room->setup_id() != first_fixed_scene);
     fixed.at(fixed.tick + 1);
     CHECK(fixed.state().phase == net::DuelPhase::fight);
     fv = net::Snapshot{fixed.tick, fixed.players};
