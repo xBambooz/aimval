@@ -2257,3 +2257,133 @@ TEST_CASE("Minimap death pulse skips when enemy was not visible on minimap")
     REQUIRE(feed.session->opponent_death_age().has_value());
     CHECK(feed.frame().hud.pulses.empty());
 }
+
+TEST_CASE("Drill death puck spawn, lifetime, and minimap pulse")
+{
+    using namespace av::sim;
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+
+    auto make_session = [&](std::optional<std::string> map_name) {
+        DrillFile syn;
+        syn.item.shareCode = "synthetic-death-puck";
+        syn.item.name = "Synthetic Death Puck";
+        syn.item.type = DrillType::aim;
+        syn.source = "synthetic-death-puck.json";
+        syn.doc.meta.id = "synthetic-death-puck";
+        syn.doc.meta.seed = 7;
+        syn.doc.environment.map = std::move(map_name);
+        syn.doc.rules.weapon = "vandal";
+        syn.doc.rules.duration = 60.0;
+        syn.doc.playerSpawn.position = {0.0, 0.0, 4.0};
+
+        SceneBlock floor;
+        floor.id = "floor";
+        floor.shape = BlockShape::box;
+        floor.position = {0.0, -0.5, 0.0};
+        floor.size = {30.0, 1.0, 30.0};
+        floor.collidable = true;
+        syn.doc.blocks.push_back(floor);
+
+        SceneBlock wall;
+        wall.id = "wall";
+        wall.shape = BlockShape::box;
+        wall.position = {6.0, 1.5, -7.0};
+        wall.size = {4.0, 3.0, 0.5};
+        wall.collidable = true;
+        syn.doc.blocks.push_back(wall);
+
+        SceneActor actor;
+        actor.id = "bot";
+        actor.health = 100;
+        actor.body.shape = BodyShape::humanoid;
+        actor.body.headSize = 1;
+        actor.body.bodyWidth = 0.44;
+        actor.body.bodyHeight = 1.8;
+        actor.body.look = "jett";
+        syn.doc.actors.push_back(actor);
+
+        syn.doc.spawners.push_back({"sp-1", SpawnerKind::fixed, "bot", {0.0, 0.0, -4.0}, {}});
+        syn.doc.spawners.push_back({"sp-2", SpawnerKind::fixed, "bot", {6.0, 0.0, -10.0}, {}});
+
+        const auto blocks = drill_blocks(syn.doc, false);
+        const auto proj_blocks = drill_blocks(syn.doc, true);
+        std::vector<ProjectileTriangle> proj_tris;
+        proj_tris.reserve(proj_blocks.size());
+        for (const auto& t : proj_blocks) proj_tris.push_back({t, ShotSurface::impenetrable});
+        return DrillSession(source, std::move(syn), 0,
+                            CollisionWorld(blocks), ProjectileWorld(proj_tris),
+                            drill_ground({}, blocks, 0.7));
+    };
+
+    PlayerSettings player{};
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    const Settings settings{};
+
+    SUBCASE("with map enabled, drill death emits minimap pulse for 5s and advances past 2s swap")
+    {
+        auto drill = make_session("ascent");
+        for (int i = 0; i < 512; ++i) {
+            drill.apply_input(drill.scripted_input(player, settings), player, settings);
+            drill.advance(tick_seconds, nullptr);
+            if (std::ranges::any_of(drill.bots(), [](const auto& b) { return !b.alive; })) break;
+        }
+        REQUIRE(drill.bots().size() == 2);
+        const auto dead_it = std::ranges::find_if(drill.bots(), [](const auto& b) { return !b.alive; });
+        REQUIRE(dead_it != drill.bots().end());
+        const auto dead_id = dead_it->id;
+        const auto find_dead = [&]() -> const av::sim::DrillBot& {
+            const auto it = std::ranges::find(drill.bots(), dead_id, &av::sim::DrillBot::id);
+            REQUIRE(it != drill.bots().end());
+            return *it;
+        };
+        {
+            const auto& bot = find_dead();
+            REQUIRE_FALSE(bot.alive);
+            REQUIRE(bot.deathTick.has_value());
+            CHECK(*bot.deathTick >= bot.bornTick);
+            CHECK(bot.deathDamage > 0);
+        }
+
+        const auto dead_age = [&]() {
+            const auto& bot = find_dead();
+            return (drill.round().tick() - *bot.deathTick) * tick_seconds;
+        };
+        CHECK(dead_age() < 2.0);
+        {
+            const auto pres = drill.presentation();
+            REQUIRE(pres.hud.pulses.size() == 1);
+            CHECK(pres.hud.pulses.front().death_icon);
+            CHECK(pres.hud.pulses.front().enemy);
+            CHECK(pres.hud.pulses.front().age_seconds == doctest::Approx(static_cast<float>(dead_age())));
+        }
+
+        // Advance past the 2.0 s DefaultSwapDelay (256 ticks).
+        for (int i = 0; i < 256; ++i) drill.advance(tick_seconds, nullptr);
+        CHECK(dead_age() >= 2.0);
+        CHECK(dead_age() < 5.0);
+        {
+            const auto pres = drill.presentation();
+            REQUIRE(pres.hud.pulses.size() == 1);
+            CHECK(pres.hud.pulses.front().death_icon);
+            CHECK(pres.hud.pulses.front().age_seconds == doctest::Approx(static_cast<float>(dead_age())));
+        }
+
+        // Advance past MinimapPulseTime (5.0 s).
+        for (int i = 0; i < 384; ++i) drill.advance(tick_seconds, nullptr);
+        CHECK(dead_age() >= 5.0);
+        CHECK(drill.presentation().hud.pulses.empty());
+    }
+
+    SUBCASE("without map, drill death skips minimap pulse")
+    {
+        auto drill = make_session(std::nullopt);
+        for (int i = 0; i < 512; ++i) {
+            drill.apply_input(drill.scripted_input(player, settings), player, settings);
+            drill.advance(tick_seconds, nullptr);
+            if (std::ranges::any_of(drill.bots(), [](const auto& b) { return !b.alive; })) break;
+        }
+        REQUIRE(drill.bots().size() == 2);
+        REQUIRE(std::ranges::any_of(drill.bots(), [](const auto& b) { return !b.alive; }));
+        CHECK(drill.presentation().hud.pulses.empty());
+    }
+}
