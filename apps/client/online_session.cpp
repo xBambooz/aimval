@@ -962,8 +962,12 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         last_spring_pitch_ = view_.pitch;
     }
     av::sim::PlayerInput input;
-    input.moveAxes = {static_cast<std::int8_t>(127 * (int(pressed("moveForward")) - int(pressed("moveBack")))),
-                      static_cast<std::int8_t>(127 * (int(pressed("moveRight")) - int(pressed("moveLeft"))))};
+    const int move_forward = auto_move_[0] ? auto_move_[0]
+        : int(pressed("moveForward")) - int(pressed("moveBack"));
+    const int move_strafe = auto_move_[1] ? auto_move_[1]
+        : int(pressed("moveRight")) - int(pressed("moveLeft"));
+    input.moveAxes = {static_cast<std::int8_t>(127 * move_forward),
+                      static_cast<std::int8_t>(127 * move_strafe)};
     input.yaw = static_cast<std::uint16_t>(std::lround(view_.yaw * angle_units));
     input.pitch = static_cast<std::int16_t>(std::lround(view_.pitch * angle_units));
     // port: openVaim 1.5.0 (crouchToggle) the toggle setting flips on each rising edge;
@@ -1302,6 +1306,14 @@ void OnlineSession::round_audio(DrillAudio& audio, const av::net::Snapshot& snap
         audio.round_cue(duel.result.winner == duel.slot + 1 ? Cue::win : Cue::loss);
     }
     announcer_.update(snapshot, audio);
+}
+
+void OnlineSession::set_view_angles(double yaw, double pitch)
+{
+    view_.yaw = yaw;
+    view_.pitch = pitch;
+    last_spring_yaw_ = view_.yaw;
+    last_spring_pitch_ = view_.pitch;
 }
 
 av::MapCamera OnlineSession::camera(double fov) const

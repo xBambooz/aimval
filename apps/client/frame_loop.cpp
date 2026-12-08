@@ -94,6 +94,8 @@ struct Frame {
     std::string room_status;
     bool room_ready{};
     std::optional<av::net::Tick> duel_smoke_tick;
+    // Dev aid (AIMVAL_FRAME_DUMP with --auto-walk): numbered PNG of this frame.
+    std::optional<unsigned> dump_index;
     OverlayNetworkStats network_stats;
     std::optional<av::net::ShotView> remote_view;
 };
@@ -490,6 +492,30 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
 
+    // Dev aids for near camera checks (docs/NEAR_CAMERA_FLICKER_SPEC.md): AIMVAL_CAMERA_TRACE
+    // logs the rendered camera per frame as CSV, and AIMVAL_FRAME_DUMP saves each frame of an
+    // --auto-walk as a numbered PNG in that folder. Dumping steps the session a fixed 1/60 s per
+    // frame, so two runs walk the same path and their frames compare pixel for pixel.
+    std::optional<std::filesystem::path> frame_dump;
+    if (const char* dir = std::getenv("AIMVAL_FRAME_DUMP"); dir && *dir && options.auto_walk) {
+        frame_dump = std::filesystem::path(dir);
+        std::filesystem::create_directories(*frame_dump);
+    }
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> camera_trace(nullptr, &std::fclose);
+    if (const char* trace = std::getenv("AIMVAL_CAMERA_TRACE"); trace && *trace) {
+        const auto file = std::string_view(trace) == "1"
+            ? av::executable_folder() / "camera-trace.csv" : std::filesystem::path(trace);
+        camera_trace.reset(_wfopen(file.c_str(), L"w"));
+        if (!camera_trace) throw std::runtime_error("Cannot open AIMVAL_CAMERA_TRACE");
+        std::fputs("frame,seconds,alpha,walking,x,y,z,yaw,pitch,agent,ax,ay,az\n", camera_trace.get());
+    }
+    const auto trace_start_ns = av::monotonic_ns();
+    constexpr double dump_step = 1.0 / 60;
+    std::optional<std::uint64_t> walk_clock_ns;
+    double walk_age = -1;
+    unsigned dumped_frames = 0;
+    bool walking = false;
+
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
             renderer.wait_for_frame();
@@ -668,6 +694,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 std::filesystem::rename(temporary, *options.output);
                 captured = true;
             }
+        }
+        if (frame.dump_index && frame_dump) {
+            char name[32];
+            std::snprintf(name, sizeof name, "frame_%05u.png", *frame.dump_index);
+            save_render_target_png(*frame_dump / name, renderer.device(), renderer.context(),
+                                   renderer.target());
         }
         if (frame.duel_smoke_tick && duel_smoke_image.is_null()) {
             const auto output = av::executable_folder() / "duel-smoke.png";
@@ -1663,7 +1695,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
         }
         auto scripted = options.play_test && !options.switch_test &&
-                              !options.play_test_fixed_step
+                              !options.play_test_fixed_step && !options.auto_walk
             ? drill->scripted_input(menus->settings(), settings) : av::InputSample{};
         if (options.death_shot && options.play_test) {
             const auto& fire_keys = menus->settings().binds.at("fire");
@@ -1758,6 +1790,37 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
             }
         }
+        if (options.auto_walk && (drill || online)) {
+            const auto now_ns = av::monotonic_ns();
+            const double dt = frame_dump ? dump_step
+                : walk_clock_ns ? double(now_ns - *walk_clock_ns) / 1e9 : 0;
+            walk_clock_ns = now_ns;
+            bool live = false;
+            if (drill) {
+                live = !drill->result().complete && !drill->result().playerDied;
+            } else {
+                const auto& duel = online->client().latest().duel;
+                live = online->client().snapshot_count() &&
+                    (!duel || duel->phase == av::net::DuelPhase::fight);
+            }
+            if (walk_age >= 0) walk_age += dt;
+            else if (live) walk_age = 0;
+            // A one second settle after the round goes live, so spawn and buy states are done.
+            const double walked = walk_age - 1;
+            const bool was_walking = walking;
+            walking = walk_age >= 1 && walked < options.auto_walk->seconds;
+            if (walking && !was_walking) {
+                if (const auto& view = options.auto_walk->view) {
+                    if (drill) drill->set_view_angles((*view)[0], (*view)[1]);
+                    else online->set_view_angles((*view)[0], (*view)[1]);
+                }
+            }
+            const int forward = walking ? options.auto_walk->forward : 0;
+            const int strafe = walking ? options.auto_walk->strafe : 0;
+            if (drill) drill->set_auto_move(forward, strafe);
+            else online->set_auto_move(forward, strafe);
+            if (walk_age >= 0 && walked >= options.auto_walk->seconds + .5) break;
+        }
         frame.trace.record(FrameStep::apply_look);
         const av::InputSample empty;
         const bool first_game_input = std::exchange(first_game_frame, false);
@@ -1789,9 +1852,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (!match_overlay) {
                 const auto switch_start = av::monotonic_ns();
                 const int previous_slot = drill->active_slot();
-                const bool fast_test = options.play_test && !options.smoke &&
+                const bool fast_test = options.play_test && !options.smoke && !options.auto_walk &&
                                        now - round_started > 2'500'000'000;
-                const auto elapsed = options.play_test_fixed_step || options.switch_test
+                const auto elapsed = frame_dump ? dump_step
+                    : options.play_test_fixed_step || options.switch_test
                     ? av::sim::tick_seconds
                     : fast_test ? .1
                     : std::min(.1, static_cast<double>(now - previous_frame_time) / 1e9);
@@ -1879,7 +1943,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 seen = displayed;
             }
             fired = online->step(game_input, menus->settings(), settings,
-                static_cast<double>(now - previous_frame_time) / 1e9,
+                frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
                 seen, options.capture && window.focused() && !suppress_game_input,
                 audio ? &*audio : nullptr);
             frame.drill_seconds = online->seconds();
@@ -2311,6 +2375,20 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                    frame.map_camera.eye[2]},
                                   glm::vec3{forward[0], forward[1], forward[2]});
         }
+        if (camera_trace && (drill || online)) {
+            const auto& eye = frame.map_camera.eye;
+            // The first drawn agent (a drill bot or the Duel opponent), 0 when none.
+            const auto* agent = frame.agents.empty() ? nullptr : &frame.agents.front();
+            std::fprintf(camera_trace.get(), "%llu,%.6f,%.4f,%d,%.5f,%.5f,%.5f,%.6f,%.6f,%u,%.5f,%.5f,%.5f\n",
+                static_cast<unsigned long long>(id),
+                double(av::monotonic_ns() - trace_start_ns) / 1e9,
+                drill ? drill->alpha() : online->alpha(), int(walking), eye[0], eye[1], eye[2],
+                frame.map_camera.yaw, frame.map_camera.pitch,
+                agent ? static_cast<unsigned>(agent->id) : 0u,
+                agent ? agent->position.x : 0.f, agent ? agent->position.y : 0.f,
+                agent ? agent->position.z : 0.f);
+        }
+        if (walking && frame_dump && dumped_frames < 600) frame.dump_index = dumped_frames++;
         frame.trace.record(FrameStep::fire);
         if (fired) {
             marker(frame, FrameStep::trigger_flash, LatencyMarker::trigger_flash);

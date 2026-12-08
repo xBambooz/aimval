@@ -541,6 +541,14 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
     last_spring_pitch_ = view_.pitch;
 }
 
+void DrillSession::set_view_angles(double yaw, double pitch)
+{
+    view_.yaw = yaw;
+    view_.pitch = pitch;
+    last_spring_yaw_ = view_.yaw;
+    last_spring_pitch_ = view_.pitch;
+}
+
 void DrillSession::resume()
 {
     held_.reset();
@@ -718,8 +726,10 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     last_spring_yaw_ = view_.yaw;
     last_spring_pitch_ = view_.pitch;
     intent_.movement.view = {view_.yaw * radians, view_.pitch * radians};
-    intent_.movement.forward = int(pressed("moveForward")) - int(pressed("moveBack"));
-    intent_.movement.strafe = int(pressed("moveRight")) - int(pressed("moveLeft"));
+    intent_.movement.forward = auto_move_[0] ? auto_move_[0]
+        : int(pressed("moveForward")) - int(pressed("moveBack"));
+    intent_.movement.strafe = auto_move_[1] ? auto_move_[1]
+        : int(pressed("moveRight")) - int(pressed("moveLeft"));
     intent_.movement.walk = pressed("walk");
     intent_.movement.crouch = pressed("crouch");
     intent_.fire = pressed("fire");
