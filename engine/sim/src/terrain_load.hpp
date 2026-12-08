@@ -13,7 +13,8 @@ struct TerrainArt {
     std::vector<std::uint8_t> ignorePawn;
 };
 
-TerrainArt load_terrain_art(const std::filesystem::path& file, const nlohmann::json& doc);
+TerrainArt load_terrain_art(const std::filesystem::path& file, const nlohmann::json& doc,
+                            bool decorFilter = true);
 std::vector<Triangle> filter_terrain_art(std::span<const Triangle> pawn,
                                          std::vector<Triangle> art,
                                          std::span<const std::uint8_t> surfaces,
