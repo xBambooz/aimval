@@ -739,33 +739,11 @@ std::string Menus::poll_buy_weapon()
 
 std::vector<std::pair<std::string, std::vector<std::string>>> Menus::duel_buy_groups() const
 {
-    constexpr std::array<std::string_view, 6> group_names{
-        "Sidearms", "SMGs", "Shotguns", "Rifles", "Snipers", "Machine guns"};
-    auto category_for = [](std::string_view id) -> std::size_t {
-        if (id == "classic" || id == "shorty" || id == "frenzy" || id == "ghost" || id == "sheriff")
-            return 0;
-        if (id == "stinger" || id == "spectre") return 1;
-        if (id == "bucky" || id == "judge") return 2;
-        if (id == "bulldog" || id == "guardian" || id == "phantom" || id == "vandal") return 3;
-        if (id == "marshal" || id == "outlaw" || id == "operator") return 4;
-        if (id == "ares" || id == "odin") return 5;
-        return 3;
-    };
-    std::array<std::vector<std::string>, 6> buckets;
-    for (const auto& [tier, weapons] : duel_weapon_tiers_) {
-        (void)tier;
-        for (const auto& id : weapons) {
-            auto& bucket = buckets[category_for(id)];
-            if (std::ranges::find(bucket, id) == bucket.end()) bucket.push_back(id);
-        }
-    }
-    std::vector<std::pair<std::string, std::vector<std::string>>> out;
-    for (std::size_t i = 0; i < group_names.size(); ++i) {
-        if (!buckets[i].empty()) {
-            out.emplace_back(std::string(group_names[i]), std::move(buckets[i]));
-        }
-    }
-    return out;
+    return {{"Sidearms", {"classic", "shorty", "frenzy", "ghost", "bandit", "sheriff", "headhunter"}},
+            {"SMGs", {"stinger", "spectre"}}, {"Shotguns", {"bucky", "judge"}},
+            {"Rifles", {"bulldog", "guardian", "warden", "phantom", "vandal"}},
+            {"Snipers", {"marshal", "outlaw", "operator", "tourdeforce"}},
+            {"Machine guns", {"ares", "odin"}}};
 }
 
 void Menus::draw_buy_menu(const av::D3D11Renderer& renderer, double fov, bool reflex_available)
