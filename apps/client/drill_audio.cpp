@@ -68,19 +68,22 @@ void DrillAudio::positioned(av::audio::Cue cue, std::string_view weapon,
 }
 
 void DrillAudio::enemy_fire(std::string_view weapon, av::sim::Vec3 source,
-                            av::sim::Vec3 direction, bool occluded, bool drill)
+                            av::sim::Vec3 direction, bool occluded)
 {
     const auto point = position(source);
     const auto shot = position(direction);
     const auto mix = bank_.spatial_mix(av::audio::Cue::enemy, listener_, point, occluded,
-                                       weapon, drill, shot);
+                                       weapon, shot);
+    play(av::audio::Cue::enemy, weapon, {}, 1, point, mix);
     if (trace_enabled_) {
         const auto aspect = bank_.gunfire_aspect(listener_, point, shot);
-        trace(std::format("enemy-fire weapon={} aspect={} gain={:.3f} pitch={:.3f}",
+        const auto& clip = bank_.last_clip();
+        trace(std::format("enemy-fire weapon={} aspect={} distance={:.2f} mix={:.3f} "
+                          "clip={} voice_gain={:.3f} pitch={:.3f} spatial={}",
                           weapon, av::audio::gunfire_aspect_names[static_cast<unsigned>(aspect)],
-                          mix.gain, mix.pitch));
+                          glm::length(point - listener_), mix.gain, clip.path, clip.gain,
+                          clip.pitch, clip.spatial));
     }
-    play(av::audio::Cue::enemy, weapon, {}, 1, point, mix);
 }
 
 void DrillAudio::preload(std::string_view weapon, std::string skin)
@@ -564,7 +567,7 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
     for (const auto& bot : round.bots()) {
         if (!bot.alive || !bot.armed || bot.body->shape != BodyShape::humanoid) continue;
         const auto source = bot.position + bot.offset;
-        const std::string_view equipped = bot.body->weapon ? *bot.body->weapon : "vandal";
+        const auto equipped = bot.body->weapon ? std::string_view(*bot.body->weapon) : "vandal";
         auto [entry, inserted] = actor_foley_.try_emplace(bot.id);
         auto& foley = entry->second;
         if (inserted || foley.born != bot.bornTick) {
@@ -590,7 +593,7 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
         if (bot != round.bots().end()) {
             const auto& equipped = bot->body->weapon;
             const auto weapon = equipped ? std::string_view(*equipped) : "vandal";
-            enemy_fire(weapon, shot.origin, shot.direction, false, true);
+            enemy_fire(weapon, shot.origin, shot.direction);
         }
     }
 }
