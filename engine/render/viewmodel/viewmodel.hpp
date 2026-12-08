@@ -78,6 +78,7 @@ public:
 
     void prepare(const ViewmodelInput& input);
     [[nodiscard]] std::optional<std::array<float, 3>> muzzle_view_position() const;
+    [[nodiscard]] bool has_inspect() const;
     // The routed Collection sight, if this skin has one (av/core/sight.hpp).
     struct SightInfo {
         std::string device;
