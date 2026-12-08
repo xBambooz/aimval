@@ -938,6 +938,30 @@ TEST_CASE("Audio bank plays Warden and Bandit fire variants offline")
     }
 }
 
+TEST_CASE("Enemy fire plays the upstream bot clips")
+{
+    if (!have_upstream()) return;
+    using av::audio::Cue;
+    av::audio::Bank bank(test::root);
+    Mixer mixer;
+    const glm::vec3 source{0, 0, -10};
+    const av::audio::SpatialMix mix{.5f, 1};
+    // Upstream Dc2Dm9E6.js:3-11 @ 91eb5be: a bot Vandal plays default-weapons/vandal.ogg.
+    REQUIRE(bank.play(mixer, Cue::enemy, "vandal", {}, 1, source, mix));
+    CHECK(bank.last_clip().path == "aim-audio/default-weapons/vandal.ogg");
+    CHECK(bank.last_clip().gain == doctest::Approx(.5f * .7f * .5f));
+    CHECK(bank.last_clip().pitch >= .97f);
+    CHECK(bank.last_clip().pitch <= 1.03f);
+    // Other bot weapons play their base clip (cb and Ge in Dc2Dm9E6.js).
+    REQUIRE(bank.play(mixer, Cue::enemy, "phantom", {}, 1, source, mix));
+    CHECK(bank.last_clip().path == "media/phantom.DuBbxa-f.ogg");
+    REQUIRE(bank.play(mixer, Cue::enemy, "sheriff", {}, 1, source, mix));
+    CHECK(bank.last_clip().path == "media/sheriff.d3cDEaxR.ogg");
+    // The local stock Vandal keeps the base clip.
+    REQUIRE(bank.play(mixer, Cue::fire, "vandal", "default"));
+    CHECK(bank.last_clip().path == "media/vandal.rgT5EY0P.ogg");
+}
+
 TEST_CASE("Naru Kami melee audio selects melee-naru-kami pack and kunai variants by event form")
 {
     using av::audio::Bank;

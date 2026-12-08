@@ -72,13 +72,16 @@ void DrillAudio::enemy_fire(std::string_view weapon, av::sim::Vec3 source,
     const auto shot = position(direction);
     const auto mix = bank_.spatial_mix(av::audio::Cue::enemy, listener_, point, occluded,
                                        weapon, drill, shot);
+    play(av::audio::Cue::enemy, weapon, {}, 1, point, mix);
     if (trace_enabled_) {
         const auto aspect = bank_.gunfire_aspect(listener_, point, shot);
-        trace(std::format("enemy-fire weapon={} aspect={} gain={:.3f} pitch={:.3f}",
+        const auto& clip = bank_.last_clip();
+        trace(std::format("enemy-fire weapon={} aspect={} distance={:.2f} mix={:.3f} "
+                          "clip={} voice_gain={:.3f} pitch={:.3f} spatial={}",
                           weapon, av::audio::gunfire_aspect_names[static_cast<unsigned>(aspect)],
-                          mix.gain, mix.pitch));
+                          glm::length(point - listener_), mix.gain, clip.path, clip.gain,
+                          clip.pitch, clip.spatial));
     }
-    play(av::audio::Cue::enemy, weapon, {}, 1, point, mix);
 }
 
 void DrillAudio::preload(std::string_view weapon, std::string skin)
