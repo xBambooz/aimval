@@ -150,6 +150,7 @@ function devAssets(add, stage) {
         'ui/ads/kuronami-vandal': /\.png$/,
         'ui/hud': /\.png$/,
         'ui/killbanner': /\.png$/,
+        'vfx/corpse': /./, // death puck mesh, materials and agent thumbnails
     }).flatMap(([directory, allowed]) =>
         readdirSync(join(root, directory), { recursive: true, withFileTypes: true })
             .filter(entry => entry.isFile() && allowed.test(entry.name))
@@ -166,7 +167,7 @@ function devAssets(add, stage) {
         /^valorant-cache\//, // extractor keys
         /^index\//, // asset index database and JSON cache
         /^server-maps\//, // game server collision
-        /^content\/(audio|maps|viewmodels|agents\/weapon-)/, // rebuilt by the importer from shipped sources
+        /^content\/(audio|maps|viewmodels|sights|agents\/weapon-)/, // rebuilt by the importer from shipped sources
         /^media\/ambience\/[a-z]+\/_wem\//, // raw Wwise extracts behind the decoded clips
         /^media\/audio\/match-flow\//, // not loaded by the client yet
         /^aim-viewmodel\/gaia-vandal-blue\./, // not in the skin registry
