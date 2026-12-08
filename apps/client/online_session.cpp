@@ -630,7 +630,8 @@ void OnlineSession::reconcile_weapon(const av::net::Snapshot& snapshot,
     if (weapon_generation_ != snapshot.generation) {
         weapon_generation_ = snapshot.generation;
         weapon_history_ = {};
-        if (snapshot.duel && !snapshot.duel->weapon.empty()) loadout_.reset(snapshot.duel->weapon);
+        if (snapshot.duel && !snapshot.duel->weapon.empty())
+            scene_equip_ |= loadout_.rearm(snapshot.duel->weapon);
     } else if (snapshot.duel && !snapshot.duel->weapon.empty() &&
                snapshot.duel->weapon != loadout_.start_weapon()) {
         weapon_history_ = {};
@@ -747,7 +748,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         melee_inspect_queued_ = false;
     }
     const auto& current_duel = client_.latest().duel;
-    bool inspect_down = false;
+    bool inspect_down = false, ads_down = false;
     const bool zoom2_bound = scope_zoom_key_bound(player);
     for (const auto& edge : sample.edges) {
         if (!active || edge.key >= held_.size()) continue;
@@ -759,7 +760,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             reload_ |= bound("reload", edge.key);
             inspect_down |= fresh_down && bound("inspect", edge.key);
             if (fresh_down && bound("ads", edge.key)) {
-                alternate_ = true;
+                alternate_ = ads_down = true;
                 if (player.ads_toggle && !loadout_.weapon().levels.empty()) {
                     const auto count = static_cast<int>(loadout_.weapon().levels.size());
                     desired_zoom_ = av::sim::scope_click_zoom(desired_zoom_, count,
@@ -924,7 +925,11 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             land_shake_.reset();
             last_spring_yaw_ = view_.yaw;
             last_spring_pitch_ = view_.pitch;
-            desired_zoom_ = 0;
+            // A new scene unscopes, but not an aim pressed on this frame or still held down.
+            if (!ads_down) {
+                desired_zoom_ = !player.ads_toggle && pressed("ads") &&
+                    !loadout_.weapon().levels.empty() ? 1 : 0;
+            }
             desired_slot_.reset();
             crouch_last_pressed_ = crouch_toggled_ = false;
             shot_effects_.clear();
@@ -939,7 +944,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             round_spawn_ = self->movement.position;
             round_start_tick_ = snapshot.tick;
             replicated_abilities_ = {};
-            if (audio) audio->reset_equip();
+            // The equip cue follows the equip animation: the first scene, then only a new weapon.
+            if (std::exchange(scene_equip_, false) || !round_) {
+                if (audio) audio->reset_equip();
+            }
             round_ = round;
         }
     }
