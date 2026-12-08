@@ -834,10 +834,6 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     }
     // port: app/site/next/js/OkAdunfX.js:5 (inspect press while the knife is held) @91eb5be
     const bool melee_held = active_slot() == 2 && loadout_.weapon().id == "melee";
-    if (audio && inspect_down && !melee_held && !desired_slot_ && !click_ && !reload_ &&
-        !alternate_ && !gun_.reloadEndTick && !gun_.zoomLevel && gun_.adsAmount <= 0 &&
-        gun_.tick >= gun_.equipReadyTick)
-        audio->gun_inspect(loadout_.weapon().id);
     // An inspect pressed while the knife switch is still pending plays as soon as it lands.
     const bool melee_pending = desired_slot_ && desired_slot_->slot == 2 && slot_weapon(2) == "melee";
     if (!melee_held) {
@@ -847,6 +843,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         } else if (inspect_down && inspect_clips_[active_slot()] &&
                    gun_.tick >= gun_.equipReadyTick && !gun_.reloadEndTick) {
             inspect_start_ = seconds();
+            if (audio) audio->gun_inspect(loadout_.weapon().id);
         }
     }
     if (inspect_down && !alternate_ && (melee_pending || (melee_held && !desired_slot_))) {
