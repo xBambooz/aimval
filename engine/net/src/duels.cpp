@@ -29,6 +29,7 @@ struct PendingHit {
     sim::HitZone zone;
     double damage;
     EventPoint point, origin;
+    std::int8_t tagType = 0;
 };
 
 using enum DuelPhase;
@@ -292,8 +293,10 @@ public:
             }
             const auto hit = [&](const sim::ShotImpact& impact) {
                 if (impact.actor && impact.zone && impact.damage > 0) {
+                    const auto tagType = static_cast<std::int8_t>(impact.wallMultiplier < 1 ? 2
+                        : (resolved.pellets.size() > 1 && impact.distance > 10.0 ? 1 : 0));
                     pendingHits_[other].push_back({shotId, *impact.zone, impact.damage,
-                                                 event_point(impact.point), trace.origin});
+                                                 event_point(impact.point), trace.origin, tagType});
                     damage += impact.damage;
                 }
             };
@@ -321,6 +324,9 @@ public:
                 armor_[i] -= absorbed;
                 damage_[1 - i] += lost + absorbed;
                 if (lost + absorbed > 0) {
+                    if (health_[i] > 0) {
+                        sim::apply_hit_tag(players_[i].movement, hit.tagType);
+                    }
                     const auto zone = static_cast<std::size_t>(hit.zone);
                     if (zone < shotStats_[1 - i].zoneHits.size())
                         ++shotStats_[1 - i].zoneHits[zone];
