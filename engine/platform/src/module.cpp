@@ -78,10 +78,15 @@ void dispatch_sent_messages()
 Window::Window(const WindowOptions& options)
     : no_activate_(options.no_activate), borderless_(options.borderless)
 {
-    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) &&
-        !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),
-                                      DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
-        window_error("SetProcessDpiAwarenessContext");
+    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+        // Windows locks process awareness after the first call or a manifest, and answers later
+        // calls with ACCESS_DENIED. That is not a window failure, so only other errors throw.
+        const DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED &&
+            !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),
+                                          DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+            window_error("SetProcessDpiAwarenessContext");
+        }
     }
     const auto monitor = get_monitor(options.monitor);
     const DWORD style = options.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
