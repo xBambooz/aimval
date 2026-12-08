@@ -42,7 +42,7 @@ auto movement_fields(auto& player)
     return std::tie(player.id, m.position.x, m.position.y, m.position.z, m.velocity.x,
         m.velocity.y, m.velocity.z, m.view.yaw, m.view.pitch, m.crouchAmount, m.grounded,
         m.stationaryTicks, m.jumpStartY, m.jumpHighY, m.landSlowElapsed, m.landSlowIntensity,
-        m.inKillVolume);
+        m.hitTagType, m.hitTagElapsed, m.inKillVolume);
 }
 
 auto fields(auto& player)
@@ -87,6 +87,8 @@ AvPlayerState to_av_player(const PlayerState& p)
     out.jump_high_y = p.movement.jumpHighY;
     out.land_slow_elapsed = p.movement.landSlowElapsed;
     out.land_slow_intensity = p.movement.landSlowIntensity;
+    out.hit_tag_type = p.movement.hitTagType;
+    out.hit_tag_elapsed = p.movement.hitTagElapsed;
     out.in_kill_volume = p.movement.inKillVolume;
     out.weapon.stance = p.weapon.stance;
     out.weapon.slot = p.weapon.slot;
@@ -118,6 +120,8 @@ PlayerState from_av_player(const AvPlayerState& p)
     out.movement.jumpHighY = p.jump_high_y;
     out.movement.landSlowElapsed = p.land_slow_elapsed;
     out.movement.landSlowIntensity = p.land_slow_intensity;
+    out.movement.hitTagType = p.hit_tag_type;
+    out.movement.hitTagElapsed = p.hit_tag_elapsed;
     out.movement.inKillVolume = p.in_kill_volume;
     out.weapon.stance = p.weapon.stance;
     out.weapon.slot = p.weapon.slot;
