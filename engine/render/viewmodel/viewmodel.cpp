@@ -1845,13 +1845,15 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     };
     const bool is_melee = input.is_melee || (!input.native_graph_frame && !graph && !locomotion);
     const bool shot_since_equip = input.fire_seconds >= 0 && input.fire_seconds <= input.equip_seconds;
-    const bool equip = input.equip_seconds >= 0 && !shot_since_equip &&
+    const bool inspect_since_equip = input.inspect_seconds >= 0 && input.inspect_seconds <= input.equip_seconds;
+    const bool equip_active = input.equip_seconds >= 0 && !shot_since_equip &&
         (equipping(arm_equip) || equipping(gun_equip));
+    const bool equip = equip_active && !inspect_since_equip;
     const bool reload = input.reload_seconds >= 0 &&
         ((clips.contains("armsReload") && clips.contains("gunReload")) ||
          playing("armsReload", "gunReload", input.reload_seconds));
     const auto inspect_clip = clips.find("armsInspect");
-    const bool clip_inspect = !equip && !reload && inspect_clip != clips.end() &&
+    const bool clip_inspect = !equip && !reload && ads <= 0.f && inspect_clip != clips.end() &&
         input.inspect_seconds >= 0 && input.inspect_seconds < inspect_clip->second.duration &&
         !(input.fire_seconds >= 0 && input.fire_seconds <= input.inspect_seconds);
     // port: app/site/next/js/DXHU7cEs.js:5 (br, inspecting condition) and 109 (pick) @91eb5be
@@ -1958,6 +1960,10 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         sample(arms_fire, fire_time(arms_fire), false, a);
         sample(gun_fire, fire_time(gun_fire), false, g);
     } else if (melee_inspecting || melee_swinging) {
+        if (equip_active && inspect_since_equip) {
+            if (arm_equip) apply_equip(a, *arm_equip, input.equip_seconds);
+            if (gun_equip) apply_equip(g, *gun_equip, input.equip_seconds);
+        }
         const auto& montage = melee_inspecting ? *active_inspect : *selected_melee;
         const float elapsed = melee_inspecting ? input.inspect_seconds : input.fire_seconds;
         const auto weight = av::melee::montage_weight(elapsed,
@@ -1973,8 +1979,18 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
             }
         }
     } else if (inspect) {
-        sample("armsInspect", input.inspect_seconds, false, a);
-        sample("gunInspect", input.inspect_seconds, false, g);
+        if (equip_active && inspect_since_equip) {
+            if (arm_equip) apply_equip(a, *arm_equip, input.equip_seconds);
+            if (gun_equip) apply_equip(g, *gun_equip, input.equip_seconds);
+        }
+        const float weight = std::clamp(std::min(input.inspect_seconds / .2f,
+            (inspect_clip->second.duration - input.inspect_seconds) / .2f), 0.f, 1.f);
+        auto arms_target = a;
+        auto gun_target = g;
+        sample("armsInspect", input.inspect_seconds, false, arms_target);
+        sample("gunInspect", input.inspect_seconds, false, gun_target);
+        blend_pose(a, arms_target, weight);
+        blend_pose(g, gun_target, weight);
     } else if (native_frame && graph->has_fire() && (animated || input.fire_seconds >= 0)) {
         // The graph's fire montage is additive and blends out, so bob and aim sway keep running
         // through a spray instead of switching off for every shot.
@@ -2514,6 +2530,11 @@ void Viewmodel::prepare(const ViewmodelInput& input)
 std::optional<std::array<float, 3>> Viewmodel::muzzle_view_position() const
 {
     return impl_->muzzle_view_pos_;
+}
+
+bool Viewmodel::has_inspect() const
+{
+    return impl_->clips.contains("armsInspect");
 }
 
 std::optional<Viewmodel::SightInfo> Viewmodel::sight_info() const

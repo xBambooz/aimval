@@ -89,6 +89,7 @@ public:
     [[nodiscard]] std::string skin_key(int slot) const;
     [[nodiscard]] std::string viewmodel_weapon(int slot) const;
     void set_skins(av::net::SlotSkins skins) { tracer_skins_ = skins; client_.set_skins(std::move(skins)); }
+    void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
     [[nodiscard]] int reserve() const { return loadout_.weapon().reserveAmmo; }
@@ -177,6 +178,7 @@ private:
     DrillShotEffects shot_effects_;
     ShotErrorGraph shot_errors_;
     av::net::SlotSkins tracer_skins_;
+    std::array<bool, 3> inspect_clips_{};
     CombatParticipantReport combat_participant_;
     std::optional<av::net::KillEvent> death_kill_;
     std::array<std::optional<av::net::Tick>, 2> dead_since_;
