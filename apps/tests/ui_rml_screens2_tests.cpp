@@ -439,7 +439,25 @@ TEST_CASE("combat report maps every weapon in the catalog to an available icon")
     for (const auto& weapon : catalog.at("weapons")) {
         const auto id = weapon.at("id").get<std::string>();
         const auto icon = aimval::combat_report_weapon_texture(id);
-        CAPTURE(id, icon);
+        CAPTURE(id);
+        CAPTURE(icon);
+        CHECK_FALSE(icon.empty());
+        if (assets && *assets && !icon.empty()) {
+            CHECK(fs::is_regular_file(fs::path(assets) / icon.substr(1)));
+        }
+    }
+}
+
+TEST_CASE("combat report maps every supported agent to an available portrait")
+{
+    const auto* assets = std::getenv("AIMVAL_ASSETS");
+    for (const std::string_view id : {"kayo", "grenadier", "astra", "bot", "breach", "brimstone",
+             "chamber", "clove", "cypher", "deadlock", "fade", "gekko", "harbor", "iso", "jett",
+             "killjoy", "miks", "neon", "omen", "phoenix", "raze", "reyna", "sage", "skye", "sova",
+             "tejo", "veto", "viper", "vyse", "waylay", "yoru"}) {
+        const auto icon = aimval::combat_report_agent_texture(id);
+        CAPTURE(id);
+        CAPTURE(icon);
         CHECK_FALSE(icon.empty());
         if (assets && *assets && !icon.empty()) {
             CHECK(fs::is_regular_file(fs::path(assets) / icon.substr(1)));
