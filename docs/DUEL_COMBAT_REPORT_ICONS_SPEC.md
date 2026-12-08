@@ -16,7 +16,7 @@ Ryan's report (8 Dec 2026): in Duels the combat report shows no agent portrait, 
 
 ## Investigation, 8 Dec 2026
 
-`PlayerScreens` passes the executable's `data` directory to `FileLayers::from_content`, which searches `data/data/overrides` and does not check `AIMVAL_CONTENT` or ancestor roots. The RmlUi file interface starts from the parent directory and checks those additional layers. The report check now uses the same `RmlContext::has_asset` resolver as RmlUi. The weapon catalog and agent portraits map to HUD assets; a catalog test checks every weapon mapping against a configured asset directory. Bladestorm currently uses a melee fallback until its own icon is identified. A drill and Solo Duel capture is still needed to confirm the reported runtime symptom.
+`PlayerScreens` passes the executable's `data` directory to `FileLayers::from_content`, which searches `data/data/overrides` and does not check `AIMVAL_CONTENT` or ancestor roots. The RmlUi file interface starts from the parent directory and checks those additional layers. The report check now uses the same `RmlContext::has_asset` resolver as RmlUi. The weapon catalog and agent portraits map to HUD assets; a catalog test checks every weapon mapping against a configured asset directory. Bladestorm uses the existing Jett dagger ability icon, extracted from `TX_Wushu_Daggers`; its appearance in the report still needs visual verification. A drill and Solo Duel capture is still needed to confirm the reported runtime symptom.
 
 ## Change
 
