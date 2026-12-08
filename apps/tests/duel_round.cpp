@@ -1888,3 +1888,58 @@ TEST_CASE("Duel survivor keeps moving through death and result until next freeze
     CHECK(f.players[0].movement.position.x == doctest::Approx(expectedRound2X).epsilon(0.05));
     CHECK(f.players[1].movement.position.x == doctest::Approx(expectedRound2X).epsilon(0.05));
 }
+
+TEST_CASE("Duel list keeps valid scenes, reports bad spawn, and nudges low floor spawn")
+{
+    Scenes f;
+    using Json = nlohmann::json;
+    const auto entry = [](const char* id, std::array<double, 3> a, std::array<double, 3> b) {
+        const auto side = [](const auto& p) {
+            return Json{{"spawn", {{"area", {p, p}}, {"yaw", {0, 0}}}}};
+        };
+        return Json{{"id", id}, {"freezeSeconds", 0}, {"timeLimit", 3},
+                    {"sides", {{"attacker", side(a)}, {"defender", side(b)}}}};
+    };
+    const Json doc{{"map", "test"}, {"revision", 1u}, {"setups", {
+        entry("good-1", {3, 0, 5}, {3, 0, -5}),
+        entry("bad-high", {4, 3, 5}, {4, 0, -5}),
+        entry("nudged-low", {3, -0.3, 5}, {3, 0, -5})}}};
+    std::vector<std::pair<std::string, std::string>> rejected;
+    const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
+        [&](std::string_view id, std::string_view reason) {
+            rejected.emplace_back(id, reason);
+        });
+    REQUIRE(rejected.size() == 1);
+    CHECK(rejected[0].first == "bad-high");
+    CHECK_FALSE(rejected[0].second.empty());
+    REQUIRE(list.scenes.size() == 2);
+    CHECK(list.scenes[0].id == "good-1");
+    CHECK(list.scenes[1].id == "nudged-low");
+}
+
+TEST_CASE("Duel deck plays 10 valid scenes exactly twice across 20 rounds")
+{
+    using enum net::DuelPhase;
+    Scenes f;
+    std::vector<net::DuelSetup> setups;
+    for (int i = 0; i < 10; ++i) {
+        setups.push_back(Scenes::scene("s" + std::to_string(i)));
+    }
+    REQUIRE(f.publish(1, setups));
+    f.start();
+    std::map<std::string, int> counts;
+    for (int round = 0; round < 20; ++round) {
+        f.at(f.tick + 1);
+        const auto phase = f.state().phase;
+        REQUIRE((phase == freeze || (round > 0 && phase == fight)));
+        ++counts[std::string(f.room->setup_id())];
+        if (phase == freeze) f.at(f.state().deadline);
+        f.at(f.state().deadline);
+        REQUIRE(f.state().phase == result);
+        f.at(f.state().deadline);
+    }
+    CHECK(counts.size() == 10);
+    for (const auto& [id, count] : counts) {
+        CHECK(count == 2);
+    }
+}
