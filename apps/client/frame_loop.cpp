@@ -1130,6 +1130,25 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         done.get();
     };
+    // openVaim app/site/next/js/ChJ6FlD4.js @91eb5be: the bar fills no faster than 900 ms (z7)
+    // and the screen holds 280 ms (j7) before entering.
+    const auto finish_loading = [&](std::uint64_t started, int step) {
+        if (!menus || options.smoke || options.play_test || options.menu_flow) return;
+        menus->loading_step = step;
+        for (;;) {
+            const auto elapsed = static_cast<double>(av::monotonic_ns() - started) / 1e6;
+            menus->loading_fill = static_cast<float>(std::min(1.0, elapsed / 900.0));
+            menus->draw_loading(renderer);
+            if (elapsed >= 1180.0) break;
+            if (!window.pump_messages()) {
+                quit_during_load = true;
+                break;
+            }
+            input.drain(false);
+            Sleep(15);
+        }
+        menus->loading_fill = -1;
+    };
     bool foreground = true;
     unsigned pacing_fps{};
     bool pacing_configured = false;
@@ -1226,6 +1245,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (!request.map.empty() &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
                     stop_render_thread();
+                    menus->connecting_map = request.map;
+                    menus->loading_step = 0;
+                    const auto load_started = av::monotonic_ns();
                     menus->draw_loading(renderer);
                     try {
                         const auto target_map = request.map;
@@ -1269,6 +1291,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             audio->stop_ambience();
                             (void)audio->start_ambience(target_map);
                         }
+                        finish_loading(load_started, 1);
+                        menus->connecting_map.clear();
+                        if (quit_during_load) break;
                         menus->close_match_overlay();
                         if (options.threaded) {
                             start_render_thread(id - 1);
@@ -1277,6 +1302,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         round_started = previous_frame_time;
                         first_game_frame = true;
                     } catch (const std::exception& error) {
+                        menus->connecting_map.clear();
                         menus->set_match_controls(local_match_controls(error.what()));
                         if (options.threaded && !render_thread) {
                             start_render_thread(id - 1);
@@ -1560,6 +1586,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (action == MenuAction::connect && !connecting.valid()) {
                 menus->connecting = true;
                 menus->connecting_map = menus->room_request.map;
+                menus->loading_step = 0;
                 menus->error({});
                 menus->draw_connecting(renderer);
                 connect_started = av::monotonic_ns();
@@ -1660,6 +1687,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         ingame_hud.emplace(renderer.device(), root);
                     }
                     displayed.reset();
+                    menus->connecting_map = online->map();
+                    menus->loading_step = 2;
                     if (options.threaded) start_render_thread(id - 1);
                     menus->error({});
                     menus->set_screen(Screen::playing);
@@ -1683,7 +1712,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     menus->error(error.what());
                 }
                 menus->connecting = false;
-                menus->connecting_map.clear();
+                if (!online) menus->connecting_map.clear();
                 map_preload_name.clear();
                 connect_started.reset();
                 continue;
@@ -1697,7 +1726,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 menus->set_screen(Screen::drills);
             } else if (action == MenuAction::start || action == MenuAction::resume) {
                 try {
+                    const auto load_started = av::monotonic_ns();
                     if (action == MenuAction::start) {
+                        menus->connecting_map.clear();
+                        menus->loading_step = 0;
                         menus->draw_loading(renderer);
                         const auto chosen = menus->selected();
                         const auto launch = menus->drill_launch_config();
@@ -1778,6 +1810,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             launch.tweaks,
                             launch.aim_rush,
                         };
+                        menus->loading_step = 1;
+                        menus->draw_loading(renderer);
                         load_off_window_thread([&] {
                             drill.emplace(root, chosen, rank, menus->ui_prefs().agent,
                                           menus->movement_ruleset(), std::move(session_launch));
@@ -1816,6 +1850,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         drill->resume();
                     }
                     profile = menus->settings().crosshair;
+                    if (action == MenuAction::start) {
+                        finish_loading(load_started, 2);
+                        if (quit_during_load) break;
+                    }
                     if (options.threaded) {
                         start_render_thread(id - 1);
                     }
@@ -2251,6 +2289,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     online->stage_map(attempted_online_load, staged_online_name, {});
                 } else {
                     stop_render_thread();
+                    menus->connecting_map = staged_online_name;
+                    menus->loading_step = 1;
+                    menus->draw_connecting(renderer);
                     std::shared_ptr<av::net::MovementMap> terrain;
                     try {
                         const std::wstring map_id(staged_online_name.begin(), staged_online_name.end());
@@ -2271,7 +2312,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         staged_online_map.reset();
                         online->fail_map_load(attempted_online_load);
                         av::log(av::LogLevel::warning, error.what());
+                        menus->connecting_map = online->map();
                     }
+                    menus->loading_step = 2;
                     if (options.threaded) start_render_thread(id - 1);
                     continue;
                 }

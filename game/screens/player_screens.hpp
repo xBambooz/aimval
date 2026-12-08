@@ -79,6 +79,7 @@ private:
     std::string lobby_row(const nlohmann::json& entry) const;
     void update_online();
     void update_duel_lobby();
+    void update_loading();
     void update_servers();
     void update_settings();
     void update_collection();

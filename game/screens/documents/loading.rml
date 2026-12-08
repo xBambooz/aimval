@@ -11,16 +11,14 @@
             <div class="loading-top">
                 <h1 id="drill-name"></h1>
                 <div id="error" class="error-banner es-red-2"></div>
+                <img id="minimap" class="loading-plan"/>
             </div>
             <div class="loading-foot">
-                <div id="loading-map" class="loading-map es-red"></div>
-                <div id="loading-row" class="loading-row">
-                    <span id="loading-status" class="es-soft">Loading map and drill</span>
-                    <span id="loading-phase" class="es-muted">Preparing</span>
-                </div>
+                <div id="loading-status" class="loading-status"></div>
                 <div id="loading-track" class="loading-track es-raised-2">
-                    <div class="loading-fill es-red-bg"></div>
+                    <div id="loading-fill" class="loading-fill es-red-bg"></div>
                 </div>
+                <div id="loading-steps" class="loading-steps"></div>
             </div>
         </div>
         <div class="loading-art es-panel">
