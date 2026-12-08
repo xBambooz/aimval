@@ -683,6 +683,10 @@ struct DrillRound::State {
                 }
                 bot->view.health -= dealt;
                 if (bot->view.health <= 0) {
+                    bot->view.deathTick = tick;
+                    bot->view.deathZone = *hit.zone;
+                    bot->view.deathDamage = dealt;
+                    bot->view.deathFrom = shot.origin;
                     killed(*bot);
                     refill_weapon_on_kill(gun, *weapon, shot);
                 } else if (bot->actor->hitSlow.value_or(false)) {

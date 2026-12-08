@@ -4,6 +4,7 @@
 #include "av/sim/hitscan.hpp"
 #include "agents/agent_renderer.hpp"
 #include "agents/ground_shadows.hpp"
+#include "vfx/corpse_puck.hpp"
 #include "src/ssao_targets.hpp"
 #include "drill_session.hpp"
 #include "impact_emitters.hpp"
@@ -111,6 +112,7 @@ private:
     };
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     av::agents::Renderer agents_;
+    av::vfx::CorpsePuck corpse_puck_;
     av::agents::GroundShadows ground_shadows_;
     av::map_detail::SsaoTargets arena_ao_;
     unsigned arena_samples_{};

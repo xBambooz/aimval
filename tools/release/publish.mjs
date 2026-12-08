@@ -38,6 +38,7 @@ function content(inventory) {
     const files = [];
     // The importer reads these pinned runtime assets in addition to inventory import buckets.
     const agentDependencies = new Set([
+        'app/site/local/bot-death-clips.json',
         'app/site/next/js/CnrSARj_.js',
         'app/site/next/js/CnrSARj_.models.bin',
         'base/img/bot-orm.pP6PTVb1.jpg',

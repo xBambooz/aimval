@@ -341,6 +341,11 @@ TEST_CASE("Drill rounds end early when no spawner can produce another target")
         round.step(input);
     }
     CHECK(round.result().kills == 1);
+    REQUIRE(round.bots().size() == 1);
+    REQUIRE(round.bots()[0].deathTick);
+    CHECK(*round.bots()[0].deathTick == round.tick());
+    CHECK(round.bots()[0].deathDamage > 0);
+    CHECK(round.bots()[0].deathFrom == round.pose().eye);
     CHECK(round.result().complete);
     CHECK(round.result().time < 1);
     CHECK(round.result().endReason == "cleared");

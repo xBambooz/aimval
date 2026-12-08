@@ -89,6 +89,8 @@ struct DuelState {
     std::uint8_t flagFailures = 0;
     bool anyLoadout = false;
     std::string otherWeapon;
+    std::array<std::uint8_t, 2> deathRegion{1, 1}, deathDamage{};
+    std::array<std::int8_t, 2> deathFrom{};
     bool operator==(const DuelState&) const = default;
 };
 
