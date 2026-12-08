@@ -59,6 +59,7 @@ void GroundShadows::prepare(ID3D11DeviceContext* context, AgentShadowMode mode,
     }
     casters_.clear();
     for (const auto& instance : instances) {
+        if (instance.corpse_puck) continue;
         const auto& p = instance.position;
         const float dx = p.x - eye[0], dy = p.y - eye[1], dz = p.z - eye[2];
         if (dx * dx + dy * dy + dz * dz > 64 * 64) {
