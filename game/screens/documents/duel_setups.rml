@@ -9,6 +9,10 @@
         .duel-layout .bar { flex-shrink: 0; }
         .duel-layout .creator-shell { flex-grow: 1; flex-basis: 0; height: auto; min-height: 0; }
         #duel-entries .creator-item { flex-shrink: 0; }
+        .creator-left h2, #duel-maps { flex-shrink: 0; }
+        #duel-entries .creator-item-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        .duel-rejected-tag { flex-shrink: 0; margin-left: 6px; }
+        .duel-rejected-reason { margin: 0 0 10px 0; font-size: 12px; }
         .duel-details { padding: 8px 0; }
         .duel-details label { display: block; margin-bottom: 4px; }
         .duel-details button { display: block; height: 30px; line-height: 28px; margin-bottom: 8px; }
