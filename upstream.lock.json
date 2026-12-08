@@ -1,9 +1,9 @@
 {
   "repo": "https://github.com/unkwsr/open-aim.git",
   "branch": "main",
-  "commit": "91eb5be6415a952ccb07fec2aa953f56569d221a",
-  "version": "1.5.0",
-  "syncedOn": "2026-12-07",
+  "commit": "e2f5531ba33e34bb390e385004837c1530881569",
+  "version": "1.5.1",
+  "syncedOn": "2026-12-08",
   "localClone": ".upstream/open-aim",
   "note": "Ryan named anderpru/open-aim; it is a 0-ahead fork of unkwsr/open-aim (19 behind on 2026-12-02), so AimVal tracks unkwsr/open-aim directly."
 }
