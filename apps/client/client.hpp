@@ -67,6 +67,7 @@ struct Options {
     std::optional<std::string> movement_ruleset;
     std::filesystem::path settings_file;
     std::optional<std::string> language;
+    std::optional<std::filesystem::path> walk_log;
 };
 
 struct Settings {
