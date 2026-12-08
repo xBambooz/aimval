@@ -546,7 +546,7 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
     for (const auto& bot : round.bots()) {
         if (!bot.alive || !bot.armed || bot.body->shape != BodyShape::humanoid) continue;
         const auto source = bot.position + bot.offset;
-        const std::string_view equipped = bot.body->weapon ? *bot.body->weapon : "vandal";
+        const auto equipped = bot.body->weapon ? std::string_view(*bot.body->weapon) : "vandal";
         auto [entry, inserted] = actor_foley_.try_emplace(bot.id);
         auto& foley = entry->second;
         if (inserted || foley.born != bot.bornTick) {
