@@ -37,7 +37,8 @@ struct MapPassSample {
 // The map only records when a profiler is passed to draw, so normal play pays nothing.
 class MapGpuProfiler {
 public:
-    explicit MapGpuProfiler(ID3D11Device* device, unsigned history = 4);
+    explicit MapGpuProfiler(ID3D11Device* device, unsigned history = 4,
+                            unsigned sample_limit = 0);
     ~MapGpuProfiler();
     MapGpuProfiler(const MapGpuProfiler&) = delete;
     MapGpuProfiler& operator=(const MapGpuProfiler&) = delete;

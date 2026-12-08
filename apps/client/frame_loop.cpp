@@ -117,12 +117,13 @@ struct Results {
     explicit Results(unsigned size) : ring(size) {}
     std::vector<Frame> ring;
     std::vector<double> times_ms;
+    std::deque<double> recent_ms;
     std::uint64_t frames{};
     std::uint64_t last_present_ns{};
     std::uint64_t bad_order{};
     double last_frame_ms{};
 
-    void add(const Frame& frame, bool threaded, bool collect)
+    void add(const Frame& frame, bool threaded, bool collect, bool profile)
     {
         if (!frame.trace.valid(threaded)) {
             ++bad_order;
@@ -130,6 +131,12 @@ struct Results {
         const auto now = av::monotonic_ns();
         if (last_present_ns) {
             last_frame_ms = static_cast<double>(now - last_present_ns) / 1'000'000.0;
+            if (profile) {
+                recent_ms.push_back(last_frame_ms);
+                if (recent_ms.size() > 240) recent_ms.pop_front();
+            } else {
+                recent_ms.clear();
+            }
             if (collect) {
                 times_ms.push_back(last_frame_ms);
             }
@@ -141,6 +148,49 @@ struct Results {
         ++frames;
     }
 };
+
+nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& results)
+{
+    auto table = nlohmann::json::object();
+    const auto add = [&](const char* name, std::vector<double> values) {
+        std::ranges::sort(values);
+        const auto percentile = [&](double fraction) {
+            const auto rank = static_cast<std::size_t>(std::ceil(fraction * values.size()));
+            return values[rank - 1];
+        };
+        table[name] = {{"samples", values.size()}};
+        if (!values.empty()) {
+            table[name]["p50_ms"] = percentile(.5);
+            table[name]["p99_ms"] = percentile(.99);
+        }
+    };
+    for (unsigned i = 0; i < av::map_pass_count; ++i) {
+        std::vector<double> values;
+        for (const auto& sample : profiler.samples()) {
+            if (sample.pass_ms[i] >= 0) values.push_back(sample.pass_ms[i]);
+        }
+        add(av::map_pass_name(static_cast<av::MapPass>(i)), std::move(values));
+    }
+    const auto cpu = [&](const char* name, FrameStep first, FrameStep last) {
+        std::vector<double> values;
+        const auto keep = std::min<std::uint64_t>({240, results.frames, results.ring.size()});
+        for (auto i = results.frames - keep; i < results.frames; ++i) {
+            const auto& trace = results.ring[i % results.ring.size()].trace;
+            std::uint64_t start = 0, end = 0;
+            for (unsigned j = 0; j < trace.size; ++j) {
+                if (trace.entries[j].step == first) start = trace.entries[j].time_ns;
+                if (trace.entries[j].step == last) end = trace.entries[j].time_ns;
+            }
+            if (start && end >= start) values.push_back((end - start) / 1'000'000.0);
+        }
+        add(name, std::move(values));
+    };
+    cpu("sim", FrameStep::simulation_start, FrameStep::simulation_end);
+    cpu("submit", FrameStep::render_submit_start, FrameStep::render_submit_end);
+    cpu("present", FrameStep::present_start, FrameStep::present_end);
+    add("total", std::vector<double>(results.recent_ms.begin(), results.recent_ms.end()));
+    return table;
+}
 
 enum class RenderStage : std::uint8_t {
     idle,
@@ -430,7 +480,7 @@ nlohmann::json make_report(Results& results, const Options& options, const Setti
     };
     if (options.smoke || options.latency_report) {
         auto history = nlohmann::json::array();
-        const auto keep = std::min<std::uint64_t>(results.ring.size(), results.frames);
+        const auto keep = std::min<std::uint64_t>(settings.trace_frames, results.frames);
         for (auto i = results.frames - keep; i < results.frames; ++i) {
             const auto& frame = results.ring[i % results.ring.size()];
             auto trace = nlohmann::json::array();
@@ -507,7 +557,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
     }
     av::RoundPriority priority;
     av::ViewAngles view;
-    Results results(settings.trace_frames);
+    Results results(std::max(240u, settings.trace_frames));
+    std::unique_ptr<av::MapGpuProfiler> pass_profiler;
+    nlohmann::json live_pass_timings;
     std::unique_ptr<av::StaticMap> map;
     std::string loaded_map;
     std::optional<FreeCamera> free_camera;
@@ -713,11 +765,21 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.player_floor, frame.clouds);
         };
         if (map) {
+            const bool profile = options.profile_passes || (menus && menus->settings().profile_passes);
+            if (profile && !pass_profiler) {
+                pass_profiler = std::make_unique<av::MapGpuProfiler>(renderer.device(), 8, 240);
+            } else if (!profile) {
+                pass_profiler.reset();
+            }
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
                                    layout.scene_height, frame.map_camera, map_environment,
                                    video, options.pvs && video.map_culling, -1,
                                    drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
-                                   agent_shadows);
+                                   agent_shadows, pass_profiler.get());
+            if (pass_profiler) {
+                pass_profiler->collect(renderer.context(), false);
+                if (results.frames % 240 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
+            }
         } else if (drill_draw) {
             renderer.clear(background);
             renderer.context()->ClearRenderTargetView(scene.target(), background);
@@ -776,7 +838,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const int frame_meter = menus ? menus->settings().performance_counter : 1;
         overlay.draw(renderer, latency, results.last_frame_ms, frame.dx, frame.dy,
                      frame.network_stats, frame.damage_angle, frame_meter,
-                     frame.ingame_hud.active);
+                     frame.ingame_hud.active, pass_profiler ? &live_pass_timings : nullptr);
         if (match_overlay_visible) {
             menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
         } else if (buy_menu_visible) {
@@ -845,7 +907,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (visible) {
             peak_visible_bots = std::max(peak_visible_bots, frame.visible_bots);
             results.add(frame, options.threaded,
-                        options.smoke || options.latency_report || options.play_test);
+                        options.smoke || options.latency_report || options.play_test,
+                        pass_profiler != nullptr);
             if (options.play_test && !options.smoke) {
                 if (!signaled_impact && !frame.decals.empty() && !frame.tracers.empty()) {
                     signaled_impact = true;
@@ -1830,7 +1893,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
         }
         auto scripted = options.play_test && !options.switch_test &&
-                              !options.play_test_fixed_step && !options.auto_walk
+                              !options.play_test_fixed_step && !options.perf_idle && !options.auto_walk
             ? drill->scripted_input(menus->settings(), settings) : av::InputSample{};
         if (options.death_shot && options.play_test) {
             const auto& fire_keys = menus->settings().binds.at("fire");
@@ -2626,6 +2689,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         throw std::runtime_error("Installed Duel smoke ended before the fight");
     }
     auto report = make_report(results, options, settings, latency, renderer, cap);
+    if (pass_profiler) report["passTimings"] = pass_timings(*pass_profiler, results);
     if (duel_smoke) report["duel_image"] = std::move(duel_smoke_image);
     const bool device_open = audio && audio->mixer.playback_device_open();
     report["background"] = {{"foreground", foreground}, {"cap_fps", background_cap}};

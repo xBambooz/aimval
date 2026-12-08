@@ -703,6 +703,7 @@ void PlayerScreens::update_settings()
         body += toggle_row("vid-sun-shadows", "", "Sun shadows", menus_.settings_.sun_shadows,
                            VideoChoice::sun_shadows);
         body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
+        body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
         body += toggle_row("vid-smooth-aim", "", "Smooth aim", menus_.settings_.smooth_aim);
         video_choices("Anisotropic Filtering", "vid-af", menus_.settings_.anisotropic_filtering,
@@ -1319,6 +1320,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "vid-map-culling") {
         s.map_culling = !s.map_culling;
+        menus_.save();
+        return true;
+    }
+    if (action == "vid-profile-passes") {
+        s.profile_passes = !s.profile_passes;
         menus_.save();
         return true;
     }
