@@ -29,6 +29,15 @@ struct SpatialMix {
     float pitch = 1;
 };
 
+// The voice play() last started: bank path, final gain and pitch, and whether the mixer
+// placed it with the spatializer (false plays it centered in both ears).
+struct PlayedClip {
+    std::string path;
+    float gain = 0;
+    float pitch = 1;
+    bool spatial = false;
+};
+
 struct Clip {
     std::string path;
     float gain = 1;
@@ -90,6 +99,8 @@ public:
     bool play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view skin = {},
               unsigned stage = 1, std::optional<glm::vec3> position = {}, SpatialMix mix = {},
               bool preload = false, bool stock_actions = false);
+    // The last clip play() started, for audio traces and tests.
+    [[nodiscard]] const PlayedClip& last_clip() const noexcept { return last_clip_; }
     // port: app/fan-audio.js:19-30,56-60 @91eb5be
     [[nodiscard]] static std::string melee_pack(std::string_view skin);
     // Clip names for a melee pack, read from media/<pack>/actions.json (app/fan-audio.js:33-35).
@@ -141,6 +152,7 @@ private:
     std::map<std::string, FalloffCurve, std::less<>> falloff_curves_;
     std::array<const FalloffCurve*, cue_names.size()> cue_curves_{};
     std::vector<AnnouncerLine> announcer_;
+    PlayedClip last_clip_;
     float announcer_gain_{1};
     float elevation_{}, above_pitch_{1}, below_pitch_{1}, occluded_gain_{1};
     float direction_angle_deg_{45}, direction_gains_[static_cast<unsigned>(GunfireAspect::count)]{

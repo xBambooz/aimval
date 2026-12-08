@@ -837,8 +837,14 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
         const auto [entry, inserted] = resolved_.try_emplace(clip.path);
         if (inserted) entry->second = resolve(clip.path);
         const auto& path = entry->second;
-        return path && (preload ? mixer.preload(*path) :
-            mixer.play(*path, clip.gain * mix.gain, pitch * mix.pitch, position, group, clip.delay_ms));
+        if (!path) return false;
+        if (preload) return mixer.preload(*path);
+        const auto gain = clip.gain * mix.gain;
+        if (!mixer.play(*path, gain, pitch * mix.pitch, position, group, clip.delay_ms)) {
+            return false;
+        }
+        last_clip_ = {clip.path, gain, pitch * mix.pitch, position.has_value()};
+        return true;
     };
     const auto& fallback = extra_clips_[static_cast<unsigned>(cue)];
     if (cue >= Cue::jump) return emit(fallback);
@@ -959,12 +965,17 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
     if (weapon == "bandit") {
         return emit_variants(bandit_fire, true);
     }
+    // Upstream Dc2Dm9E6.js:3-11 @ 91eb5be (__aimPlayBotWeapon): a bot Vandal plays the
+    // default-weapons clip, every other bot weapon its base clip.
+    if (cue == Cue::enemy && weapon == "vandal" && emit({vandal_fallback, gain}, pitch)) {
+        return true;
+    }
     for (std::string_view path : base_fire) {
         if (path.substr(6, path.find('.') - 6) == weapon && emit({std::string(path), gain}, pitch)) {
             return true;
         }
     }
-    return weapon == "vandal" && emit({vandal_fallback, gain}, pitch);
+    return weapon == "vandal" && cue != Cue::enemy && emit({vandal_fallback, gain}, pitch);
 }
 
 }
