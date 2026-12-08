@@ -8,8 +8,12 @@
 #endif
 #include <windows.h>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
+#include <string>
 
 namespace av {
 
@@ -31,13 +35,42 @@ public:
     [[nodiscard]] HWND handle() const noexcept { return handle_; }
     [[nodiscard]] bool pump_messages();
     [[nodiscard]] bool focused() const noexcept;
+    [[nodiscard]] bool closed() const noexcept { return closed_; }
+    [[nodiscard]] std::string recent_messages_summary() const;
 
 private:
+    struct MessageLog {
+        UINT message{};
+        std::uintptr_t wp{};
+        std::intptr_t lp{};
+        std::uint64_t time_ms{};
+    };
+
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp);
     HWND handle_{};
     bool no_activate_{};
+    bool borderless_{};
     bool closed_{};
+    std::array<MessageLog, 16> recent_messages_{};
+    std::size_t recent_message_cursor_{};
 };
+
+enum class WaitResult : std::uint8_t {
+    signaled,
+    timed_out,
+    quit,
+};
+
+// Waits up to `timeout_ms` for `ready()` (or `handle` if `ready` is empty), pumping sent and
+// posted non-WM_INPUT messages in bounded slices so the window stays responsive.
+[[nodiscard]] WaitResult wait_bounded_pumping(
+    HANDLE handle,
+    std::uint64_t timeout_ms,
+    std::uint64_t slice_ms,
+    std::uint64_t watchdog_ms,
+    const std::function<bool()>& ready = {},
+    const std::function<void(std::uint64_t waited_ms)>& on_watchdog = {},
+    const std::function<bool()>& pump_posted = {});
 
 class RoundPriority {
 public:

@@ -40,7 +40,9 @@ void detail::MouseClip::on_window_message(UINT message, WPARAM state,
                                           decltype(&ClipCursor) apply) noexcept
 {
     if ((message == WM_ACTIVATE && LOWORD(state) == WA_INACTIVE) ||
-        (message == WM_SIZE && state == SIZE_MINIMIZED)) {
+        (message == WM_SIZE && state == SIZE_MINIMIZED) ||
+        message == WM_KILLFOCUS || message == WM_CAPTURECHANGED ||
+        message == WM_ENTERMENULOOP || message == WM_ENTERSIZEMOVE) {
         update(nullptr, apply);
     }
 }

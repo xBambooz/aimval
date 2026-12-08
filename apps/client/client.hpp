@@ -83,6 +83,7 @@ struct Settings {
     struct DuelCapturePose {
         float fire_seconds{-1.f};
         float reload_seconds{-1.f};
+        float ads{0.f};
     };
     unsigned lag;
     unsigned cap_fps;
