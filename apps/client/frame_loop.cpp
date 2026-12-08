@@ -1562,6 +1562,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                           menus->movement_ruleset(), std::move(session_launch));
                             preload_viewmodels(*drill);
                             drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+                            drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
+                                slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
+                                slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
                             active_skin = drill_skin.id;
                             if (!drill_draw) {
                                 drill_draw.emplace(renderer.device(), root);
@@ -1908,6 +1911,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (quit_during_load) break;
                 loaded_online_weapon = online->start_weapon();
                 online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+                online->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
+                    slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
+                    slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
                 for (int slot = 0; audio && slot < 3; ++slot) {
                     if (!online->slot_weapon(slot).empty()) {
                         audio->preload(online->slot_weapon(slot), slot_skins[slot].id);

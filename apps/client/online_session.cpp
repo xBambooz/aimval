@@ -836,6 +836,15 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     const bool melee_held = active_slot() == 2 && loadout_.weapon().id == "melee";
     // An inspect pressed while the knife switch is still pending plays as soon as it lands.
     const bool melee_pending = desired_slot_ && desired_slot_->slot == 2 && slot_weapon(2) == "melee";
+    if (!melee_held) {
+        if (click_ || reload_ || alternate_ || desired_slot_ || desired_zoom_ > 0 ||
+            gun_.adsAmount > 0 || gun_.zoomLevel > 0) {
+            inspect_start_.reset();
+        } else if (inspect_down && inspect_clips_[active_slot()] &&
+                   gun_.tick >= gun_.equipReadyTick && !gun_.reloadEndTick) {
+            inspect_start_ = seconds();
+        }
+    }
     if (inspect_down && !alternate_ && (melee_pending || (melee_held && !desired_slot_))) {
         melee_inspect_queued_ = true;
     }
