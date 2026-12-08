@@ -277,6 +277,9 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     if (const auto it = doc.find("crosshair"); it != doc.end() && it->is_object()) {
         value.crosshair = *it;
     }
+    if (const auto it = doc.find("drillLoadouts"); it != doc.end() && it->is_object()) {
+        value.drill_loadouts = *it;
+    }
     if (const auto it = doc.find("binds"); it != doc.end() && it->is_object()) {
         for (auto& [action, keys] : value.binds.items()) {
             const auto entry = it->find(action);
@@ -362,6 +365,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"kayoTint", value.kayo_tint},
         {"enemy_highlight", value.enemy_highlight},
         {"favorites", value.favorites}, {"crosshair", value.crosshair}, {"binds", value.binds},
+        {"drillLoadouts", value.drill_loadouts},
     };
     save_player_json(path, doc);
 }
