@@ -14,8 +14,34 @@ Investigation in progress: `scene_list` logs each rejection to server stderr, an
 `fetch_scenes` keeps a fetched revision only when validation leaves at least one scene.
 Ryan confirmed on 8 Dec 2026 that the live server has no scene URL and starts with
 `--dev-duel-drafts`. The volume holds drafts, so use the repository's
-`data/duels/*.draft.json` as the live scene set for this investigation. Rejection is
-not yet confirmed as the cause of the report.
+`data/duels/*.draft.json` as the live scene set for this investigation. The local
+validation below did not reject any of those scenes.
+
+Confirmed from this configuration and `load_duel_scene_lists`: the server reads the
+volume's local scene file when loading a map. `poll_scenes` returns immediately when
+the scene URL is empty, so the server does not automatically fetch website edits.
+An external copy or restart could change the volume; neither has been checked here.
+
+## Draft validation results
+
+On 8 Dec 2026, `node tools/duels/check-drafts.mjs` used the pinned 91eb5be upstream
+data and the current network movement rules. All 143 repository draft scenes passed;
+none were rejected. The validator emitted no rejected IDs or reasons. Counts below
+come from each draft file. The log is `build/validation/decor-collision/draft-validation.log`.
+
+| Map | Total | Valid | Rejected |
+|---|---:|---:|---:|
+| ascent | 13 | 13 | 0 |
+| bonsai | 14 | 14 | 0 |
+| duality | 14 | 14 | 0 |
+| infinity | 14 | 14 | 0 |
+| jam | 16 | 16 | 0 |
+| juliett | 10 | 10 | 0 |
+| pitt | 8 | 8 | 0 |
+| plummet | 14 | 14 | 0 |
+| port | 14 | 14 | 0 |
+| rook | 13 | 13 | 0 |
+| triad | 13 | 13 | 0 |
 
 Scenes rejected by `validate_duel_list` on the server. Confirm by:
 1. Fetching the scene list the server uses for a map (the scene URL in the server config, read only) and counting scenes.
