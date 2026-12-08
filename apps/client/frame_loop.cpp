@@ -2029,6 +2029,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     input.drain(false);
                     continue;
                 }
+                // The snapshot can confirm armor or a gun after the menu opened.
+                menus->set_buy_state(duel_buy_state());
             } else if (pressed && duel && !menus->match_overlay_open()) {
                 if (freeze) {
                     menus->set_buy_state(duel_buy_state());
