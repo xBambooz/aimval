@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <stdexcept>
 #include <system_error>
 
@@ -127,6 +128,27 @@ bool Window::focused() const noexcept
     return !no_activate_ && GetForegroundWindow() == handle_ && !IsIconic(handle_);
 }
 
+std::string Window::recent_messages_summary() const
+{
+    const auto now_ms = GetTickCount64();
+    const std::size_t count = std::min(recent_message_cursor_, recent_messages_.size());
+    if (count == 0) {
+        return "none";
+    }
+    const std::size_t start = recent_message_cursor_ - count;
+    std::string out;
+    for (std::size_t i = start; i < recent_message_cursor_; ++i) {
+        if (!out.empty()) {
+            out += "; ";
+        }
+        const auto& entry = recent_messages_[i % recent_messages_.size()];
+        const auto age_ms = now_ms >= entry.time_ms ? (now_ms - entry.time_ms) : 0;
+        out += std::format("0x{:04x}(wp=0x{:x},lp=0x{:x},-{}ms)",
+                           entry.message, entry.wp, entry.lp, age_ms);
+    }
+    return out;
+}
+
 LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
     if (message == WM_NCCREATE) {
@@ -135,6 +157,13 @@ LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wp, LPARAM 
     }
     const auto self = reinterpret_cast<Window*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (self) {
+        if (message != WM_MOUSEMOVE && message != WM_SETCURSOR &&
+            message != WM_NCHITTEST && message != WM_NCMOUSEMOVE) {
+            self->recent_messages_[self->recent_message_cursor_++ % self->recent_messages_.size()] = {
+                message, static_cast<std::uintptr_t>(wp), static_cast<std::intptr_t>(lp),
+                GetTickCount64(),
+            };
+        }
         switch (message) {
         case WM_CLOSE:
             self->closed_ = true;
