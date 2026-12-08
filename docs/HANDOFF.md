@@ -6,7 +6,7 @@
 - Game UDP is now AV15 (player hit-tag slow state plus Duel lethal hit metadata). Deployed 2026-12-08: game server through `tools/server/deploy.ps1 -ServerId 38` (sha256 `f37caeca`, live `maxLoadedMaps` stays 1 in `aimval-server.json`), lobby `lobby.mjs` and `tools/server/rooms.mjs` to `/opt/aimval` with backup in `/home/ubuntu/backups/aimval/lobby-20261208214235`; lobby health reports AV15.
 - Unit tests on merged main: 477 of 481 pass; the 4 failures are the known local ones (Switch map, PVS map pack, missing-skin-blue fixture, Creator detailed view).
 - Not verified live: two-client AV15 Duel, live high-FPS flicker capture, Duel setups rejection UI capture.
-- In progress: focus hang and ADS muzzle flash worker (`t3/focus-hang-ads-muzzle-flash`, source `t3/focus-hang-ads-muzzle-flash-1`).
+- Focus hang recovery and ADS muzzle flash placement merged (`e3c6c442`).
 - Next specs to dispatch: DUEL_BUY_MENU (its AV15 bump must now become AV16), FPS_CULLING, GAMEUSERSETTINGS_WIZARD, LOADING_SCREEN, UPSTREAM_151, WEAPON_SKIN_COVERAGE, UI_MIGRATION. Open decisions for Ryan: import wizard startup behavior, display change restart, upstream minimum loading time, Duel screens style.
 
 ## HUD loadout, armor icon and kill banner tier
