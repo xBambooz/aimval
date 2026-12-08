@@ -1326,9 +1326,10 @@ av::MapCamera OnlineSession::camera(double fov, double a) const
     const double interp = std::clamp(a, 0.0, 1.0);
     auto state = client_.predicted().movement;
     const auto feet = client_.local_pose();
+    auto previous = previous_movement_;
+    previous.position += av::sim::Vec3{feet.x, feet.y, feet.z} - state.position;
     state.position = {feet.x, feet.y, feet.z};
-    state.crouchAmount = std::lerp(previous_movement_.crouchAmount, state.crouchAmount, interp);
-    const auto eye = rules_.interpolate(state, state, 1).eye;
+    const auto eye = rules_.interpolate(previous, state, interp).eye;
     const double cam_yaw = std::lerp(previous_gun_.cameraRecoil.yaw, gun_.cameraRecoil.yaw, interp);
     const double cam_pitch = std::lerp(previous_gun_.cameraRecoil.pitch, gun_.cameraRecoil.pitch, interp);
     const double zoom_mag = std::lerp(previous_gun_.zoomMagnification, gun_.zoomMagnification, interp);

@@ -55,7 +55,6 @@ struct Options {
         double seconds{};
         std::optional<std::array<double, 2>> view;
     };
-    std::optional<AutoWalk> auto_walk;
     bool pvs{true};
     bool d3d_debug{};
     std::optional<Screen> menu_capture;
@@ -76,6 +75,7 @@ struct Options {
     std::optional<std::string> movement_ruleset;
     std::filesystem::path settings_file;
     std::optional<std::string> language;
+    std::optional<AutoWalk> auto_walk;
 };
 
 struct Settings {
