@@ -9,6 +9,13 @@
 - Focus hang recovery and ADS muzzle flash placement merged (`e3c6c442`).
 - Next specs to dispatch: DUEL_BUY_MENU (its AV15 bump must now become AV16), FPS_CULLING, GAMEUSERSETTINGS_WIZARD, LOADING_SCREEN, UPSTREAM_151, WEAPON_SKIN_COVERAGE, UI_MIGRATION. Open decisions for Ryan: import wizard startup behavior, display change restart, upstream minimum loading time, Duel screens style.
 
+## Buy menu (drills and Duels)
+
+- `docs/DUEL_BUY_MENU_SPEC.md` is implemented on `t3/duel-buy-menu`, not deployed. Game UDP is AV16 (`buyWeapon` in every room, new `buyArmor`), so the game server and lobby must ship with the client.
+- Drills: B pauses and opens the menu unless the drill has `buyMenu` off or is melee only; picks are stored as `drillLoadouts` in player settings (200 entries) and applied at the next run. Catalog and store: `engine/sim/src/buy_menu.cpp`.
+- Duels: B opens in freeze only. The server gives a freeze window to the first scene only, so later scenes cannot be bought in; picks persist per seat across scenes. Tier rooms still limit guns to the tier.
+- Capture: `--menu-screen buy_menu`, or `--buy-menu` with `--solo-duel` and `--out`.
+
 ## HUD loadout, armor icon and kill banner tier
 
 - H1 (weapon inventory column): `tools/skins/extract-hud.ps1` now extracts the 19 weapon HUD silhouettes (`assets-local/ui/hud/weapons/<id>.png`) and `weapon_ornament.png`. `IngameHudData::weapons` carries non-empty slots (melee, secondary, primary) with display name, equipped skin name, player keybind label (`hud_keybind_label`), and slot-change timing for the brief highlight and idle fade (`3.0` to `3.6 s`), with text-only fallback when an icon is missing. Captures inspected in `build/validation/h1/` (`switch-1-1080p.png`, `switch-2-1080p.png`, `switch-3-1080p.png`, `idle-fade-1080p.png`, `switch-1-1440p.png`, `missing-icon-1080p.png`, `drill-1080p.png`).

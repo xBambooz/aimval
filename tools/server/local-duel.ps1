@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $serverExe = Join-Path $root "build/$Preset/apps/server/aimval_server.exe"
 $upstream = Join-Path $root '.upstream/open-aim'
+# A worktree has no clone of its own.
+if ($env:AIMVAL_UPSTREAM) { $upstream = $env:AIMVAL_UPSTREAM }
 if (!(Test-Path -LiteralPath $serverExe -PathType Leaf)) {
     throw "Missing $serverExe. Build the $Preset preset first."
 }
