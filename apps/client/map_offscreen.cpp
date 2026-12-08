@@ -12,6 +12,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <numbers>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -412,12 +413,18 @@ json verify_pvs(const Offscreen& output, av::StaticMap& map, const std::vector<M
 }
 
 // Renders options.sequence: {"fps", "seconds", "out", "events": [{"t", "viewmodel", "melee",
-// "held", "inspect", "fire", "heavy"}]}. Each frame builds the same ViewmodelInput fields a drill
-// fills from its clock, so the clip, emission and effect timing match play.
+// "held", "inspect", "fire", "heavy"}], "camera": {"velocity": [x, y, z], "yaw_rate", "tick_hz"}}.
+// Each frame builds the same ViewmodelInput fields a drill fills from its clock, so the clip,
+// emission and effect timing match play. The optional camera block moves the eye in metres per
+// second and turns it in degrees per second, in one process so per-frame render state (the far
+// shadow cache) carries over. A tick_hz holds the camera still between ticks of that rate, as an
+// unsmoothed network camera does (docs/NEAR_CAMERA_FLICKER_SPEC.md).
 template <class Pose>
-void render_sequence(Offscreen& output, av::StaticMap& map, const Pose& pose,
+void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
                      const av::ViewmodelInput& base, const Options& options, const fs::path& root,
-                     unsigned width, unsigned height)
+                     unsigned width, unsigned height, const av::MapOpaquePass& draw_agent = {},
+                     av::agents::GroundShadows* agent_shadows = nullptr,
+                     const av::agents::Instance* agent = nullptr)
 {
     const auto script = av::read_json(*options.sequence);
     const double fps = script.value("fps", 60.0);
@@ -427,7 +434,13 @@ void render_sequence(Offscreen& output, av::StaticMap& map, const Pose& pose,
         throw std::runtime_error("--sequence needs fps up to 240 and seconds up to 120");
     }
     fs::create_directories(out);
-    auto events = script.at("events");
+    auto events = script.value("events", json::array());
+    const auto motion = script.value("camera", json::object());
+    const auto velocity = motion.value("velocity", std::array<double, 3>{});
+    const double yaw_rate = motion.value("yaw_rate", 0.0);
+    const double tick_hz = motion.value("tick_hz", 0.0);
+    if (tick_hz < 0 || tick_hz > 1000) throw std::runtime_error("--sequence tick_hz must be 0 to 1000");
+    const auto start = pose.camera;
     std::stable_sort(events.begin(), events.end(), [](const json& a, const json& b) {
         return a.at("t").get<double>() < b.at("t").get<double>();
     });
@@ -490,8 +503,18 @@ void render_sequence(Offscreen& output, av::StaticMap& map, const Pose& pose,
         view.native_graph_frame = !melee;
         view.zoomable = !melee;
         video.vfx_seconds = static_cast<float>(t + 5);
+        const double moved = tick_hz > 0 ? std::floor(t * tick_hz + 1e-6) / tick_hz : t;
+        for (int axis = 0; axis < 3; ++axis) {
+            pose.camera.eye[axis] = static_cast<float>(start.eye[axis] + velocity[axis] * moved);
+        }
+        pose.camera.yaw = static_cast<float>(start.yaw + yaw_rate * std::numbers::pi / 180 * moved);
+        if (agent_shadows && agent) {
+            agent_shadows->prepare(output.context.Get(),
+                options.agent_shadows.value_or(av::AgentShadowMode::blob), {agent, 1},
+                pose.camera.eye);
+        }
         (void)map.draw(output.context.Get(), scene.target(), width, height, pose.camera,
-                       pose.environment, video, options.pvs);
+                       pose.environment, video, options.pvs, -1, draw_agent, agent_shadows);
         if (model) {
             model->draw(output.context.Get(), scene.target(), width, height, view);
         }
@@ -574,7 +597,7 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
                     std::tan(pose.camera.fov_16_9 * radians / 2) / zoom) / radians;
             }
         }
-        if (options.sequence) {
+        if (options.sequence && !options.agent_shot) {
             render_sequence(output, map, pose, weapon_view, options, root, width, height);
             return;
         }
@@ -614,6 +637,11 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
                              pose.environment, true, agent_seconds, {&*instance, 1},
                              options.map_video.anisotropy, &*agent_shadows, true);
             };
+        }
+        if (options.sequence) {
+            render_sequence(output, map, pose, weapon_view, options, root, width, height,
+                            draw_agent, &*agent_shadows, &*instance);
+            return;
         }
         av::SceneTarget scene;
         scene.reset(output.device.Get(), width, height, options.map_video.samples,

@@ -47,6 +47,14 @@ struct Options {
     std::optional<std::array<unsigned, 2>> shot_size;
     // Dev aid for --shot: a JSON timeline of viewmodel events rendered as numbered PNG frames.
     std::optional<std::filesystem::path> sequence;
+    // Dev aid (--auto-walk): hold a move direction for some seconds once a drill or Duel
+    // round is live, then quit. No OS input. --auto-walk-view sets yaw and pitch at the start.
+    struct AutoWalk {
+        int forward{};
+        int strafe{};
+        double seconds{};
+        std::optional<std::array<double, 2>> view;
+    };
     bool pvs{true};
     bool d3d_debug{};
     std::optional<Screen> menu_capture;
@@ -67,6 +75,7 @@ struct Options {
     std::optional<std::string> movement_ruleset;
     std::filesystem::path settings_file;
     std::optional<std::string> language;
+    std::optional<AutoWalk> auto_walk;
 };
 
 struct Settings {

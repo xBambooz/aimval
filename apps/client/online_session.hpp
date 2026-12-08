@@ -54,6 +54,9 @@ public:
     bool step(const av::InputSample&, const PlayerSettings&, const Settings&, double elapsed,
               const std::optional<av::net::ShotView>& displayed, bool active,
               DrillAudio* audio = nullptr);
+    // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
+    void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
+    void set_view_angles(double yaw, double pitch);
     [[nodiscard]] double alpha() const { return std::clamp(ticks_.alpha(), 0.0, 1.0); }
     [[nodiscard]] av::MapCamera camera(double fov) const;
     [[nodiscard]] av::MapCamera camera(double fov, double alpha) const;
@@ -176,6 +179,7 @@ private:
     av::vm::AimSway aim_spring_;
     av::vm::LandingCameraShake land_shake_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
+    std::array<int, 2> auto_move_{};
     DrillShotEffects shot_effects_;
     ShotErrorGraph shot_errors_;
     av::net::SlotSkins tracer_skins_;
