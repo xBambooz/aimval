@@ -13,8 +13,8 @@ namespace av::net {
 
 inline constexpr std::size_t maxDatagram = 1024;
 inline constexpr int tickRate = 128;
-// AV14 requires the upstream movement rules on both peers.
-inline constexpr std::string_view gameUdpVersion = "AV14";
+// AV15 includes the lethal hit metadata in Duel snapshots.
+inline constexpr std::string_view gameUdpVersion = "AV15";
 inline constexpr std::string_view adminProtocolVersion = "AV3";
 inline constexpr std::size_t sealedOverhead = gameUdpVersion.size() + sizeof(std::uint8_t)
     + 3 * sizeof(std::uint64_t) + 16;

@@ -1,6 +1,7 @@
 #include "agent_renderer.hpp"
 #include "av/render/scene_target.hpp"
 #include "agent_data.hpp"
+#include "death_clips.hpp"
 #include "ground_shadows.hpp"
 #include "kayo_face.hpp"
 #include "kayo_tints.hpp"
@@ -276,6 +277,7 @@ struct Renderer::Data {
     std::optional<KayoFaceConfig> face_config;
     bool yellow_outline_hdr{};
     Rig rig;
+    nlohmann::json death_pack;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
@@ -463,7 +465,8 @@ Renderer::Renderer(ID3D11Device* device, const fs::path& root)
         data_->root = root;
         if (const auto clips = FileLayers::upward(root).resolve("local/bot-death-clips.json")) {
             try {
-                data_->rig.add_clips(read_json(*clips));
+                data_->death_pack = read_json(*clips);
+                data_->rig.add_clips(data_->death_pack);
             } catch (const std::exception& error) {
                 av::log(av::LogLevel::warning, std::string("Could not load death clips: ") + error.what());
             }
@@ -640,12 +643,19 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         if (!frustum.Intersects(bounds)) {
             return false;
         }
-        const auto pose = bot.dead && d.rig.has_death_clip(bot.death_clip)
-            ? d.rig.pose("death:" + std::string(bot.death_clip), bot.death_age, 0)
+        const auto selected = bot.dead && !d.death_pack.is_null()
+            ? pick_death_clip(d.death_pack, bot.death_region == 0 ? "Headshot" :
+                bot.death_region == 2 ? "Legshot" : "Normal",
+                damage_side(bot.yaw, bot.death_from.x - bot.position.x,
+                            bot.death_from.z - bot.position.z), bot.death_damage)
+            : std::string(bot.death_clip);
+        const auto pose = bot.dead && d.rig.has_death_clip(selected)
+            ? d.rig.pose("death:" + selected, bot.death_age, 0)
             : animate(animation, bot, std::move(clip), d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
-        out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground, bot.death_roll);
+        out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground,
+                                bot.dead && d.rig.has_death_clip(selected) ? 0 : bot.death_roll);
         out_joints = {};
         d.rig.matrices(pose, out_joints);
         if (bot.aim_pitch_enabled) {
@@ -787,7 +797,13 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                 context->PSSetShader(d.ps.Get(), nullptr, 0);
             }
         }
-        const auto gun = bot.dead && d.rig.death_hides_gun(bot.death_clip, bot.death_age)
+        const auto selected = bot.dead && !d.death_pack.is_null()
+            ? pick_death_clip(d.death_pack, bot.death_region == 0 ? "Headshot" :
+                bot.death_region == 2 ? "Legshot" : "Normal",
+                damage_side(bot.yaw, bot.death_from.x - bot.position.x,
+                            bot.death_from.z - bot.position.z), bot.death_damage)
+            : std::string(bot.death_clip);
+        const auto gun = bot.dead && d.rig.death_hides_gun(selected, bot.death_age)
             ? std::span<const Model>{} : d.gun(context, bot.weapon, bot.stock_weapon, bot.skin);
         if (!gun.empty()) {
             d.actor.bones = joints;

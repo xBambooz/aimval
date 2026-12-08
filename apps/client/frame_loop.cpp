@@ -1847,8 +1847,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
             }
             for (const auto& bot : drill->bots()) {
-                if (bot.alive && bot.visible) {
-                    ++frame.visible_bots;
+                const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
+                    ? std::optional<double>((drill->round().tick() - *bot.deathTick) * av::sim::tick_seconds)
+                    : std::nullopt;
+                if (bot.visible && (bot.alive || (dead_age && *dead_age < 2 && menus->settings().bot_ragdoll))) {
+                    if (bot.alive) ++frame.visible_bots;
                     av::sim::DrillBodies::Shapes buffer;
                     const auto shapes =
                         drill->bodies().place(*bot.body, av::sim::bot_pose(bot), buffer);
@@ -1864,7 +1867,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         agent.outline_color =
                             static_cast<unsigned>(player_settings().enemy_highlight);
                         agent.xray = xray_id && bot.id == *xray_id;
-                        place_agent_head(agent, shapes);
+                        if (dead_age) {
+                            agent.dead = true;
+                            agent.death_age = static_cast<float>(*dead_age);
+                            agent.death_region = static_cast<unsigned>(bot.deathZone);
+                            agent.death_damage = static_cast<float>(bot.deathDamage);
+                            agent.death_from = glm::vec3(bot.deathFrom);
+                            agent.outline = false;
+                            agent.aim_pitch_enabled = false;
+                        } else {
+                            place_agent_head(agent, shapes);
+                        }
                         frame.agents.push_back(agent);
                         continue;
                     }
@@ -2085,9 +2098,18 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         }
                         const auto drop = static_cast<float>(std::clamp(*death / .36, 0., 1.));
                         agent.death_roll = drop * drop * 1.53f;
+                        agent.dead = true;
+                        agent.death_age = static_cast<float>(*death);
+                        if (is_duel) {
+                            const auto& duel = *snapshot.duel;
+                            const auto victim = 1 - duel.slot;
+                            const auto angle = agent.yaw + float(duel.deathFrom[victim]) *
+                                std::numbers::pi_v<float> / 127;
+                            agent.death_region = duel.deathRegion[victim];
+                            agent.death_damage = duel.deathDamage[victim];
+                            agent.death_from = agent.position + glm::vec3(std::sin(angle), 0, std::cos(angle));
+                        }
                         agent.outline = false;
-                        agent.weapon = {};
-                        agent.stock_weapon = {};
                         agent.head = {};
                         agent.aim_pitch_enabled = false;
                     }
@@ -2286,6 +2308,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 own.tint_enabled = own_tint_enabled;
                 own.dead = true;
                 own.aim_pitch_enabled = false;
+                own.death_age = static_cast<float>(age);
+                if (online_duel) {
+                    const auto& duel = *online->client().latest().duel;
+                    const auto angle = own.yaw + float(duel.deathFrom[duel.slot]) *
+                        std::numbers::pi_v<float> / 127;
+                    own.death_region = duel.deathRegion[duel.slot];
+                    own.death_damage = duel.deathDamage[duel.slot];
+                    own.death_from = own.position + glm::vec3(std::sin(angle), 0, std::cos(angle));
+                }
                 const float drop = static_cast<float>(std::clamp(age / .36, 0., 1.));
                 own.death_roll = drop * drop * 1.53f;
                 frame.agents.push_back(own);

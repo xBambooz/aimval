@@ -131,6 +131,9 @@ pub struct DuelState {
     pub flag_failures: u8,
     pub any_loadout: bool,
     pub other_weapon: Vec<u8>,
+    pub death_region: [u8; 2],
+    pub death_damage: [u8; 2],
+    pub death_from: [i8; 2],
 }
 
 impl Default for DuelState {
@@ -159,6 +162,9 @@ impl Default for DuelState {
             flag_failures: 0,
             any_loadout: false,
             other_weapon: Vec::new(),
+            death_region: [1; 2],
+            death_damage: [0; 2],
+            death_from: [0; 2],
         }
     }
 }
@@ -498,6 +504,11 @@ pub fn encode_snapshot(
         write_identity(&mut body, &d.weapon, MAX_DUEL_WEAPON_ID);
         body.put_u8(u8::from(d.any_loadout));
         write_identity(&mut body, &d.other_weapon, MAX_DUEL_WEAPON_ID);
+        for seat in 0..ROOM_CAPACITY {
+            body.put_u8(d.death_region[seat]);
+            body.put_u8(d.death_damage[seat]);
+            body.put_i8(d.death_from[seat]);
+        }
     }
 
     const PREFIX_SIZE: usize = 8 + 8 + 4;
@@ -633,6 +644,16 @@ where
             return None;
         }
         let other_weapon = read_identity(&mut rest, MAX_DUEL_WEAPON_ID)?;
+        if rest.len() < ROOM_CAPACITY * 3 { return None; }
+        let mut death_region = [0; 2];
+        let mut death_damage = [0; 2];
+        let mut death_from = [0; 2];
+        for seat in 0..ROOM_CAPACITY {
+            death_region[seat] = rest.get_u8();
+            if death_region[seat] > 2 { return None; }
+            death_damage[seat] = rest.get_u8();
+            death_from[seat] = rest.get_i8();
+        }
 
         Some(DuelState {
             phase,
@@ -670,6 +691,9 @@ where
             flag_failures,
             any_loadout: any_loadout != 0,
             other_weapon,
+            death_region,
+            death_damage,
+            death_from,
         })
     } else {
         None
