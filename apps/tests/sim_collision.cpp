@@ -2,8 +2,10 @@
 
 #include "av/sim/collision.hpp"
 #include "av/sim/hitscan.hpp"
+#include "av/sim/movement.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <numbers>
 #include <vector>
 
@@ -86,4 +88,27 @@ TEST_CASE("ProjectileWorld raycast_solid returns closest non-volume hit within l
     CHECK(std::abs(hit->normal.z) == doctest::Approx(1.0));
 
     CHECK_FALSE(world.raycast_solid({0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, 2.5).has_value());
+}
+
+TEST_CASE("Ascent Fish_0 decor meshes do not lift player capsule during movement")
+{
+    const auto ascentPath = std::filesystem::path(AV_TEST_SOURCE_ROOT)
+        / ".upstream/open-aim/app/site/aim-maps/ascent.collision.json";
+    if (!std::filesystem::exists(ascentPath)) {
+        return;
+    }
+    const auto world = CollisionWorld::load_map(ascentPath);
+    const auto rules = MovementRules::load_ruleset(
+        std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets", "valorant");
+    PlayerState player;
+    player.position = {-56.51, 1.0, 18.8};
+    player.grounded = true;
+    PlayerInput input;
+    input.moveAxes = {127, 0};
+    double maxY = player.position.y;
+    for (int tick = 0; tick < 128; ++tick) {
+        rules.step(player, input, world, {});
+        maxY = std::max(maxY, player.position.y);
+    }
+    CHECK(maxY <= 1.005);
 }

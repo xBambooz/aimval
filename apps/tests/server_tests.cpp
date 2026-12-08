@@ -3,6 +3,7 @@
 #include "../server/map_cache.hpp"
 #include "../server/status.hpp"
 #include "av/core/rng.hpp"
+#include "av/net/duel_bot.hpp"
 #include "av/net/rooms.hpp"
 
 #include <filesystem>
@@ -200,6 +201,118 @@ TEST_CASE("Room creation with empty rulesets folder returns RoomError::rulesetMi
     CHECK(rooms.room_count() == 0);
 
     fs::remove_all(dir, ignored);
+}
+
+TEST_CASE("Solo bot room ends after no-human timeout, releases map, and listRooms reports it")
+{
+    const auto rulesDir = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets";
+    const auto duelRules = std::make_shared<av::net::DuelRules>(rulesDir);
+    const auto rules = av::net::network_movement_rules();
+    auto map = std::make_shared<av::net::MovementMap>();
+    map->spawns[0].position = {0, 0, -5};
+    map->spawns[1].position = {0, 0, 5};
+    auto lists = std::make_shared<av::net::DuelSceneLists>();
+    auto list = std::make_shared<av::net::DuelSceneList>();
+    av::net::DuelSetup setup;
+    setup.id = "s1";
+    setup.sides[0] = {{0, 0, -5}, {0, 0, -5}, 0, 0, {0, 0, -5}, {{0, 0, -5}}};
+    setup.sides[1] = {{0, 0, 5}, {0, 0, 5}, 0, 0, {0, 0, 5}, {{0, 0, 5}}};
+    setup.freeze = 0;
+    setup.limit = 10 * av::net::tickRate;
+    list->scenes.push_back(setup);
+    lists->publish(list);
+
+    const auto secret = av::net::random_secret();
+    av::net::Rooms rooms(4, secret,
+        [&](std::string_view, std::string_view) -> std::unique_ptr<av::net::RoomSimulation> {
+            return av::net::make_duel_simulation({map, lists}, rules, duelRules, 1, "vandal",
+                "ascent", {});
+        },
+        av::net::RewindMode::enabled,
+        [&](std::string_view rank) {
+            return std::make_unique<av::net::DuelBot>(
+                av::net::BotProfile::load(
+                    std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json",
+                    rank), 1);
+        });
+
+    constexpr av::net::UdpEndpoint lobby{11, 7001};
+    constexpr av::net::UdpEndpoint human{12, 7002};
+    std::string reply;
+    const av::net::SendPacket send = [&](av::net::UdpEndpoint, std::string_view bytes) {
+        reply = bytes;
+    };
+    const auto nonce = av::net::random_tag();
+    rooms.admin(lobby, av::net::hello(av::net::Kind::adminHello, nonce), 0, send);
+    av::net::Reader r(reply);
+    REQUIRE(av::net::read_kind(r) == av::net::Kind::adminChallenge);
+    const auto proof = av::net::read_challenge(r);
+    REQUIRE(proof.has_value());
+
+    rooms.admin(lobby, av::net::create_room_request(*proof, secret, "ascent", "duels", "gold"), 0, send);
+    r = av::net::Reader(reply);
+    REQUIRE(av::net::read_kind(r) == av::net::Kind::roomCreated);
+    av::net::Tag roomNonce{}, roomId{};
+    REQUIRE(r.get(roomNonce));
+    REQUIRE(r.get(roomId));
+    CHECK(rooms.room_count() == 1);
+    CHECK(map.use_count() > 1);
+
+    // Connect the human peer.
+    const auto token = av::net::issue_token(secret, roomId, 60);
+    const auto cNonce = av::net::random_tag();
+    rooms.receive(human, av::net::hello(av::net::Kind::hello, cNonce), 1, 10, send);
+    r = av::net::Reader(reply);
+    REQUIRE(av::net::read_kind(r) == av::net::Kind::challenge);
+    const auto cProof = av::net::read_challenge(r);
+    REQUIRE(cProof.has_value());
+    av::net::Writer connect = av::net::message(av::net::Kind::connect);
+    connect.put(cProof->nonce);
+    connect.put(cProof->cookie);
+    av::net::write_token(connect, token);
+    av::net::write_slot_skins(connect, {});
+    rooms.receive(human, connect.data, 2, 10, send);
+    rooms.step(3, send);
+
+    // Query listRooms while human + bot are active.
+    const auto listNonce = av::net::random_tag();
+    rooms.admin(lobby, av::net::hello(av::net::Kind::adminHello, listNonce), 3, send);
+    r = av::net::Reader(reply);
+    REQUIRE(av::net::read_kind(r) == av::net::Kind::adminChallenge);
+    const auto lProof = av::net::read_challenge(r);
+    REQUIRE(lProof.has_value());
+    av::net::Writer listReq = av::net::message(av::net::Kind::listRooms);
+    listReq.put(lProof->nonce);
+    listReq.put(lProof->cookie);
+    listReq.put(av::net::mac(secret, listReq.data));
+    rooms.admin(lobby, listReq.data, 3, send);
+    r = av::net::Reader(reply);
+    REQUIRE(av::net::read_kind(r) == av::net::Kind::roomList);
+    av::net::Tag rlNonce{};
+    REQUIRE(r.get(rlNonce));
+    REQUIRE(r.rest.size() > 16);
+    const auto jsonText = r.rest.substr(0, r.rest.size() - 16);
+    const auto listed = nlohmann::json::parse(jsonText);
+    REQUIRE(listed.is_array());
+    REQUIRE(listed.size() == 1);
+    CHECK(listed[0].at("map") == "ascent");
+    CHECK(listed[0].at("mode") == "duels");
+    CHECK(listed[0].at("humans") == 1);
+    CHECK(listed[0].at("bots") == 1);
+
+    // Stop sending human packets: peerTimeout (5s) removes human, noHumanTimeout (10s) ends solo room.
+    for (av::net::Tick t = 4; t <= 4 + av::net::peerTimeout + av::net::noHumanTimeout + 2; ++t) {
+        rooms.step(t, send);
+    }
+    CHECK(rooms.room_count() == 0);
+    CHECK(map.use_count() == 1);
+
+    // Verify status_json includes rejectedScenes within maxDatagram.
+    const std::array<av::server::RejectedScene, 1> rejected{{{"ascent", "bad-1", "Spawn fails"}}};
+    const auto st = av::server::status_json({}, "0.1.0", "abc", 10, 1s, 0, rejected);
+    REQUIRE(st.contains("rejectedScenes"));
+    CHECK(st.at("rejectedScenes").size() == 1);
+    CHECK(st.dump().size() <= av::net::maxDatagram);
 }
 
 } // namespace
