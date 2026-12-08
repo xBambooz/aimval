@@ -13,6 +13,53 @@
 
 using namespace av::sim;
 
+TEST_CASE("Bot hit slow recovers during replay and jump but pauses for path and cross air")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    settings.tag[0] = {0.75, 0.275, 0, 1.439593};
+    SceneActor actor;
+    Frame frame{0, 0, {}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, {}, false, {}};
+    Bot bot;
+    bot.actor = &actor;
+    bot.tagType = 0;
+    bot.replayAir = true;
+    bot.jumpStart = 0;
+    update_bot(bot, frame);
+    CHECK(bot.tagTime == doctest::Approx(tick_seconds));
+    bot.path.airborne = true;
+    update_bot(bot, frame);
+    CHECK(bot.tagTime == doctest::Approx(tick_seconds));
+    bot.path.airborne = false;
+    bot.cross.airborne = true;
+    update_bot(bot, frame);
+    CHECK(bot.tagTime == doctest::Approx(tick_seconds));
+}
+
+TEST_CASE("Bot hit slow follows the three upstream recovery curves")
+{
+    using namespace av::sim::drill_detail;
+    Settings settings{};
+    settings.tag = {{{0.75, 0.275, 0, 1.439593},
+                     {0.5, 0.7, 0.05695083, 0.772504},
+                     {0.35, 0.75, 0, 0.63453996}}};
+    constexpr std::array midpoint{0.457550875, 0.76055585375, 0.795682505};
+    Bot bot;
+    for (int i = 0; i < 3; ++i) {
+        bot.tagType = i;
+        bot.tagTime = 0;
+        CHECK(tag_scale(bot, settings) == doctest::Approx(settings.tag[i][1]));
+        bot.tagTime = settings.tag[i][0] / 2;
+        CHECK(tag_scale(bot, settings) == doctest::Approx(midpoint[i]));
+        bot.tagTime = settings.tag[i][0];
+        CHECK(tag_scale(bot, settings) == doctest::Approx(1));
+    }
+}
+
 TEST_CASE("Drill bodies expose upstream sphere and humanoid hit zones")
 {
     const auto bodies = DrillBodies::load(

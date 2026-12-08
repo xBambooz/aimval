@@ -2165,7 +2165,7 @@ TEST_CASE("A later Duel scene keeps the gun in hand, so aim opens at once")
     RoomRequest request;
     request.map = "ascent";
     request.mode = "duels";
-    request.weapon = "vandal";
+    request.weapon = "any";
     request.bot = "iron";
     request.preview = json::parse(R"({
         "map": "ascent", "setups": [{
@@ -2216,4 +2216,7 @@ TEST_CASE("A later Duel scene keeps the gun in hand, so aim opens at once")
     key("ads", false);
     for (int i = 0; i < 64; ++i) tick();
     CHECK_FALSE(av::sight::ads_open(duel.weapon_view(1).ads));
+    duel.buy_weapon("operator");
+    for (int i = 0; i < 128 && snapshot.duel->weapon != "operator"; ++i) tick();
+    CHECK(snapshot.duel->weapon == "operator");
 }
