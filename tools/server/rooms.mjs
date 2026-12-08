@@ -176,6 +176,11 @@ export async function roomSessionScene({ host = '127.0.0.1', port = 7001, secret
     return JSON.parse(reply.toString('utf8'));
 }
 
+export async function listRooms({ host = '127.0.0.1', port = 7001, secret }) {
+    const reply = await adminRequest(host, port, secret, 22, 23, Buffer.alloc(0));
+    return JSON.parse(reply.toString('utf8'));
+}
+
 async function adminRequest(host, port, secret, kind, replyKind, data, timeout = 3000) {
     validateSecret(secret);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -183,7 +188,8 @@ async function adminRequest(host, port, secret, kind, replyKind, data, timeout =
     }
     const nonce = randomBytes(16);
     const replySize = replyKind === 15 ? 73 : 52;
-    const validLength = length => replyKind === 21 ? length > 36 && length <= 1024
+    const validLength = length => (replyKind === 21 || replyKind === 23)
+        ? length > 36 && length <= 1200
         : length === replySize;
     const hello = Buffer.concat([prefix(8), nonce, Buffer.alloc(16)]);
     let request = hello;
@@ -221,7 +227,7 @@ async function adminRequest(host, port, secret, kind, replyKind, data, timeout =
                     && packet.subarray(0, 4).equals(prefix(replyKind))
                     && timingSafeEqual(tag(secret, packet.subarray(0, -16)), packet.subarray(-16))) {
                     const body = packet.subarray(20, -16);
-                    finish(null, replyKind === 15 || replyKind === 21 ? body
+                    finish(null, (replyKind === 15 || replyKind === 21 || replyKind === 23) ? body
                         : body.equals(emptyId) ? null : body.toString('hex'));
                 } else if (request[3] === kind && kind === 10 && packet.length === 37
                     && packet.subarray(0, 4).equals(prefix(19))
