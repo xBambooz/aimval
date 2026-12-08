@@ -1,0 +1,386 @@
+{
+  "vandal": {
+    "stem": "viewmodel",
+    "muzzle": {
+      "x": 0.163,
+      "y": -0.0922,
+      "z": -1.1344
+    },
+    "adsMuzzle": {
+      "x": 0,
+      "y": -0.1062,
+      "z": -1.1399
+    },
+    "sightDistanceCm": 48.9,
+    "gunTopTan": 0.029656,
+    "adsLiftCm": 0
+  },
+  "phantom": {
+    "stem": "phantom",
+    "muzzle": {
+      "x": 0.1663,
+      "y": -0.0771,
+      "z": -1.3502
+    },
+    "adsMuzzle": {
+      "x": 0.0078,
+      "y": -0.0964,
+      "z": -1.3563
+    },
+    "sightDistanceCm": 48.47,
+    "gunTopTan": 0.03035,
+    "adsLiftCm": 0
+  },
+  "bulldog": {
+    "stem": "bulldog",
+    "muzzle": {
+      "x": 0.1297,
+      "y": -0.087,
+      "z": -0.8348
+    },
+    "adsMuzzle": {
+      "x": 0.0035,
+      "y": -0.0911,
+      "z": -0.8405
+    },
+    "sightDistanceCm": 42.42,
+    "gunTopTan": 0.037925,
+    "adsLiftCm": 0.39
+  },
+  "tourdeforce": {
+    "stem": "tourdeforce",
+    "muzzle": {
+      "x": 0.1618,
+      "y": -0.064,
+      "z": -1.5513
+    },
+    "adsMuzzle": {
+      "x": 0.0001,
+      "y": -0.064,
+      "z": -1.5515
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.027187,
+    "adsLiftCm": 0
+  },
+  "operator": {
+    "stem": "operator",
+    "muzzle": {
+      "x": 0.1618,
+      "y": -0.064,
+      "z": -1.5513
+    },
+    "adsMuzzle": {
+      "x": 0.0001,
+      "y": -0.064,
+      "z": -1.5515
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.027187,
+    "adsLiftCm": 0
+  },
+  "classic": {
+    "stem": "classic",
+    "muzzle": {
+      "x": 0.1622,
+      "y": -0.1028,
+      "z": -0.7802
+    },
+    "adsMuzzle": {
+      "x": -0.0069,
+      "y": -0.1071,
+      "z": -0.7855
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.106811,
+    "adsLiftCm": 0
+  },
+  "odin": {
+    "stem": "odin",
+    "muzzle": {
+      "x": 0.1585,
+      "y": -0.1456,
+      "z": -1.7127
+    },
+    "adsMuzzle": {
+      "x": 0,
+      "y": -0.1488,
+      "z": -1.6021
+    },
+    "sightDistanceCm": 42.78,
+    "gunTopTan": 0.038442,
+    "adsLiftCm": 0
+  },
+  "frenzy": {
+    "stem": "frenzy",
+    "muzzle": {
+      "x": 0.1687,
+      "y": -0.1057,
+      "z": -0.8463
+    },
+    "adsMuzzle": {
+      "x": -0.0254,
+      "y": -0.1117,
+      "z": -0.8511
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.091825,
+    "adsLiftCm": 0
+  },
+  "ghost": {
+    "stem": "ghost",
+    "muzzle": {
+      "x": 0.1831,
+      "y": -0.1017,
+      "z": -1.1167
+    },
+    "adsMuzzle": {
+      "x": -0.0123,
+      "y": -0.1114,
+      "z": -1.1219
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.081383,
+    "adsLiftCm": 0
+  },
+  "warden": {
+    "stem": "warden",
+    "muzzle": {
+      "x": 0.1511,
+      "y": -0.0766,
+      "z": -1.2586
+    },
+    "adsMuzzle": {
+      "x": -0.0151,
+      "y": -0.0925,
+      "z": -1.2646
+    },
+    "sightDistanceCm": 48.47,
+    "gunTopTan": 0.025806,
+    "adsLiftCm": 0
+  },
+  "bandit": {
+    "stem": "bandit",
+    "muzzle": {
+      "x": 0.182,
+      "y": -0.1066,
+      "z": -0.8846
+    },
+    "adsMuzzle": {
+      "x": 0.0318,
+      "y": -0.1125,
+      "z": -0.8898
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.0389,
+    "adsLiftCm": 0
+  },
+  "guardian": {
+    "stem": "guardian",
+    "muzzle": {
+      "x": 0.1561,
+      "y": -0.0821,
+      "z": -1.2703
+    },
+    "adsMuzzle": {
+      "x": 0.0073,
+      "y": -0.0707,
+      "z": -1.277
+    },
+    "sightDistanceCm": 66.22,
+    "gunTopTan": 0.025806,
+    "adsLiftCm": 2.73
+  },
+  "marshal": {
+    "stem": "marshal",
+    "muzzle": {
+      "x": 0.1708,
+      "y": -0.0785,
+      "z": -1.3527
+    },
+    "adsMuzzle": {
+      "x": -0.0004,
+      "y": -0.0961,
+      "z": -1.3587
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0,
+    "adsLiftCm": 0
+  },
+  "outlaw": {
+    "stem": "outlaw",
+    "muzzle": {
+      "x": 0.1483,
+      "y": -0.0916,
+      "z": -1.379
+    },
+    "adsMuzzle": {
+      "x": 0.0001,
+      "y": -0.1214,
+      "z": -1.3699
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0,
+    "adsLiftCm": 0
+  },
+  "spectre": {
+    "stem": "spectre",
+    "muzzle": {
+      "x": 0.1353,
+      "y": -0.0723,
+      "z": -0.8408
+    },
+    "adsMuzzle": {
+      "x": -0.0087,
+      "y": -0.0706,
+      "z": -0.8469
+    },
+    "sightDistanceCm": 54.12,
+    "gunTopTan": 0.031577,
+    "adsLiftCm": 0.97
+  },
+  "stinger": {
+    "stem": "stinger",
+    "muzzle": {
+      "x": 0.1266,
+      "y": -0.0729,
+      "z": -0.8252
+    },
+    "adsMuzzle": {
+      "x": 0.0007,
+      "y": -0.0686,
+      "z": -0.8312
+    },
+    "sightDistanceCm": 44.63,
+    "gunTopTan": 0.047347,
+    "adsLiftCm": 1.24
+  },
+  "ares": {
+    "stem": "ares",
+    "muzzle": {
+      "x": 0.0829,
+      "y": -0.0569,
+      "z": -1.3459
+    },
+    "adsMuzzle": {
+      "x": 0,
+      "y": -0.0664,
+      "z": -1.3812
+    },
+    "sightDistanceCm": 36.76,
+    "gunTopTan": 0.004012,
+    "adsLiftCm": 0
+  },
+  "headhunter": {
+    "stem": "headhunter",
+    "muzzle": {
+      "x": 0.1522,
+      "y": -0.0592,
+      "z": -0.8267
+    },
+    "adsMuzzle": {
+      "x": -0.011,
+      "y": -0.061,
+      "z": -0.8323
+    },
+    "sightDistanceCm": 36.76,
+    "gunTopTan": 0.0389,
+    "adsLiftCm": 0
+  },
+  "bladestorm": {
+    "stem": "bladestorm",
+    "muzzle": {
+      "x": 0.1522,
+      "y": -0.0592,
+      "z": -0.8267
+    },
+    "adsMuzzle": {
+      "x": -0.011,
+      "y": -0.061,
+      "z": -0.8323
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.0389,
+    "adsLiftCm": 0
+  },
+  "sheriff": {
+    "stem": "sheriff",
+    "muzzle": {
+      "x": 0.1522,
+      "y": -0.0592,
+      "z": -0.8267
+    },
+    "adsMuzzle": {
+      "x": -0.011,
+      "y": -0.061,
+      "z": -0.8323
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0.0389,
+    "adsLiftCm": 0
+  },
+  "shorty": {
+    "stem": "shorty",
+    "muzzle": {
+      "x": 0.1532,
+      "y": -0.0907,
+      "z": -0.8643
+    },
+    "adsMuzzle": {
+      "x": 0.0055,
+      "y": -0.0991,
+      "z": -0.8703
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0,
+    "adsLiftCm": 0
+  },
+  "bucky": {
+    "stem": "bucky",
+    "muzzle": {
+      "x": 0.1049,
+      "y": -0.0616,
+      "z": -1.1004
+    },
+    "adsMuzzle": {
+      "x": -0.0225,
+      "y": -0.0752,
+      "z": -1.1056
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0,
+    "adsLiftCm": 0
+  },
+  "judge": {
+    "stem": "judge",
+    "muzzle": {
+      "x": 0.1465,
+      "y": -0.0879,
+      "z": -0.908
+    },
+    "adsMuzzle": {
+      "x": -0.0073,
+      "y": -0.0989,
+      "z": -0.9139
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0,
+    "adsLiftCm": 0
+  },
+  "melee": {
+    "stem": "knife",
+    "muzzle": {
+      "x": -0.0425,
+      "y": -0.1149,
+      "z": -0.7712
+    },
+    "adsMuzzle": {
+      "x": -0.2581,
+      "y": -0.1374,
+      "z": -0.6452
+    },
+    "sightDistanceCm": null,
+    "gunTopTan": 0,
+    "adsLiftCm": 0
+  }
+}

@@ -255,6 +255,7 @@ private:
     bool kayo_arms_{true};
     float capture_fire_seconds_{-1.f};
     float capture_reload_seconds_{-1.f};
+    float capture_ads_{0.f};
     std::array<ReplicatedAbilityState, av::net::roomCapacity> replicated_abilities_{};
 };
 

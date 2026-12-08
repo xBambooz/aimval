@@ -719,6 +719,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     kayo_arms_ = settings.kayo_arms_override.value_or(player.kayo_arms);
     capture_fire_seconds_ = settings.duel_capture_pose.fire_seconds;
     capture_reload_seconds_ = settings.duel_capture_pose.reload_seconds;
+    capture_ads_ = settings.duel_capture_pose.ads;
     kills_.clear();
     aim_spring_.step(static_cast<float>(elapsed));
     land_shake_.advance(static_cast<float>(elapsed));
@@ -1402,7 +1403,7 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
     if (melee_inspect_start_ >= 0) {
         model.inspect_seconds = static_cast<float>(std::max(0.0, cur_sec - melee_inspect_start_));
     }
-    if (capture_fire_seconds_ >= 0.f || capture_reload_seconds_ >= 0.f) {
+    if (capture_fire_seconds_ >= 0.f || capture_reload_seconds_ >= 0.f || capture_ads_ > 0.f) {
         model.equip_seconds = -1.f;
         model.fire_seconds = capture_fire_seconds_;
         model.fire_tick = capture_fire_seconds_ >= 0.f ? 0 : -1;
@@ -1411,6 +1412,9 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         model.fire_heavy = false;
         model.fire_interval_seconds = 0.f;
         model.reload_seconds = capture_reload_seconds_;
+        if (capture_ads_ > 0.f) {
+            model.ads = capture_ads_;
+        }
     }
     // Upstream hands the viewmodel -recoilYaw, matching the spring's yaw sign.
     model.recoil_yaw = static_cast<float>(

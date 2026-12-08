@@ -583,3 +583,120 @@ TEST_CASE("Prelude ADS rings render circular across viewports and chromas")
         }
     }
 }
+
+TEST_CASE("vfx weapon muzzle table blends hip and ADS points and mirrors left-handed")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto muzzle_doc = av::read_json(root / "data/weapons/muzzle.json");
+    REQUIRE(muzzle_doc.size() >= 24);
+    for (const auto* weapon : {"vandal", "phantom", "operator", "bulldog", "classic", "melee"}) {
+        CAPTURE(weapon);
+        const auto spec = av::vfx::find_muzzle_spec(muzzle_doc, weapon);
+        REQUIRE(spec.has_value());
+        CHECK(spec->hip.z < 0.f);
+        CHECK(spec->ads.z < 0.f);
+    }
+    const auto vandal = av::vfx::find_muzzle_spec(muzzle_doc, "vandal");
+    REQUIRE(vandal.has_value());
+    const auto hip = av::vfx::blend_muzzle_point(*vandal, 0.f, false);
+    const auto mid = av::vfx::blend_muzzle_point(*vandal, 0.5f, false);
+    const auto ads = av::vfx::blend_muzzle_point(*vandal, 1.f, false);
+    const auto ads_left = av::vfx::blend_muzzle_point(*vandal, 1.f, true);
+    CHECK(hip.x == doctest::Approx(vandal->hip.x));
+    CHECK(ads.x == doctest::Approx(vandal->ads.x));
+    CHECK(mid.x == doctest::Approx(0.5f * (vandal->hip.x + vandal->ads.x)));
+    CHECK(ads_left.x == doctest::Approx(-vandal->ads.x));
+    CHECK(ads_left.y == doctest::Approx(ads.y));
+    CHECK(ads_left.z == doctest::Approx(ads.z));
+}
+
+TEST_CASE("vfx generic muzzle descriptor separates hip and ADS systems from upstream")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto upstream_muzzle =
+        root / ".upstream/open-aim/app/site/aim-viewmodel/muzzle.5073054cbb.json";
+    if (!std::filesystem::is_regular_file(upstream_muzzle)) {
+        MESSAGE("Skipping generic muzzle descriptor test: upstream muzzle json absent");
+        return;
+    }
+    const auto doc = av::read_json(upstream_muzzle);
+    const auto vandal = av::vfx::build_generic_muzzle_descriptor(doc, "vandal");
+    REQUIRE(vandal.has_value());
+    const bool has_hip = std::ranges::any_of(vandal->effects, [](const auto& e) {
+        return e.hip_only && e.name.starts_with("MFlash_AK_VFX_1P_Base");
+    });
+    const bool has_ads = std::ranges::any_of(vandal->effects, [](const auto& e) {
+        return e.ads_only && e.name.starts_with("MFlash_AKScope_VFX_1P_Base");
+    });
+    CHECK(has_hip);
+    CHECK(has_ads);
+
+    const auto phantom = av::vfx::build_generic_muzzle_descriptor(doc, "phantom");
+    REQUIRE(phantom.has_value());
+    const bool has_silencer = std::ranges::any_of(phantom->effects, [](const auto& e) {
+        return !e.hip_only && !e.ads_only &&
+            e.name.starts_with("MFlash_Carbine_1P_VFX_Silence_Base");
+    });
+    CHECK(has_silencer);
+
+    const auto op = av::vfx::build_generic_muzzle_descriptor(doc, "operator");
+    REQUIRE(op.has_value());
+    const bool has_bolt = std::ranges::any_of(op->effects, [](const auto& e) {
+        return e.name.starts_with("MFlash_Bolt_VFX_1P_Base");
+    });
+    CHECK(has_bolt);
+}
+
+TEST_CASE("vfx placements apply muzzle override and ADS scale to Muzzle effects")
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context))) {
+        return;
+    }
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto doc = av::read_json(root / "data/skins/kuronami-vandal.vfx.json");
+    auto descriptor = av::vfx::parse_descriptor(doc, "standard");
+    std::erase_if(descriptor.effects, [](const auto& e) {
+        return e.kind == av::vfx::Kind::mesh || e.name != "muzzle-flash";
+    });
+    REQUIRE(descriptor.effects.size() == 1);
+    const auto original_extent = descriptor.effects[0].extent;
+    const nlohmann::json meshes{{"textures", {"kuronami-vandal-vfx-waterflash.png"}}};
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = td.Height = td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const std::uint32_t white = 0xffffffffu;
+    const D3D11_SUBRESOURCE_DATA init{&white, 4, 0};
+    ComPtr<ID3D11Texture2D> tex_obj;
+    ComPtr<ID3D11ShaderResourceView> tex;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, &init, &tex_obj)));
+    REQUIRE(SUCCEEDED(device->CreateShaderResourceView(tex_obj.Get(), nullptr, &tex)));
+    av::vfx::System system(device.Get(), std::move(descriptor), meshes, {},
+        [&](const std::string&, bool) { return tex.Get(); });
+
+    const std::vector<std::string> bones{"Root", "Muzzle"};
+    const std::vector<glm::mat4> bone_world{glm::mat4{1.f},
+        glm::translate(glm::mat4{1.f}, {0.2f, -0.1f, -0.8f})};
+    av::vfx::Frame frame;
+    frame.projection = glm::mat4{1.f};
+    frame.mount = glm::mat4{1.f};
+    frame.bones = bones;
+    frame.bone_world = bone_world;
+    frame.fire_seconds = 0.02f;
+    frame.ads = 1.f;
+    frame.muzzle_override = glm::vec3{0.f, -0.1062f, -1.1399f};
+    frame.muzzle_ads_scale = 0.35f;
+
+    const auto placements = system.placements(frame);
+    REQUIRE(placements.size() == 1);
+    CHECK(placements[0].active);
+    CHECK(placements[0].extent.x == doctest::Approx(original_extent.x * 0.35f));
+    CHECK(placements[0].extent.y == doctest::Approx(original_extent.y * 0.35f));
+    CHECK(placements[0].center.x == doctest::Approx(0.f + 0.015f * 0.35f));
+    CHECK(placements[0].center.y == doctest::Approx(-0.1062f));
+    CHECK(placements[0].center.z == doctest::Approx(-1.1399f));
+}

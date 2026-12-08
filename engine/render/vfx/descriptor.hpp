@@ -162,6 +162,8 @@ struct Effect {
     bool on_heavy_fire{};
     bool primary_only{};
     bool on_ads{};
+    bool hip_only{};
+    bool ads_only{};
     bool on_equip{};
     bool on_reload{};
     bool on_inspect{};
@@ -202,6 +204,18 @@ struct SkinEntry {
     std::string vfx;  // descriptor path relative to the data root
 };
 [[nodiscard]] std::optional<SkinEntry> find_skin(const nlohmann::json& registry, std::string_view id);
+
+// Upstream per-weapon 1P muzzle positions in camera space (meters), ported from OkAdunfX.js (zh).
+struct MuzzleSpec {
+    glm::vec3 hip{0};
+    glm::vec3 ads{0};
+};
+[[nodiscard]] std::optional<MuzzleSpec> find_muzzle_spec(const nlohmann::json& doc, std::string_view weapon);
+[[nodiscard]] glm::vec3 blend_muzzle_point(const MuzzleSpec& spec, float ads, bool left_handed);
+
+// Builds a generic 1P muzzle flash descriptor for a weapon from upstream muzzle.5073054cbb.json.
+[[nodiscard]] std::optional<Descriptor> build_generic_muzzle_descriptor(
+    const nlohmann::json& upstream_muzzle, std::string_view weapon);
 
 // Resolves an effect's bone index in a gun skeleton. Muzzle effects fall back to MuzzlePoint on
 // rigs that only carry that name. Returns -1 when neither exists.
