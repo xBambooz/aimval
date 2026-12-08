@@ -32,6 +32,10 @@ constexpr Skin skins[] = {
     {"phantom", "recon-phantom", "recon-phantom", "", ".mp3", 1, .65f},
     {"phantom", "recon-phantom-red", "recon-phantom", "", ".mp3", 1, .65f},
     {"phantom", "helix-phantom-purple", "helix-phantom-purple", "fire", ".mp3", 1, .65f},
+    // app/local-customization.js (mystbloom-phantom-audio-v1) @e2f5531.
+    {"phantom", "mystbloom-phantom", "mystbloom-phantom", "fire", ".mp3", 1, .65f, 5},
+    // app/local-customization.js (phaseguard-ghost-v1) @e2f5531. Default kill sounds.
+    {"ghost", "phaseguard-ghost", "phaseguard-ghost", "fire", "", .8f, .65f, 5},
     {"sheriff", "arcane-sheriff", "arcane-sheriff-kills", "", ".mp3", 1, .65f},
     {"sheriff", "singularity-sheriff", "singularity-sheriff", "fire", ".mp3", 1, .65f},
     {"operator", "rogue-operator", "rogue-operator", "fire", ".mp3", 1.15f, .52f},
@@ -86,6 +90,7 @@ constexpr std::array melee_packs{
     "melee-tactical",        "melee-prime-axe",   "melee-soulstrife",  "melee-kuronami",
     "melee-prime-kunai",     "melee-xenohunter",  "melee-champions-2024",
     "melee-champions-2021",  "melee-vct-2025",    "melee-vct-2026",    "melee-naru-kami",
+    "melee-phaseguard-splitter",
 };
 
 constexpr std::array rifle_folders{
@@ -93,14 +98,16 @@ constexpr std::array rifle_folders{
     "primordium-vandal", "kuronami-vandal-white", "prime-vandal", "rogue-vandal",
     "evori-vandal", "solarstride-vandal", "vct-2025-vandal", "singularity-vandal",
     "prelude-vandal", "default-phantom", "blastx-phantom", "oni-phantom",
-    "helix-phantom-purple", "recon-phantom", "default-operator", "rogue-operator"
+    "helix-phantom-purple", "recon-phantom", "default-operator", "rogue-operator",
+    "mystbloom-phantom"
 };
 
 bool matches(std::string_view weapon, std::string_view id, std::string_view skin_weapon,
              std::string_view skin_id)
 {
     return weapon == skin_weapon && !skin_id.empty() &&
-           (id == skin_id || ((skin_id.ends_with('-') || skin_id == "primordium-vandal")
+           (id == skin_id || ((skin_id.ends_with('-') || skin_id == "primordium-vandal" ||
+                               skin_id == "mystbloom-phantom")
                               && id.starts_with(skin_id)));
 }
 
@@ -670,6 +677,9 @@ std::string Bank::melee_pack(std::string_view skin)
     if (skin.starts_with("prime-kunai")) {
         return "melee-prime-kunai";
     }
+    if (skin.starts_with("phaseguard-splitter")) {
+        return "melee-phaseguard-splitter";
+    }
     if (skin == "xenohunter-knife") {
         return "melee-xenohunter";
     }
@@ -693,6 +703,7 @@ std::string Bank::rifle_folder(std::string_view weapon, std::string_view skin)
     if (weapon == "phantom") {
         if (skin == "blastx-phantom" || skin == "oni-phantom" || skin == "helix-phantom-purple")
             return std::string(skin);
+        if (skin.starts_with("mystbloom-phantom")) return "mystbloom-phantom";
         return skin.starts_with("recon-phantom") ? "recon-phantom" : "default-phantom";
     }
     if (weapon == "operator") return skin == "rogue-operator" ? "rogue-operator" : "default-operator";
@@ -955,7 +966,8 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
         if (weapon.empty() || weapon == "melee" || weapon == "knife") {
             return false;
         }
-        const auto& bank = selected ? *selected : default_kills;
+        const auto& bank =
+            selected && !selected->kill_extension.empty() ? *selected : default_kills;
         return emit({kill_path(bank, (std::max(1u, stage) - 1) % 5), bank.kill_gain});
     }
     if (!preload && action && mix.gain > 0) {
