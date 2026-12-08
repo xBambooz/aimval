@@ -699,10 +699,9 @@ TEST_CASE("D3D11Renderer recreates its swap chain and recovers cleanly")
     av::Window window(av::WindowOptions{1, true, true, true});
     av::D3D11Renderer renderer(window.handle(), false, SIZE{320, 180});
     REQUIRE(renderer.target() != nullptr);
-    const auto* before_target = renderer.target();
     REQUIRE(renderer.recreate_swapchain());
+    // The released view's address can be reused, so only check that a new target exists.
     CHECK(renderer.target() != nullptr);
-    CHECK(renderer.target() != before_target);
     CHECK(renderer.resize());
     renderer.wait_for_frame();
     const float bg[]{0.1f, 0.2f, 0.3f, 1.0f};
