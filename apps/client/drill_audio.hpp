@@ -30,7 +30,7 @@ public:
     void listen(const av::sim::MovementPose&);
     void positioned(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source, bool occluded = false);
     void enemy_fire(std::string_view weapon, av::sim::Vec3 source, av::sim::Vec3 direction,
-                    bool occluded = false, bool drill = false);
+                    bool occluded = false);
     void round_cue(av::audio::Cue cue) { emit(cue, {}); }
     void confirm_hit(std::string_view weapon, bool headshot);
     void confirm_kill(std::string_view weapon, std::string_view skin, unsigned stage);

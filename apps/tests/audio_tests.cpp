@@ -670,11 +670,15 @@ TEST_CASE("Positioned footstep mixer pans and fades to silence at the configured
     CHECK(bank.spatial_mix(Cue::step, {}, {0, 3, -6}, false).pitch > 1);
     CHECK(bank.spatial_mix(Cue::step, {}, {0, -3, -6}, false).pitch < 1);
     CHECK(bank.spatial_mix(Cue::equip, {}, {0, 0, -1}, false).gain == 0);
-    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "phantom").gain == 0);
-    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "vandal").gain > 0);
-    const auto drill = bank.spatial_mix(Cue::enemy, {}, {0, 0, -112}, false, "phantom", true);
-    CHECK(drill.gain == doctest::Approx(1.f / 9.f));
-    CHECK(drill.pitch == 1.f);
+    // Upstream jp(d) = .7 / (1 + d / 14) for drills and Duels, with no silenced range cut.
+    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -20}, false, "vandal").gain ==
+          doctest::Approx(1.f / (1.f + 20.f / 14.f)));
+    CHECK(bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "phantom").gain ==
+          doctest::Approx(1.f / (1.f + 60.f / 14.f)));
+    const auto distant = bank.spatial_mix(Cue::enemy, {}, {0, 0, -112}, false, "phantom");
+    CHECK(distant.gain == doctest::Approx(1.f / 9.f));
+    CHECK(distant.pitch == 1.f);
+    CHECK(bank.spatial_mix(Cue::enemy, {}, {}, false, "vandal").gain == doctest::Approx(1));
 }
 
 TEST_CASE("Map ambience matches extracted clips and stays outside gameplay voices")
@@ -866,6 +870,7 @@ TEST_CASE("Measured Wwise attenuation curves and directional gunfire follow the 
     cues["spatial"]["reference_falloff"] = true;
     cues["spatial"]["occlusion_enabled"] = true;
     cues["spatial"]["directional_gunfire"] = true;
+    cues["spatial"]["enemy_fire_linear_falloff"] = true;
     std::ofstream(root / "data/audio/duel-cues.json") << cues.dump(2) << '\n';
     REQUIRE(fs::copy_file(test::root / "data/audio/spatial-reference.json",
                           root / "data/audio/spatial-reference.json"));
@@ -892,29 +897,28 @@ TEST_CASE("Measured Wwise attenuation curves and directional gunfire follow the 
     CHECK(reference_bank.gunfire_aspect({}, source, {1, 0, 0}) == GunfireAspect::beside);
     CHECK(reference_bank.gunfire_aspect({}, source, {0, 0, -1}) == GunfireAspect::away);
     const auto toward = reference_bank.spatial_mix(Cue::enemy, {}, source, false, "vandal",
-                                                  false, glm::vec3{0, 0, 1}).gain;
+                                                  glm::vec3{0, 0, 1}).gain;
     const auto beside = reference_bank.spatial_mix(Cue::enemy, {}, source, false, "vandal",
-                                                  false, glm::vec3{1, 0, 0}).gain;
+                                                  glm::vec3{1, 0, 0}).gain;
     const auto away = reference_bank.spatial_mix(Cue::enemy, {}, source, false, "vandal",
-                                                false, glm::vec3{0, 0, -1}).gain;
+                                                glm::vec3{0, 0, -1}).gain;
     CHECK(toward > beside);
     CHECK(beside > away);
     CHECK(toward == doctest::Approx(1 - 10.f / 90));
     CHECK(beside == doctest::Approx(toward * .8f));
     CHECK(away == doctest::Approx(toward * .62f));
     const auto suppressed_toward = reference_bank.spatial_mix(Cue::enemy, {}, source, false,
-                                                              "phantom", false,
-                                                              glm::vec3{0, 0, 1}).gain;
+                                                              "phantom", glm::vec3{0, 0, 1}).gain;
     const auto suppressed_beside = reference_bank.spatial_mix(Cue::enemy, {}, source, false,
-                                                              "phantom", false,
-                                                              glm::vec3{1, 0, 0}).gain;
+                                                              "phantom", glm::vec3{1, 0, 0}).gain;
+    CHECK(reference_bank.spatial_mix(Cue::enemy, {}, {0, 0, -60}, false, "phantom").gain == 0);
     CHECK(suppressed_beside == doctest::Approx(suppressed_toward * .8f * .8f));
 
     av::audio::Bank legacy(test::root);
     CHECK(legacy.spatial_mix(Cue::step, {}, {0, 0, -10}, false).gain ==
           doctest::Approx(1 - 10.f / 52.5f));
-    CHECK(legacy.spatial_mix(Cue::enemy, {}, source, false, "vandal", false,
-                             glm::vec3{0, 0, 1}).gain == doctest::Approx(1 - 10.f / 90));
+    CHECK(legacy.spatial_mix(Cue::enemy, {}, source, false, "vandal",
+                             glm::vec3{0, 0, 1}).gain == doctest::Approx(1.f / (1.f + 10.f / 14.f)));
     fs::remove_all(root);
 }
 

@@ -118,7 +118,6 @@ public:
     [[nodiscard]] bool occlusion_enabled() const { return occlusion_enabled_; }
     [[nodiscard]] SpatialMix spatial_mix(Cue cue, glm::vec3 listener, glm::vec3 source,
                                          bool occluded, std::string_view weapon = {},
-                                         bool drill_fire = false,
                                          std::optional<glm::vec3> shot_direction = {}) const;
     [[nodiscard]] GunfireAspect gunfire_aspect(glm::vec3 listener, glm::vec3 source,
                                                glm::vec3 direction) const;
@@ -158,7 +157,7 @@ private:
     float direction_angle_deg_{45}, direction_gains_[static_cast<unsigned>(GunfireAspect::count)]{
         1, .8f, .62f};
     bool occlusion_enabled_{}, enemy_equip_enabled_{}, stock_actions_enabled_{};
-    bool drill_gunfire_linear_falloff_{}, reference_falloff_{}, directional_gunfire_{};
+    bool enemy_fire_linear_falloff_{}, reference_falloff_{}, directional_gunfire_{};
     bool enemy_fire_spatial_{};
     std::mt19937 random_{1};
     unsigned rotation_{};

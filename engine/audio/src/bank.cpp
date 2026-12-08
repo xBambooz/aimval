@@ -274,7 +274,7 @@ Bank::Bank(const std::filesystem::path& root)
         occluded_gain_ = spatial.at("occluded_gain").get<float>();
         occlusion_enabled_ = spatial.at("occlusion_enabled").get<bool>();
         enemy_equip_enabled_ = spatial.at("enemy_equip_enabled").get<bool>();
-        drill_gunfire_linear_falloff_ = spatial.value("drill_gunfire_linear_falloff", false);
+        enemy_fire_linear_falloff_ = spatial.value("enemy_fire_linear_falloff", false);
         reference_falloff_ = spatial.value("reference_falloff", false);
         directional_gunfire_ = spatial.value("directional_gunfire", false);
         enemy_fire_spatial_ = spatial.value("enemy_fire_spatial", false);
@@ -747,7 +747,7 @@ bool Bank::play_melee(Mixer& mixer, std::string_view skin, bool transform, bool 
 }
 
 SpatialMix Bank::spatial_mix(Cue cue, glm::vec3 listener, glm::vec3 source, bool occluded,
-                             std::string_view weapon, bool drill_fire,
+                             std::string_view weapon,
                              std::optional<glm::vec3> shot_direction) const
 {
     const auto delta = source - listener;
@@ -758,7 +758,9 @@ SpatialMix Bank::spatial_mix(Cue cue, glm::vec3 listener, glm::vec3 source, bool
     const auto* curve = reference_falloff_
         ? cue_curves_[static_cast<unsigned>(cue)] : nullptr;
     float gain = 0;
-    if (cue == Cue::enemy && drill_fire && !drill_gunfire_linear_falloff_ && !curve) {
+    // Upstream OkAdunfX.js @ 91eb5be: jp(d) = .7 / (1 + max(0, d) / 14) for every enemy shot,
+    // drills and Duels alike. The .7 is the enemy clip gain in play().
+    if (cue == Cue::enemy && !enemy_fire_linear_falloff_ && !curve) {
         gain = 1.f / (1.f + distance / 14.f);
     } else if (curve) {
         gain = curve->sample(distance);
