@@ -76,6 +76,7 @@ struct Options {
     std::filesystem::path settings_file;
     std::optional<std::string> language;
     std::optional<AutoWalk> auto_walk;
+    std::optional<std::filesystem::path> walk_log;
 };
 
 struct Settings {

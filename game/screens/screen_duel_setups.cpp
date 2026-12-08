@@ -1,6 +1,7 @@
 #include "player_screens.hpp"
 
 #include "av/core/clock.hpp"
+#include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/net/duels.hpp"
 #include "av/net/map_assets.hpp"
@@ -60,10 +61,31 @@ void PlayerScreens::load_duel_setups(std::string map)
         if (find_setup(entries, entry.at("id")) == entries.end()) entries.push_back(entry);
     }
     duel_map_ = load_creator_map(data_, map);
+    duel_collision_.reset();
+    try {
+        const auto layers = av::FileLayers::from_content(data_);
+        const auto collisionPath = layers.resolve(std::filesystem::path("aim-maps") / (map + ".collision.json"));
+        if (collisionPath && std::filesystem::exists(*collisionPath)) {
+            duel_collision_ = av::sim::CollisionWorld::load_map(*collisionPath);
+        }
+    } catch (const std::exception&) {
+    }
     duel_drafts_ = std::move(drafts);
     duel_approved_ = std::move(approved);
     duel_map_id_ = std::move(map);
     duel_selected_ = 0;
+    validate_duel_setups();
+}
+
+void PlayerScreens::validate_duel_setups()
+{
+    duel_rejected_reasons_.clear();
+    if (!duel_collision_ || duel_map_id_.empty()) return;
+    const auto rules = av::net::network_movement_rules();
+    av::net::validate_duel_spawns(duel_drafts_, duel_map_id_, *duel_collision_, rules,
+        [&](std::string_view id, std::string_view reason) {
+            duel_rejected_reasons_.try_emplace(std::string(id), std::string(reason));
+        });
 }
 
 void PlayerScreens::update_duel_setups()
@@ -83,10 +105,19 @@ void PlayerScreens::update_duel_setups()
     auto& approved = duel_approved_.at("setups");
     std::string entries, markers, fields;
     for (std::size_t i = 0; i < drafts.size(); ++i) {
-        const auto name = drafts[i].value("name", drafts[i].at("id").get<std::string>());
+        const auto id = drafts[i].value("id", std::string{});
+        const auto name = drafts[i].value("name", id);
+        std::string reason;
+        if (const auto it = duel_rejected_reasons_.find(id); it != duel_rejected_reasons_.end()) {
+            reason = it->second;
+        } else if (drafts[i].contains("reason") && drafts[i]["reason"].is_string()) {
+            reason = drafts[i]["reason"].get<std::string>();
+        }
+        const auto reasonHtml = reason.empty() ? std::string{}
+            : std::format(" <span class='es-red-2'>({})</span>", markup(reason));
         entries += std::format("<button action='duel-select' index='{}' class='creator-item {}'>"
-            "<span class='creator-item-name'>{}</span></button>",
-            i, i == duel_selected_ ? "is-on" : "", markup(name));
+            "<span class='creator-item-name'>{}{}</span></button>",
+            i, i == duel_selected_ ? "is-on" : "", markup(name), reasonHtml);
     }
     if (duel_selected_ < drafts.size()) {
         const auto& setup = drafts[duel_selected_];
@@ -182,6 +213,7 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
                 }
                 drafts.erase(drafts.begin() + duel_selected_);
                 if (!drafts.empty()) duel_selected_ = std::min(duel_selected_, drafts.size() - 1);
+                validate_duel_setups();
             } else if (action == "duel-duplicate") {
                 auto copy = setup;
                 copy["id"] = std::format("custom-{}", av::monotonic_ns());
@@ -189,6 +221,7 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
                 copy.erase("reason");
                 drafts.push_back(std::move(copy));
                 duel_selected_ = drafts.size() - 1;
+                validate_duel_setups();
             } else if (action == "duel-map" || action == "duel-coordinates") {
                 auto edited = setup;
                 auto& spawn = edited["sides"][side_name(duel_defender_)]["spawn"];
@@ -238,6 +271,7 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
                 (void)av::net::parse_duel_setups({{"map", duel_map_id_},
                     {"setups", Json::array({edited})}}, duel_map_id_);
                 setup = std::move(edited);
+                validate_duel_setups();
             }
         }
     } catch (const std::exception& error) {
