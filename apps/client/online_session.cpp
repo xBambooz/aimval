@@ -970,8 +970,12 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         last_spring_pitch_ = view_.pitch;
     }
     av::sim::PlayerInput input;
-    input.moveAxes = {static_cast<std::int8_t>(127 * (int(pressed("moveForward")) - int(pressed("moveBack")))),
-                      static_cast<std::int8_t>(127 * (int(pressed("moveRight")) - int(pressed("moveLeft"))))};
+    const int move_forward = auto_move_[0] ? auto_move_[0]
+        : int(pressed("moveForward")) - int(pressed("moveBack"));
+    const int move_strafe = auto_move_[1] ? auto_move_[1]
+        : int(pressed("moveRight")) - int(pressed("moveLeft"));
+    input.moveAxes = {static_cast<std::int8_t>(127 * move_forward),
+                      static_cast<std::int8_t>(127 * move_strafe)};
     input.yaw = static_cast<std::uint16_t>(std::lround(view_.yaw * angle_units));
     input.pitch = static_cast<std::int16_t>(std::lround(view_.pitch * angle_units));
     // port: openVaim 1.5.0 (crouchToggle) the toggle setting flips on each rising edge;
@@ -1312,6 +1316,14 @@ void OnlineSession::round_audio(DrillAudio& audio, const av::net::Snapshot& snap
     announcer_.update(snapshot, audio);
 }
 
+void OnlineSession::set_view_angles(double yaw, double pitch)
+{
+    view_.yaw = yaw;
+    view_.pitch = pitch;
+    last_spring_yaw_ = view_.yaw;
+    last_spring_pitch_ = view_.pitch;
+}
+
 av::MapCamera OnlineSession::camera(double fov) const
 {
     return camera(fov, alpha());
@@ -1322,9 +1334,10 @@ av::MapCamera OnlineSession::camera(double fov, double a) const
     const double interp = std::clamp(a, 0.0, 1.0);
     auto state = client_.predicted().movement;
     const auto feet = client_.local_pose();
+    auto previous = previous_movement_;
+    previous.position += av::sim::Vec3{feet.x, feet.y, feet.z} - state.position;
     state.position = {feet.x, feet.y, feet.z};
-    state.crouchAmount = std::lerp(previous_movement_.crouchAmount, state.crouchAmount, interp);
-    const auto eye = rules_.interpolate(state, state, 1).eye;
+    const auto eye = rules_.interpolate(previous, state, interp).eye;
     const double cam_yaw = std::lerp(previous_gun_.cameraRecoil.yaw, gun_.cameraRecoil.yaw, interp);
     const double cam_pitch = std::lerp(previous_gun_.cameraRecoil.pitch, gun_.cameraRecoil.pitch, interp);
     const double zoom_mag = std::lerp(previous_gun_.zoomMagnification, gun_.zoomMagnification, interp);
