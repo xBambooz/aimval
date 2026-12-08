@@ -4,6 +4,7 @@
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/melee_motion.hpp"
+#include "av/core/skin_family.hpp"
 #include "crouch_toggle.hpp"
 #include "scroll_input.hpp"
 
@@ -120,10 +121,14 @@ DrillSkin select_drill_skin(const fs::path& root, const std::wstring& weapon,
             id.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789_-") != id.npos) {
             return {};
         }
+        // Aliases are ASCII, so the narrow round trip is exact.
+        const std::string narrow(id.begin(), id.end());
+        const auto alias = av::skin::pack_alias(narrow);
+        const std::wstring target(alias.begin(), alias.end());
         try {
-            return viewmodel_pack(root, id);
+            return viewmodel_pack(root, target);
         } catch (const std::runtime_error&) {
-            const auto name = id == L"vandal" ? L"default-vandal" : id;
+            const auto name = target == L"vandal" ? std::wstring(L"default-vandal") : target;
             const auto relative = fs::path("content/viewmodels") / (name + L".pack");
             for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
                 std::error_code error;

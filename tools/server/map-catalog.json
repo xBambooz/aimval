@@ -1,5 +1,5 @@
 {
-  "commit": "91eb5be6415a952ccb07fec2aa953f56569d221a",
+  "commit": "e2f5531ba33e34bb390e385004837c1530881569",
   "maps": {
     "ascent": {
       "terrain": [
@@ -22,11 +22,11 @@
       "spawns": [
         {
           "path": "scenarios/ascent-a-main-attack-pre-aim-easy.json",
-          "size": 8112,
-          "sha256": "c190b0e8a14847e5740b1cebc057e190b50ce150b3dc0103612ea15a8d1b6258",
+          "size": 8113,
+          "sha256": "343548936e6738c4bc0296c4e5f615673738933e0a53b6208a8875c770451256",
           "windowsCheckout": {
-            "size": 8568,
-            "sha256": "d9ab75b5dfc55b4604423da5c51154b230747cd75865ec1ea8a322065832d9a3"
+            "size": 8569,
+            "sha256": "cc36ccc69eba9d24516df04d153c685e1d1e8c2f6396ba33a675606e999f5f71"
           }
         },
         {
@@ -153,11 +153,11 @@
         },
         {
           "path": "scenarios/abyss-b-main-cliff-route-pre-aim-hard.json",
-          "size": 10677,
-          "sha256": "056d9a15c6e9bf42a6801a2e19ced3c4ac0e51544b57131b9ecc112d4f6846c7",
+          "size": 10685,
+          "sha256": "8794d0180915dc40e98f553ec3bc2e7c56819129a88bf6063338d38fe8363d9d",
           "windowsCheckout": {
-            "size": 11279,
-            "sha256": "5ad247c93382c6847f4e3ad08828aa274920618ca7943a01afdd6a6ef3b68a6b"
+            "size": 11287,
+            "sha256": "e255ce42518b7658b6139c716af2946f016484a3931b0064c80cc73467d3f8b1"
           }
         }
       ]

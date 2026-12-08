@@ -66,6 +66,13 @@ DrillFile fixture(std::string_view name)
     std::erase_if(actor.behaviors, [&](const Behavior& behavior) {
         return behavior.kind != (respawn ? BehaviorKind::respawn : BehaviorKind::shooter);
     });
+    if (!respawn) {
+        // The trace was recorded before upstream 1.5.1 made this drill's bots hard.
+        auto& shooter = std::get<ShooterBehavior>(actor.behaviors.front().data);
+        shooter.difficulty = "easy";
+        shooter.reaction = {0.6, 0.75};
+        shooter.aimErrorDeg = 5.5;
+    }
     if (respawn) {
         actor.health = 1;
         auto& behavior = std::get<RespawnBehavior>(actor.behaviors.front().data);

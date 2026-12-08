@@ -8,6 +8,7 @@
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/melee_motion.hpp"
+#include "av/core/skin_family.hpp"
 #include "av/core/sight.hpp"
 
 #include <d3d11.h>
@@ -1033,6 +1034,16 @@ TEST_CASE("collection sights route by skin and gun like upstream")
     CHECK(route("viewmodel", "champions-vandal-mvp", "", true).manifest ==
           "aim-viewmodel/champions-2021-reflex");
     CHECK(route("viewmodel", "champions-vandal-mvp", "", true).binary == "aim-ads/reflex/reddot.bin");
+
+    CHECK(route("phantom", "mystbloom-phantom-blue", "", true).device == Device::mystbloom);
+    CHECK(route("phantom", "mystbloom-phantom", "", true).ring_texture ==
+          "aim-viewmodel/mystbloom-ads-ring.png");
+
+    // Chromas that ship only a manifest borrow their family mesh.
+    CHECK(av::skin::shared_stem("mystbloom-phantom-purple") == "mystbloom-phantom");
+    CHECK(av::skin::shared_stem("phaseguard-splitter-blue") == "phaseguard-splitter");
+    CHECK(av::skin::shared_stem("prime-vandal") == "prime-vandal");
+    CHECK(av::skin::pack_alias("half-life-crowbar") == "prime-axe-crowbar");
 
     // Every device has its own pack beside the viewmodels, named from its manifest and variant.
     // port: app/site/aim-ads/reflex/gaia-runtime.mjs:13 (packed device files) @91eb5be

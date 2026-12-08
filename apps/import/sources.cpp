@@ -3,6 +3,7 @@
 #include "av/assets/map_visual.hpp"
 #include "av/core/json.hpp"
 #include "av/core/melee_motion.hpp"
+#include "av/core/skin_family.hpp"
 #include "av/core/sight.hpp"
 
 #include <algorithm>
@@ -411,10 +412,10 @@ Inputs Sources::viewmodel(const std::string& id) const
     const std::string dir = "aim-viewmodel/";
     Inputs inputs;
     append(inputs, require(dir + id + ".json"));
-    // port: app/site/next/js/DXHU7cEs.js:22 (Naru Kami chromas share naru-kami.bin and .equip) @91eb5be
+    const std::string family(av::skin::shared_stem(id));
     auto bin = resolve(dir + id + ".bin");
-    if (!bin && av::melee::is_naru_kami(id)) {
-        bin = resolve(dir + "naru-kami.bin");
+    if (!bin && family != id) {
+        bin = resolve(dir + family + ".bin");
     }
     append(inputs, bin ? std::move(*bin) : require(dir + id + ".bin"), dir + id + ".bin");
     for (const auto& name : names("aim-viewmodel")) {
@@ -422,10 +423,10 @@ Inputs Sources::viewmodel(const std::string& id) const
             append(inputs, require(dir + name));
         }
     }
-    if (av::melee::is_naru_kami(id) && id != "naru-kami") {
+    if (family != id) {
         for (const auto* extension : {".equip.json", ".equip.bin"}) {
             if (!resolve(dir + id + extension)) {
-                if (auto source = resolve(dir + "naru-kami" + extension)) {
+                if (auto source = resolve(dir + family + extension)) {
                     append(inputs, std::move(*source), dir + id + extension);
                 }
             }
@@ -528,7 +529,28 @@ std::set<std::string> Sources::viewmodels() const
         }
         const auto id = fs::path(name).stem().string();
         if (id.find('.') == std::string::npos) {
+            // A family mesh such as vct-2025-karambit.bin has chroma manifests only.
+            const bool family_mesh = !layers_.resolve("aim-viewmodel/" + id + ".json") &&
+                std::ranges::any_of(entries, [&](const std::string& other) {
+                    return other.starts_with(id + "-") && other.ends_with(".json");
+                });
+            if (family_mesh) {
+                continue;
+            }
             (void)require("aim-viewmodel/" + id + ".json");
+            result.insert(id);
+        }
+    }
+    // Chromas that ship a manifest but borrow the family mesh get a pack of their own.
+    for (const auto& name : entries) {
+        if (!name.ends_with(".json")) {
+            continue;
+        }
+        const auto id = fs::path(name).stem().string();
+        const std::string family(av::skin::shared_stem(id));
+        if (id.find('.') == std::string::npos && family != id && !id.ends_with("-fx") &&
+            layers_.resolve("aim-viewmodel/" + family + ".bin") &&
+            read_json(require("aim-viewmodel/" + name).path).contains("gun")) {
             result.insert(id);
         }
     }

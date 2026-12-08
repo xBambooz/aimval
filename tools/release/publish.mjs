@@ -239,6 +239,16 @@ function collect(stage, key, previousLauncher) {
     const manifests = model('json');
     const pinned = [...model('bin')].filter(id => manifests.has(id));
     const ids = new Set(pinned.length ? pinned : inventory.viewmodels.map(model => model.id));
+    // Chromas that borrow a family mesh, as av::skin::shared_stem resolves them in the importer.
+    const familyChroma = new RegExp(
+        '^(mystbloom-phantom|phaseguard-splitter|naru-kami|prime-kunai|' +
+        'vct-2025-karambit|vct-2026-sigil)-');
+    for (const id of manifests) {
+        const family = id.match(familyChroma)?.[1]
+            ?? { 'champions-vandal-mvp': 'champions-vandal',
+                'gaia-vandal-blue': 'gaia-vandal-white' }[id];
+        if (family && !id.endsWith('-fx') && pinned.includes(family)) ids.add(id);
+    }
     if (pinned.length) {
         const rules = path => JSON.parse(readFileSync(join(repo, 'data/rulesets', path), 'utf8'));
         const loadout = rules('player-loadout.json');

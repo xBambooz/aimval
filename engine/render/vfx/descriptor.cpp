@@ -16,7 +16,8 @@ using nlohmann::json;
 template <typename T>
 T read(const json& spec, const char* key, T fallback)
 {
-    return spec.contains(key) ? spec.at(key).get<T>() : fallback;
+    // Upstream tables write null for an absent value (Bucky's side smoke has no LUT).
+    return spec.contains(key) && !spec.at(key).is_null() ? spec.at(key).get<T>() : fallback;
 }
 
 glm::vec3 vec3(const json& spec, const char* key, glm::vec3 fallback)

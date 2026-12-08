@@ -1,13 +1,13 @@
 {
   "upstream": "https://github.com/unkwsr/open-aim.git",
-  "commit": "91eb5be6415a952ccb07fec2aa953f56569d221a",
-  "version": "1.4.3",
+  "commit": "e2f5531ba33e34bb390e385004837c1530881569",
+  "version": "1.5.1",
   "totals": {
-    "files": 3412,
-    "bytes": 2102127936,
+    "files": 3538,
+    "bytes": 2189903493,
     "drills": 119,
     "maps": 17,
-    "viewmodels": 92
+    "viewmodels": 94
   },
   "maps": [
     {
@@ -508,8 +508,7 @@
       "actors": 5,
       "behaviors": [
         "replay",
-        "respawn",
-        "shooter"
+        "respawn"
       ],
       "rules": [
         "duration",
@@ -824,7 +823,8 @@
       "spawners": 15,
       "actors": 9,
       "behaviors": [
-        "respawn"
+        "respawn",
+        "shooter"
       ],
       "rules": [
         "duration",
@@ -2180,7 +2180,8 @@
       "spawners": 23,
       "actors": 1,
       "behaviors": [
-        "respawn"
+        "respawn",
+        "shooter"
       ],
       "rules": [
         "duration",
@@ -3232,6 +3233,13 @@
       "emissive": false
     },
     {
+      "id": "mystbloom-phantom",
+      "equip": true,
+      "adsGraph": false,
+      "loco": false,
+      "emissive": true
+    },
+    {
       "id": "naru-kami",
       "equip": true,
       "adsGraph": false,
@@ -3310,6 +3318,13 @@
     },
     {
       "id": "phaseguard-ghost",
+      "equip": true,
+      "adsGraph": false,
+      "loco": false,
+      "emissive": false
+    },
+    {
+      "id": "phaseguard-splitter",
       "equip": true,
       "adsGraph": false,
       "loco": false,
@@ -3676,7 +3691,7 @@
     },
     {
       "path": "app/collection.js",
-      "bytes": 17212,
+      "bytes": 18396,
       "area": "ui",
       "note": "Collection: a lobby tab for weapon skins (option B, full-screen picker)."
     },
@@ -3736,7 +3751,7 @@
     },
     {
       "path": "app/fan-audio.js",
-      "bytes": 8655,
+      "bytes": 8758,
       "area": "audio",
       "note": "Custom melee audio follows simulation events, not render frames. Decode each asset once."
     },
@@ -3745,12 +3760,6 @@
       "bytes": 9006,
       "area": "shell",
       "note": "Flyable FModel drafts inside the normal game window. Their engine and map assets"
-    },
-    {
-      "path": "app/focus-guard.js",
-      "bytes": 5223,
-      "area": "ui",
-      "note": "focus-guard-v1 (4 Dec 2026, user: \"make it so it doesn't lose focus\"). When the game window loses focus during a"
     },
     {
       "path": "app/frame-log.js",
@@ -3796,13 +3805,13 @@
     },
     {
       "path": "app/local-customization.js",
-      "bytes": 56690,
+      "bytes": 59846,
       "area": "ui",
       "note": "Weapon skin choices, and the sounds that come with a skin (RGX, Gaia and Champions Vandal, BlastX"
     },
     {
       "path": "app/main.js",
-      "bytes": 94072,
+      "bytes": 96731,
       "area": "shell",
       "note": "flyable-option-removed-v1"
     },
@@ -3814,13 +3823,13 @@
     },
     {
       "path": "app/match-lobby.js",
-      "bytes": 65908,
+      "bytes": 67054,
       "area": "ui",
       "note": "Match lobby (match-lobby-v1, map-page-v1; 29 Nov 2026): VALORANT Training as one calm screen. Left: the map's banner and"
     },
     {
       "path": "app/offline.css",
-      "bytes": 2282,
+      "bytes": 2523,
       "area": "ui",
       "note": "Offline only: hides everything that needs the website's server, injected by"
     },
@@ -3829,6 +3838,18 @@
       "bytes": 1085,
       "area": "ui",
       "note": "Page watchers for the injected UI scripts. Each script watches the page for the menus"
+    },
+    {
+      "path": "app/patch-apply.cjs",
+      "bytes": 5471,
+      "area": "shell",
+      "note": "patch-updater-v1 helper. Started by the game (its own exe with ELECTRON_RUN_AS_NODE=1) from a plain copy in"
+    },
+    {
+      "path": "app/patch-update.js",
+      "bytes": 10074,
+      "area": "ui",
+      "note": "patch-updater-v1: download only the changed files of a release instead of the whole installer."
     },
     {
       "path": "app/performance-recorder.cjs",
@@ -3844,19 +3865,19 @@
     },
     {
       "path": "app/playlist.css",
-      "bytes": 23472,
+      "bytes": 27684,
       "area": "ui",
       "note": "playlist-v3 (3 Dec 2026): the Playlists map inside the lobby (see playlist.js). Appended to theme-esports.css by main.js."
     },
     {
       "path": "app/playlist.js",
-      "bytes": 35831,
+      "bytes": 45786,
       "area": "ui",
       "note": "playlist-v1 (3 Dec 2026); v2 look; v3 (3 Dec, user: \"should match this ui\"): Playlists is a map in the lobby."
     },
     {
       "path": "app/preload.js",
-      "bytes": 9446,
+      "bytes": 8893,
       "area": "shell",
       "note": "The game asks for browser (HTML) fullscreen whenever a map starts, and Chromium"
     },
@@ -3868,7 +3889,7 @@
     },
     {
       "path": "app/release-updates-ui.js",
-      "bytes": 9438,
+      "bytes": 10032,
       "area": "shell",
       "note": "Minimal, safe Markdown: everything is escaped first, then only known tags are added."
     },
@@ -3880,7 +3901,7 @@
     },
     {
       "path": "app/release-updates.js",
-      "bytes": 13986,
+      "bytes": 19721,
       "area": "shell",
       "note": "GitHub releases only. No renderer-supplied URLs, commands or install paths."
     },
@@ -4090,7 +4111,7 @@
     },
     {
       "path": "app/video-settings.js",
-      "bytes": 24260,
+      "bytes": 25023,
       "area": "settings",
       "note": "potato-mode-v1 (from max-optimization-vaim, 15 Nov) + compat-potato-v1 (18 Nov 2026): Potato graphics for weak"
     },
@@ -4130,7 +4151,7 @@
     },
     {
       "path": "app/site/next/js/OkAdunfX.js",
-      "bytes": 411149
+      "bytes": 411381
     },
     {
       "path": "app/site/next/js/ChJ6FlD4.js",
@@ -4138,7 +4159,7 @@
     },
     {
       "path": "app/site/next/js/CnrSARj_.js",
-      "bytes": 260683
+      "bytes": 260585
     },
     {
       "path": "app/site/next/js/Dc2Dm9E6.js",
@@ -4146,7 +4167,7 @@
     },
     {
       "path": "app/site/next/js/DXHU7cEs.js",
-      "bytes": 123522
+      "bytes": 124705
     },
     {
       "path": "app/site/next/js/Hwnlm6zD.js",
@@ -4188,12 +4209,12 @@
     },
     "port:agent-logic": {
       "files": 17,
-      "bytes": 115705,
+      "bytes": 117766,
       "area": "agents"
     },
     "port:ui-script": {
       "files": 21,
-      "bytes": 339175,
+      "bytes": 359467,
       "area": "ui"
     },
     "port:game-logic": {
@@ -4223,12 +4244,12 @@
     },
     "port:audio-logic": {
       "files": 19,
-      "bytes": 99635,
+      "bytes": 99738,
       "area": "audio"
     },
     "review:shell": {
-      "files": 8,
-      "bytes": 183000,
+      "files": 9,
+      "bytes": 187918,
       "area": "shell"
     },
     "port:render-logic": {
@@ -4243,22 +4264,22 @@
     },
     "port:settings": {
       "files": 2,
-      "bytes": 27896,
+      "bytes": 28659,
       "area": "settings"
     },
     "port:shell": {
       "files": 1,
-      "bytes": 94072,
+      "bytes": 96731,
       "area": "shell"
     },
     "port:ui-style": {
       "files": 6,
-      "bytes": 335576,
+      "bytes": 340029,
       "area": "ui"
     },
     "review:updater": {
       "files": 3,
-      "bytes": 29636,
+      "bytes": 35965,
       "area": "shell"
     },
     "port:weapon-logic": {
@@ -4268,12 +4289,12 @@
     },
     "review:game-bundle-copy": {
       "files": 15,
-      "bytes": 5026468,
+      "bytes": 5027785,
       "area": "game-core"
     },
     "port:ads-runtime": {
       "files": 15,
-      "bytes": 156314,
+      "bytes": 159302,
       "area": "weapons"
     },
     "import:ads-graph": {
@@ -4282,8 +4303,8 @@
       "area": "weapons"
     },
     "import:audio": {
-      "files": 601,
-      "bytes": 183341666,
+      "files": 628,
+      "bytes": 190052291,
       "area": "audio"
     },
     "import:fx": {
@@ -4307,18 +4328,18 @@
       "area": "bots"
     },
     "import:ui-asset": {
-      "files": 94,
-      "bytes": 10248449,
+      "files": 107,
+      "bytes": 11234106,
       "area": "ui"
     },
     "import:skin": {
-      "files": 1186,
-      "bytes": 878465431,
+      "files": 1269,
+      "bytes": 958477284,
       "area": "weapons"
     },
     "port:game-bundle": {
       "files": 12,
-      "bytes": 4198933,
+      "bytes": 4200250,
       "area": "game-core"
     },
     "port:local-api": {
@@ -4328,7 +4349,7 @@
     },
     "port:game-local": {
       "files": 264,
-      "bytes": 35152156,
+      "bytes": 35152260,
       "area": "game-core"
     },
     "port:map-logic": {
@@ -4393,7 +4414,7 @@
     },
     "import:drill": {
       "files": 121,
-      "bytes": 7507378,
+      "bytes": 7508836,
       "area": "drills"
     },
     "port:drill-tooling": {
@@ -4402,8 +4423,8 @@
       "area": "drills"
     },
     "review:tooling": {
-      "files": 20,
-      "bytes": 86239,
+      "files": 22,
+      "bytes": 104899,
       "area": "tooling"
     },
     "ignore:server-meta": {
