@@ -695,7 +695,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         context->PSSetSamplers(0, 1, d.sampler.GetAddressOf());
         for (std::size_t i = 0; i < instances.size(); ++i) {
             const auto& bot = instances[i];
-            if (!bot.xray) {
+            if (!bot.xray || bot.corpse_puck) {
                 continue;
             }
             auto [entry, created] = d.animations.try_emplace(bot.id);
@@ -720,6 +720,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
 
     for (std::size_t i = 0; i < instances.size(); ++i) {
         const auto& bot = instances[i];
+        if (bot.corpse_puck) continue;
         const Model* model_ptr = nullptr;
         std::array<glm::mat4, max_bones> joints{};
         if (bot.xray) {

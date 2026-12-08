@@ -1850,7 +1850,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
                     ? std::optional<double>((drill->round().tick() - *bot.deathTick) * av::sim::tick_seconds)
                     : std::nullopt;
-                if (bot.visible && (bot.alive || (dead_age && *dead_age < 2 && menus->settings().bot_ragdoll))) {
+                if (bot.visible && (bot.alive || dead_age)) {
                     if (bot.alive) ++frame.visible_bots;
                     av::sim::DrillBodies::Shapes buffer;
                     const auto shapes =
@@ -1873,6 +1873,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             agent.death_region = static_cast<unsigned>(bot.deathZone);
                             agent.death_damage = static_cast<float>(bot.deathDamage);
                             agent.death_from = glm::vec3(bot.deathFrom);
+                            agent.corpse_puck = !menus->settings().bot_ragdoll || *dead_age >= 2;
+                            agent.puck_age = static_cast<float>(std::max(0., *dead_age -
+                                (menus->settings().bot_ragdoll ? 2. : 0.)));
                             agent.outline = false;
                             agent.aim_pitch_enabled = false;
                         } else {
@@ -2093,13 +2096,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (const auto death = online->opponent_death_age()) {
                         // openVaim 1.5.0 bot-ragdoll-v1: Off removes the body
                         // at the kill instead of playing the death motion.
-                        if (menus && !menus->settings().bot_ragdoll) {
-                            continue;
-                        }
                         const auto drop = static_cast<float>(std::clamp(*death / .36, 0., 1.));
                         agent.death_roll = drop * drop * 1.53f;
                         agent.dead = true;
                         agent.death_age = static_cast<float>(*death);
+                        agent.corpse_puck = !menus->settings().bot_ragdoll || *death >= 2;
+                        agent.puck_age = static_cast<float>(std::max(0., *death -
+                            (menus->settings().bot_ragdoll ? 2. : 0.)));
                         if (is_duel) {
                             const auto& duel = *snapshot.duel;
                             const auto victim = 1 - duel.slot;
@@ -2309,6 +2312,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 own.dead = true;
                 own.aim_pitch_enabled = false;
                 own.death_age = static_cast<float>(age);
+                own.corpse_puck = (menus && !menus->settings().bot_ragdoll) || age >= 2;
+                own.puck_age = static_cast<float>(std::max(0., age -
+                    (menus && !menus->settings().bot_ragdoll ? 0. : 2.)));
                 if (online_duel) {
                     const auto& duel = *online->client().latest().duel;
                     const auto angle = own.yaw + float(duel.deathFrom[duel.slot]) *

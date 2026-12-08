@@ -159,6 +159,7 @@ if(NOT AIMVAL_HEADLESS)
     target_sources(av_render PRIVATE
         engine/render/agents/agent_data.cpp
         engine/render/agents/death_clips.cpp
+        engine/render/vfx/corpse_puck.cpp
         engine/render/agents/agent_renderer.cpp
         engine/render/agents/kayo_face.cpp
         engine/render/agents/kayo_tints.cpp

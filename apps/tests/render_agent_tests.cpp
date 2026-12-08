@@ -8,6 +8,7 @@
 #include "agents/ground_shadows.hpp"
 #include "agents/kayo_face.hpp"
 #include "agents/kayo_tints.hpp"
+#include "vfx/corpse_puck.hpp"
 
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
@@ -49,6 +50,22 @@ TEST_CASE("Agent shadow config loads and caster uploads follow the selected mode
             CHECK(params.blob[0] == doctest::Approx(.55f));
         }
     }
+}
+
+TEST_CASE("corpse puck initializes with extracted assets")
+{
+    const auto assets = av::FileLayers::upward(AV_TEST_SOURCE_ROOT).resolve(
+        "vfx/corpse/gltf/ShooterGame/Content/VFX/Meshes/ChinaCorpse_SM.glb");
+    if (!assets) {
+        MESSAGE("Corpse puck test requires extracted local assets");
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    const av::vfx::CorpsePuck puck(device.Get(), AV_TEST_SOURCE_ROOT);
+    CHECK(puck.available());
 }
 
 TEST_CASE("agent packs fall back to repo content when the launcher pack root has no agents")

@@ -355,7 +355,7 @@ XMFLOAT4X4 camera_view_projection(const av::MapCamera& camera, unsigned width, u
 }
 
 DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
-    : device_(device), agents_(device, root), ground_shadows_(root)
+    : device_(device), agents_(device, root), corpse_puck_(device, root), ground_shadows_(root)
 {
     const auto vs = compile("vs", "vs_5_0");
     const auto ps = compile("ps", "ps_5_0");
@@ -756,6 +756,7 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     }
     agents_.draw(context, target, depth, width, height, camera, environment, mapped, seconds,
                  agents, anisotropy, &ground_shadows_, map_shadows_bound);
+    corpse_puck_.draw(context, target, depth, width, height, camera, agents);
     draw_clouds(context, target, depth, width, height, camera, clouds);
 
     mesh_.clear();

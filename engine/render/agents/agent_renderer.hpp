@@ -47,6 +47,8 @@ struct Instance {
     unsigned death_region{1};
     float death_damage{999};
     glm::vec3 death_from{};
+    bool corpse_puck{};
+    float puck_age{};
 };
 
 class Renderer {
