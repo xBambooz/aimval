@@ -157,6 +157,13 @@ public:
     [[nodiscard]] std::string creator_map() const;
     void draw_loading(av::D3D11Renderer&);
     void draw_connecting(av::D3D11Renderer&);
+
+private:
+    void draw_load_screen(av::D3D11Renderer&, Screen);
+    void draw_load_fallback(av::D3D11Renderer&);
+    std::string load_key_;
+
+public:
     void draw_online_hud(const av::D3D11Renderer&, const std::string& status);
     void draw_combat_report(const av::D3D11Renderer&, const CombatReport&, float opacity);
     RoomRequest room_request;
@@ -169,7 +176,11 @@ public:
     void copy_match_code(bool invite = false);
     bool connecting{};
     bool party_busy{};
+    // Destination of the loading screen; empty means the selected drill or room request.
     std::string connecting_map;
+    int loading_step{};
+    // Progress bar fill from 0 to 1; negative derives it from the step.
+    float loading_fill{-1};
     bool using_rml() const { return use_rml_ && bool(player_screens_); }
     void error(std::string value) { error_ = std::move(value); }
 
