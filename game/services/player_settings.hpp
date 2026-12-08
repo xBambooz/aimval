@@ -83,6 +83,7 @@ struct PlayerSettings {
     bool few_map_lamps{false};
     bool flat_map_textures{false};
     bool map_culling{true};
+    bool profile_passes{false};
     bool bot_ragdoll{true};
     bool sun_shadows{true};
     // openVaim 1.5.0 Smooth aim (aim-smooth-aim-v1). Off by default.
