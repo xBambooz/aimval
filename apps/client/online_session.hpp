@@ -165,6 +165,7 @@ private:
     };
     std::array<std::optional<WeaponPrediction>, av::net::maxMoveLead> weapon_history_;
     std::uint32_t weapon_generation_{};
+    bool scene_equip_{}; // A new scene put another weapon in hand, so its equip plays.
     std::optional<av::sim::WeaponShot> predicted_shot_;
     std::uint32_t predicted_shot_id_{};
     std::array<std::uint32_t, av::net::effectLifetime * 2> predicted_ids_{};

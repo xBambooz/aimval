@@ -673,8 +673,7 @@ private:
             p.view.yaw = sample(side.yawLow, side.yawHigh);
             players_[i] = {moves_[i].id, p};
             previousIds_[i] = moves_[i].id;
-            loadouts_[i].reset(seatWeapons_[i]);
-            foley(i, FoleyCue::equip);
+            if (loadouts_[i].rearm(seatWeapons_[i]) || state_.round == 1) foley(i, FoleyCue::equip);
         }
         constexpr double pulseScatterMeters = 4.5;
         for (std::size_t i = 0; i < players_.size(); ++i) {
