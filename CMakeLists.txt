@@ -40,7 +40,14 @@ add_library(av_core STATIC
 )
 target_include_directories(av_core PUBLIC engine/core/include)
 target_link_libraries(av_core PUBLIC glm::glm nlohmann_json::nlohmann_json simdjson::simdjson)
+set(map_decor_collision_file "${CMAKE_CURRENT_SOURCE_DIR}/data/map_decor_collision.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${map_decor_collision_file}")
+file(READ "${map_decor_collision_file}" map_decor_collision)
+string(REPLACE "\n" "\n)AimValJson\"\nR\"AimValJson(" map_decor_collision "${map_decor_collision}")
+configure_file(engine/sim/decor_collision_data.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/decor_collision_data.hpp" @ONLY)
+
 aimval_module(sim engine/sim av_core)
+target_include_directories(av_sim PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(av_sim PRIVATE
     engine/sim/src/collision.cpp
     engine/sim/src/map_collision.cpp

@@ -24,6 +24,10 @@ std::atomic<std::uint64_t> next_effects_epoch{1};
 
 fs::path scenario_path(const fs::path& root, const fs::path& name)
 {
+    std::error_code error;
+    if (fs::is_regular_file(name, error)) {
+        return name;
+    }
     if (name.has_parent_path() || name.extension() != ".json") {
         throw std::runtime_error("Invalid scenario filename");
     }
@@ -790,6 +794,19 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         previous_time_ = result().time;
         const auto kills = result().kills;
         round_.step(input);
+        if (walk_log_ && *walk_log_) {
+            const auto& pos = round_.player().position;
+            const auto eye = round_.pose().eye;
+            *walk_log_ << nlohmann::json{
+                {"tick", round_.tick()},
+                {"time", result().time},
+                {"x", pos.x},
+                {"y", pos.y},
+                {"z", pos.z},
+                {"eye_y", eye.y},
+                {"grounded", round_.player().grounded},
+            }.dump() << '\n';
+        }
         if (!previous_.grounded && round_.player().grounded) {
             land_shake_.trigger(static_cast<float>(std::max(0.0, -previous_.velocity.y)));
         }
@@ -1014,6 +1031,17 @@ av::ViewmodelInput DrillSession::weapon_view(double a) const
 double DrillSession::equip_seconds() const
 {
     return std::max(0.0, result().time - equip_start_);
+}
+
+void DrillSession::set_walk_log(const std::filesystem::path& path)
+{
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path());
+    }
+    walk_log_ = std::make_unique<std::ofstream>(path, std::ios::binary | std::ios::trunc);
+    if (!*walk_log_) {
+        throw std::runtime_error("Cannot open walk log: " + path.string());
+    }
 }
 
 static av::CrosshairInput weapon_crosshair(const WeaponDefinition& weapon, const WeaponState& gun,

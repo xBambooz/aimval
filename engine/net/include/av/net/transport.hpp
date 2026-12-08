@@ -26,7 +26,7 @@ enum class Kind : std::uint8_t {
     hello = 1, challenge, connect, welcome, input, snapshot, leave,
     adminHello, adminChallenge, createRoom, roomCreated, lookupRoom, roomStatus,
     sessionStatus, sessionReport, endSession, loadRoomMap, refreshScenes,
-    roomError, sessionScene, sceneReport,
+    roomError, sessionScene, sceneReport, listRooms, roomList,
 };
 
 enum class RoomError : std::uint8_t {
@@ -40,7 +40,7 @@ inline bool is_admin_request(std::optional<Kind> kind)
 {
     return kind == Kind::adminHello || kind == Kind::createRoom || kind == Kind::lookupRoom
         || kind == Kind::sessionStatus || kind == Kind::endSession || kind == Kind::loadRoomMap
-        || kind == Kind::refreshScenes || kind == Kind::sessionScene;
+        || kind == Kind::refreshScenes || kind == Kind::sessionScene || kind == Kind::listRooms;
 }
 
 inline std::string_view bytes(const Tag& tag) { return {tag.data(), tag.size()}; }

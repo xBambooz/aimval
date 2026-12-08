@@ -165,7 +165,7 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
         const double clearance = std::max(0.2, doc.value("slopeClearanceUp", 0.35));
         const double margin = std::max(0.0, doc.value("slopeEdgeMargin", 0.1));
         terrain = filter_terrain_art(terrain, art->triangles, art->surfaces,
-                                     clearance, margin);
+                                     clearance, margin, art->ignorePawn);
     }
     auto ropePath = file;
     constexpr std::string_view suffix = ".collision.json";

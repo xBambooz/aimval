@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace av::server {
 
@@ -26,11 +28,18 @@ struct Config {
     int maxRooms = 16;
 };
 
+struct RejectedScene {
+    std::string map;
+    std::string id;
+    std::string reason;
+};
+
 inline nlohmann::json status_json(const Config& config, std::string_view version,
                                   std::string_view commit, std::uint64_t tick,
-                                  std::chrono::seconds uptime, std::size_t rooms = 0)
+                                  std::chrono::seconds uptime, std::size_t rooms = 0,
+                                  std::span<const RejectedScene> rejectedScenes = {})
 {
-    return {
+    nlohmann::json result{
         {"name", config.name},
         {"version", version},
         {"commit", commit},
@@ -43,6 +52,22 @@ inline nlohmann::json status_json(const Config& config, std::string_view version
         {"movementRuleset", net::networkMovementRuleset},
         {"adminProtocolVersion", net::adminProtocolVersion},
     };
+    if (!rejectedScenes.empty()) {
+        auto list = nlohmann::json::array();
+        for (const auto& entry : rejectedScenes) {
+            list.push_back({{"map", entry.map}, {"id", entry.id}, {"reason", entry.reason}});
+            result["rejectedScenes"] = list;
+            if (result.dump().size() > net::maxDatagram) {
+                list.erase(list.end() - 1);
+                result["rejectedScenes"] = list;
+                break;
+            }
+        }
+        if (list.empty()) {
+            result.erase("rejectedScenes");
+        }
+    }
+    return result;
 }
 
 template <class Status>
