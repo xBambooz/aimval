@@ -223,6 +223,8 @@ Options parse(int argc, wchar_t** argv)
             result.play_test = std::filesystem::path(arg()).string();
         } else if (flag == L"--play-test-fixed-step") {
             result.play_test_fixed_step = true;
+        } else if (flag == L"--walk-log") {
+            result.walk_log = std::filesystem::path(arg());
         } else if (flag == L"--switch-test") {
             result.switch_test = true;
         } else if (flag == L"--lang") {
@@ -335,6 +337,9 @@ Options parse(int argc, wchar_t** argv)
     }
     if (result.play_test_fixed_step && (!result.play_test || !result.smoke)) {
         throw std::runtime_error("--play-test-fixed-step requires --play-test and --smoke");
+    }
+    if (result.walk_log && !result.play_test) {
+        throw std::runtime_error("--walk-log requires --play-test");
     }
     if (result.switch_test && !result.play_test) {
         throw std::runtime_error("--switch-test requires --play-test");
@@ -498,7 +503,7 @@ Options parse(int argc, wchar_t** argv)
         result.capture = false;
         result.window.borderless = true;
         result.window.no_activate = true;
-        result.window.monitor.reset();
+        if (!monitor_specified) result.window.monitor.reset();
         if (!result.output) {
             throw std::runtime_error("--play-test requires --out <report.json>");
         }

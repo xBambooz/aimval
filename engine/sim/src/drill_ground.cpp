@@ -81,7 +81,7 @@ ProjectileWorld drill_ground(const std::filesystem::path& collision,
         const double margin = std::max(0.0, doc.value("slopeEdgeMargin", 0.1));
         auto art = load_terrain_art(collision, doc);
         terrain = filter_terrain_art(terrain, std::move(art.triangles), art.surfaces,
-                                     clearance, margin);
+                                     clearance, margin, art.ignorePawn);
     }
     return build_ground_world(blocks, terrain, walkableNormal);
 }

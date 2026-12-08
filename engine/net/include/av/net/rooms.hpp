@@ -19,6 +19,7 @@ struct DuelStorage {
 };
 
 inline constexpr Tick peerTimeout = 5 * tickRate;
+inline constexpr Tick noHumanTimeout = 10 * tickRate;
 inline constexpr Tick emptyRoomTimeout = 60 * tickRate;
 inline constexpr std::uint64_t maxTokenLifetime = 60;
 

@@ -348,13 +348,22 @@ MapCache::Loaded* MapCache::load(std::string_view map, bool staging)
             for (const auto& asset : assets->spawns) ensure_asset(root_, asset);
         }
         auto loaded = net::load_movement_map(root_, *assets, hasScenes);
+        std::vector<RejectedScene> rejected;
         auto lists = net::load_duel_scene_lists(scenesDir_, name, draftDuels_, loaded, rules_,
             [&](std::string_view id, std::string_view error) {
                 std::cerr << "Skipped Duel scene " << name << '/' << id << ": " << error << '\n';
+                rejected.push_back({name, std::string(id), std::string(error)});
             },
             [&](std::string_view error) {
                 std::cerr << "Duel scene load failed for " << name << ": " << error << '\n';
             });
+        {
+            std::lock_guard lock(rejectedMutex_);
+            std::erase_if(rejectedScenes_, [&](const RejectedScene& item) {
+                return item.map == name;
+            });
+            rejectedScenes_.insert(rejectedScenes_.end(), rejected.begin(), rejected.end());
+        }
         const auto& current = lists->latest();
         lists->publish(fetch_scenes(sceneUrl_, scenesDir_, name, loaded, rules_,
             current ? current->revision : 0, {}));
@@ -374,6 +383,12 @@ bool MapCache::refresh_scenes(std::string_view map)
     if (sceneUrl_.empty() || found == maps_.end()) return false;
     found->second.refreshAt = Clock::now();
     return true;
+}
+
+std::vector<RejectedScene> MapCache::rejected_scenes() const
+{
+    std::lock_guard lock(rejectedMutex_);
+    return rejectedScenes_;
 }
 
 void MapCache::poll_scenes()

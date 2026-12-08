@@ -38,6 +38,8 @@ pub enum Kind {
     RoomError = 19,
     SessionScene = 20,
     SceneReport = 21,
+    ListRooms = 22,
+    RoomList = 23,
 }
 
 impl Kind {
@@ -64,6 +66,8 @@ impl Kind {
             19 => Some(Self::RoomError),
             20 => Some(Self::SessionScene),
             21 => Some(Self::SceneReport),
+            22 => Some(Self::ListRooms),
+            23 => Some(Self::RoomList),
             _ => None,
         }
     }

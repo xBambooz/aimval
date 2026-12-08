@@ -10,6 +10,13 @@ Ryan's report (8 Dec 2026): rooms with only bots may keep running with no real p
 
 ## Investigation
 
+Code inspection: `peerTimeout` is 5 seconds and `emptyRoomTimeout` is 60 seconds at
+128 Hz. `Rooms::step` removes a timed-out human peer, starts the reconnect deadline for
+a solo room, and removes the bot peer when seat 0 is empty. Once the deadline expires,
+the room ends and an empty ended room is erased. `MapCache::load` can evict a loaded
+map once its movement map has no references outside the cache. This traces the current
+code only; the reported Sunset failure and live room state have not been reproduced.
+
 1. Read rooms.cpp and map_cache.cpp for when a room ends: human peer timeout, explicit leave, solo room when its only human leaves, session complete, and when the loaded map is released. Write each path down with line numbers.
 2. Reproduce locally with a server built from main: start a Solo Duel on Ascent, kill the client (exact PID), then try to create a Sunset room. Record the error text the client shows and the server log.
 3. Check whether a solo room's bot client keeps the room alive (the bot sends moves, so `moves[i].id` stays nonzero) after the human is gone.

@@ -1592,6 +1592,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         load_off_window_thread([&] {
                             drill.emplace(root, chosen, rank, menus->ui_prefs().agent,
                                           menus->movement_ruleset(), std::move(session_launch));
+                            if (options.walk_log) {
+                                drill->set_walk_log(*options.walk_log);
+                            }
                             preload_viewmodels(*drill);
                             drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                             drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),

@@ -310,10 +310,12 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
     av::server::TickScheduler<Clock> schedule(epoch);
     auto nextReport = epoch + 60s;
     const auto status = [&] {
+        const auto rejected = maps.rejected_scenes();
         return av::server::status_json(settings.status, AV_SERVER_VERSION, AV_SERVER_COMMIT,
                                        schedule.tick(),
                                        std::chrono::duration_cast<std::chrono::seconds>(
-                                           Clock::now() - epoch), rooms.room_count()).dump();
+                                           Clock::now() - epoch), rooms.room_count(),
+                                       rejected).dump();
     };
     av::server::Console console;
     av::server::RoomProfile roomProfile;

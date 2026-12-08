@@ -2,6 +2,7 @@
 #include "av/core/glb.hpp"
 #include "av/core/json.hpp"
 #include "collision_math.hpp"
+#include "decor_collision_data.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
@@ -199,7 +200,53 @@ struct ArtMesh {
     Vec3 max;
     std::string name;
     bool collision;
+    bool decorNoCollision;
+    bool decorIgnorePawn;
     double quantization;
+};
+
+struct DecorExclusions {
+    std::unordered_set<std::string> noCollisionBases;
+    std::unordered_set<std::string> ignorePawnBases;
+    std::unordered_set<std::string> noCollisionNodes;
+    std::unordered_set<std::string> ignorePawnNodes;
+};
+
+const std::map<std::string, DecorExclusions, std::less<>>& decor_exclusions_map()
+{
+    static const auto parsed = [] {
+        std::map<std::string, DecorExclusions, std::less<>> out;
+        const auto root = json::parse(mapDecorCollisionJson);
+        for (const auto& [mapId, entry] : root.items()) {
+            DecorExclusions rules;
+            const auto fill = [&](const char* key, std::unordered_set<std::string>& dest) {
+                if (!entry.contains(key)) return;
+                for (const auto& item : entry.at(key)) {
+                    dest.insert(item.get<std::string>());
+                }
+            };
+            fill("noCollisionBases", rules.noCollisionBases);
+            fill("ignorePawnBases", rules.ignorePawnBases);
+            fill("noCollisionNodes", rules.noCollisionNodes);
+            fill("ignorePawnNodes", rules.ignorePawnNodes);
+            out.emplace(mapId, std::move(rules));
+        }
+        return out;
+    }();
+    return parsed;
+}
+
+const DecorExclusions* decor_exclusions_for(std::string_view mapId)
+{
+    const auto& all = decor_exclusions_map();
+    const auto it = all.find(mapId);
+    return it == all.end() ? nullptr : &it->second;
+}
+
+struct ExpandedArt {
+    std::vector<Triangle> triangles;
+    std::vector<std::uint8_t> noCollision;
+    std::vector<std::uint8_t> ignorePawn;
 };
 
 using Matrix = std::array<double, 16>;
@@ -346,10 +393,11 @@ void lift_overlapping_surfaces(std::vector<ArtMesh>& meshes)
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 41443-41541) @f74986c
-std::vector<Triangle> expand_art(const fg::Asset& scene, const json& source,
-                                 const std::unordered_set<std::string>& excluded,
-                                 const std::unordered_set<std::string>& cables,
-                                 std::size_t& cableTriangles)
+ExpandedArt expand_art(const fg::Asset& scene, const json& source,
+                       const std::unordered_set<std::string>& excluded,
+                       const std::unordered_set<std::string>& cables,
+                       const DecorExclusions* decor,
+                       std::size_t& cableTriangles)
 {
     constexpr double infinity = std::numeric_limits<double>::infinity();
     const Views views(scene.bufferViews.size());
@@ -417,8 +465,25 @@ std::vector<Triangle> expand_art(const fg::Asset& scene, const json& source,
                     continue;
                 }
                 const double denominator = quantization(accessor);
+                bool decorNoColl = false;
+                bool decorIgnPawn = false;
+                if (decor && eligible && !cable && separator != 0
+                    && separator != std::string_view::npos) {
+                    const auto basePos = prefix.find("__c");
+                    const auto base = basePos == std::string::npos
+                        ? std::string_view(prefix)
+                        : std::string_view(prefix).substr(0, basePos);
+                    if (decor->noCollisionNodes.contains(prefix)
+                        || decor->noCollisionBases.contains(std::string(base))) {
+                        decorNoColl = true;
+                    } else if (decor->ignorePawnNodes.contains(prefix)
+                        || decor->ignorePawnBases.contains(std::string(base))) {
+                        decorIgnPawn = true;
+                    }
+                }
                 ArtMesh item{&primitive, matrix, Vec3(infinity), Vec3(-infinity),
-                             std::move(primitiveName), eligible && !cable, denominator};
+                             std::move(primitiveName), eligible && !cable,
+                             decorNoColl, decorIgnPawn, denominator};
                 Vec3 localMin(infinity);
                 Vec3 localMax(-infinity);
                 if (accessor.contains("min") && accessor.contains("max")) {
@@ -462,8 +527,10 @@ std::vector<Triangle> expand_art(const fg::Asset& scene, const json& source,
             triangleCount += (g.indices.empty() ? g.vertices.size() : g.indices.size()) / 3;
         }
     }
-    std::vector<Triangle> triangles;
-    triangles.reserve(triangleCount);
+    ExpandedArt expanded;
+    expanded.triangles.reserve(triangleCount);
+    expanded.noCollision.reserve(triangleCount);
+    expanded.ignorePawn.reserve(triangleCount);
     for (const auto& item : meshes) {
         if (!item.collision) {
             continue;
@@ -488,10 +555,12 @@ std::vector<Triangle> expand_art(const fg::Asset& scene, const json& source,
                 }
                 triangle[corner] = glm::vec3(world);
             }
-            triangles.push_back(triangle);
+            expanded.triangles.push_back(triangle);
+            expanded.noCollision.push_back(item.decorNoCollision ? 1 : 0);
+            expanded.ignorePawn.push_back(item.decorIgnorePawn ? 1 : 0);
         }
     }
-    return triangles;
+    return expanded;
 }
 
 // port: app/site/assets/C-Ox_Jol.js (beautified 221-306) @f74986c
@@ -653,16 +722,42 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc)
     check(parsed.error());
     TerrainArt result;
     std::size_t cableTriangles = 0;
-    result.triangles = expand_art(parsed.get(), glb_document(glb), excluded, cables,
-                                  cableTriangles);
+    const auto mapId = doc.at("map").get<std::string>();
+    auto expanded = expand_art(parsed.get(), glb_document(glb), excluded, cables,
+                               decor_exclusions_for(mapId), cableTriangles);
     if (fs::exists(surfaces)) {
         // Upstream falls back to unlabelled art when the surface bake cannot be used.
         try {
-            result.surfaces = walk_surfaces(surfaces, doc, result.triangles.size(),
+            result.surfaces = walk_surfaces(surfaces, doc, expanded.triangles.size(),
                                             cableTriangles);
         } catch (const json::exception&) {
         } catch (const std::runtime_error&) {
         }
+    }
+    // Strip NoCollision decor meshes after walk_surfaces so the baked surface count stays aligned.
+    const bool hasNoColl = std::ranges::any_of(expanded.noCollision,
+                                               [](std::uint8_t v) { return v != 0; });
+    if (!hasNoColl) {
+        result.triangles = std::move(expanded.triangles);
+        result.ignorePawn = std::move(expanded.ignorePawn);
+    } else {
+        result.triangles.reserve(expanded.triangles.size());
+        result.ignorePawn.reserve(expanded.ignorePawn.size());
+        std::vector<std::uint8_t> keptSurfaces;
+        if (!result.surfaces.empty()) {
+            keptSurfaces.reserve(result.surfaces.size());
+        }
+        for (std::size_t i = 0; i < expanded.triangles.size(); ++i) {
+            if (expanded.noCollision[i] != 0) {
+                continue;
+            }
+            result.triangles.push_back(expanded.triangles[i]);
+            result.ignorePawn.push_back(expanded.ignorePawn[i]);
+            if (!result.surfaces.empty()) {
+                keptSurfaces.push_back(result.surfaces[i]);
+            }
+        }
+        result.surfaces = std::move(keptSurfaces);
     }
     return result;
 }
