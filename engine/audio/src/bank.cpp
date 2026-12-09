@@ -351,6 +351,24 @@ Bank::Bank(const std::filesystem::path& root)
             }
         }
     }
+    const auto impacts_file = root / "data/audio/impact-surfaces.json";
+    if (std::filesystem::is_regular_file(impacts_file)) {
+        const auto manifest = read_json(impacts_file);
+        impact_gain_ = manifest.value("gain", impact_gain_);
+        for (const auto& [name, entry] : manifest.at("surfaces").items()) {
+            const auto id = av::step_surface_from_name(name);
+            if (id == av::unknown_step_surface) continue;
+            for (const auto& layer : entry.at("layers")) {
+                std::vector<std::string> clips;
+                for (const auto& clip : layer) {
+                    // A missing file drops out so a partial extraction never selects silence.
+                    const auto path = clip.at("path").get<std::string>();
+                    if (resolve(path)) clips.push_back(path);
+                }
+                if (!clips.empty()) impact_clips_[id].push_back(std::move(clips));
+            }
+        }
+    }
     const auto announcer_file = root / "data/audio/announcer.json";
     if (std::filesystem::is_regular_file(announcer_file)) {
         const auto announcer = read_json(announcer_file);
@@ -600,6 +618,9 @@ std::vector<std::string> Bank::references() const
     for (const auto& clips : surface_clips_) {
         refs.insert(clips.run.begin(), clips.run.end());
         refs.insert(clips.land.begin(), clips.land.end());
+    }
+    for (const auto& layers : impact_clips_) {
+        for (const auto& clips : layers) refs.insert(clips.begin(), clips.end());
     }
     for (const std::string_view folder : rifle_folders) {
         for (const auto* action : {"equip", "reload"}) {
@@ -965,6 +986,14 @@ std::span<const std::string> Bank::step_clips(Cue cue, StepSurface surface) cons
     return clips(av::step_surface_from_name(av::default_step_surface_name));
 }
 
+std::span<const std::vector<std::string>> Bank::impact_layers(StepSurface surface) const
+{
+    if (surface < impact_clips_.size() && !impact_clips_[surface].empty()) {
+        return impact_clips_[surface];
+    }
+    return impact_clips_[av::step_surface_from_name(av::default_step_surface_name)];
+}
+
 bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view skin,
                 unsigned stage, std::optional<glm::vec3> position, SpatialMix mix, bool preload,
                 bool stock_actions, StepSurface surface)
@@ -993,6 +1022,20 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
         last_clip_ = {clip.path, gain, pitch * mix.pitch, position.has_value()};
         return true;
     };
+    if (cue == Cue::impact) {
+        // VALORANT plays every layer of the surface value together, one random wem per layer.
+        last_impact_clips_.clear();
+        bool started = false;
+        for (const auto& layer : impact_layers(surface)) {
+            const auto index = std::uniform_int_distribution<std::size_t>(0, layer.size() - 1)(random_);
+            if (emit({layer[index], impact_gain_},
+                     std::uniform_real_distribution(.97f, 1.03f)(random_))) {
+                last_impact_clips_.push_back(layer[index]);
+                started = true;
+            }
+        }
+        return started;
+    }
     const auto& fallback = extra_clips_[static_cast<unsigned>(cue)];
     if (cue >= Cue::jump) return emit(fallback);
     if (cue == Cue::step || cue == Cue::land) {

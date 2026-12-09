@@ -1062,6 +1062,16 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             shot_effects_.add(resolved.pellets, state.view, seconds(), true, {},
                               loadout_.weapon().id, tracer_skins_[active_slot()], predicted_shot_id_);
             predicted_ids_[predicted_shot_id_ % predicted_ids_.size()] = predicted_shot_id_;
+            if (audio) {
+                // The own shot sounds now. The server event of a predicted shot stays silent.
+                unsigned impacts = 0;
+                for (const auto& pellet : resolved.pellets) {
+                    const auto* wall = first_wall_impact(pellet);
+                    if (!wall || impacts++ >= 4) continue;
+                    audio->impact(wall->point,
+                                  connection_.terrain->projectiles.material_at(wall->point, wall->normal));
+                }
+            }
         }
         if (gun_.reloadEndTick || (predicted_shot_ && loadout_.weapon().unscopeAfterShot))
             desired_zoom_ = 0;
@@ -1244,6 +1254,16 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
             const bool predicted = shot->shooter == seat &&
                 predicted_ids_[shot->shot % predicted_ids_.size()] == shot->shot;
             shot_effects_.add_authoritative(*shot, seconds(), predicted, shot->shooter != seat);
+            if (audio && !predicted && shot->contact && !shot->contactOnly && connection_.terrain) {
+                const auto point = vector(shot->impact);
+                const auto normal = vector(shot->normal);
+                if (glm::dot(normal, normal) > 1e-6) {
+                    const bool occluded = audio->bank().occlusion_enabled() &&
+                        !duel_visible(connection_.terrain->projectiles, pose.eye, point);
+                    audio->impact(point, connection_.terrain->projectiles.material_at(point, normal),
+                                  occluded);
+                }
+            }
             if (shot->contactOnly) {
                 auto& holes = shot_holes_[shot->shot % shot_holes_.size()];
                 if (holes.shot != shot->shot) holes = {shot->shot, {}};

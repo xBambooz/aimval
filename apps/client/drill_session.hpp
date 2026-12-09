@@ -172,6 +172,20 @@ enum class ImpactRoute {
     return ImpactRoute::native_burst;
 }
 
+// The wall a pellet hit before anything else, as the Duel server reports it in the shot event
+// (a wall behind a player and the exit holes of a wallbang are not first impacts). Null when the
+// pellet hit an actor first or no wall.
+[[nodiscard]] inline const av::sim::WallImpact* first_wall_impact(const av::sim::PelletResult& pellet)
+{
+    if (pellet.holes.empty()) return nullptr;
+    const auto& hole = pellet.holes.front();
+    if (pellet.first && (pellet.first->actor ||
+        glm::length(hole.point - pellet.origin) > pellet.first->distance + 1e-6)) {
+        return nullptr;
+    }
+    return &hole;
+}
+
 // One entry per kill the round recorded, for the bottom center kill banner.
 struct DrillKillEvent {
     double seconds;
