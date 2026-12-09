@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -1491,6 +1492,43 @@ SessionPresentation OnlineSession::presentation(
     out.crosshair.hit = seconds() < confirmed_hit_until_;
     out.kills = kills_;
     out.hud.killfeed = killfeed::rows(killfeed_, seconds());
+    // Dev aid for captures: AIMVAL_TEST_KILLFEED fills the feed with rows of staggered ages.
+    if (static const bool synthetic = std::getenv("AIMVAL_TEST_KILLFEED") != nullptr; synthetic) {
+        struct Sample {
+            const char *killer, *victim, *killer_agent, *victim_agent, *weapon;
+            KillFeedSide killer_side, victim_side;
+            bool headshot, wallbang;
+            double age;
+        };
+        constexpr Sample samples[]{
+            {"Bambooz", "Opponent", "jett", "neon", "vandal", KillFeedSide::self, KillFeedSide::enemy,
+             true, false, 6.05},
+            {"Opponent", "Bambooz", "neon", "jett", "operator", KillFeedSide::enemy, KillFeedSide::self,
+             false, true, 3.5},
+            {"Bambooz", "Opponent", "jett", "neon", "sheriff", KillFeedSide::self, KillFeedSide::enemy,
+             true, true, 2.2},
+            {"Opponent", "Bambooz", "neon", "jett", "phantom", KillFeedSide::enemy, KillFeedSide::self,
+             false, false, 1.0},
+            {"Bambooz", "A very long opponent name here", "jett", "kayo", "vandal", KillFeedSide::self,
+             KillFeedSide::enemy, false, false, 0.2},
+        };
+        std::vector<KillFeedEntry> entries;
+        for (const auto& sample : samples) {
+            KillFeedEntry entry;
+            entry.killer_name = sample.killer;
+            entry.victim_name = sample.victim;
+            entry.killer_agent = sample.killer_agent;
+            entry.victim_agent = sample.victim_agent;
+            entry.weapon = sample.weapon;
+            entry.killer_side = sample.killer_side;
+            entry.victim_side = sample.victim_side;
+            entry.headshot = sample.headshot;
+            entry.wallbang = sample.wallbang;
+            entry.start = seconds() - sample.age;
+            entries.push_back(std::move(entry));
+        }
+        out.hud.killfeed = killfeed::rows(entries, seconds());
+    }
     out.damage_angle = shot_effects_.damage_angle(camera, seconds());
     auto& h = out.hud;
     h.shot_errors = shot_errors_;
