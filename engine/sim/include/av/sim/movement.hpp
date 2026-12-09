@@ -89,6 +89,10 @@ struct GlideForce {
 struct MovementBlocker {
     Vec3 position;
     double scale;
+    // Zero keeps the drill bot shape (radius 0.2 * scale added to the capsule, 1.96 * scale
+    // tall). Players set both so two capsules stop at the sum of their radii.
+    double radius = 0;
+    double height = 0;
 };
 
 struct MovementModifiers {

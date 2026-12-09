@@ -685,8 +685,19 @@ av::net::PlayerState OnlineSession::predict(av::net::PlayerState state,
         state.movement.view = {input.yaw * turn,
             std::clamp(input.pitch * turn, -std::numbers::pi / 2, std::numbers::pi / 2)};
     } else {
+        // The opponent blocks at its last confirmed position, the same obstacle the server
+        // uses for this tick, so contact does not rubber band.
+        std::array<av::sim::MovementBlocker, 1> blockers;
+        std::size_t blocker_count = 0;
+        for (const auto& other : snapshot.players) {
+            if (other.id == 0 || other.id == state.id) continue;
+            if (other.weapon.slot && other.weapon.health == 0) continue;
+            blockers[blocker_count++] = player_blocker(rules_, other);
+            break;
+        }
         state = predict_movement(state, input, rules_, connection_.terrain->collision,
-            definition.id, av::sim::weapon_movement_ratio(loadout_.gun(), definition));
+            definition.id, av::sim::weapon_movement_ratio(loadout_.gun(), definition),
+            std::span<const av::sim::MovementBlocker>(blockers.data(), blocker_count));
     }
     predicted_shot_id_ = combat_shot_id(input.tick);
     av::sim::ShotRandom spread(predicted_shot_id_);

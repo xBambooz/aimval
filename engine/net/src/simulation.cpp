@@ -54,6 +54,7 @@ public:
 
     PlayerStates step(Tick, const std::array<PlayerMove, roomCapacity>& moves) override
     {
+        const auto start = players_;
         for (std::size_t i = 0; i < moves.size(); ++i) {
             const auto& [id, input] = moves[i];
             auto& state = players_[i];
@@ -62,7 +63,13 @@ public:
                 continue;
             }
             if (state.id != id || state.movement.inKillVolume) state = {id, map_->spawns[i]};
-            state = predict_movement(state, input, rules_, map_->collision);
+            std::array<sim::MovementBlocker, 1> blockers;
+            std::size_t count = 0;
+            if (const auto& other = start[1 - i]; other.id != 0 && other.id == moves[1 - i].id) {
+                blockers[count++] = player_blocker(rules_, other);
+            }
+            state = predict_movement(state, input, rules_, map_->collision, "vandal", 1,
+                                     std::span<const sim::MovementBlocker>(blockers.data(), count));
         }
         return players_;
     }
@@ -174,10 +181,19 @@ std::unique_ptr<RoomSimulation> make_placeholder_simulation(std::string_view, st
 
 PlayerState predict_movement(PlayerState state, const sim::PlayerInput& input,
                              const sim::MovementRules& rules, const sim::CollisionWorld& world,
-                             std::string_view weapon, double zoomMoveRatio)
+                             std::string_view weapon, double zoomMoveRatio,
+                             std::span<const sim::MovementBlocker> blockers)
 {
-    rules.step(state.movement, input, world, {rules.weapon_run_speed(weapon), zoomMoveRatio});
+    sim::MovementModifiers modifiers{rules.weapon_run_speed(weapon), zoomMoveRatio};
+    modifiers.blockers = blockers;
+    rules.step(state.movement, input, world, modifiers);
     return state;
+}
+
+sim::MovementBlocker player_blocker(const sim::MovementRules& rules, const PlayerState& other)
+{
+    const auto& capsule = rules.capsule();
+    return {other.movement.position, 1, capsule.radius, 1.96 - .6 * other.movement.crouchAmount};
 }
 
 std::unique_ptr<RoomSimulation> make_movement_simulation(
