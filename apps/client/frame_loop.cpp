@@ -1173,6 +1173,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
     bool awaiting_escape_release = false;
     bool buy_from_pause = false;
     bool buy_capture_opened = false;
+    // --buy-menu opens the menu in live play of this Duel scene.
+    const char* buy_scene_text = std::getenv("AIMVAL_TEST_BUY_SCENE");
+    const unsigned buy_capture_scene = buy_scene_text ? std::strtoul(buy_scene_text, nullptr, 10) : 1;
     std::uint64_t buy_notice_until = 0;
     const auto refuse_buy = [&] { buy_notice_until = av::monotonic_ns() + 2'000'000'000; };
     bool awaiting_agent_release = false;
@@ -1288,8 +1291,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (const auto item = menus->poll_buy(); !item.empty() && menus->buy_menu_open()) {
                 const bool armor = av::sim::buy_is_armor(item);
                 if (online) {
-                    const auto& duel = online->client().latest().duel;
-                    if (!duel || duel->phase != av::net::DuelPhase::freeze) {
+                    if (!online->can_buy()) {
                         refuse_buy();
                         menus->close_buy_menu();
                     } else if (armor) {
@@ -2139,14 +2141,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         if (menus && online) {
             const auto& duel = online->client().latest().duel;
-            const bool freeze = duel && duel->phase == av::net::DuelPhase::freeze;
+            const bool can_buy = online->can_buy();
             const bool pressed = buy_pressed(sample);
-            if (options.buy_menu && !buy_capture_opened && freeze && online->client().snapshot_count()) {
+            if (options.buy_menu && !buy_capture_opened && can_buy &&
+                duel->phase == av::net::DuelPhase::fight && duel->round >= buy_capture_scene) {
                 buy_capture_opened = true;
                 menus->set_buy_state(duel_buy_state());
                 menus->open_buy_menu();
             } else if (menus->buy_menu_open()) {
-                if (!freeze || pressed) {
+                if (!can_buy || pressed) {
                     menus->close_buy_menu();
                     first_game_frame = true;
                     input.drain(false);
@@ -2155,7 +2158,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 // The snapshot can confirm armor or a gun after the menu opened.
                 menus->set_buy_state(duel_buy_state());
             } else if (pressed && duel && !menus->match_overlay_open()) {
-                if (freeze) {
+                if (can_buy) {
                     menus->set_buy_state(duel_buy_state());
                     menus->open_buy_menu();
                     input.drain(false);
@@ -2163,7 +2166,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
                 refuse_buy();
             }
-        } else if (menus && drill && buy_pressed(sample)) {
+        } else if (menus && drill && (buy_pressed(sample) ||
+                   (options.buy_menu && !buy_capture_opened && drill->result().time > 3))) {
+            buy_capture_opened = true;
             if (menus->buy_menu_open()) {
                 menus->close_buy_menu();
                 if (buy_from_pause) {

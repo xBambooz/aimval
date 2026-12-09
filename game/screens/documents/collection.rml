@@ -4,22 +4,35 @@
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="screens.rcss"/>
 </head>
-<body class="es-bg es-text es-head">
-    <div class="bar es-chrome es-red-bottom">
-        <div class="brand">
+<body class="tb-page es-bg es-text es-head">
+    <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
+    <div class="tb es-chrome es-red-bottom">
+        <div class="tb-brand">
             <img id="brand-logo" class="brand-logo"/>
-            <h1 id="col-title">Collection</h1>
+            <span id="brand-title" class="tb-word">AimVal</span>
         </div>
-        <div class="toolbar">
-            <button id="nav-lobby" action="leave" class="es-control">Drills</button>
-            <button id="nav-settings" action="settings" class="es-control">Settings</button>
+        <div class="tb-tabs">
+            <button id="nav-lobby" action="leave" class="tb-tab"><div class="tb-slant"></div><span id="nav-lobby-l">VALORANT Training</span></button>
+            <button id="nav-creator" action="creator" class="tb-tab"><div class="tb-slant"></div><span id="nav-creator-l">Creator</span></button>
+            <button id="nav-online" action="online" class="tb-tab"><div class="tb-slant"></div><span id="nav-online-l">Online</span></button>
+            <button id="nav-collection" class="tb-tab on"><div class="tb-slant"></div><span id="nav-collection-l">Collection</span></button>
+            <button id="nav-settings" action="settings" class="tb-tab"><div class="tb-slant"></div><span id="nav-settings-l">Settings</span></button>
+        </div>
+        <div class="tb-end">
             <button id="nav-quit" action="quit" class="es-control">Quit</button>
+            <div class="tb-sens es-bg es-line">
+                <span class="tb-sens-label es-muted">Sens</span>
+                <button action="bar-sens" step="-0.01" class="tb-step es-muted">-</button>
+                <span id="tb-sens-val" class="tb-sens-val es-red"></span>
+                <button action="bar-sens" step="0.01" class="tb-step es-muted">+</button>
+            </div>
         </div>
     </div>
     <div id="error" class="error-banner es-red-2"></div>
     <div class="col-stage">
-        <div id="col-preview" class="col-preview es-panel es-line"></div>
-        <div id="col-info" class="col-info es-panel es-line"></div>
+        <h1 id="col-title" class="col-title"></h1>
+        <div id="col-preview" class="col-preview"></div>
+        <div id="col-info" class="col-info"></div>
     </div>
     <div class="col-strip es-chrome es-line">
         <div id="col-tabs" class="col-tabs"></div>

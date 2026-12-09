@@ -319,7 +319,7 @@ void Client::request_map(std::string_view map)
 
 void Client::buy_weapon(std::string_view weapon)
 {
-    if (!latest_.duel || latest_.duel->phase != DuelPhase::freeze
+    if (!latest_.duel || !duel_buy_phase(latest_.duel->phase)
         || weapon.empty() || weapon.size() > maxDuelWeaponId) {
         return;
     }
@@ -329,7 +329,7 @@ void Client::buy_weapon(std::string_view weapon)
 
 void Client::buy_armor(std::string_view kind)
 {
-    if (!latest_.duel || latest_.duel->phase != DuelPhase::freeze
+    if (!latest_.duel || !duel_buy_phase(latest_.duel->phase)
         || kind.empty() || kind.size() > maxDuelWeaponId) {
         return;
     }
@@ -425,10 +425,10 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
                     && duel->phase == DuelPhase::loading &&
                     (duel->loadingMap == pending.map || pending.map == "random"))
                 || (pending.command == DuelControl::buyWeapon
-                    && (duel->phase != DuelPhase::freeze
+                    && (!duel_buy_phase(duel->phase)
                         || duel->weapon == pending.map))
                 || (pending.command == DuelControl::buyArmor
-                    && duel->phase != DuelPhase::freeze)
+                    && !duel_buy_phase(duel->phase))
                 || (pending.command == DuelControl::endSession
                     && duel->phase == DuelPhase::complete);
             const bool expired = localTick >= pending.since
