@@ -92,6 +92,7 @@ public:
         fired_ = {};
         events_.clear();
         for (auto& hits : pendingHits_) hits.clear();
+        stepStart_ = players_;
         if (freePlay_) {
             for (std::size_t i = 0; i < moves.size(); ++i) {
                 const auto id = moves[i].id;
@@ -812,8 +813,16 @@ private:
         const bool walking = input.buttons & static_cast<std::uint32_t>(sim::MoveButton::walk);
         const bool crouching = input.buttons & static_cast<std::uint32_t>(sim::MoveButton::crouch);
         const bool grounded = p.movement.grounded;
+        // The opponent blocks as a capsule at its position when the tick began, so both seats
+        // see the same obstacle and a corpse never blocks.
+        std::array<sim::MovementBlocker, 1> blockers;
+        std::size_t blockerCount = 0;
+        if (const auto& other = stepStart_[1 - i]; other.id != 0 && health_[1 - i] > 0) {
+            blockers[blockerCount++] = player_blocker(movement_, other);
+        }
         p = predict_movement(p, input, movement_, map_.movement->collision,
-            loadout.weapon().id, sim::weapon_movement_ratio(loadout.gun(), loadout.weapon()));
+            loadout.weapon().id, sim::weapon_movement_ratio(loadout.gun(), loadout.weapon()),
+            std::span<const sim::MovementBlocker>(blockers.data(), blockerCount));
         if (!grounded && p.movement.grounded) foley(i, FoleyCue::land);
         if (!walking && !crouching && grounded && !p.movement.grounded && p.movement.velocity.y > 0)
             foley(i, FoleyCue::jump);
@@ -925,6 +934,7 @@ private:
     std::array<std::string, roomCapacity> seatWeapons_{"vandal", "vandal"};
     std::array<std::string, roomCapacity> boughtWeapons_{};
     std::array<std::uint64_t, roomCapacity> boughtWeaponOwners_{};
+    PlayerStates stepStart_{};
     bool freePlay_;
     sim::ActorBody body_;
     std::size_t attacker_{};
