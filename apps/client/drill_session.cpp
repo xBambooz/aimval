@@ -1587,6 +1587,13 @@ av::InputSample DrillSession::scripted_input(const PlayerSettings& player,
             previous = down;
         }
     };
+    // Capture aid: AIMVAL_TEST_SPRAY=ads or hip holds the aim where it is and fires one spray of
+    // spray_shots shots (docs/PARITY_SPECS_2026-12-09.md, ADS spray).
+    if (const char* spray = std::getenv("AIMVAL_TEST_SPRAY"); spray && *spray) {
+        edge("ads", std::string_view(spray) == "ads" && result().time > .3, script_ads_);
+        edge("fire", result().time > 1.6 && result().shots < spray_shots, script_fire_);
+        return sample;
+    }
     const auto eye = round_.pose().eye;
     std::optional<Vec3> target;
     auto closest = std::numeric_limits<double>::infinity();
