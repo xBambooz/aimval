@@ -88,6 +88,12 @@ private:
     void update_combat_report();
     void update_duel_summary();
     void update_buy_menu();
+    void open_import_wizard();
+    void close_import_wizard();
+    void update_import_wizard();
+    void finish_import();
+    void add_import_files(const std::vector<std::filesystem::path>&);
+    void handle_import_event(Rml::Event&);
     void apply_translations();
 
     bool handle_settings_action(const std::string& action, Rml::Element* element);
@@ -210,12 +216,21 @@ private:
     int xh_bg_{};
     bool xh_err_preview_{};
 
-    // VALORANT import preview/backup/undo state
-    std::optional<ImportPreview> import_preview_;
-    std::vector<ValorantAccountFiles> detected_accounts_;
-    bool accounts_scanned_{};
-    std::string import_status_;
-    bool import_status_bad_{};
+    // VALORANT import wizard (screen_import.cpp)
+    struct ImportWizard {
+        Rml::ElementDocument* document{};
+        std::vector<std::filesystem::path> files;
+        std::vector<ValorantAccountFiles> accounts;
+        std::optional<ImportPreview> preview;
+        std::string status;
+        bool help_open{true};
+        bool details_open{};
+        bool restart_pending{};
+        bool dirty{};
+        bool closing{};
+    };
+    ImportWizard import_;
+    bool import_startup_done_{};
 
     // Collection & Agent Picker state
     std::string collection_tab_{"vandal"};

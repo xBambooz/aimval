@@ -14,6 +14,10 @@
 #include "av/render/d3d11_renderer.hpp"
 
 #include <RmlUi/Core.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <array>
@@ -400,7 +404,6 @@ void PlayerScreens::apply_translations()
         translate_id("nav-back", "Back");
         translate_id("nav-lobby", "Drills");
         translate_id("nav-collection", "Collection");
-        translate_id("st-rail-note", "Saved on this PC");
     } else if (screen_ == Screen::collection) {
         translate_id("col-title", "Collection");
         translate_id("nav-lobby", "Drills");
@@ -960,6 +963,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     auto& context = ui_.context();
     if (!document_ || screen != screen_) {
+        close_import_wizard();
         creator_fly_keys_ = 0;
         creator_fly_last_ = {};
         creator_camera_drag_ = -1;
@@ -1029,6 +1033,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         update_ = true;
         error_.clear();
     }
+    if (escape && import_.document) {
+        close_import_wizard();
+        escape = false;
+    }
     if (escape) {
         auto* focused = context.GetFocusElement();
         Rml::Element* active_input =
@@ -1053,6 +1061,25 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
+    }
+    // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
+    // unless turned off.
+    if (!import_startup_done_ && screen == Screen::drills &&
+        Menus::startup_import() != StartupImport::off) {
+        import_startup_done_ = true;
+        const bool capture = Menus::startup_import() != StartupImport::launch;
+        if (capture || !menus_.ui_prefs_.hide_startup_import) {
+            open_import_wizard();
+            if (Menus::startup_import() == StartupImport::capture_preview) {
+                import_.accounts = discover_valorant_accounts(valorant_config_root(), false);
+                if (!import_.accounts.empty()) add_import_files(import_.accounts.front().files);
+            }
+        }
+    }
+    if (import_.closing) {
+        close_import_wizard();
+    } else if (std::exchange(import_.dirty, false)) {
+        update_import_wizard();
     }
     if (screen == Screen::results && playlist_running_ && !playlist_paused_) update_playlist_results();
     if (screen == Screen::drills && std::exchange(update_duel_panel_, false)) update_duel_panel();
@@ -1149,6 +1176,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
 
 void PlayerScreens::ProcessEvent(Rml::Event& event)
 {
+    if (import_.document && event.GetTargetElement() &&
+        event.GetTargetElement()->GetOwnerDocument() == import_.document) {
+        handle_import_event(event);
+        return;
+    }
     if (screen_ == Screen::creator && handle_creator_detailed_event(event)) return;
     if (event.GetId() == Rml::EventId::Keyup) return;
     if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Mouseup ||
@@ -1549,6 +1581,19 @@ bool PlayerScreens::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
     if (!document_ || (screen_ != menus_.screen_ && screen_ != Screen::match_overlay &&
                         screen_ != Screen::buy_menu)) {
         return false;
+    }
+    if (msg == WM_DROPFILES && import_.document) {
+        const auto drop = reinterpret_cast<HDROP>(wp);
+        std::vector<std::filesystem::path> files;
+        const auto count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+        for (UINT i = 0; i < count; ++i) {
+            std::wstring name(DragQueryFileW(drop, i, nullptr, 0) + 1, L'\0');
+            name.resize(DragQueryFileW(drop, i, name.data(), static_cast<UINT>(name.size())));
+            files.emplace_back(name);
+        }
+        DragFinish(drop);
+        add_import_files(files);
+        return true;
     }
     return ui_.process_message(menus_.window_, msg, wp, lp);
 }
