@@ -46,6 +46,6 @@
 .server-map strong { display: block; font-size: 16px; }
 .server-row button { width: 74px; }
 .server-empty { padding: 18px 10px; }
-.update-toast { position: absolute; right: 20px; bottom: 20px; padding: 16px; z-index: 90; }
+.update-toast { position: absolute; right: 27px; bottom: 27px; padding: 16px; z-index: 90; }
 .update-toast-actions { display: flex; gap: 8px; margin-top: 12px; }
 .update-toast-actions button { height: 36px; line-height: 34px; }
