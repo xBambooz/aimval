@@ -148,14 +148,21 @@ void UpdateWatcher::run()
         try {
             const auto config = av::read_json(root_ / L"launcher.json");
             const auto channel = config.at("channel").get<std::string>();
-            const auto key = av::installer::wide(config.at("key").get<std::string>());
+            const auto key_text = config.at("key").get<std::string>();
+            const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key_text.data(),
+                                                   static_cast<int>(key_text.size()), nullptr, 0);
+            if (!key_text.empty() && !count) throw std::runtime_error("Invalid access key");
+            std::wstring key(count, L'\0');
+            if (count) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key_text.data(),
+                                           static_cast<int>(key_text.size()), key.data(), count);
             const auto dev = channel == "dev" ? av::installer::load_dev_access_code(root_) : L"";
             const auto temp = fs::temp_directory_path() /
                 (L"aimval-channels-" + std::to_wstring(GetCurrentProcessId()) + L".json");
+            std::error_code ignored;
+            fs::remove(temp, ignored);
             av::installer::download(L"https://bambooz.dev/aimval/channels.json", key, temp, {}, dev);
             std::ifstream input(temp, std::ios::binary);
             const std::string bytes{std::istreambuf_iterator<char>(input), {}};
-            std::error_code ignored;
             fs::remove(temp, ignored);
             const auto channels = av::installer::read_channels(bytes);
             const auto found = channels.find(channel);
