@@ -8,20 +8,20 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 
-# Fast-forward to GitHub main so the shortcut runs the newest pushed work, which can be
+# Fast-forward to GitHub dev so the shortcut runs the newest pushed work, which can be
 # ahead of the installed Dev build. Local changes or another branch are built as they are.
 function Update-FromGitHub {
     $branch = git rev-parse --abbrev-ref HEAD 2>$null
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Not a Git checkout. Building it as is.'; return }
-    if ($branch -ne 'main') { Write-Host "On branch $branch. Building it without updating."; return }
+    if ($branch -ne 'dev') { Write-Host "On branch $branch. Building it without updating."; return }
     git diff --quiet; $dirty = $LASTEXITCODE -ne 0
     git diff --cached --quiet; $dirty = $dirty -or $LASTEXITCODE -ne 0
     if ($dirty) { Write-Host 'Local changes present. Building them without updating.'; return }
-    Write-Host 'AimVal: updating from GitHub main...'
-    git fetch --quiet origin main
+    Write-Host 'AimVal: updating from GitHub dev...'
+    git fetch --quiet origin dev
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not reach GitHub. Building the local checkout.'; return }
-    git merge --ff-only --quiet origin/main
-    if ($LASTEXITCODE -ne 0) { Write-Warning 'Local main has commits GitHub lacks. Building it without updating.' }
+    git merge --ff-only --quiet origin/dev
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Local dev has commits GitHub lacks. Building it without updating.' }
 }
 
 $exe = Join-Path $root "build\$Preset\apps\client\aimval.exe"

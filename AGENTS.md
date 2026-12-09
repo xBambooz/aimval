@@ -4,10 +4,10 @@ Custom C++20 / D3D11 Valorant aim trainer and duel client.
 
 ## Git
 
-- `main` is the only long-lived branch. No `dev` or integration branches.
-- Before starting, run `git fetch origin` and fast-forward `main` when the tree is clean, so you never work on or report a bug that `origin/main` already fixed.
-- Branch or worktree from the latest `origin/main`. When the work is built and verified, merge it into `main`, commit, push `origin main`, then delete the branch and worktree. Do this for every finished task without waiting to be asked, so every agent and every new session starts from the newest build.
-- If `main` moved while you worked, merge `origin/main` into your branch, rebuild and rerun your checks before merging back.
+- GitHub `dev` is the Dev launcher channel and GitHub `main` is the Live launcher channel. Every agent works on `dev`. Never commit, merge or push to `main`; only Ryan's `publish-live.bat` (`tools/release/release-live.ps1`) moves `main`, and it raises the version by one.
+- Before starting, run `git fetch origin` and fast-forward `dev` when the tree is clean, so you never work on or report a bug that `origin/dev` already fixed.
+- Branch or worktree from the latest `origin/dev`. When the work is built and verified, merge it into `dev`, push `origin dev`, then delete the branch and worktree. Do this for every finished task without waiting to be asked. The sync task publishes `dev` to the Dev channel within about 10 minutes; docs-only pushes skip the build.
+- If `dev` moved while you worked, merge `origin/dev` into your branch, rebuild and rerun your checks before merging back.
 
 ## Build, Test, and Run
 

@@ -98,7 +98,7 @@ function artifact(name) {
 }
 
 function devAssets(add, stage) {
-    // The private channel carries only the generated runtime files this release uses.
+    // Both channels carry only the generated runtime files this release uses.
     const root = process.env.AIMVAL_RELEASE_ASSETS || join(repo, 'assets-local');
     const registry = JSON.parse(readFileSync(join(repo, 'data/skins/registry.json'), 'utf8'));
     const prelude = registry.skins.find(skin => skin.family === 'prelude-chaos-vandal');
@@ -227,7 +227,7 @@ function collect(stage, key, previousLauncher) {
     for (const path of git(repo, ['ls-files', '-z', '--', 'data']).split('\0').filter(Boolean)) {
         files.push(add(path, join(repo, path)));
     }
-    if (channel === 'dev' && !skipContent) files.push(...devAssets(add, stage));
+    if (!skipContent) files.push(...devAssets(add, stage));
     const screens = 'game/screens/documents/';
     for (const path of git(repo, ['ls-files', '-z', '--', screens]).split('\0').filter(Boolean)) {
         files.push(add('data/ui/screens/' + path.slice(screens.length), join(repo, path)));
@@ -275,7 +275,9 @@ function collect(stage, key, previousLauncher) {
         writeFileSync(marker, JSON.stringify({ revision: localRevision }));
         files.push(add('data/local-revision.json', marker));
     }
-    const version = channel === 'dev' ? `${base}-dev.${id}${revision}` : `${base}+${id}${revision}`;
+    // Live versions are the plain release number that tools/release/release-live.ps1 sets.
+    const version = channel === 'dev' ? `${base}-dev.${id}${revision}` :
+        localRoot ? `${base}+${id}${revision}` : base;
     return seal({
         version,
         launcher: previousLauncher ?? add('AimValLauncher.exe', artifact('AimValLauncher.exe')),
@@ -400,6 +402,9 @@ function publish(stage) {
         const manifest = open(bytes, publicKey);
         checkReleaseFiles(manifest);
         const { version } = manifest;
+        if (channel === 'live' && promote === '-' && index.live === version) {
+            throw new Error(`Live already has ${version}. Run publish-live.bat to release the next version.`);
+        }
         index[channel] = version;
         writeFileSync(join(stage, 'manifest.json'), bytes);
         const signedIndex = seal(index, key);
