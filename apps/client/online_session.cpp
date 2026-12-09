@@ -457,6 +457,8 @@ void OnlineSession::record_result(const av::net::DuelResult& result, std::size_t
     }
     constexpr double tick_ms = av::sim::tick_seconds * 1000;
     if (result.reaction[seat] != missingReaction) row.reactionMs = result.reaction[seat] * tick_ms;
+    if (result.reaction[1 - seat] != missingReaction)
+        row.opponentReactionMs = result.reaction[1 - seat] * tick_ms;
     if (row.won && result.reason == DuelEnd::elimination)
         row.timeToKillMs = result.duration * tick_ms;
     row.damageDealt = result.damage[seat];
