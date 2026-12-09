@@ -5,6 +5,15 @@
 - Done: shared top bar, settings page and rail, collection, lobby sizes, combat report heading. Open items per screen: "Remaining for 1:1" in `docs/UI_MIGRATION_SPEC.md`.
 - Not on Dev yet unless the Dev sync ran after this merge.
 
+## Late run 2026-12-08
+
+- Buy anytime merged (`a32bc691`) and the game server deployed through `tools/server/deploy.ps1 -ServerId 38 -Uuid 07af3c9f-b166-4404-a096-63bf1776bf5b -Port 7000` (sha256 `3ef03cec`). Still AV16, lobby unchanged. Captures from the Dev Release build: `build/validation/buy-anytime/duel.png` (scene 2 fight), `drill.png`, `hosted-solo-live.png` (live room 7GYUDZ).
+- openVaim 1:1 UI pass merged (`d46ec32d`); what is left is in the "Remaining for 1:1" section of `docs/UI_MIGRATION_SPEC.md`. Captures in `build/validation/ui-1to1/`.
+- `tools/game-guard.mjs` never matched Steam, Riot or Epic paths (unescaped backslashes) until `6dbe33c6`, so earlier Dev syncs ran during games.
+- Dev published `d46ec32d`. `build/tmp/buy-capture.ps1` needs `AIMVAL_CONTENT` set to the main `content` folder for map packs and is run from `build/github-dev/source`.
+- Known: the Dev Release client crashes in d3d11.dll (0xC0000005) when closed after a hosted Solo Duel capture, seen at 18:25, 20:40 and 22:10; the match itself runs.
+- FPS boost research worker (`t3/measure-render-fps`) still running at this note.
+
 ## Evening run 2026-12-08 (Opus lead, Sonnet medium workers on Claude Bambooz)
 
 - Solo Duel fix: Dev had stayed on AV14 `64c6caca` while server and lobby went to AV15, because every Dev sync failed ctest. Fixed (DPI ACCESS_DENIED, unfiltered trace collision, S4U swap chain skip, publish asset lists). Dev `0.1.0-dev.8117ccdcb77b` published and joined a hosted Solo Duel (`build/validation/av15-dev/hosted-solo.png`).
