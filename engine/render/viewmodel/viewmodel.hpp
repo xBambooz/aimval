@@ -61,6 +61,7 @@ struct ViewmodelInput {
     bool is_melee{};
     bool native_graph_frame{}; // Live controller input is available if the model has a graph.
     std::int64_t fire_tick{-1};
+    bool fixed_fire_pose{}; // Capture holds the selected shot age while the session runs.
     // Capture aid: advances the locomotion state before the first frame so a screenshot shows the
     // settled walk, run or jump pose instead of a transition at weight zero.
     float warmup_seconds{};
