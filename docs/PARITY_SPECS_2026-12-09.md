@@ -42,7 +42,7 @@ not committed. The game guard reported no game running before extraction.
 
 ## Surface audio
 
-Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface ids and are not done.
+Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface ids (research below).
 
 - AimVal before: `engine/audio/src/bank.cpp` played one footstep set and one landing sample,
   collision triangles carried no material, and `FoleyCue` carried no surface.
@@ -113,9 +113,39 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
   monitor, `--play-test` with `--auto-walk`, spawn moved into the pool) logged `surface=Water` with
   `media/footsteps/water/run_*.wav` clips, then `surface=Concrete` after x -34
   (`build/validation/surface-audio/lotus-steps.log` in the main checkout).
-- Impacts, not done: `StepSurfaceMap::at(hit point)` already answers the physical material under
-  a hit point, so impact audio can reuse it. The impact Wwise events and their switch are not
-  looked up yet.
+- Bullet impacts (research 2026-12-09, runtime below):
+  - openVaim has no wall impact audio: `app/site/aim-audio/hit-feedback` holds only the enemy
+    body, head and knife hit confirms, and `aim-impact/` is visual effects only (headshot and
+    blood). Nothing to copy.
+  - Wwise events (verified, dumped with `Extract.exe wwisetree`, output in
+    `build/validation/impact-audio/tree/wwisetree.txt`): package
+    `ShooterGame/Content/WwiseAudio/Events/SFX/Weapons/Events_Bullet_Impacts/` holds
+    `Play_Bullet_Impact` (switch on `SurfaceType` only), `Play_Bullet_Impact_FirstImpact`,
+    `_FirstImpactTerminator` (plus `_Gunslinger` and `_Gunslinger_Neo`), `_WallEntryImpact`,
+    `_WallEntryTerminatingImpact` and `_WallExitImpact`. Every event except the base one is a
+    switch container on a shooter relation group (values Enemy 2299321487, Ally 3067736403, Self
+    836804715 by Wwise FNV) and then `SurfaceType`. The wems per surface are the same for all three
+    relations and across the events (exceptions: CeramicTile, CFabric, GlassFloor and GoldenRipple
+    differ in the terminator and wall events), so one pool per surface from `FirstImpact` is exact
+    for a first hit. `Play_Bullet_Impact_WallEntryImpact` Self has one wem and no surface switch.
+  - A surface value holds one or two random sequences under the same switch value, which Wwise
+    plays together as layers (Concrete has two sequences of 9 wems), so a hit picks one wem from
+    each layer. Wems per layer run from 1 to 9. Surface values with impact wems and a name: the
+    23 footstep surfaces plus Glass, Tree, Impenetrable, CFabric, GoldenRipple, MetalPipe and
+    Cloth (hash matches: `MetalPipe` 1712442, `Cloth` 1367384683; `Impenetrable` and `GoldenRipple`
+    come from the physical materials of the same name). One value, 1669548410 (5 wems), is still
+    unnamed and is not shipped. The Wwise default when no value is set is `Snow` (not copied).
+  - Not known: which game code posts each event (the call sites are native or Blueprint and were
+    not found by name in the package search), so "first hit uses FirstImpact, wall pass uses
+    WallEntry and WallExit" is the likely reading, not verified. The attenuation of these
+    sounds is a Wwise attenuation ShareSet whose id CUE4Parse discards while parsing the
+    positioning params (`AkPositioningParams.cs` reads and drops `AttenuationId`), so the real
+    range is not extracted. The port binds impacts to a measured curve of the same family as
+    footsteps (`tac_e_4250`) and marks it provisional in `data/audio/impact-surfaces.json`.
+  - Map binding: the surface of a hit point is the same physical material table as footsteps
+    (`data/footstep-materials.json`), extended with Glass, Tree, Impenetrable, CFabric,
+    GoldenRipple, MetalPipe and Cloth so a glass pane maps to Glass. Footsteps on those surfaces
+    have no clips and keep playing Concrete.
 
 ## ADS spray
 
