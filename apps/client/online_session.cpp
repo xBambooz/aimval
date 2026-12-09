@@ -1093,7 +1093,12 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             audio->step(movement, rules_.interpolate(movement, movement, 1),
                         loadout_.weapon(), gun_, shots_, alternate, swaps_,
                         walk_held_ || crouch_held_ || neon_foley_active,
-                        state.enabled && state.bladestormActive, neon_foley_active);
+                        state.enabled && state.bladestormActive, neon_foley_active,
+                        [this](av::sim::Vec3 feet) {
+                            return connection_.terrain
+                                ? connection_.terrain->collision.step_surface(feet)
+                                : av::unknown_step_surface;
+                        });
             local_ability.events.clear();
             local_ability.shot = local_ability.alternate = false;
         }
@@ -1217,7 +1222,14 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
         if (cue != Cue::enemy) ray_end.y += rules_.capsule().radius;
         const bool occluded = audio->bank().occlusion_enabled() && connection_.terrain &&
             !duel_visible(connection_.terrain->projectiles, pose.eye, ray_end);
-        audio->positioned(cue, weapon, point, occluded);
+        if (cue == Cue::step || cue == Cue::land) {
+            audio->positioned_step(cue, weapon, point,
+                                   connection_.terrain ? connection_.terrain->collision.step_surface(point)
+                                                       : av::unknown_step_surface,
+                                   occluded);
+        } else {
+            audio->positioned(cue, weapon, point, occluded);
+        }
     };
     const auto enemy_fire = [&](std::string_view weapon, const EventPoint& origin,
                                 const EventPoint& direction) {

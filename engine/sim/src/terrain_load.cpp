@@ -1,8 +1,10 @@
 #include "terrain_load.hpp"
 #include "av/core/glb.hpp"
 #include "av/core/json.hpp"
+#include "av/sim/step_surface_map.hpp"
 #include "collision_math.hpp"
 #include "decor_collision_data.hpp"
+#include "step_material_data.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
@@ -15,6 +17,7 @@
 #include <map>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace av::sim {
@@ -203,6 +206,7 @@ struct ArtMesh {
     bool decorNoCollision;
     bool decorIgnorePawn;
     double quantization;
+    StepSurface stepSurface = unknown_step_surface;
 };
 
 struct DecorExclusions {
@@ -245,6 +249,7 @@ const DecorExclusions* decor_exclusions_for(std::string_view mapId)
 
 struct ExpandedArt {
     std::vector<Triangle> triangles;
+    std::vector<StepSurface> stepSurface;
     std::vector<std::uint8_t> noCollision;
     std::vector<std::uint8_t> ignorePawn;
 };
@@ -392,6 +397,21 @@ void lift_overlapping_surfaces(std::vector<ArtMesh>& meshes)
     }
 }
 
+// The footstep surface of a GLB material name, from data/footstep-materials.json.
+const std::unordered_map<std::string, StepSurface>& step_materials()
+{
+    static const auto table = [] {
+        std::unordered_map<std::string, StepSurface> out;
+        const auto document = json::parse(std::string_view(
+            reinterpret_cast<const char*>(stepMaterialJson), sizeof(stepMaterialJson) - 1));
+        for (const auto& [material, surface] : document.at("materials").items()) {
+            out.emplace(material, step_surface_from_name(surface.get<std::string>()));
+        }
+        return out;
+    }();
+    return table;
+}
+
 // port: app/site/next/js/BiMsX6Xn.js (beautified 41443-41541) @f74986c
 ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                        const std::unordered_set<std::string>& excluded,
@@ -507,6 +527,12 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                     }
                     expand_bounds(item.min, item.max, world);
                 }
+                const auto& materialRef = source.at("meshes").at(*node.meshIndex)
+                    .at("primitives").at(i);
+                if (const auto material = materialRef.find("material"); material != materialRef.end()) {
+                    item.stepSurface = step_surface_for_material(
+                        source.at("materials").at(material->get<std::size_t>()).value("name", std::string{}));
+                }
                 meshes.push_back(std::move(item));
             }
         }
@@ -529,6 +555,7 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
     }
     ExpandedArt expanded;
     expanded.triangles.reserve(triangleCount);
+    expanded.stepSurface.reserve(triangleCount);
     expanded.noCollision.reserve(triangleCount);
     expanded.ignorePawn.reserve(triangleCount);
     for (const auto& item : meshes) {
@@ -556,6 +583,7 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                 triangle[corner] = glm::vec3(world);
             }
             expanded.triangles.push_back(triangle);
+            expanded.stepSurface.push_back(item.stepSurface);
             expanded.noCollision.push_back(item.decorNoCollision ? 1 : 0);
             expanded.ignorePawn.push_back(item.decorIgnorePawn ? 1 : 0);
         }
@@ -659,6 +687,13 @@ void exclude_corrode_grass(std::unordered_set<std::string>& excluded)
 
 }
 
+StepSurface step_surface_for_material(std::string_view material)
+{
+    const auto& table = step_materials();
+    const auto found = table.find(std::string(material));
+    return found == table.end() ? unknown_step_surface : found->second;
+}
+
 // port: app/site/next/js/BiMsX6Xn.js (beautified 41533-41542, 43016-43046) @f74986c
 TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFilter)
 {
@@ -739,6 +774,7 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
                                                [](std::uint8_t v) { return v != 0; });
     if (!hasNoColl) {
         result.triangles = std::move(expanded.triangles);
+        result.stepSurfaces = std::move(expanded.stepSurface);
         result.ignorePawn = std::move(expanded.ignorePawn);
     } else {
         result.triangles.reserve(expanded.triangles.size());
@@ -752,6 +788,7 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
                 continue;
             }
             result.triangles.push_back(expanded.triangles[i]);
+            result.stepSurfaces.push_back(expanded.stepSurface[i]);
             result.ignorePawn.push_back(expanded.ignorePawn[i]);
             if (!result.surfaces.empty()) {
                 keptSurfaces.push_back(result.surfaces[i]);

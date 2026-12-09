@@ -4,6 +4,7 @@ add_executable(aimval_tests
     core_tests.cpp
     minimap_tests.cpp
     sim_collision.cpp
+    sim_step_surface_tests.cpp
     sim_movement.cpp
     sim_trace.cpp
     sim_weapons.cpp
