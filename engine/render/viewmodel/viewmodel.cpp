@@ -842,6 +842,13 @@ struct SightData {
     Mesh glow;
     Mesh reticle;
     Mesh ring;
+    // Gaia crystal reticle (Lens) and wing projectors (R_Wing, L_Wing), bone local geometry.
+    struct Effect {
+        Mesh mesh;
+        int bone{-1};
+        bool projector{};
+    };
+    std::vector<Effect> effects;
 };
 
 ViewTexture sight_view(ID3D11Device* gpu, const assets::Pack* source, const std::string& name,
@@ -934,6 +941,62 @@ Mesh sight_reticle(ID3D11Device* gpu, const json& data, int lens, const Material
             std::array<std::uint8_t, 4>{255, 0, 0, 0});
     }
     const std::array<std::uint16_t, 6> index{0, 1, 2, 0, 2, 3};
+    Mesh mesh;
+    mesh.vertices = buffer(gpu, static_cast<unsigned>(vertices.size() * sizeof(Vertex)),
+                           D3D11_BIND_VERTEX_BUFFER, vertices.data());
+    mesh.indices = buffer(gpu, static_cast<unsigned>(index.size() * sizeof(std::uint16_t)),
+                          D3D11_BIND_INDEX_BUFFER, index.data());
+    mesh.groups.push_back({0, static_cast<unsigned>(index.size()), material});
+    return mesh;
+}
+
+// port: app/site/next/js/CnrSARj_.js Cw (aimFxRotation) with the Y reflection that
+// app/site/aim-ads/reflex/gaia-runtime.mjs:95 wraps around it @e2f5531
+glm::mat3 fx_rotation(float roll, float pitch, float yaw)
+{
+    constexpr float rad = 3.14159265358979f / 180.f;
+    const float q = std::sin(pitch * rad);
+    const float i = std::cos(pitch * rad);
+    const float e = std::sin(yaw * rad);
+    const float p = std::cos(yaw * rad);
+    const float o = std::sin(roll * rad);
+    const float f = std::cos(roll * rad);
+    const float m[3][3] = {{i * p, i * e, q},
+                           {o * q * p - f * e, o * q * e + f * p, -o * i},
+                           {-(f * q * p + o * e), p * o - f * q * e, f * i}};
+    constexpr float s[3] = {1.f, -1.f, 1.f};
+    glm::mat3 result{1.f};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            // three's Matrix4.set rows are the transpose of m, then S * M * S.
+            result[c][r] = s[r] * m[c][r] * s[c];
+        }
+    }
+    return result;
+}
+
+// One Gaia effect mesh: positions are rotated into the bone's space on the CPU and skinned to
+// that single bone, so the sight draws with palette = device_world * bone_world.
+Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rotation, int bone,
+                      const Material& material)
+{
+    const auto position = spec.at("position").get<std::vector<float>>();
+    const auto uv = spec.at("uv").get<std::vector<float>>();
+    const auto index = spec.at("index").get<std::vector<std::uint16_t>>();
+    const auto count = position.size() / 3;
+    if (!count || uv.size() != count * 2 || index.empty() || index.size() % 3 != 0 ||
+        std::ranges::any_of(index, [count](auto i) { return i >= count; })) {
+        throw std::runtime_error("Invalid Gaia sight effect mesh");
+    }
+    std::vector<Vertex> vertices;
+    vertices.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const glm::vec3 p{position[i * 3], position[i * 3 + 1], position[i * 3 + 2]};
+        vertices.emplace_back(rotation * p, glm::vec3{0.f, 0.f, 1.f},
+            glm::vec2{uv[i * 2], uv[i * 2 + 1]},
+            std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(std::max(bone, 0)), 0, 0, 0},
+            std::array<std::uint8_t, 4>{255, 0, 0, 0});
+    }
     Mesh mesh;
     mesh.vertices = buffer(gpu, static_cast<unsigned>(vertices.size() * sizeof(Vertex)),
                            D3D11_BIND_VERTEX_BUFFER, vertices.data());
@@ -1192,6 +1255,45 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         const json plane{{"reticle", {{"width", width}, {"height", width}}}};
         sight.ring = sight_reticle(gpu, plane, lens, material);
     }
+    if (!sight.route.projector_texture.empty() && data.contains("effects") &&
+        data.at("effects").contains("attach") && variant.contains(sight.route.variant)) {
+        // port: app/site/aim-ads/reflex/gaia-runtime.mjs createSkinReflex @e2f5531
+        const auto& effects = data.at("effects");
+        const auto& entry = variant.at(sight.route.variant);
+        const auto hue = [&](const char* key) {
+            auto c = entry.at(key).get<std::array<float, 3>>();
+            const float peak = std::max({c[0], c[1], c[2], 1e-6f});
+            return glm::vec3{c[0] / peak, c[1] / peak, c[2] / peak};
+        };
+        const ViewTexture mask = sight_view(gpu, sight_pack, sight.route.projector_texture, false);
+        sight.views.push_back(mask);
+        const auto& attach = effects.at("attach");
+        for (std::size_t i = 0; i < attach.size(); ++i) {
+            const int bone = sight.rig.index(attach[i].at("bone").get<std::string>());
+            if (bone < 0) {
+                continue;
+            }
+            const bool projector = i > 0;
+            const auto color = hue(projector ? "projectorColor" : "color");
+            Material material;
+            material.surface = {1.f, 0.f, 0.f, 0.f};
+            material.emissive = {color.x, color.y, color.z, 0.f};
+            const std::array<const ViewTexture*, 6> bound{&mask, &white, &white, &white, &white,
+                                                          &white};
+            for (std::size_t slot = 0; slot < bound.size(); ++slot) {
+                material.textures[slot] = bound[slot]->legacy.Get();
+                material.valorant_textures[slot] = bound[slot]->enhanced();
+            }
+            const auto& rotation = attach[i].at("rotation");
+            const auto matrix = fx_rotation(rotation.at("Roll").get<float>(),
+                                            rotation.at("Pitch").get<float>(),
+                                            rotation.at("Yaw").get<float>());
+            sight.effects.push_back({gaia_effect_mesh(gpu, effects.at(projector ? "projector"
+                                                                               : "sight"),
+                                                      matrix, bone, material),
+                                     bone, projector});
+        }
+    }
     return sight;
 }
 
@@ -1291,6 +1393,8 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11PixelShader> emissive_ps;
     ComPtr<ID3D11PixelShader> ring_ps;
+    ComPtr<ID3D11PixelShader> gaia_sight_ps;
+    ComPtr<ID3D11PixelShader> gaia_projector_ps;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
@@ -1299,6 +1403,8 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11SamplerState> valorant_clamped;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11BlendState> premultiplied_blend;
+    ComPtr<ID3D11BlendState> additive_blend;
     ComPtr<ID3D11DepthStencilState> blend_depth;
     ComPtr<ID3D11DepthStencilView> depth;
     unsigned width{};
@@ -1568,6 +1674,22 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             } else {
                 diag << " sight=null";
             }
+            diag << " ads_x=" << ads_x << " ads_y=" << ads_y << " hip_y=" << hip_y
+                 << " view_offset=" << manifest.contains("viewOffsetCm")
+                 << " ads_clip=" << clips.contains("armsAds");
+            {
+                const auto bind_world = gun.world(gun.bind);
+                for (std::size_t i = 0; i < gun.names.size(); ++i) {
+                    const auto& name = gun.names[i];
+                    if (name.find("Reflex") != std::string::npos ||
+                        name.find("Scope") != std::string::npos ||
+                        name.find("ight") != std::string::npos || name.find("ADS") != std::string::npos ||
+                        name.find("Muzzle") != std::string::npos) {
+                        diag << " bone[" << name << "]=" << bind_world[i][3].x << ','
+                             << bind_world[i][3].y << ',' << bind_world[i][3].z;
+                    }
+                }
+            }
             sight_diag(diag.str());
         }
     }
@@ -1820,6 +1942,16 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     require(gpu->CreatePixelShader(ring_pixel->GetBufferPointer(), ring_pixel->GetBufferSize(),
                                    nullptr, &ring_ps),
             "Create viewmodel sight ring shader");
+    const std::pair<const char*, ComPtr<ID3D11PixelShader>*> gaia_shaders[] = {
+        {"ps_gaia_sight", std::addressof(gaia_sight_ps)},
+        {"ps_gaia_projector", std::addressof(gaia_projector_ps)}};
+    for (const auto& [entry, shader_out] : gaia_shaders) {
+        const auto gaia_pixel = compile(entry, "ps_5_0");
+        require(gpu->CreatePixelShader(gaia_pixel->GetBufferPointer(),
+                                       gaia_pixel->GetBufferSize(), nullptr,
+                                       shader_out->GetAddressOf()),
+                "Create viewmodel Gaia sight shader");
+    }
     trace_phase("shaders");
     constexpr D3D11_INPUT_ELEMENT_DESC elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, position)},
@@ -1862,6 +1994,11 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     target.BlendOp = target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
     target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     require(gpu->CreateBlendState(&blending, &blend), "Create viewmodel transparency");
+    // Gaia sight: the shader outputs premultiplied color, the wing projector adds on top.
+    target.SrcBlend = D3D11_BLEND_ONE;
+    require(gpu->CreateBlendState(&blending, &premultiplied_blend), "Create Gaia sight blend");
+    target.DestBlend = D3D11_BLEND_ONE;
+    require(gpu->CreateBlendState(&blending, &additive_blend), "Create Gaia projector blend");
     D3D11_DEPTH_STENCIL_DESC alpha_depth{};
     alpha_depth.DepthEnable = true;
     alpha_depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -2436,6 +2573,17 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                  << device_mount[3].z << " ndc_min=" << ndc_min.x << ',' << ndc_min.y << ','
                  << ndc_min.z << " ndc_max=" << ndc_max.x << ',' << ndc_max.y << ','
                  << ndc_max.z << " min_w=" << min_w;
+            for (const char* bone_name : {"Reflex", "Muzzle"}) {
+                if (const auto bone = gun.index(bone_name); bone >= 0 &&
+                    static_cast<std::size_t>(bone) < gw.size()) {
+                    const auto clip = cb.projection * gun_mount *
+                        gw[static_cast<std::size_t>(bone)][3];
+                    if (std::abs(clip.w) > 1e-6f) {
+                        diag << ' ' << bone_name << "_ndc=" << clip.x / clip.w << ','
+                             << clip.y / clip.w;
+                    }
+                }
+            }
             if (!pose.sw.empty()) {
                 const auto lens = sight->rig.index("Lens");
                 diag << " seconds=" << input.seconds << " bind0=" << pose.sw[0][3].x << ','
@@ -2473,10 +2621,11 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             context->IASetIndexBuffer(mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
         };
         const auto draw_group = [&](const Group& group, bool emissive_pass,
-                                    ID3D11PixelShader* shader = nullptr) {
+                                    ID3D11PixelShader* shader = nullptr,
+                                    ID3D11BlendState* state = nullptr) {
             if (emissive_pass) {
                 context->PSSetShader(shader ? shader : emissive_ps.Get(), nullptr, 0);
-                context->OMSetBlendState(blend.Get(), nullptr, UINT_MAX);
+                context->OMSetBlendState(state ? state : blend.Get(), nullptr, UINT_MAX);
                 context->OMSetDepthStencilState(blend_depth.Get(), 0);
                 cb.emissive = {group.material.emissive.x, group.material.emissive.y,
                                group.material.emissive.z,
@@ -2531,6 +2680,27 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 auto faded = group;
                 faded.material.emissive.w = ring_fade;
                 draw_group(faded, true, ring_ps.Get());
+            }
+        }
+        // Gaia crystal reticle and wing projectors fade in over .25 s after the aim opens.
+        if (!sight->effects.empty() && pose.sight_open) {
+            const float fade = av::sight::gaia_fade(sight_open.open_at, input.seconds);
+            for (const auto& effect : sight->effects) {
+                const auto bone = static_cast<std::size_t>(effect.bone);
+                if (bone >= pose.sw.size() || bone >= cb.palette.size() || fade <= 0.f) {
+                    continue;
+                }
+                const auto saved = cb.palette[bone];
+                cb.palette[bone] = device_world * pose.sw[bone];
+                bind_sight(effect.mesh);
+                for (const auto& group : effect.mesh.groups) {
+                    auto faded = group;
+                    faded.material.emissive.w = fade;
+                    draw_group(faded, true,
+                               effect.projector ? gaia_projector_ps.Get() : gaia_sight_ps.Get(),
+                               effect.projector ? additive_blend.Get() : premultiplied_blend.Get());
+                }
+                cb.palette[bone] = saved;
             }
         }
         context->PSSetShader(ps.Get(), nullptr, 0);
