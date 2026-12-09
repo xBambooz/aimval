@@ -95,7 +95,6 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
         {"solarstride-vandal-blue", "Solarstride Vandal", "solarstride-vandal", "Blue", "#4b55c8"},
         {"solarstride-vandal-purple", "Solarstride Vandal",
          "solarstride-vandal", "Purple", "#d8338f"},
-        {"prelude-vandal", "Prelude to Chaos Vandal", "prelude-vandal", "Purple", "#b502ff"},
     });
     make_weapon("phantom", "Phantom", "default", {
         {"default", "Phantom", "", "", ""},
