@@ -1,5 +1,12 @@
 # Handoff
 
+## Branches and channels 2026-12-09
+
+- GitHub `dev` = Dev launcher channel, GitHub `main` = Live launcher channel. Agents push to `dev` only. Ryan runs `publish-live.bat` to raise the version by one and move `dev` to `main`.
+- The `AimVal Dev sync` task (every minute) publishes `main` to Live (`build/github-live`) and `dev` to Dev (`build/github-dev`). Docs-only pushes skip the build. Live versions are plain (`0.1.0`) and never repeat.
+- Live needs no access key or code (nginx gate removed for channels.json, the Live manifest, blobs and the lobby). The Dev manifest still needs the Dev access code. Setup no longer has an Access key field.
+- Release ctest runs 4 jobs; the installer tests run alone (RUN_SERIAL).
+
 ## Always-on arena done 2026-12-09 (AV17, branch t3/always-on-arena-pods-1)
 
 - Protocol AV17 (snapshot `arenaWaiting`, one flags byte after `generation`). AV16 clients and servers reject each other, so the client (Dev publish), game server and Node lobby move together. `services/lobby-rs` is not updated.
