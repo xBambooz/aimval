@@ -100,3 +100,23 @@ All batches touch shared render code, so drills and Duels get the same gain. Ver
 - B2 not done. 151 of the 193 unmatched Ascent names are `al-cluster:` names from upstream's texture-array merge (`BiMsX6Xn.js`, `fF`, `AF`, `__aimSplitMapBatch`). Matching them means porting that batcher, including shared geometry identity (instance counts differ today).
 - B3 tried and reverted. Forcing only blend and bias batches passed the 106 default probes on 9 maps, but 2410 Ascent probes showed changed pixels in 19 views against 5 with the old rules, and frame time did not move (median p50 1.302 to 1.294 ms).
 - B4 and B5 not started. `--verify-pvs <map> --dump` lists both sides of the name mismatch.
+
+## Results, 2026-12-08 (render fps pass)
+
+Release, RTX 5070, 2560 by 1440 buffer, MSAA 4, AF 16, shadows, cascades, SSAO, Valorant lighting,
+`--play-test ascent-a-main-attack-pre-aim-easy.json --perf-idle --smoke --frames 3000 --profile-passes`.
+Each change was measured A/B on one binary, interleaved, 3 rounds.
+
+- The frame is GPU bound. Pass timings now include `gpu_frame` (whole GPU frame) and the
+  `viewmodel`, `finish` and `ui` passes. Baseline: GPU frame 1.44, total 1.39, present 0.76
+  (the present wait is the CPU waiting on the GPU), map_draw 0.77, cascade1 0.21 to 0.33,
+  cascade0 0.06, SSAO 0.18, viewmodel 0.15, submit CPU 0.55.
+- Cascade reuse: an identical texel-snapped fit skips the near cascade redraw. GPU frame 1.43 to
+  1.31 ms. Only frames whose view did not change gain.
+- Solid depth prepass before the lit map pass: map_draw 0.77 to 0.55 ms, frame p50 1.31 to
+  1.04 ms. With MSAA 4 it changes about 2,700 edge pixels per 1280 by 720 frame, almost all by
+  1/255 (run to run noise is about 170). MSAA 1 shows zero diffs.
+- Total: frame p50 1.39 to 1.04 to 1.11 ms (720 to 900 to 960 fps). Solo Duel GPU frame 0.94 to
+  0.47 to 0.52 ms.
+- Not done: rotation invariant cascade fit (sphere fit, changes shadow texel density), viewmodel
+  depth prepass (0.15 ms), reusing the full depth for SSAO (changes AO), material sort for submit.
