@@ -213,10 +213,6 @@ struct MuzzleSpec {
 [[nodiscard]] std::optional<MuzzleSpec> find_muzzle_spec(const nlohmann::json& doc, std::string_view weapon);
 [[nodiscard]] glm::vec3 blend_muzzle_point(const MuzzleSpec& spec, float ads, bool left_handed);
 
-// Builds a generic 1P muzzle flash descriptor for a weapon from upstream muzzle.5073054cbb.json.
-[[nodiscard]] std::optional<Descriptor> build_generic_muzzle_descriptor(
-    const nlohmann::json& upstream_muzzle, std::string_view weapon);
-
 // Resolves an effect's bone index in a gun skeleton. Muzzle effects fall back to MuzzlePoint on
 // rigs that only carry that name. Returns -1 when neither exists.
 [[nodiscard]] int find_effect_bone(std::span<const std::string> names, std::string_view bone);

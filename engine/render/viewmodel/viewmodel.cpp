@@ -2,6 +2,7 @@
 #include "agents/kayo_tints.hpp"
 #include "av/render/scene_target.hpp"
 #include "fpgraph.hpp"
+#include "muzzle.hpp"
 #include "procedural.hpp"
 #include "rig.hpp"
 #include "vfx/system.hpp"
@@ -31,6 +32,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <unordered_map>
 
@@ -1343,8 +1345,9 @@ struct Viewmodel::Impl {
     std::vector<Mesh> meshes;
     ViewTextures textures;
     std::unique_ptr<vfx::System> effects;
+    std::unique_ptr<MuzzleFlash> muzzle;
+    ComPtr<ID3D11DepthStencilState> muzzle_mask, muzzle_mask_alpha;
     std::optional<vfx::MuzzleSpec> muzzle_spec_;
-    bool generic_muzzle_{};
     std::optional<av::agents::KayoTintTable> tints;
     std::array<std::filesystem::path, 4> kayo_pack_candidates;
     bool kayo_load_attempted{};
@@ -1751,8 +1754,20 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                 }
             }
             if (!entry->vfx.empty() && std::filesystem::is_regular_file(root / entry->vfx)) {
-                effects = std::make_unique<vfx::System>(gpu,
-                    vfx::parse_descriptor(read_json(root / entry->vfx), entry->chroma),
+                auto descriptor = vfx::parse_descriptor(read_json(root / entry->vfx), entry->chroma);
+                const auto at_muzzle = [](const vfx::Effect& effect) {
+                    return effect.bone == "Muzzle" || effect.bone == "MuzzlePoint";
+                };
+                std::erase_if(descriptor.effects, [&](const vfx::Effect& effect) {
+                    return at_muzzle(effect) && (effect.on_fire || effect.on_heavy_fire) &&
+                        !(effect.on_idle || effect.on_ads || effect.on_equip ||
+                          effect.on_reload || effect.on_inspect);
+                });
+                for (auto& effect : descriptor.effects | std::views::filter(at_muzzle)) {
+                    effect.on_fire = false;
+                    effect.on_heavy_fire = false;
+                }
+                effects = std::make_unique<vfx::System>(gpu, std::move(descriptor),
                     parse(blob(pack, stem + ".vfx.json")), blob(pack, stem + ".vfx.bin").bytes,
                     [&](const std::string& name, bool color) {
                         return texture(name, color, {255, 255, 255, 255}).legacy.Get();
@@ -1764,52 +1779,22 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     if (std::filesystem::is_regular_file(muzzle_path)) {
         muzzle_spec_ = vfx::find_muzzle_spec(read_json(muzzle_path), weapon_key);
     }
-    if (!effects) {
-        std::filesystem::path upstream_root;
-        char* upstream_env = nullptr;
-        std::size_t upstream_len = 0;
-        if (_dupenv_s(&upstream_env, &upstream_len, "AIMVAL_UPSTREAM") == 0 && upstream_env) {
-            upstream_root = upstream_env;
-            std::free(upstream_env);
-        } else {
-            upstream_root = root / ".upstream/open-aim";
-        }
-        const auto vm_dir = upstream_root / "app/site/aim-viewmodel";
-        const auto upstream_muzzle_path = vm_dir / "muzzle.5073054cbb.json";
-        if (std::filesystem::is_regular_file(upstream_muzzle_path)) {
-            if (auto generic_desc = vfx::build_generic_muzzle_descriptor(
-                    read_json(upstream_muzzle_path), weapon_key)) {
-                auto load_upstream_tex = [&](const std::string& name, bool color) -> ID3D11ShaderResourceView* {
-                    if (name.empty()) {
-                        return texture("", color, {255, 255, 255, 255}).legacy.Get();
-                    }
-                    const auto key = "upstream:" + name + (color ? ":color" : ":linear");
-                    if (const auto it = textures.find(key); it != textures.end()) {
-                        return it->second.legacy.Get();
-                    }
-                    auto tex_file = vm_dir / name;
-                    if (!std::filesystem::is_regular_file(tex_file)) {
-                        tex_file = upstream_root / "base/aim-viewmodel" / name;
-                    }
-                    if (!std::filesystem::is_regular_file(tex_file)) {
-                        return texture("", color, {255, 255, 255, 255}).legacy.Get();
-                    }
-                    std::ifstream in(tex_file, std::ios::binary | std::ios::ate);
-                    const auto size = static_cast<std::size_t>(in.tellg());
-                    in.seekg(0);
-                    std::vector<std::byte> bytes(size);
-                    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-                    const auto decoded = av::assets::decode_image(
-                        bytes, name, color ? av::assets::ImageUsage::color : av::assets::ImageUsage::linear);
-                    return textures.emplace(key, upload(gpu, decoded, color, false))
-                        .first->second.legacy.Get();
-                };
-                effects = std::make_unique<vfx::System>(
-                    gpu, std::move(*generic_desc), json::object(), std::span<const std::byte>{},
-                    load_upstream_tex);
-                generic_muzzle_ = true;
-            }
-        }
+    if (muzzle_bone_ >= 0) {
+        const auto layers = FileLayers::upward(root);
+        muzzle = MuzzleFlash::load(gpu, root, weapon_key,
+            [&](const std::string& name, bool color) -> ID3D11ShaderResourceView* {
+                const auto key = "upstream:" + name + (color ? ":color" : ":linear");
+                if (const auto it = textures.find(key); it != textures.end()) {
+                    return it->second.legacy.Get();
+                }
+                const auto file = layers.resolve(std::filesystem::path("aim-viewmodel") / name);
+                if (!file) return nullptr;
+                const auto bytes = assets::read_asset_bytes(*file);
+                const auto decoded = assets::decode_image(bytes, name,
+                    color ? assets::ImageUsage::color : assets::ImageUsage::linear);
+                return textures.emplace(key, upload(gpu, decoded, color, false))
+                    .first->second.legacy.Get();
+            });
     }
 
     const auto vertex = compile("vs_main", "vs_5_0");
@@ -1872,6 +1857,17 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     alpha_depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     alpha_depth.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
     require(gpu->CreateDepthStencilState(&alpha_depth, &blend_depth), "Create viewmodel glass depth");
+    if (muzzle) {
+        auto mask = alpha_depth;
+        mask.StencilEnable = true;
+        mask.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+        mask.FrontFace = mask.BackFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP,
+                                         D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS};
+        require(gpu->CreateDepthStencilState(&mask, &muzzle_mask_alpha), "Create muzzle glass mask");
+        mask.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        mask.DepthFunc = D3D11_COMPARISON_LESS;
+        require(gpu->CreateDepthStencilState(&mask, &muzzle_mask), "Create muzzle viewmodel mask");
+    }
 }
 
 void Viewmodel::Impl::resize(unsigned w, unsigned h, unsigned aa)
@@ -2329,7 +2325,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
     context->OMSetRenderTargets(1, &target, depth.Get());
     context->OMSetDepthStencilState(nullptr, 0);
     context->OMSetBlendState(nullptr, nullptr, UINT_MAX);
-    context->ClearDepthStencilView(depth.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+    context->ClearDepthStencilView(depth.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
     const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
     context->RSSetViewports(1, &viewport);
     context->RSSetState(raster.Get());
@@ -2359,6 +2355,10 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             input.valorant_lighting ? group.material.valorant_arm_mask : group.material.arm_mask;
         context->PSSetShaderResources(7, 1, &mask_srv);
     };
+    const auto model_depth = [&](bool transparent) {
+        return muzzle ? (transparent ? muzzle_mask_alpha.Get() : muzzle_mask.Get())
+                      : (transparent ? blend_depth.Get() : nullptr);
+    };
     for (const auto& m : meshes) {
         const bool use_kayo = m.arms && kayo_arms && input.kayo_arms_enabled &&
             input.team_tint >= 0 && !kaw.empty();
@@ -2376,7 +2376,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         for (const auto& group : active_mesh.groups) {
             const auto transparent = group.material.transparent;
             context->OMSetBlendState(transparent ? blend.Get() : nullptr, nullptr, UINT_MAX);
-            context->OMSetDepthStencilState(transparent ? blend_depth.Get() : nullptr, 0);
+            context->OMSetDepthStencilState(model_depth(transparent), 1);
             cb.tint = group.material.tint;
             cb.material = group.material.values;
             cb.emissive = group_emission(active_mesh, group);
@@ -2475,8 +2475,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 context->PSSetShader(ps.Get(), nullptr, 0);
                 context->OMSetBlendState(group.material.transparent ? blend.Get() : nullptr,
                                          nullptr, UINT_MAX);
-                context->OMSetDepthStencilState(
-                    group.material.transparent ? blend_depth.Get() : nullptr, 0);
+                context->OMSetDepthStencilState(model_depth(group.material.transparent), 1);
                 cb.emissive = group.material.emissive;
             }
             cb.tint = group.material.tint;
@@ -2611,7 +2610,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         if (muzzle_spec_) {
             muzzle_override = vfx::blend_muzzle_point(*muzzle_spec_, ads, input.left_handed);
         }
-        const float muzzle_ads_scale = generic_muzzle_ ? 1.f : glm::mix(1.f, 0.35f, ads);
+        const float muzzle_ads_scale = glm::mix(1.f, 0.35f, ads);
         const vfx::Frame effect_frame{cb.projection, gun_mount, gun.names, gun_bones,
                                       input.seconds, input.fire_seconds, input.equip_seconds,
                                       input.reload_seconds, pose.inspect_seconds, ads,
@@ -2629,6 +2628,10 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             }
         }
         effects->draw(context, effect_frame);
+    }
+    if (muzzle) {
+        muzzle->draw(context, target, depth.Get(), w, h, input,
+                     gun_mount * gw[static_cast<std::size_t>(muzzle_bone_)], muzzle_local_offset_);
     }
     ID3D11ShaderResourceView* null_shadow = nullptr;
     context->PSSetShaderResources(6, 1, &null_shadow);

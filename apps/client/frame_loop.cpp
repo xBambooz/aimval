@@ -803,6 +803,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (frame.viewmodel && frame.hud.scope == 0) {
             gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
+            weapon.world_camera = frame.map_camera;
             weapon.anisotropy = video.anisotropy;
             weapon.valorant_lighting = video.valorant_lighting;
             if (map && video.valorant_lighting) {

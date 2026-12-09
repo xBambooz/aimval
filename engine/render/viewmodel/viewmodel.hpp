@@ -53,6 +53,9 @@ struct ViewmodelInput {
     float recoil_yaw{};
     float recoil_pitch{};
     float firing_error{};
+    float muzzle_spread{};
+    float muzzle_firing_error{};
+    std::optional<bool> muzzle_zoomed;
     float run_speed{5.4f};
     bool zoomable{true};
     bool is_melee{};
@@ -67,6 +70,7 @@ struct ViewmodelInput {
     bool tint_enabled{true};
     // A/B switch for KAY/O 1P arms model in Duels.
     bool kayo_arms_enabled{true};
+    MapCamera world_camera{};
 };
 
 class Viewmodel {

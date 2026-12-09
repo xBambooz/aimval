@@ -1041,7 +1041,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             const auto resolved = av::sim::resolve_weapon_shot(connection_.terrain->projectiles,
                 weapons_, loadout_.weapon(), *predicted_shot_, {});
             shot_effects_.add(resolved.pellets, state.view, seconds(), true, {},
-                              loadout_.weapon().id, tracer_skins_[active_slot()]);
+                              loadout_.weapon().id, tracer_skins_[active_slot()], predicted_shot_id_);
             predicted_ids_[predicted_shot_id_ % predicted_ids_.size()] = predicted_shot_id_;
         }
         if (gun_.reloadEndTick || (predicted_shot_ && loadout_.weapon().unscopeAfterShot))
@@ -1420,6 +1420,8 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         model.fire_burst_span = 0.f;
         model.fire_burst_index = 0;
         model.fire_heavy = false;
+        model.muzzle_zoomed.reset();
+        model.muzzle_spread = model.muzzle_firing_error = 0.f;
         model.fire_interval_seconds = 0.f;
         model.reload_seconds = capture_reload_seconds_;
         if (capture_ads_ > 0.f) {

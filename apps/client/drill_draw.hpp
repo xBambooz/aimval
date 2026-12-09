@@ -67,9 +67,10 @@ private:
     void draw_geometry(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
                        unsigned width, unsigned height, const av::MapCamera&, bool effects,
                        bool ssao = false);
-    void draw_bursts(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
-                     unsigned width, unsigned height, const av::MapCamera&, double seconds,
-                     std::span<const DrillHitBurst>);
+    void draw_impact_sprites(ID3D11DeviceContext*, ID3D11RenderTargetView*,
+                             ID3D11DepthStencilView*, unsigned width, unsigned height,
+                             const av::MapCamera&, double seconds, std::span<const DrillDecal>,
+                             std::span<const DrillHitBurst>);
     void clear_blood_emitters();
     void update_blood_emitters(double seconds, const av::MapCamera&,
                                std::span<const DrillBloodImpact>, std::uint64_t effects_epoch);
@@ -85,10 +86,12 @@ private:
     struct SpriteVertex {
         std::array<float, 3> position;
         std::array<float, 2> uv;
+        float opacity{1.f};
     };
     struct SpriteConstants {
         std::array<std::array<float, 4>, 4> camera;
         std::array<float, 4> uv;
+        std::array<float, 4> tint{1, 1, 1, 0};
     };
     struct EmitterBatchVertex {
         float corner[2];
@@ -127,6 +130,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> flash_depth_;
     Microsoft::WRL::ComPtr<ID3D11InputLayout> layout_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> decal_raster_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> decal_texture_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> effect_blend_;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> effect_depth_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> vertices_, transform_;

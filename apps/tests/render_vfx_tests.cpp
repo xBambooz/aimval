@@ -610,43 +610,6 @@ TEST_CASE("vfx weapon muzzle table blends hip and ADS points and mirrors left-ha
     CHECK(ads_left.z == doctest::Approx(ads.z));
 }
 
-TEST_CASE("vfx generic muzzle descriptor separates hip and ADS systems from upstream")
-{
-    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
-    const auto upstream_muzzle =
-        root / ".upstream/open-aim/app/site/aim-viewmodel/muzzle.5073054cbb.json";
-    if (!std::filesystem::is_regular_file(upstream_muzzle)) {
-        MESSAGE("Skipping generic muzzle descriptor test: upstream muzzle json absent");
-        return;
-    }
-    const auto doc = av::read_json(upstream_muzzle);
-    const auto vandal = av::vfx::build_generic_muzzle_descriptor(doc, "vandal");
-    REQUIRE(vandal.has_value());
-    const bool has_hip = std::ranges::any_of(vandal->effects, [](const auto& e) {
-        return e.hip_only && e.name.starts_with("MFlash_AK_VFX_1P_Base");
-    });
-    const bool has_ads = std::ranges::any_of(vandal->effects, [](const auto& e) {
-        return e.ads_only && e.name.starts_with("MFlash_AKScope_VFX_1P_Base");
-    });
-    CHECK(has_hip);
-    CHECK(has_ads);
-
-    const auto phantom = av::vfx::build_generic_muzzle_descriptor(doc, "phantom");
-    REQUIRE(phantom.has_value());
-    const bool has_silencer = std::ranges::any_of(phantom->effects, [](const auto& e) {
-        return !e.hip_only && !e.ads_only &&
-            e.name.starts_with("MFlash_Carbine_1P_VFX_Silence_Base");
-    });
-    CHECK(has_silencer);
-
-    const auto op = av::vfx::build_generic_muzzle_descriptor(doc, "operator");
-    REQUIRE(op.has_value());
-    const bool has_bolt = std::ranges::any_of(op->effects, [](const auto& e) {
-        return e.name.starts_with("MFlash_Bolt_VFX_1P_Base");
-    });
-    CHECK(has_bolt);
-}
-
 TEST_CASE("vfx placements apply muzzle override and ADS scale to Muzzle effects")
 {
     using Microsoft::WRL::ComPtr;
