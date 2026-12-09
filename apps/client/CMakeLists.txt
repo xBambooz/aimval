@@ -44,6 +44,10 @@ add_library(av_player_settings STATIC
 target_include_directories(av_player_settings PUBLIC ../../game/services)
 target_link_libraries(av_player_settings PUBLIC av_core)
 target_link_libraries(av_player_settings PRIVATE unofficial::sqlite3::sqlite3 bcrypt av_platform av_installer_common_client)
+if(AIMVAL_TEST_PUBLIC_KEY)
+    target_compile_definitions(av_player_settings PRIVATE AIMVAL_DISTRIBUTION_TEST)
+    target_compile_definitions(aimval PRIVATE AIMVAL_DISTRIBUTION_TEST)
+endif()
 target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32)
 
 add_custom_target(aimval_data
