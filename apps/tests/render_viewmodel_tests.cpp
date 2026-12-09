@@ -581,6 +581,14 @@ TEST_CASE("Prelude pack contains both inspect clips")
         const auto json = nlohmann::json::parse(manifest->bytes.begin(), manifest->bytes.end());
         CHECK(json.at("anims").contains("armsInspect"));
         CHECK(json.at("anims").contains("gunInspect"));
+
+        // The sessions gate inspect on this flag, so the loaded model must report the clip.
+        Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+        REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+            D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+        const av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, id);
+        CHECK(model.has_inspect());
     }
 }
 
