@@ -1,6 +1,7 @@
 #include "av/render/static_map.hpp"
 
 #include "map_data.hpp"
+#include "map_depth_layer.hpp"
 #include "map_pvs.hpp"
 
 #include <algorithm>
@@ -179,6 +180,150 @@ std::vector<std::array<float, 3>> sample_pvs_eyes(const std::filesystem::path& p
         }
     }
     return result;
+}
+
+
+std::string audit_map_overlaps(const std::filesystem::path& path)
+{
+    const auto id = path.stem().string();
+    const auto pack = assets::read_pack(path);
+    const auto lightmap = map_json(pack, id + ".lightmaps.json");
+    const auto pvs_data = map_json(pack, id + ".pvs.json");
+    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data);
+    struct Tri {
+        Float3 a, b, c, n;
+        float d;
+        unsigned batch;
+        float area;
+    };
+    std::vector<Tri> tris;
+    for (unsigned b = 0; b < geometry.batches.size(); ++b) {
+        const auto& batch = geometry.batches[b];
+        for (unsigned i = batch.start; i + 2 < batch.start + batch.count; i += 3) {
+            const auto p = [&](unsigned k) { return geometry.vertices[geometry.indices[i + k]].surface.position; };
+            Tri t{p(0), p(1), p(2), {}, 0, b, 0};
+            const std::array e1{t.b[0] - t.a[0], t.b[1] - t.a[1], t.b[2] - t.a[2]};
+            const std::array e2{t.c[0] - t.a[0], t.c[1] - t.a[1], t.c[2] - t.a[2]};
+            Float3 n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                     e1[0] * e2[1] - e1[1] * e2[0]};
+            const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (len < 1e-8f) continue;
+            t.area = len / 2;
+            for (auto& v : n) v /= len;
+            t.n = n;
+            t.d = n[0] * t.a[0] + n[1] * t.a[1] + n[2] * t.a[2];
+            tris.push_back(t);
+        }
+    }
+    constexpr float cell = 3;
+    std::map<std::array<int, 3>, std::vector<unsigned>> grid;
+    const auto key = [&](const Float3& p) {
+        return std::array<int, 3>{static_cast<int>(std::floor(p[0] / cell)),
+                                  static_cast<int>(std::floor(p[1] / cell)),
+                                  static_cast<int>(std::floor(p[2] / cell))};
+    };
+    const auto centroid = [](const Tri& t) {
+        return Float3{(t.a[0] + t.b[0] + t.c[0]) / 3, (t.a[1] + t.b[1] + t.c[1]) / 3,
+                      (t.a[2] + t.b[2] + t.c[2]) / 3};
+    };
+    for (unsigned i = 0; i < tris.size(); ++i) grid[key(centroid(tris[i]))].push_back(i);
+    // Centroid of one triangle inside the other, measured in the other's plane.
+    const auto inside = [](const Tri& t, const Float3& p) {
+        const auto sub = [](const Float3& x, const Float3& y) {
+            return Float3{x[0] - y[0], x[1] - y[1], x[2] - y[2]};
+        };
+        const auto cross = [](const Float3& x, const Float3& y) {
+            return Float3{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2],
+                          x[0] * y[1] - x[1] * y[0]};
+        };
+        const auto dot = [](const Float3& x, const Float3& y) {
+            return x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+        };
+        const auto s0 = dot(cross(sub(t.b, t.a), sub(p, t.a)), t.n);
+        const auto s1 = dot(cross(sub(t.c, t.b), sub(p, t.b)), t.n);
+        const auto s2 = dot(cross(sub(t.a, t.c), sub(p, t.c)), t.n);
+        return (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
+    };
+    unsigned exact = 0, near_pairs = 0, same_material = 0, flat_close = 0;
+    unsigned coplanar = 0, tied_before = 0, tied_after = 0;
+    std::map<std::pair<std::string, std::string>, unsigned> by_material;
+    std::vector<std::string> samples;
+    const auto material_alpha = [&](unsigned batch) {
+        const auto m = geometry.batches[batch].material;
+        return m < pack.scene.materials.size() ? pack.scene.materials[m].alpha_mode
+                                               : assets::AlphaMode::opaque;
+    };
+    const auto material_name = [&](unsigned batch) {
+        const auto m = geometry.batches[batch].material;
+        return m < pack.scene.materials.size() ? pack.scene.materials[m].name : std::string("?");
+    };
+    for (unsigned i = 0; i < tris.size(); ++i) {
+        const auto& t = tris[i];
+        const auto c = centroid(t);
+        const auto k = key(c);
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dz = -1; dz <= 1; ++dz) {
+                    const auto found = grid.find({k[0] + dx, k[1] + dy, k[2] + dz});
+                    if (found == grid.end()) continue;
+                    for (const auto j : found->second) {
+                        if (j <= i) continue;
+                        const auto& o = tris[j];
+                        if (o.batch == t.batch) continue;
+                        const float dotn = t.n[0] * o.n[0] + t.n[1] * o.n[1] + t.n[2] * o.n[2];
+                        if (dotn < .9995f) continue;
+                        const auto oc = centroid(o);
+                        const float dist = std::abs(t.n[0] * oc[0] + t.n[1] * oc[1] + t.n[2] * oc[2] - t.d);
+                        if (dist > .02f) continue;
+                        if (!inside(t, oc) && !inside(o, c)) continue;
+                        (dist < .002f ? exact : near_pairs)++;
+                        if (dist < .0015f && std::abs(t.n[1]) > .9f) ++flat_close;
+                        const auto ma = material_name(t.batch);
+                        const auto mb = material_name(o.batch);
+                        if (ma == mb) ++same_material;
+                        // A pair ties in the depth test when both sit on the same plane within
+                        // 4 mm and share a depth layer. Two blended layers never write depth.
+                        if (dist < .004f) {
+                            ++coplanar;
+                            const auto salt_a = static_cast<unsigned>(
+                                geometry.batches[t.batch].atlas + 1);
+                            const auto salt_b = static_cast<unsigned>(
+                                geometry.batches[o.batch].atlas + 1);
+                            const auto am = material_alpha(t.batch);
+                            const auto bm = material_alpha(o.batch);
+                            const bool both_blend = am == assets::AlphaMode::blend &&
+                                                    bm == assets::AlphaMode::blend;
+                            if (!both_blend && legacy_depth_state(ma) == legacy_depth_state(mb))
+                                ++tied_before;
+                            if (!both_blend && depth_state(ma, am, salt_a) == depth_state(mb, bm, salt_b)) {
+                                ++tied_after;
+                                ++by_material[{std::min(ma, mb), std::max(ma, mb)}];
+                            }
+                        }
+                        if (samples.size() < 12 && dist < .002f) {
+                            char text[200];
+                            std::snprintf(text, sizeof text, "  at (%.2f %.2f %.2f) %s vs %s",
+                                          c[0], c[1], c[2], ma.c_str(), mb.c_str());
+                            samples.push_back(text);
+                        }
+                    }
+                }
+    }
+    std::string report = id + ": triangles " + std::to_string(tris.size()) + ", exact coplanar pairs " +
+                         std::to_string(exact) + ", within 2 cm " + std::to_string(near_pairs) +
+                         ", same material " + std::to_string(same_material) +
+                         ", flat pairs under 1.5 mm " + std::to_string(flat_close) +
+                         "\n  coplanar within 4 mm " + std::to_string(coplanar) +
+                         ", tied in depth before " + std::to_string(tied_before) +
+                         ", tied now " + std::to_string(tied_after) + "\n";
+    std::vector<std::pair<unsigned, std::pair<std::string, std::string>>> top;
+    for (const auto& [names, count] : by_material) top.push_back({count, names});
+    std::ranges::sort(top, std::greater{});
+    for (std::size_t i = 0; i < std::min<std::size_t>(top.size(), 40); ++i) {
+        report += "  " + std::to_string(top[i].first) + " x " + top[i].second.first + " | " + top[i].second.second + "\n";
+    }
+    for (const auto& line : samples) report += line + "\n";
+    return report;
 }
 
 }
