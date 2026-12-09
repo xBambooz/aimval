@@ -857,3 +857,61 @@ test('RULESETS_MISSING returns HTTP 503 immediately without retry', async t => {
     assert.equal(attempts, 2);
     assert.ok(elapsedMs < 1000, `expected < 1000 ms, got ${elapsedMs} ms`);
 });
+
+test('lists the standing arena and lets anyone join it with a fixed code', async t => {
+    const entry = { id: '4152454e410000000000000000000000', map: 'ascent', mode: 'arena',
+        weapon: 'vandal', humans: 3, capacity: 8, bots: 0, ageSeconds: 0 };
+    let listed = [entry];
+    const { call } = await fixture(t, { listGameRooms: async () => listed });
+
+    const [, directory] = await call('/party', { op: 'list' });
+    const arena = directory.rooms.find(room => room.arena);
+    assert.equal(arena.code, 'ARENA2');
+    assert.equal(arena.count, 3);
+    assert.equal(arena.capacity, 8);
+    assert.equal(arena.map, 'ascent');
+    assert.equal(arena.weapon, 'vandal');
+
+    const [joinStatus, join] = await call('/party', { op: 'join', code: 'arena2', name: 'Guest' });
+    assert.equal(joinStatus, 200);
+    assert.equal(join.started, true);
+    assert.equal(join.code, 'ARENA2');
+    assert.equal(join.mode, 'duels');
+    assert.equal(join.ticket, undefined);
+
+    const [describeStatus, described] = await call('/join', { code: 'ARENA2', describe: true });
+    assert.equal(describeStatus, 200);
+    assert.equal(described.token, undefined);
+    assert.equal(described.players, 3);
+    assert.equal(described.capacity, 8);
+    const [tokenStatus, ticket] = await call('/join', { code: 'ARENA2' });
+    assert.equal(tokenStatus, 200);
+    assert.equal(ticket.address, 'game.example.test');
+    assert.equal(ticket.port, 7000);
+    assert.match(ticket.token, /^[0-9a-f]{112}$/);
+    assert.equal(ticket.token.slice(0, 32), entry.id);
+
+    listed = [{ ...entry, humans: 8 }];
+    assert.equal((await call('/party', { op: 'join', code: 'ARENA2', name: 'Guest' }))[0], 409);
+    assert.equal((await call('/join', { code: 'ARENA2' }))[0], 409);
+
+    listed = [];
+    assert.equal((await call('/party', { op: 'join', code: 'ARENA2', name: 'Guest' }))[0], 404);
+    assert.equal((await call('/join', { code: 'ARENA2' }))[0], 404);
+    const [, empty] = await call('/party', { op: 'list' }, '10.0.0.9');
+    assert.equal(empty.rooms.some(room => room.arena), false);
+});
+
+test('private duel rooms keep working beside the arena', async t => {
+    const { call } = await fixture(t, { listGameRooms: async () => [{
+        id: '4152454e410000000000000000000000', map: 'ascent', mode: 'arena', weapon: 'vandal',
+        humans: 0, capacity: 8, bots: 0, ageSeconds: 0 }] });
+    const [created, { code }] = await call('/rooms', { map: 'ascent', mode: 'duel' });
+    assert.equal(created, 201);
+    const [status, joined] = await call('/join', { code });
+    assert.equal(status, 200);
+    assert.equal(joined.mode, 'duel');
+    const [, host] = await call('/party', { op: 'host', map: 'ascent', name: 'Host' });
+    const [, directory] = await call('/party', { op: 'list' });
+    assert.ok(directory.rooms.some(room => room.code === host.code && !room.arena));
+});

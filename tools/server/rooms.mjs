@@ -2,6 +2,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 
 export const adminProtocolVersion = 'AV3';
+// The fixed room ID that tokens for the game server's always-on arena carry.
+export const arenaRoomId = '4152454e410000000000000000000000';
 const prefix = kind => Buffer.from(adminProtocolVersion + String.fromCharCode(kind), 'ascii');
 const tag = (secret, message) => createHmac('sha256', secret).update(message).digest().subarray(0, 16);
 const emptyId = Buffer.alloc(16);
@@ -207,9 +209,16 @@ async function adminRequest(host, port, secret, kind, replyKind, data, timeout =
                 if (error) reject(error);
                 else resolve(room);
             }
-            const send = (packet = request) => socket.send(packet, error => {
-                if (error && error.code !== 'ECONNREFUSED') finish(error);
-            });
+            const send = (packet = request) => {
+                try {
+                    socket.send(packet, error => {
+                        if (error && error.code !== 'ECONNREFUSED') finish(error);
+                    });
+                } catch (error) {
+                    // A refused connection can leave the socket unconnected. Fail the request.
+                    finish(error);
+                }
+            };
             socket.on('error', error => {
                 if (error.code !== 'ECONNREFUSED') finish(error);
             });
@@ -238,6 +247,7 @@ async function adminRequest(host, port, secret, kind, replyKind, data, timeout =
             socket.connect(port, host, () => {
                 if (settled) return;
                 send();
+                if (settled) return;
                 let attempts = 0;
                 retry = setInterval(() => send(++attempts % 10 === 0 ? hello : request), 150);
             });

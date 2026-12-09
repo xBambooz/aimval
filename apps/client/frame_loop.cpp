@@ -2541,6 +2541,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (!pace_online) render_thread->begin(id);
                 }
             }
+            // Each arena pairing is a new pod whose load ids restart at 1.
+            if (client.latest().arenaWaiting) attempted_online_load = 0;
             if (const auto& duel = client.latest().duel; duel &&
                 duel->phase == av::net::DuelPhase::loading && duel->loadId != attempted_online_load) {
                 attempted_online_load = duel->loadId;
