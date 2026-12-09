@@ -250,6 +250,7 @@ private:
     Sprite weapon_ornament_;
     Sprite killfeed_point_, killfeed_headshot_, killfeed_wallpen_, killfeed_me_border_, killfeed_gradient_;
     std::unordered_map<std::string, Sprite> killfeed_portraits_;
+    std::unordered_map<std::string, Sprite> killfeed_weapons_;
     std::unordered_map<std::string, Sprite> weapon_icons_;
     // charge_segs_[count - 1][idx] for count in 1..4.
     std::array<std::array<Sprite, 4>, 4> charge_segs_;
