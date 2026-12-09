@@ -12,6 +12,8 @@ struct PlayerLoadoutRules {
 
     [[nodiscard]] static PlayerLoadoutRules load(const std::filesystem::path& file);
     [[nodiscard]] int slot_for(std::string_view weapon) const;
+    // The weapon a player who started with `start` holds in `slot` (0 primary, 1 sidearm, 2 melee).
+    [[nodiscard]] std::string_view weapon_in_slot(std::string_view start, int slot) const;
     [[nodiscard]] double ready_seconds(int slot, const sim::WeaponDefinition&) const;
 };
 
