@@ -176,6 +176,9 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     const auto* melee = catalog.find_weapon("melee");
     REQUIRE(vandal);
     REQUIRE(melee);
+    CHECK_FALSE(std::ranges::any_of(vandal->skins, [](const aimval::SkinItem& s) {
+        return s.id == "prelude-vandal";
+    }));
     CHECK(catalog.agents.size() == 3);
     CHECK(catalog.find_agent("jett") != nullptr);
     CHECK(catalog.find_agent("neon") != nullptr);

@@ -62,6 +62,9 @@ void DuelAnnouncer::update(const av::net::Snapshot& snapshot, DrillAudio& audio)
                 emit(Event::tied, audio);
             }
         }
+        // Three scene wins in a row, like the Deathmatch killing spree line.
+        win_streak_ = own > previous_score_[0] ? win_streak_ + 1 : 0;
+        if (win_streak_ == 3) emit(Event::streak, audio);
         previous_score_ = {own, enemy};
         have_score_ = true;
     }
@@ -71,6 +74,10 @@ void DuelAnnouncer::update(const av::net::Snapshot& snapshot, DrillAudio& audio)
         if (!ten_left_ && remaining == 10) {
             ten_left_ = true;
             emit(Event::ten_left, audio);
+        }
+        if (!five_left_ && remaining == 5) {
+            five_left_ = true;
+            emit(Event::five_left, audio);
         }
         if (!last_scene_ && duel.round == duel.sceneLimit) {
             last_scene_ = true;

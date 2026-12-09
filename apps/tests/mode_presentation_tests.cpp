@@ -1455,6 +1455,31 @@ TEST_CASE("Duel announcer plays the first scene line when a short freeze ends ea
     CHECK(announcer.requested(Event::first_scene) == 1);
 }
 
+TEST_CASE("Duel announcer calls five scenes left and a three scene win streak")
+{
+    using av::net::DuelPhase;
+    using Event = aimval::DuelAnnouncer::Event;
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    aimval::DrillAudio audio(root, false);
+    aimval::DuelAnnouncer announcer;
+    const auto step = [&](const av::net::Snapshot& snapshot) {
+        announcer.update(snapshot, audio);
+    };
+    step(announcer_snapshot(1, DuelPhase::loading, 1, 50, {0, 0}));
+    step(announcer_snapshot(400, DuelPhase::result, 1, 50, {1, 0}, 0, false, 1, 1));
+    step(announcer_snapshot(600, DuelPhase::result, 2, 50, {2, 0}, 0, false, 2, 1));
+    CHECK(announcer.requested(Event::streak) == 0);
+    step(announcer_snapshot(800, DuelPhase::result, 3, 50, {3, 0}, 0, false, 3, 1));
+    CHECK(announcer.requested(Event::streak) == 1);
+    step(announcer_snapshot(1000, DuelPhase::result, 4, 50, {4, 0}, 0, false, 4, 1));
+    CHECK(announcer.requested(Event::streak) == 1);
+    step(announcer_snapshot(1200, DuelPhase::result, 5, 50, {4, 1}, 0, false, 5, 0));
+    step(announcer_snapshot(1400, DuelPhase::freeze, 46, 50, {4, 1}));
+    CHECK(announcer.requested(Event::five_left) == 1);
+    step(announcer_snapshot(1401, DuelPhase::freeze, 46, 50, {4, 1}));
+    CHECK(announcer.requested(Event::five_left) == 1);
+}
+
 TEST_CASE("D9 Duel announcer maps official lines and stays silent where no line fits")
 {
     using av::net::DuelPhase;

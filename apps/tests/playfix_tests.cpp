@@ -1844,3 +1844,33 @@ TEST_CASE("Drill bots are drawn at render time between ticks, like the camera")
     current.position = {9, 0, 9};
     CHECK(interpolate_bot_pose(previous, current, .5).position.x == doctest::Approx(9));
 }
+
+TEST_CASE("Drill buy of every gun keeps the player able to move")
+{
+    constexpr std::array<std::string_view, 22> guns{
+        "classic", "shorty", "frenzy", "ghost", "bandit", "sheriff", "headhunter",
+        "stinger", "spectre", "bucky", "judge", "bulldog", "guardian", "warden",
+        "phantom", "vandal", "marshal", "outlaw", "operator", "tourdeforce", "ares", "odin"};
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    Settings settings{};
+    settings.yaw_per_count = .07;
+    settings.pitch_limit = 89;
+    for (const auto gun : guns) {
+        CAPTURE(gun);
+        DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+        session.advance(tick_seconds, nullptr);
+        if (gun != "vandal") {
+            REQUIRE(session.buy_weapon(std::string(gun)));
+        }
+        session.advance(tick_seconds, nullptr);
+        const auto before = session.local_feet();
+        session.set_auto_move(1, 0);
+        for (int i = 0; i < 64; ++i) {
+            session.apply_input({}, player, settings);
+            session.advance(tick_seconds, nullptr);
+        }
+        const auto after = session.local_feet();
+        CHECK(std::hypot(after[0] - before[0], after[2] - before[2]) > 1.0f);
+    }
+}

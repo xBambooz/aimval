@@ -14,12 +14,12 @@ namespace aimval {
 class DuelAnnouncer {
 public:
     enum class Event : unsigned {
-        session_start, first_scene, lead_taken, lead_lost, tied, ten_left, last_scene,
-        victory, defeat, pause, resume, count
+        session_start, first_scene, lead_taken, lead_lost, tied, ten_left, five_left,
+        last_scene, streak, victory, defeat, pause, resume, count
     };
     static constexpr std::array<std::string_view, static_cast<unsigned>(Event::count)> names{
         "session_start", "first_scene", "lead_taken", "lead_lost", "tied", "ten_left",
-        "last_scene", "victory", "defeat", "pause", "resume"
+        "five_left", "last_scene", "streak", "victory", "defeat", "pause", "resume"
     };
 
     void update(const av::net::Snapshot&, DrillAudio&);
@@ -39,7 +39,8 @@ public:
 
 private:
     void emit(Event, DrillAudio&);
-    bool session_{}, first_scene_{}, ten_left_{}, last_scene_{}, victory_{}, defeat_{};
+    bool session_{}, first_scene_{}, ten_left_{}, five_left_{}, last_scene_{}, victory_{}, defeat_{};
+    unsigned win_streak_{};
     bool paused_{}, have_score_{};
     std::array<std::int32_t, 2> previous_score_{};
     std::uint32_t last_result_round_{};
