@@ -972,6 +972,26 @@ TEST_CASE("Creator S11a compiles and round trips Mirror, leaveAfter, HP, Dot and
     CHECK(noShieldCompiled.doc.rules.shieldOnKill == false);
 }
 
+TEST_CASE("Transparent drill blocks keep pawn collision without rendering")
+{
+    av::sim::SceneBlock border;
+    border.size = {4, 4, .3};
+    border.collidable = true;
+    border.bulletCollidable = false;
+    border.transparent = true;
+    av::sim::SceneDoc scene;
+    scene.blocks = {border};
+    CHECK(av::sim::drill_blocks(scene, false).size() == 12);
+    CHECK(av::sim::drill_blocks(scene, true).empty());
+    CHECK(av::sim::drill_render_blocks(scene).empty());
+
+    scene.blocks.front().transparent.reset();
+    CHECK(av::sim::drill_render_blocks(scene).size() == 12);
+
+    scene.blocks.front().collidable = false;
+    CHECK(av::sim::drill_render_blocks(scene).empty());
+}
+
 TEST_CASE("Boxyard drill loads with 19 solid crates and 5 starts")
 {
     const auto scenario =

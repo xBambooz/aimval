@@ -607,6 +607,7 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       weapons_(std::move(init.weapons)),
       collision_path_(std::move(init.collision_path)),
       blocks_(std::move(init.blocks)),
+      render_blocks_(drill_render_blocks(drill_.doc)),
       projectile_blocks_(std::move(init.projectile_blocks)),
       collision_(std::move(init.collision)),
       projectiles_(std::move(init.projectiles)),
@@ -1403,7 +1404,7 @@ std::shared_ptr<const std::vector<HeadWallLine>> DrillSession::head_wall_lines()
     if (has_map) {
         return route_session_ ? route_session_->head_lines() : nullptr;
     }
-    if (blocks_.empty()) return {};
+    if (render_blocks_.empty()) return {};
     auto feet = local_feet();
     const Vec3 floor_probe{feet[0], feet[1] + .1, feet[2]};
     const double floor_drop = collision_.floor_distance(
@@ -1421,7 +1422,7 @@ std::shared_ptr<const std::vector<HeadWallLine>> DrillSession::head_wall_lines()
     const auto head = std::ranges::find(shapes, HitZone::head, &HitShape::zone);
     if (head == shapes.end()) return {};
     const double height = head->center.y;
-    for (const auto& triangle : blocks_) {
+    for (const auto& triangle : render_blocks_) {
         const Vec3 a = triangle[0], b = triangle[1], c = triangle[2];
         const auto center = (a + b + c) / 3.0;
         constexpr double cell = 32;
