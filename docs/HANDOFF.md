@@ -1,5 +1,12 @@
 # Handoff
 
+## Fix round 2026-12-09b (Opus lead, Terra and Sonnet workers)
+
+- Dev sync re-enabled by Ryan's go at 0a549c64. Shared worker rules: `build/tmp/round-2026-12-09b.md` (git-ignored); workers merge into main themselves and flag server or protocol changes.
+- Wave 1 running: combat (head hitbox 1:1, enemy tracer origin at 3P muzzle, blood FX follow the hit player), bugs (B buy switch freeze, Rogue Vandal movement, Switch map, missing reticles, duplicate openVaim Prelude Vandal, announcer voice), Duel spawns under the map on passing scenes (Haven, Sunset) plus z-fighting audit.
+- Queued wave 2: mouse input 1:1 research and fix (raw input buffering, sub-frame accumulation), further FPS work, Duel lobby chat and lobby SFX, 1:1 Valorant killfeed, player to player collision.
+- Queued wave 3: always-on 8 player arena server running several concurrent 1v1s on one map (players only see and hear their opponent, "waiting for opponent" when unpaired, random pairing like CS duel plugins), also reachable from the hosting menu.
+
 ## Website Duel scenes live 2026-12-09
 
 - Cause: the live server had no `duelSceneUrl` and ran `--dev-duel-drafts`, so it played the 143 repo drafts and never the 311 website scenes.
