@@ -22,8 +22,10 @@ namespace aimval {
 namespace {
 
 constexpr std::array<const char*, 6> settings_tabs{
-    "Sensitivity", "Crosshair", "Keybinds", "Video", "Audio", "Language"
+    "General", "Crosshair", "Controls", "Video", "Audio", "Language"
 };
+// Rail order of openVaim 1.5.1; values index settings_tabs.
+constexpr std::array<int, 6> settings_tab_order{0, 2, 1, 3, 4, 5};
 
 constexpr std::array<std::pair<const char*, const char*>, 28> keybind_actions{{
     {"moveForward", "Forward"}, {"moveBack", "Backward"}, {"moveLeft", "Left"},
@@ -96,7 +98,7 @@ std::string tracer_value_label(const TracerRange& range, double value)
 void PlayerScreens::update_settings()
 {
     const bool in_match = menus_.match_settings();
-    for (const char* id : {"nav-lobby", "nav-collection"}) {
+    for (const char* id : {"nav-lobby", "nav-creator", "nav-online", "nav-collection"}) {
         if (auto* element = document_->GetElementById(id)) {
             if (in_match) {
                 element->SetProperty("display", "none");
@@ -107,10 +109,20 @@ void PlayerScreens::update_settings()
     }
     const int active_tab = std::clamp(menus_.settings_tab_, 0, int(settings_tabs.size()) - 1);
     std::string tabs_rml;
-    for (int i = 0; i < int(settings_tabs.size()); ++i) {
+    const auto icon_cache = lobby_cache_dir();
+    for (int row = 0; row < int(settings_tab_order.size()); ++row) {
+        const int i = settings_tab_order[row];
+        const bool on = i == active_tab;
+        std::string icon = settings_tabs[i];
+        for (auto& c : icon) c = char(std::tolower(static_cast<unsigned char>(c)));
         tabs_rml += std::format(
-            "<button action='st-tab' index='{}' class='st-tab es-control {}'>{}</button>",
-            i, i == active_tab ? "es-red-left es-red-wash" : "", t(settings_tabs[i]));
+            "<button action='st-tab' index='{}' class='st-tab es-line {}'>"
+            "<img class='st-tab-ic es-raised' src='/{}'/>"
+            "<span class='st-tab-name {}'>{}</span>"
+            "<span class='st-tab-num {}'>{:02}</span></button>",
+            i, on ? "es-red-left es-red-wash" : "es-panel",
+            ensure_tool_icon_png(icon_cache, "set-" + icon, on),
+            on ? "es-text" : "es-muted", t(settings_tabs[i]), on ? "es-red" : "es-dim", row + 1);
     }
     // port: app/valorant-import-ui.js:160-165 @ e2f5531
     tabs_rml += std::format("<button action='vi-open' class='st-tab st-import es-quiet es-red-left'>"
@@ -133,7 +145,7 @@ void PlayerScreens::update_settings()
                 markup(id), step_down, markup(id), markup(display), markup(id), step_up);
         }
         return std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-ctrl'>{}</div></div>",
             t(label), ctrl);
@@ -152,7 +164,7 @@ void PlayerScreens::update_settings()
             label_html = std::format("<span class='st-row-label es-text'>{}</span>", t(label));
         }
         return std::format(
-            "<div class='st-row es-panel es-line'>{}"
+            "<div class='st-row'>{}"
             "<div class='st-ctrl'><button action='{}' field='{}' class='st-toggle es-control {}'>{}</button></div></div>",
             label_html, markup(action), markup(field), on ? "es-red-wash" : "",
             t(on ? "On" : "Off"));
@@ -176,7 +188,7 @@ void PlayerScreens::update_settings()
                         std::format("{:.3f}", menus_.settings_.scope),
                         std::format("{:.3f}", menus_.settings_.scope), -0.05, 0.05);
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
             "<button action='sens-ads-mode' index='1' class='es-control {}'>{}</button>"
@@ -187,7 +199,7 @@ void PlayerScreens::update_settings()
             !menus_.settings_.ads_toggle ? "es-red-wash" : "", t("Hold"));
         if (menus_.settings_.ads_toggle) {
             body += std::format(
-                "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>{}</span>"
+                "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
                 "<div class='st-seg'><button action='sens-scope-zoom' index='0' class='es-control {}'>{}</button>"
                 "<button action='sens-scope-zoom' index='1' class='es-control {}'>{}</button></div></div>",
                 t("2x zoom (toggle scope)"),
@@ -198,7 +210,7 @@ void PlayerScreens::update_settings()
                         std::format("{}", menus_.settings_.dpi),
                         std::format("{}", menus_.settings_.dpi), -100, 100);
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<span class='st-val es-raised es-line es-soft'>{:.1f} deg (16:9)</span></div>",
             t("Horizontal FOV"), fov_);
@@ -216,7 +228,7 @@ void PlayerScreens::update_settings()
             t("in / 360"), metrics.valid ? std::format("{:.2f}", metrics.inches_per_360) : "-");
 
         body += std::format("<h3 class='st-section-title'>{}</h3>", t("Convert from another game"));
-        body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+        body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Game") + "</span><div class='st-seg'>";
         for (const auto& entry : sens_games) {
             if (entry.id == "valorant") {
@@ -231,7 +243,7 @@ void PlayerScreens::update_settings()
                         std::format("{:.3f}", sens_other_value_),
                         std::format("{:.3f}", sens_other_value_), -0.1, 0.1);
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-ctrl'>"
             "<span class='st-val es-raised es-line es-text'>{}</span>"
@@ -259,7 +271,7 @@ void PlayerScreens::update_settings()
         }
         body += "</div></div>";
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
             "<button action='sens-movement' index='1' class='es-control {}'>VALORANT</button>"
@@ -359,7 +371,7 @@ void PlayerScreens::update_settings()
                            root.value("showSpectatedCrosshair", true));
         body += "</div><div class='st-col'>";
 
-        body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+        body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Presets") + "</span><div class='st-seg'>";
         for (unsigned i = 0; i < std::size(crosshair_presets); ++i) {
             const auto& preset = crosshair_presets[i];
@@ -380,7 +392,7 @@ void PlayerScreens::update_settings()
             body += toggle_row("xh-root-toggle", "sniperCenterDot", "Center dot",
                                root.value("sniperCenterDot", true));
             const int s_color = std::clamp(root.value("sniperColorIndex", 7), 0, 8);
-            body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+            body += "<div class='st-row'><span class='st-row-label es-text'>" +
                     t("Color") + "</span><div class='st-seg'>";
             for (int i = 0; i < int(xh_colors.size()); ++i) {
                 body += std::format(
@@ -390,7 +402,7 @@ void PlayerScreens::update_settings()
             body += "</div></div>";
             if (s_color == 8) {
                 body += std::format(
-                    "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>{}</span>"
+                    "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
                     "<div class='st-ctrl'><input type='text' field='xh:sniperColor' class='st-input es-input' value='{}'/></div></div>",
                     t("Custom hex"), markup(root.value("sniperColor", std::string("#ffffff"))));
             }
@@ -404,13 +416,13 @@ void PlayerScreens::update_settings()
             const bool editing_ads = xh_scope_ == "ads";
             if (editing_ads && (!root.value("advancedOptions", false) || root.value("adsUsePrimary", true))) {
                 body += std::format(
-                    "<div class='st-row es-panel es-line es-amber'><span>{}</span></div>",
+                    "<div class='st-row es-amber'><span>{}</span></div>",
                     t("Turn on Advanced options and turn off Copy primary crosshair to customize ADS independently."));
             }
             const int color_idx = std::clamp(cfg.value("colorIndex", 0), 0, 8);
             body += std::format("<h2 class='st-section-title'>{}</h2>",
                                 t(editing_ads ? "ADS crosshair" : "General"));
-            body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+            body += "<div class='st-row'><span class='st-row-label es-text'>" +
                     t("Crosshair color") + "</span><div class='st-seg'>";
             for (int i = 0; i < int(xh_colors.size()); ++i) {
                 std::string swatch;
@@ -425,7 +437,7 @@ void PlayerScreens::update_settings()
             body += "</div></div>";
             if (color_idx == 8) {
                 body += std::format(
-                    "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>{}</span>"
+                    "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
                     "<div class='st-ctrl'><input type='text' field='xh:color' class='st-input es-input' value='{}'/></div></div>",
                     t("Custom hex"), markup(cfg.value("color", std::string("#ffffff"))));
             }
@@ -491,7 +503,7 @@ void PlayerScreens::update_settings()
         body += toggle_row("ctl-default-walk", "", "Default movement: walk",
                            menus_.settings_.default_to_walk);
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
             "<button action='sens-crouch-mode' index='1' class='es-control {}'>{}</button>"
@@ -509,13 +521,13 @@ void PlayerScreens::update_settings()
                     menus_.settings_.scroll_jump == i ? "es-red-wash" : "", t(scroll_modes[i]));
             }
             body += std::format(
-                "<div class='st-row es-panel es-line'>"
+                "<div class='st-row'>"
                 "<span class='st-row-label es-text'>{}</span>"
                 "<div class='st-seg'>{}</div></div>",
                 t("Scroll jump"), buttons);
         }
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
             "<button action='scroll-cycle' index='1' class='es-control {}'>{}</button>"
@@ -525,7 +537,7 @@ void PlayerScreens::update_settings()
             menus_.settings_.scroll_cycle ? "es-red-wash" : "", t("On"),
             !menus_.settings_.scroll_cycle ? "es-red-wash" : "", t("Off"));
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-muted'>{}</span></div><div class='kb-grid'>",
             t("Esc cancels. Delete clears the binding."));
         for (const auto& [action_id, label] : keybind_actions) {
@@ -557,7 +569,7 @@ void PlayerScreens::update_settings()
                 t("Restart required to apply these video changes."));
         }
         body += std::format(
-            "<div class='st-row es-panel es-line'>"
+            "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
             "<button action='vid-rml' index='1' class='es-control {}'>RmlUi</button>"
@@ -587,7 +599,7 @@ void PlayerScreens::update_settings()
 
         // port: app/video-settings.js:8-48 and app/site/next/js/BiMsX6Xn.js:19 @ 91eb5be
         const auto active_preset = effective_graphics_preset(menus_.settings_);
-        body += "<div class='st-row es-panel es-line'>" +
+        body += "<div class='st-row'>" +
                 video_label("Graphics preset", VideoChoice::graphics_preset,
                             "Compatibility trades shadows and smoothing for speed") +
                 "<div class='st-seg'>";
@@ -607,7 +619,7 @@ void PlayerScreens::update_settings()
 
         // port: app/interface-mode.js:11-56 and app/video-settings.js:23 @ 91eb5be
         body += std::format(
-            "<div class='st-row es-panel es-line'>{}<div class='st-seg'>"
+            "<div class='st-row'>{}<div class='st-seg'>"
             "<button action='vid-interface' index='0' class='es-control {}'>{}</button>"
             "<button action='vid-interface' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
@@ -619,7 +631,7 @@ void PlayerScreens::update_settings()
             t("Performance"));
 
         body += std::format(
-            "<div class='st-row es-panel es-line'>{}<div class='st-seg'>"
+            "<div class='st-row'>{}<div class='st-seg'>"
             "<button action='vid-display' index='0' class='es-control {}'>{}</button>"
             "<button action='vid-display' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
@@ -630,7 +642,7 @@ void PlayerScreens::update_settings()
         const auto video_choices = [&](const char* label, const char* action, int selected,
                                        const auto& choices, const auto& values,
                                        std::optional<VideoChoice> choice = std::nullopt) {
-            body += "<div class='st-row es-panel es-line'>" +
+            body += "<div class='st-row'>" +
                     (choice ? video_label(label, *choice)
                             : std::format("<span class='st-row-label es-text'>{}</span>", t(label))) +
                     "<div class='st-seg'>";
@@ -687,7 +699,7 @@ void PlayerScreens::update_settings()
         body += toggle_row("vid-ssao", "", "Ambient occlusion", menus_.settings_.ssao);
         body += toggle_row("vid-map-vfx", "", "Map effects", menus_.settings_.map_vfx);
         body += std::format(
-            "<div class='st-row es-panel es-line'><label for='vid-map-vfx-density' "
+            "<div class='st-row'><label for='vid-map-vfx-density' "
             "class='st-row-label es-text'>{}</label><div class='st-ctrl'>"
             "<input id='vid-map-vfx-density' field='vid-map-vfx-density' type='range' "
             "class='st-map-density' min='0' max='1' step='0.01' value='{}'/></div></div>",
@@ -696,7 +708,7 @@ void PlayerScreens::update_settings()
                       std::array{"Off", "Blob"}, std::array{0, 1});
 
         const int monitor_count = std::max(1, GetSystemMetrics(SM_CMONITORS));
-        body += "<div class='st-row es-panel es-line'>" +
+        body += "<div class='st-row'>" +
                 video_label("Monitor", VideoChoice::monitor) +
                 "<div class='st-seg'>";
         for (int m = 1; m <= monitor_count; ++m) {
@@ -714,7 +726,7 @@ void PlayerScreens::update_settings()
         body += num_row("cap", "FPS cap (0 for unlimited)",
                         menus_.settings_.cap == 0 ? tr("Unlimited") : std::format("{}", menus_.settings_.cap),
                         std::format("{}", menus_.settings_.cap), -60, 60);
-        body += "<div class='st-row es-panel es-line'>" +
+        body += "<div class='st-row'>" +
                 video_label("FPS presets", VideoChoice::fps_cap) +
                 "<div class='st-seg'>";
         for (int preset : {0, 144, 240, 360, 480}) {
@@ -731,7 +743,7 @@ void PlayerScreens::update_settings()
                       std::clamp(menus_.settings_.performance_counter, 0, 2),
                       std::array{"Off", "On", "On + details"}, std::array{0, 1, 2});
 
-        body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+        body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Enemy highlight color") + "</span><div class='st-seg'>";
         const std::array<const char*, 4> highlight_labels{
             "Red (Default)", "Purple (Tritanopia)", "Yellow (Deuteranopia)", "Yellow (Protanopia)"};
@@ -743,7 +755,7 @@ void PlayerScreens::update_settings()
         body += "</div></div>";
 
         if (reflex_available_) {
-            body += "<div class='st-row es-panel es-line'>" +
+            body += "<div class='st-row'>" +
                     video_label("NVIDIA Reflex", VideoChoice::reflex) +
                     "<div class='st-seg'>";
             const std::array<const char*, 3> reflex_labels{"Off", "On", "On + boost"};
@@ -756,7 +768,7 @@ void PlayerScreens::update_settings()
         }
 
         body += std::format(
-            "<div class='st-row es-panel es-line'>{}<div class='st-seg'>"
+            "<div class='st-row'>{}<div class='st-seg'>"
             "<button action='vid-pipeline' index='1' class='es-control {}'>{}</button>"
             "<button action='vid-pipeline' index='0' class='es-control {}'>{}</button>"
             "</div></div>",
@@ -784,14 +796,14 @@ void PlayerScreens::update_settings()
                     body += toggle_row("tracer-use", field, skin ? "Use skin tracer" : "Enabled",
                                        look.enabled);
                     body += std::format(
-                        "<div class='st-row es-panel es-line'><label for='tracer-color-{}' class='st-row-label'>{}</label>"
+                        "<div class='st-row'><label for='tracer-color-{}' class='st-row-label'>{}</label>"
                         "<input type='text' id='tracer-color-{}' field='tracer:{}:color' "
                         "class='st-input es-input' maxlength='7' value='{}'/></div>",
                         index, t("Color"), index, index, look.color);
                     for (const auto& range : tracer_ranges) {
                         if (range.value == &TracerLook::chance && (skin || !look.random)) continue;
                         body += std::format(
-                            "<div class='st-row es-panel es-line'><label for='tracer-{}-{}' class='st-row-label'>{}</label>"
+                            "<div class='st-row'><label for='tracer-{}-{}' class='st-row-label'>{}</label>"
                             "<span class='st-tracer-value es-muted' id='tracer-value-{}-{}'>{}</span>"
                             "<input type='range' id='tracer-{}-{}' field='tracer:{}:{}' "
                             "class='st-map-density' min='{}' max='{}' step='{}' value='{}'/></div>",
@@ -801,7 +813,7 @@ void PlayerScreens::update_settings()
                     }
                     if (!skin) {
                         body += std::format(
-                            "<div class='st-row es-panel es-line'><label for='tracer-frequency-{}' class='st-row-label'>{}</label>"
+                            "<div class='st-row'><label for='tracer-frequency-{}' class='st-row-label'>{}</label>"
                             "<select id='tracer-frequency-{}' class='es-control' field='tracer:{}:frequency'>",
                             index, t("Frequency"), index, index);
                         for (int frequency = 1; frequency <= 11; ++frequency) {
@@ -845,7 +857,7 @@ void PlayerScreens::update_settings()
         video_choices("Sky background", "vid-skybox", menus_.settings_.skybox ? 1 : 0,
                       std::array{"Original", "Autumn Field"}, std::array{0, 1});
         body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>", t("Stats"));
-        body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+        body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Network buffering") + "</span><div class='st-seg'>";
         const std::array<const char*, 3> buffering_labels{"Minimum", "Moderate", "Maximum"};
         for (int b = 0; b < 3; ++b) {
@@ -859,7 +871,7 @@ void PlayerScreens::update_settings()
         video_choices("Shooting error graph", "vid-shot-graph", int(menus_.settings_.shot_graph),
                       std::array{"Off", "Graph", "Graph + numbers"}, std::array{0, 1, 2});
         body += "<h2 class='st-section-title st-section-gap'>" + t("Pre-aim aids") + "</h2>";
-        body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
+        body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Preset") + "</span><div class='st-seg'>";
         constexpr std::array<std::pair<const char*, const char*>, 4> aid_presets{
             {{"off", "Off"}, {"easy", "Easy mode"}, {"hard", "Hard mode"}, {"all", "All on"}}};
