@@ -49,5 +49,9 @@
         </div>
         <div id="error" class="error-banner es-red-2"></div>
     </div>
+    <div id="update-toast" class="update-toast es-panel es-line es-red-top">
+        <div id="update-toast-text"></div>
+        <div class="update-toast-actions"><button action="update-restart" class="es-primary">Update and restart</button><button action="update-later" class="es-control">Later</button></div>
+    </div>
 </body>
 </rml>
