@@ -1196,6 +1196,70 @@ TEST_CASE("Duel scene validation rejects distant floors and low ceilings")
     CHECK(list.scenes.empty());
 }
 
+TEST_CASE("Duel scene validation never snaps under the playable surface")
+{
+    // Walkable floors at 0 (the playable level), -3 (a plane under the map) and 6 (a roof).
+    Scenes f;
+    const std::array<sim::Triangle, 6> geometry{{
+        f.floor[0], f.floor[1],
+        {{{-30, -3, -30}, {-30, -3, 30}, {30, -3, -30}}},
+        {{{-30, -3, 30}, {30, -3, 30}, {30, -3, -30}}},
+        {{{-30, 6, -30}, {-30, 6, 30}, {30, 6, -30}}},
+        {{{-30, 6, 30}, {30, 6, 30}, {30, 6, -30}}}
+    }};
+    f.map->collision = sim::CollisionWorld(geometry);
+    using Json = nlohmann::json;
+    const auto side = [](std::array<double, 3> p) {
+        return Json{{"spawn", {{"area", {p, p}}, {"yaw", {0, 0}}}}};
+    };
+    const auto scene = [&](const char* id, double attackerHeight) {
+        return Json{{"id", id}, {"freezeSeconds", 0}, {"timeLimit", 3},
+                    {"sides", {{"attacker", side({0, attackerHeight, 5})},
+                               {"defender", side({10, 0, -5})}}}};
+    };
+    const Json doc{{"map", "test"}, {"setups", {
+        scene("near", 0.6), scene("midair", -1.0), scene("onplane", -2.8), scene("above", 3.0)}}};
+    std::vector<std::string> rejected;
+    const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
+        [&](std::string_view id, std::string_view) { rejected.emplace_back(id); });
+    REQUIRE(list.scenes.size() == 2);
+    CHECK(list.scenes[0].id == "near");
+    CHECK(list.scenes[0].sides[0].low.y == doctest::Approx(0));
+    // -1 is 1 m under the playable floor and 2 m over the plane under the map, 3 is 3 m from
+    // both the playable floor and the roof. Neither is within the snap reach, so both are
+    // rejected instead of dropped onto a floor the author never meant.
+    CHECK(std::ranges::find(rejected, "midair") != rejected.end());
+    CHECK(std::ranges::find(rejected, "above") != rejected.end());
+    CHECK(list.scenes[1].id == "onplane");
+    CHECK(list.scenes[1].sides[0].low.y == doctest::Approx(-3));
+}
+
+TEST_CASE("Duel scene validation rejects a spawn under a solid art ceiling")
+{
+    Scenes f;
+    const std::array ceiling{
+        sim::ProjectileTriangle{{{{-5, 1.4, 2}, {-5, 1.4, 8}, {5, 1.4, 2}}}, sim::ShotSurface::concrete},
+        sim::ProjectileTriangle{{{{-5, 1.4, 8}, {5, 1.4, 8}, {5, 1.4, 2}}}, sim::ShotSurface::concrete}};
+    f.map->projectiles = sim::ProjectileWorld(ceiling);
+    using Json = nlohmann::json;
+    const auto side = [](std::array<double, 3> p) {
+        return Json{{"spawn", {{"area", {p, p}}, {"yaw", {0, 0}}}}};
+    };
+    const auto scene = [&](const char* id, std::array<double, 3> attacker) {
+        return Json{{"id", id}, {"freezeSeconds", 0}, {"timeLimit", 3},
+                    {"sides", {{"attacker", side(attacker)}, {"defender", side({10, 0, -5})}}}};
+    };
+    const Json doc{{"map", "test"}, {"setups", {
+        scene("low", {0, 0, 5}), scene("open", {10, 0, 5})}}};
+    std::vector<std::string> reasons;
+    const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
+        [&](std::string_view, std::string_view reason) { reasons.emplace_back(reason); });
+    REQUIRE(list.scenes.size() == 1);
+    CHECK(list.scenes[0].id == "open");
+    REQUIRE(reasons.size() == 1);
+    CHECK(reasons[0].find("over its head") != std::string::npos);
+}
+
 TEST_CASE("Duel scene list disk fallback uses cache when primary is absent or corrupt")
 {
     Scenes f;
@@ -1995,6 +2059,72 @@ int check_scene_file_cli(std::string_view map, const std::filesystem::path& file
         if (rejected != 0 || check.scenes.size() != list.scenes.size()) return 1;
     }
     return list.scenes.size() == total ? 0 : 1;
+}
+
+// Dev diagnostic: for every spawn side in a scene file, prints the collision floor stack, the
+// render art floor stack and headroom under the area centre, as tab separated rows.
+// artCollision is a collision sidecar copy whose noCollision list is empty, so its art is the
+// whole map as drawn.
+int diagnose_scene_file_cli(std::string_view map, const std::filesystem::path& file,
+                            const std::filesystem::path& artCollision)
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto upstream = duel_upstream_dir(root);
+    const auto rules = net::network_movement_rules();
+    const auto& capsule = rules.capsule();
+    const auto assets = net::map_assets(map);
+    if (!assets) return 2;
+    const auto movement = net::load_movement_map(upstream, *assets, true);
+    const auto art = sim::ProjectileWorld::load_map(artCollision);
+    const sim::Vec3 lift(0, capsule.halfHeight, 0);
+    const double height = capsule.halfHeight * 2;
+    const auto doc = read_json(file);
+    const auto list = [](const std::vector<double>& values) {
+        std::string text;
+        for (const double v : values) {
+            if (!text.empty()) text += ',';
+            text += std::to_string(std::round(v * 100) / 100).substr(0, 7);
+        }
+        return text.empty() ? std::string("-") : text;
+    };
+    for (const auto& entry : doc.at("setups")) {
+        for (const auto* name : {"attacker", "defender"}) {
+            const auto& area = entry.at("sides").at(name).at("spawn").at("area");
+            const sim::Vec3 low{area[0][0].get<double>(), area[0][1].get<double>(),
+                                area[0][2].get<double>()};
+            const sim::Vec3 high{area[1][0].get<double>(), area[1][1].get<double>(),
+                                 area[1][2].get<double>()};
+            const auto centre = (low + high) * 0.5;
+            const auto landed = movement.collision.move(centre + lift, {}, capsule, true);
+            const auto stand = landed.center - lift;
+            std::vector<double> colFloors;
+            for (double top = centre.y + 6; colFloors.size() < 8;) {
+                const double hit = movement.collision.floor_distance(
+                    {centre.x, top, centre.z}, 14.0, capsule.walkableNormal);
+                if (hit >= 14.0) break;
+                colFloors.push_back(top - hit);
+                top = top - hit - 0.05;
+            }
+            std::vector<double> artFloors;
+            for (double top = centre.y + 6; artFloors.size() < 8;) {
+                const auto hit = art.raycast_solid({centre.x, top, centre.z}, {0, -1, 0}, 14.0);
+                if (!hit) break;
+                {
+                    if (std::abs(hit->normal.y) > 0.3) artFloors.push_back(top - hit->distance);
+                }
+                top = top - hit->distance - 0.02;
+            }
+            const auto up = art.raycast_solid({stand.x, stand.y + 0.05, stand.z}, {0, 1, 0},
+                                              12.0);
+            std::cout << "SIDE\t" << map << '\t' << entry.at("id").get<std::string>() << '\t'
+                << name << '\t' << centre.y << '\t' << (high.y - low.y) << '\t' << stand.y
+                << '\t' << landed.grounded << '\t' << landed.hitWall << '\t'
+                << (up ? up->distance + 0.05 : 99.0) << '\t' << list(colFloors) << '\t'
+                << list(artFloors) << '\n';
+        }
+    }
+    (void)height;
+    return 0;
 }
 
 TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")

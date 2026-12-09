@@ -737,6 +737,10 @@ private:
                     && !map_.movement->collision.overlaps_capsule(
                         landed.center + sim::Vec3(0, 0.01, 0), capsule.radius - 0.01,
                         capsule.halfHeight - capsule.radius)
+                    && !(map_.movement->projectiles.triangle_count() > 0
+                         && map_.movement->projectiles.raycast_solid(
+                                stand + sim::Vec3(0, 0.3, 0), {0, 1, 0},
+                                2 * capsule.halfHeight - 0.3))
                     && !map_.movement->collision.in_kill_volume(feet)
                     && !map_.movement->collision.in_kill_volume(stand)
                     && separated(i, stand)) {
