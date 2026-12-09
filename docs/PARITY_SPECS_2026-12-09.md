@@ -42,37 +42,123 @@ not committed. The game guard reported no game running before extraction.
 
 ## Surface audio
 
-- AimVal: `engine/audio/src/bank.cpp:76` and `:969` select from one footstep set;
-  `:81` and `:979` use one landing sample. `engine/sim/include/av/sim/collision.hpp:18`
-  defines triangles only as vertex arrays; the tree holds those arrays at `:100`.
-  `engine/net/include/av/net/events.hpp:71` carries foley cue without surface information.
-- openVaim: `app/site/next/js/OkAdunfX.js:72` calls `playFootstep` and `playLanding`
-  without surface arguments; line 948 selects between those cues. A complete impact audio
-  search remains necessary.
-- VALORANT: physical material assets `ShooterGame/Content/Environment/PhysicalMaterials/`
-  `M_Water`, `M_Glass`, `M_Metal`, and `M_Concrete` were extracted. Their mapping to Wwise
-  events, Lotus C water volume and bullet impact routing remain unknown.
-- Next: identify physical material switches and Wwise events, extract the actual map bindings,
-  preserve material identity through collision import and hit/ground queries, and pass it to
-  local and replicated foley and impact playback. Handle overlay water volumes if the source
-  confirms them. Test same-position water, stone, glass and metal, including landing and remote
-  playback. Compare decoded samples and gameplay in the matching game build.
+Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface ids and are not done.
+
+- AimVal before: `engine/audio/src/bank.cpp` played one footstep set and one landing sample,
+  collision triangles carried no material, and `FoleyCue` carried no surface.
+- openVaim: `app/site/next/js/OkAdunfX.js:72` calls `playFootstep` and `playLanding` without a
+  surface argument. There is nothing to copy. `jam.surfaces.json` holds only the eight penetration
+  codes (no water), so it cannot drive footsteps.
+- Wwise events (verified, dumped with `Extract.exe wwisetree`): each boot has
+  `Events_FS_Final_Test/<Boot>/Play_FS_<Boot>_{Run,Land,Jump}` (package
+  `ShooterGame/Content/WwiseAudio/Events/SFX/Core/Events_FS_Final_Test/<Boot>/`). The event is a
+  switch container tree: an outer value (state), the `Perspective` group (`FirstPerson` and two
+  third person values), then group `SurfaceType` (default `Snow`), then a random sequence of
+  wems. Per boot, every state and perspective branch holds the same wems for a surface, so one
+  pool per surface and boot is exact. Agents pick the boot (`RunFootstepEvents` on each agent PC
+  blueprint) and add a cloth layer `Play_FS_Mvt_<Agent>_*` that AimVal does not play.
+- Shipped boot: `QuietSneaker` (8 of 33 agents, the most common). Other boots have the same
+  structure with their own wems; a per agent boot table would be about 2600 wavs and is not done.
+  Run has 8 wems per surface (16 for ConcretePuddle and WoodPuddle, 9 for Ice), Land has 3 (4
+  for Water, 8 for the puddles). Jump is not played because AimVal has no jump footstep cue.
+- Surfaces with a named Wwise value and wems (23): Concrete, Dirt, Gravel, Water, Metal, Wood,
+  Grass, Snow, Linoleum, CarpetOnWood, ConcretePuddle, Mud, Sand, Ice, Cobblestone, CeramicTile,
+  CarpetOnConcrete, PlasticHollow, CrunchyLeaves, GlassFloor, MetalThin, MetalNonResonant,
+  WoodPuddle. Names come from hashing candidates with Wwise FNV (`footstep-surface-names.txt`).
+  Two values stay unnamed (hash 29017916 with one wem, 441661375 with 8 run and 4 land) and are
+  not shipped: no mapping is invented for them.
+- Physical material to Wwise value (verified by name): the `M_<Name>` physical material under
+  `ShooterGame/Content/Environment/PhysicalMaterials/` whose `AudioSurfaceType` (else
+  `SurfaceType`) is its own surface id owns that id, and the Wwise value has the same name
+  (`M_Water` is SurfaceType4 and Wwise `Water`, `M_Metal_Thin` is 11 and `MetalThin`). A
+  material with no named value (`M_Glass`, `M_Tree`, `M_Metal_Pipe`, `M_Impenetrable`,
+  `M_BrokenGlass`, `M_GoldenRipple`) has no footstep set, and `WoodPuddle` has no physical
+  material of that name, so it is unreachable.
+- Map binding (verified on Lotus): the map GLB materials are VALORANT material instances by name
+  (`Water_M0_Pond_MI`, `Puddle_2_M0_MI`). A material instance names a `PhysMaterial`; one
+  without it inherits the parent chain (`BaseEnv_MAT_V4` is `M_Concrete`). Lotus water is the
+  mesh material `Water_M0_Pond_MI` and the puddle and floor water materials, all
+  `M_Water`. No water volume is involved, so a water volume is not a surface in this port.
+  `data/footstep-materials.json` holds the result for every map GLB (2992 mapped materials; 3
+  conflicting names, left unmapped). The Wwise default when a switch has no value is `Snow`,
+  but AimVal plays `Concrete` for an unknown surface (an AimVal choice, not VALORANT data).
+- Not known: whether VALORANT's native `FootstepsComponent` traces the complex mesh per section
+  or the simple collision body material. This port reads the mesh material under the feet.
+- Regenerate: `tools/audio/extract-footstep-surfaces.ps1` writes `data/audio/footstep-surfaces.json`
+  and `data/footstep-materials.json` and the wavs in `assets-local/media/footsteps/`.
+- Shipped runtime design. No map pack format change was needed: collision is not in an AimVal
+  pack, it comes from the upstream `aim-maps/<id>.collision.json` and `<id>.glb` at runtime, so
+  there is no pack version bump or rebuild and old content simply has unknown surfaces (which
+  play Concrete).
+  - Table: CMake embeds `data/footstep-materials.json` (`engine/sim/step_material_data.hpp.in`).
+    `terrain_load.cpp` `expand_art` gives every art triangle a `StepSurface` from its GLB
+    material name (`TerrainArt::stepSurfaces`, `engine/core/include/av/core/step_surface.hpp`).
+  - Lookup: `CollisionWorld::load` builds a `StepSurfaceMap` (`engine/sim/src/step_surface_map.cpp`:
+    upward facing triangles in a 4 m horizontal grid, the highest triangle within 0.6 m below and
+    0.5 m above the feet wins) and exposes `CollisionWorld::step_surface(feet)`. NoCollision decor
+    (puddle decals) is stripped before it, so it never decides a step. Triangles the pawn
+    collision ignores stay in the map: the Lotus C site water sheet is one of them, the pawn
+    walks on a collision floor under it that has no material, and leaving them out made every
+    Lotus step read Concrete.
+  - Playback: `Bank::step_clips(cue, surface)` falls back to Concrete and then to the old upstream
+    clips. `DrillAudio::step(round, alt, lookup)` and `positioned_step(cue, weapon, source,
+    surface)` take the surface; `drill_session.cpp` and `online_session.cpp` pass
+    `collision.step_surface`. Remote players use the same lookup on the foley position, which
+    is the pawn feet, so no `FoleyCue` or network change was needed.
+  - Trace: `AIMVAL_AUDIO_TRACE=1` prints `surface=<name> clip=<path>` for each step and landing
+    (`unknown` when the map has no surface there).
+- Evidence (2026-12-09): tests are `apps/tests/sim_step_surface_tests.cpp` (including real Lotus
+  collision: Water in the C site pool, Concrete on the stone east of it) and three cases at the end
+  of `apps/tests/audio_tests.cpp`. A scripted Release client walk on Lotus (volume 0, secondary
+  monitor, `--play-test` with `--auto-walk`, spawn moved into the pool) logged `surface=Water` with
+  `media/footsteps/water/run_*.wav` clips, then `surface=Concrete` after x -34
+  (`build/validation/surface-audio/lotus-steps.log` in the main checkout).
+- Impacts, not done: `StepSurfaceMap::at(hit point)` already answers the physical material under
+  a hit point, so impact audio can reuse it. The impact Wwise events and their switch are not
+  looked up yet.
 
 ## ADS spray
 
-- AimVal: `engine/sim/src/weapon_spray.cpp:185` applies ADS-dependent recoil scaling and
-  `:237` computes camera recoil. `engine/sim/src/weapons.cpp:422` records shot and camera
-  recoil. `engine/render/viewmodel/viewmodel.cpp:2241` computes procedural kick and `:2390`
-  applies it, while the fallback path at `:2397` receives `1 - ads`.
-- openVaim: `docs/WEAPONS.md:167` documents the active pitch and yaw curves, stance and ADS
-  factors, camera pop, and sources in `BiMsX6Xn.js:6123-6169`. Separate zoomed fire tables
-  apply to scoped weapons. The ADS visual animation graph still needs a direct comparison.
-- VALORANT: matching weapon animation and recoil data has not yet been verified. The fallback
-  attenuation is a possible cause of missing visual kick, not a proven diagnosis.
-- Next: trace the active rig path and compare per-frame gun and camera transforms with the
-  actual source animation and game data. Add deterministic ADS spray and transition traces,
-  verify hit directions and compare video with fixed input. Do not change multipliers without
-  primary evidence.
+Evidence run (2026-12-09): `apps/tests/sim_ads_spray.cpp` fires a 15 shot spray, hip and ADS, with
+the Vandal and the Phantom (seed 1, ADS settled first, still stance). Set `AIMVAL_ADS_SPRAY_LOG`
+to a csv path to dump every shot: firing error, bullet direction offset, shot recoil, camera
+recoil and the viewmodel kick.
+
+Sources checked:
+
+- VALORANT 13.09 `Equippables/Guns/Rifles/AK/AssaultRifle_AK` (Vandal), exported with
+  `Extract.exe json`: `FlaggedStability` Error `ADSStabilityMultipliers` 1.15 and
+  `ADSStabilityAddends` -0.13, PitchRecoil and YawRecoil `ADSStabilityMultipliers` 0.7,
+  `FlaggedStabilityVisualization` `AdsCameraPopTuning` 0.8 and 0.8, `bAdsAnimationEnabled` true,
+  `FiringState` `AnimPunchTuning.ADSPunch` -5.0, `ZoomLevelInfo` 1.25x at 55.2 deg.
+- openVaim `app/site/aim-ads/graph-runtime.mjs` @f74986c: `gn` per gun `adsPop` and
+  `fire.adsKickBackDistance` (Vandal 0.8, 0.8 and -5; Phantom 0.8, 0.8 and -2.5), the
+  `adsRecoveryCurve` tuning, and the ADS mesh pose and kick in `pose()`. `app/site/next/js/DXHU7cEs.js`
+  places the mesh with `adsMeshQ` and `adsKickCm`.
+
+Bullet recoil and spread: no difference. The Vandal ADS first shot error is 0.158 (0.25 * 1.15
+- 0.13), recoil is 0.7 of hip (shot 8: 5.32 deg against 7.60) and camera recoil is 0.8 of the
+shot recoil, all equal to the VALORANT values above and to openVaim `hipFire` (`weapon_spray.cpp:219`
+and `:237`). The Phantom matches the same way (ADS first shot 0.110).
+
+Viewmodel: two differences, both fixed (2026-12-09).
+
+- The hip kick weight is `1 - ads`, so every ADS shot after the transition has weight 0.00
+  (`procedural.cpp:650`, same as openVaim, which also skips the WGO pass at full ADS). openVaim
+  replaces it with an ADS placement that AimVal never ported.
+- `adsPop`, `adsKickBackDistance` and `adsRecoveryCurve` have no counterpart in AimVal, so the
+  gun stays glued to the camera while the bullets climb (shot 8 Vandal: bullets 5.32 deg up
+  against a camera 4.26 deg up, and no kick back).
+
+Fix: `ads_placement` (`procedural.cpp`) ports the pop rotation and the kick back, applied to
+`pose.mount` in `viewmodel.cpp` for the native frame. New viewmodel inputs: camera recoil, the hipFire
+`cam` follow (`WeaponDefinition::camFollow*`), the zoom scale and the shot cycle seconds
+(`WeaponShotBurst::cycle_seconds`). Numbers and sources are in `docs/WEAPONS.md` under ADS viewmodel
+placement. Doctests: `apps/tests/sim_ads_spray.cpp`. Not ported: the roll term of the pop, which is
+zero for spray recoil, and the pop product order (additive small angles).
+
+The fallback path (`viewmodel.cpp:2397`) is not the cause: `1 - ads` there only scales the lean and
+lower movement, the punch is not attenuated (`DXHU7cEs.js` `bO` is not scaled by ads either).
 
 ## Hit slow
 

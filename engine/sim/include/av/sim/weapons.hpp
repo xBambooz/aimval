@@ -79,6 +79,9 @@ struct WeaponDefinition {
     double zoomOutSeconds = 0;
     double successiveZoomSeconds = 0;
     double zoomLockSeconds = 0;
+    // hipFire.cam followPitch/followYaw: openVaim pose() reads gun.cam for the ADS pop even while zoomed.
+    double camFollowPitch = .5;
+    double camFollowYaw = .5;
     bool unscopeAfterShot = false;
     bool canFire = false;
     // Upstream aim-viewmodel equip: readySeconds gates firing, the clip only drives the pose.
@@ -133,6 +136,10 @@ struct WeaponShotBurst {
     bool zoomed{};
     float spread_degrees{};
     float firing_degrees{};
+    // Seconds from this shot until the viewmodel's ADS kick has fully recovered:
+    // 1 / shot rate plus the spray recovery curve at the shot's progress target
+    // (graph-runtime.mjs advance(): lastShotInterval + lastShotRecovery @f74986c).
+    float cycle_seconds{};
 };
 
 struct MeleeEvent {

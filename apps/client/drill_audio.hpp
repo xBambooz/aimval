@@ -1,14 +1,21 @@
 #pragma once
 
 #include "av/audio/bank.hpp"
+#include "av/core/step_surface.hpp"
 #include "av/sim/drill_round.hpp"
+
+#include <functional>
 
 namespace aimval {
 
 class DrillAudio {
 public:
+    // Footstep surface under a pawn at its feet. An empty lookup, or one returning
+    // unknown_step_surface, plays the default surface.
+    using StepSurfaceLookup = std::function<av::StepSurface(av::sim::Vec3)>;
     DrillAudio(const std::filesystem::path& root, bool playback, std::string skin = {});
-    void step(const av::sim::DrillRound& round, bool alternate);
+    void step(const av::sim::DrillRound& round, bool alternate,
+              const StepSurfaceLookup& surfaces = {});
     void ability_step(const av::sim::AbilityState&, const av::sim::AbilityView&,
                       std::span<const av::sim::AbilityEvent>, std::uint64_t tick,
                       bool shot, bool alternate, unsigned pellets);
@@ -22,7 +29,7 @@ public:
               const av::sim::WeaponDefinition&, const av::sim::WeaponState&,
               std::uint64_t shots, bool alternate = false, std::uint32_t swaps = 0,
               bool silent_movement = false, bool ability_weapon = false,
-              bool suppress_land = false);
+              bool suppress_land = false, const StepSurfaceLookup& surfaces = {});
     void preload(std::string_view weapon, std::string skin);
     void set_volume(float master, float effects);
     void set_announcer_volume(float volume);
@@ -31,6 +38,9 @@ public:
     bool ui_sound(std::string_view event);
     void listen(const av::sim::MovementPose&);
     void positioned(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source, bool occluded = false);
+    // Footstep and landing at a pawn's feet: the surface there picks the clip set.
+    void positioned_step(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source,
+                         av::StepSurface surface, bool occluded = false);
     void enemy_fire(std::string_view weapon, av::sim::Vec3 source, av::sim::Vec3 direction,
                     bool occluded = false);
     void round_cue(av::audio::Cue cue) { emit(cue, {}); }
@@ -86,9 +96,12 @@ private:
     void step_neon_foley(AbilityTracker& tracker, const av::sim::AbilityState&,
                          const av::sim::AbilityView&, const av::sim::PlayerState&,
                          std::uint64_t tick, const AbilitySpatial* spatial);
-    void emit(av::audio::Cue, std::string_view weapon, unsigned stage = 1);
+    void emit(av::audio::Cue, std::string_view weapon, unsigned stage = 1,
+              av::StepSurface surface = av::unknown_step_surface);
     void play(av::audio::Cue, std::string_view weapon, std::string_view skin, unsigned stage,
-              std::optional<glm::vec3> source = {}, av::audio::SpatialMix mix = {});
+              std::optional<glm::vec3> source = {}, av::audio::SpatialMix mix = {},
+              av::StepSurface surface = av::unknown_step_surface);
+
     void trace(std::string message) const;
     av::audio::Bank bank_;
     std::string skin_;
