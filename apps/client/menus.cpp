@@ -1144,6 +1144,17 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
     error({});
 }
 
+bool Menus::duel_lobby_chat(const std::string& text)
+{
+    if (connecting || !party_command.is_null() || party_state.is_null() ||
+        !duel_chat.supported()) return false;
+    const auto first = text.find_first_not_of(" \t");
+    if (first == std::string::npos) return false;
+    party_command = {{"op", "chat"}, {"code", party_state.at("code")},
+                     {"ticket", party_state.at("ticket")}, {"text", text.substr(first)}};
+    return true;
+}
+
 void Menus::duel_lobby_settings(nlohmann::json changes)
 {
     if (connecting || party_busy || !party_command.is_null() ||

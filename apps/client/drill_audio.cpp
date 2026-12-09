@@ -125,6 +125,13 @@ bool DrillAudio::announcer(std::string_view event)
     return started;
 }
 
+bool DrillAudio::ui_sound(std::string_view event)
+{
+    const bool started = bank_.play_ui(mixer, event, 1.f);
+    if (trace_enabled_) trace(std::format("ui event={} played={}", event, started));
+    return started;
+}
+
 void DrillAudio::confirm_hit(std::string_view weapon, bool headshot)
 {
     emit(headshot ? av::audio::Cue::head : av::audio::Cue::body, weapon);

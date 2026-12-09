@@ -15,6 +15,14 @@
 .duel-settings-field { width: 48%; }
 .duel-settings-field label { display: block; margin-bottom: 4px; }
 .duel-settings-field select, .duel-settings-field input { width: 100%; box-sizing: border-box; }
+.duel-chat { margin-top: 12px; }
+.duel-chat label { display: block; margin-bottom: 5px; }
+.duel-chat-log { height: 112px; box-sizing: border-box; padding: 6px 10px; overflow: hidden; }
+.duel-chat-line { height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; }
+.duel-chat-name { font-weight: bold; }
+.duel-chat-send { margin-top: 6px; }
+.duel-chat-send input { flex: 1; min-width: 0; height: 34px; box-sizing: border-box; padding: 6px 8px; }
+.duel-chat-send button { height: 34px; line-height: 32px; width: 74px; }
 .duel-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
 #party-ready { width: 100px; }
 .duel-seat, .server-row, .server-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px; }

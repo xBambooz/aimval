@@ -32,6 +32,14 @@
                 </div>
             </div>
         </div>
+        <div id="duel-chat" class="duel-chat">
+            <label>Chat</label>
+            <div id="duel-chat-log" class="duel-chat-log es-raised"></div>
+            <div class="duel-actions duel-chat-send">
+                <input id="duel-chat-input" class="es-input" type="text" maxlength="120" placeholder="Message"/>
+                <button action="send-chat" class="es-control">Send</button>
+            </div>
+        </div>
         <div class="duel-footer">
             <span id="duel-count" class="es-muted"></span>
             <div class="duel-actions">
