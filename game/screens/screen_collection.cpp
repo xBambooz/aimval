@@ -32,13 +32,13 @@ void PlayerScreens::update_collection()
     std::string tabs_rml;
     for (const auto& weapon : catalog_.weapons) {
         tabs_rml += std::format(
-            "<button action='col-tab' field='{}' class='es-control {}'>{}</button>",
-            weapon.id, weapon.id == collection_tab_ ? "es-red-wash es-red-line" : "",
+            "<button action='col-tab' field='{}' class='{}'>{}</button>",
+            weapon.id, weapon.id == collection_tab_ ? "es-primary" : "es-control",
             t(weapon.label));
     }
     tabs_rml += std::format(
-        "<button action='col-tab' field='agents' class='es-control {}'>{}</button>",
-        collection_tab_ == "agents" ? "es-red-wash es-red-line" : "", t("Agents"));
+        "<button action='col-tab' field='agents' class='{}'>{}</button>",
+        collection_tab_ == "agents" ? "es-primary" : "es-control", t("Agents"));
     set_text(document_, "col-tabs", tabs_rml);
 
     if (collection_tab_ == "agents") {
@@ -164,20 +164,16 @@ void PlayerScreens::update_collection()
         }
     }
 
-    const std::string availability = preview->has_pack ? "Pack ready"
-        : preview->local_vfx ? "Local VFX skin" : "Preview";
+    // No status line under the name (hard ban); the swatches already show the variant.
     const std::string info_rml = std::format(
         "<h2>{}</h2>"
-        "<span class='es-muted'>{} | {}</span>"
         "{}"
         "<button action='col-equip' field='{}' class='col-equip {}' {}>{}</button>",
         markup(preview->name),
-        preview->variant.empty() ? t(is_equipped ? "Equipped" : "Not equipped")
-                                 : markup(preview->variant),
-        t(availability),
         variants_rml.empty() ? "" : std::format("<div class='col-variants'>{}</div>", variants_rml),
         markup(preview->id), is_equipped ? "es-green-wash" : "es-primary",
         is_equipped ? "disabled" : "", t(is_equipped ? "Equipped" : "Equip"));
+    set_text(document_, "col-title", t(weapon->label));
     set_text(document_, "col-info", info_rml);
 
     // One tile per family (matching app/collection.js:94-103).
@@ -226,12 +222,13 @@ void PlayerScreens::update_collection()
                 : std::format("<span class='es-muted'>{}</span>", t(weapon->label));
             thumb = "<div style='height:62px;display:flex;align-items:center;'>" + bar + "</div>";
         }
-        const std::string badge = eq
-            ? std::format("<span class='col-tile-tag es-green-wash'>{}</span>", t("Equipped"))
-            : group.size() > 1
-                ? std::format("<span class='col-tile-tag es-raised es-line es-soft'>{}</span>",
-                              group.size())
-                : "";
+        std::string badge = eq
+            ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Equipped"))
+            : "";
+        if (group.size() > 1) {
+            badge += std::format("<span class='col-tile-count es-muted'>{} {}</span>",
+                                 group.size(), t("variants"));
+        }
         tiles_rml += std::format(
             "<button action='col-pick' field='{}' class='col-tile es-control {}'>"
             "{}<span class='col-tile-name es-text'>{}</span>{}</button>",
