@@ -128,6 +128,8 @@ struct AbilityBarLayout {
 
 struct IngameHudData {
     bool active{};
+    bool minimap_rotates{false};
+    float minimap_zoom{1.5f};
     std::vector<KillFeedRow> killfeed;
     bool dead{};
     ShotGraphMode shot_graph_mode{};
@@ -171,7 +173,7 @@ struct IngameHudData {
     double last_slot_change_seconds{-10.0};
 };
 
-// In-game HUD: top-left rotating minimap (from content/maps/<id>.pack), top-center
+// In-game HUD: top-left centred minimap (from content/maps/<id>.pack), top-center
 // timer and score wings, and bottom-center health, ability bar and ammo readout.
 class IngameHud {
 public:
