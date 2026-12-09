@@ -1256,7 +1256,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
                     ? std::optional<av::sim::Vec3>(glm::normalize(delta))
                     : std::nullopt;
                 confirmed_hit_until_ = seconds() + .16;
-                shot_effects_.confirm_hit(point, zone, dir, true, seconds());
+                shot_effects_.confirm_hit(point, zone, dir, true, seconds(), remote_agent_id);
                 if (audio && (hit_audio_shot_ != hit->shot || (head && !hit_audio_head_))) {
                     audio->confirm_hit(weapon(), head);
                     hit_audio_shot_ = hit->shot;
