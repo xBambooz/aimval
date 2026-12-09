@@ -304,6 +304,40 @@ after a shot and locks it for that time (OkAdunfX.js 13252-13258).
 guns have zoom levels without an ADS pose (Phantom, Bulldog, Guardian, Marshal). The four scoped
 guns also have a separate `zoomedFire` recoil table; the rest keep the hip table while aiming.
 
+### ADS viewmodel placement
+
+While zoomed the gun does not use the hip kick (its weight is `1 - ads`). It is placed as a whole
+instead (graph-runtime.mjs `pose()` adsMeshQ and adsKickCm, DXHU7cEs.js `__aimPlacement`
+@f74986c, ported in `engine/render/viewmodel/procedural.cpp` `ads_placement`):
+
+- Pop rotation about the eye: `ao = camRecoil - recoil * hipFire.cam.follow`, then the mesh turns by
+  `(recoil + adsPop * ao - camRecoil) * zoomScale` in pitch and yaw. `zoomScale` is
+  `tan(world fov / 2)` over the default, equal to `1 / magnification`.
+- Kick back along +Z (toward the eye): `adsKickBackDistance * adsRecoveryCurve(t)` centimeters,
+  where `t = (now - lastShot) / (1 / rate + recovery)` and `recovery` is the spray recovery curve
+  sampled at the shot's progress target (`weapon_spray.cpp` `advance_spray`, BiMsX6Xn.js 6099-6127).
+- `adsRecoveryCurve` (default tuning, graph-runtime.mjs): keys `[t, value, mode, arrive, leave]`
+  `[0, 0, Linear, 5.261274, 0]`, `[0.05, 1, Linear, 0.0017878638, -0.07294351]`,
+  `[0.06, 1, Cubic, -0.71645916, -2.7234092]`, `[1, 0, Cubic, -0.09716769, -0.09716817]`.
+
+| Gun | adsPop pitch, yaw | adsKickBackDistance cm (zoomed) |
+| --- | --- | ---: |
+| vandal | 0.8, 0.8 | -5 |
+| phantom | 0.8, 0.8 | -2.5 |
+| guardian | 0.8, 0.8 | -7.5 |
+| odin | 0.5, 0.5 | -3 (fireZoomed; hip -0.5) |
+| ares | 0.5, 0.5 | -1.25 |
+| spectre | 0.8, 0.8 | -2.75 |
+| stinger | 0.8, 0.8 | -2 |
+| bulldog | 0.8, 0.8 | -5 |
+| marshal | 0.5, 0.5 | 0 |
+| outlaw | 0.3, 0.5 | 0 |
+| operator | 0.5, 0.5 | 0 |
+
+VALORANT 13.09 `AssaultRifle_AK` carries the same Vandal numbers: `AdsCameraPopTuning` 0.8 and 0.8 and
+`AnimPunchTuning.ADSPunch` -5.0. The pop is composed additively for small angles, as the sim composes
+recoil, instead of by quaternion product.
+
 ## Burst and alternate fire
 
 - Bulldog and Stinger ADS fire a burst: `ads.burst` = `{ shotsPerEntry, internalRatePerSecond,

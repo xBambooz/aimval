@@ -82,7 +82,7 @@ Bullet recoil and spread: no difference. The Vandal ADS first shot error is 0.15
 shot recoil, all equal to the VALORANT values above and to openVaim `hipFire` (`weapon_spray.cpp:219`
 and `:237`). The Phantom matches the same way (ADS first shot 0.110).
 
-Viewmodel: two differences.
+Viewmodel: two differences, both fixed (2026-12-09).
 
 - The hip kick weight is `1 - ads`, so every ADS shot after the transition has weight 0.00
   (`procedural.cpp:650`, same as openVaim, which also skips the WGO pass at full ADS). openVaim
@@ -90,6 +90,13 @@ Viewmodel: two differences.
 - `adsPop`, `adsKickBackDistance` and `adsRecoveryCurve` have no counterpart in AimVal, so the
   gun stays glued to the camera while the bullets climb (shot 8 Vandal: bullets 5.32 deg up
   against a camera 4.26 deg up, and no kick back).
+
+Fix: `ads_placement` (`procedural.cpp`) ports the pop rotation and the kick back, applied to
+`pose.mount` in `viewmodel.cpp` for the native frame. New viewmodel inputs: camera recoil, the hipFire
+`cam` follow (`WeaponDefinition::camFollow*`), the zoom scale and the shot cycle seconds
+(`WeaponShotBurst::cycle_seconds`). Numbers and sources are in `docs/WEAPONS.md` under ADS viewmodel
+placement. Doctests: `apps/tests/sim_ads_spray.cpp`. Not ported: the roll term of the pop, which is
+zero for spray recoil, and the pop product order (additive small angles).
 
 The fallback path (`viewmodel.cpp:2397`) is not the cause: `1 - ads` there only scales the lean and
 lower movement, the punch is not attenuated (`DXHU7cEs.js` `bO` is not scaled by ads either).
