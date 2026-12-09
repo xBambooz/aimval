@@ -22,6 +22,7 @@ target_sources(aimval PRIVATE
     ../../game/screens/screen_playlist.cpp
     ../../game/screens/lobby_art.cpp
     ../../game/screens/screen_settings.cpp
+    ../../game/screens/screen_import.cpp
     ../../game/screens/screen_collection.cpp
     ../../game/screens/screen_creator.cpp
     ../../game/screens/screen_duel_setups.cpp

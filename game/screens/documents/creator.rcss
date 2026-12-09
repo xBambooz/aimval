@@ -44,7 +44,6 @@
     font-size: 12px;
     color: #9aa1ae;
     margin: 12px 0 6px 0;
-    letter-spacing: 1px;
 }
 .creator-maps, .creator-adds, .creator-items, .creator-runs {
     display: flex;

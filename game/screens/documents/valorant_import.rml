@@ -1,0 +1,16 @@
+<rml>
+<head>
+    <title>Import VALORANT settings</title>
+    <link type="text/rcss" href="/ui/theme.rcss"/>
+    <link type="text/rcss" href="screens.rcss"/>
+</head>
+<body class="vi-shade es-scrim es-text es-head">
+    <div id="vi-panel" class="vi-panel es-panel es-line es-red-top">
+        <div class="vi-head es-line">
+            <h2 id="vi-title"></h2>
+            <button id="vi-close" action="vi-close" class="vi-x es-control">&#215;</button>
+        </div>
+        <div id="vi-body" class="vi-body es-soft"></div>
+    </div>
+</body>
+</rml>

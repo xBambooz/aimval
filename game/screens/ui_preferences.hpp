@@ -11,6 +11,7 @@ struct UiPreferences {
     std::string language{"en"};
     float sfx_volume{1.0f};
     std::string agent{"jett"};
+    bool hide_startup_import{false};
     std::map<std::string, std::string, std::less<>> skins{
         {"vandal", "default-vandal"},
         {"phantom", "default"},

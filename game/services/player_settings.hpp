@@ -100,6 +100,10 @@ struct PlayerSettings {
     int performance_counter{1};
     bool borderless{true};
     bool threaded{true};
+    // VALORANT settings import: bUseVSync, InvertMouse and DefaultToWalk.
+    bool vsync{false};
+    bool invert_mouse_y{false};
+    bool default_to_walk{false};
     bool ads_toggle{true};
     bool scope_zoom_key_only{false};
     bool crouch_toggle{false};
@@ -230,7 +234,9 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
            (video_choice_requires_restart(VideoChoice::map_lamps) &&
             startup.few_map_lamps != current.few_map_lamps) ||
            (video_choice_requires_restart(VideoChoice::sun_shadows) &&
-            startup.sun_shadows != current.sun_shadows);
+            startup.sun_shadows != current.sun_shadows) ||
+           (video_choice_requires_restart(VideoChoice::vsync) &&
+            startup.vsync != current.vsync);
 }
 
 inline constexpr int network_buffering_ticks(int mode)
