@@ -1698,6 +1698,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
             }
             if (!background_cap) Sleep(12);
+#ifdef AIMVAL_DISTRIBUTION_TEST
+            if (const char* target = std::getenv("AIMVAL_TEST_UPDATE_RESTART"); target && *target &&
+                menus->update_watcher.available() == std::optional<std::string>(target)) {
+                action = MenuAction::update_restart;
+            }
+#endif
             if (action == MenuAction::update_restart) {
                 update_restart_pending = true;
                 if (!menus->party_state.is_null()) menus->duel_lobby_action("leave");
