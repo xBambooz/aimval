@@ -2145,10 +2145,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     ? buy_script[buy_script_step] : std::string("end");
                 ++buy_script_step;
                 av::log(av::LogLevel::info, std::format(
-                    "Buy script {}: menu={} pause={} capture_wanted={} phase={}", step,
+                    "Buy script {}: menu={} pause={} capture_wanted={} phase={} status={}", step,
                     menus->buy_menu_open(), menus->match_overlay_open(),
                     !ui_overlay,
-                    script_duel ? static_cast<int>(script_duel->phase) : -1));
+                    script_duel ? static_cast<int>(script_duel->phase) : -1,
+                    online ? online->status() : std::string()));
                 if (step == "open") {
                     const auto key = menus->settings().binds.at("buyMenu").at(0).get<unsigned>();
                     buy_script_sample.edges.push_back({key, true, 0});
@@ -2156,6 +2157,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 } else if (step == "escape" || step == "b") {
                     PostMessageW(window.handle(), WM_KEYDOWN,
                                  step == "b" ? 'B' : VK_ESCAPE, 1);
+                } else if (step.starts_with("map:")) {
+                    // The overlay's Switch map button path.
+                    menus->request_match_overlay(MatchOverlayAction::change_map, step.substr(4));
                 } else if (step.starts_with("buy:")) {
                     menus->request_buy(step.substr(4));
                 }
@@ -2304,6 +2308,23 @@ nlohmann::json run(const Options& options, const Settings& settings,
             const int strafe = walking && !dump_idle ? options.auto_walk->strafe : 0;
             if (drill) drill->set_auto_move(forward, strafe);
             else online->set_auto_move(forward, strafe);
+            if (walking && !buy_script.empty()) {
+                // Buy and movement check: log the local position twice a second.
+                static std::uint64_t last_position_log = 0;
+                if (now_ns - last_position_log > 500'000'000) {
+                    last_position_log = now_ns;
+                    const auto feet = drill ? drill->local_feet() : std::array<float, 3>{
+                        static_cast<float>(online->client().predicted().movement.position.x),
+                        static_cast<float>(online->client().predicted().movement.position.y),
+                        static_cast<float>(online->client().predicted().movement.position.z)};
+                    av::log(av::LogLevel::info, std::format(
+                        "Walk position {:.2f} {:.2f} {:.2f} weapon={} skins={}/{}/{} menu={}",
+                        feet[0], feet[1], feet[2],
+                        drill ? drill->active_weapon() : loaded_online_weapon,
+                        slot_skins[0].id, slot_skins[1].id, slot_skins[2].id,
+                        menus->buy_menu_open()));
+                }
+            }
             if (walk_age >= 0 && walked >= options.auto_walk->seconds + .5) break;
         }
         frame.trace.record(FrameStep::apply_look);

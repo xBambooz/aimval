@@ -897,6 +897,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             pending_map_outcome_.reset();
         }
         map_failure_until_ = 0;
+        queued_map_.clear();
     } else if (pending_map_outcome_) {
         if (duel && duel->phase != av::net::DuelPhase::complete &&
             *pending_map_outcome_ == std::pair(duel->loadId, duel->mapGeneration)) {
@@ -1669,6 +1670,9 @@ std::string OnlineSession::status() const
         : std::format("Scene {}", duel.round);
     std::string suffix;
     if (map_failure_until_ > tick_) suffix += " | Map change failed";
+    else if (!queued_map_.empty() && queued_map_ != duel.map) {
+        suffix += " | Map change queued for the next scene";
+    }
     if (flag_notice_until_ > tick_ && !flag_notice_.empty()) suffix += " | " + flag_notice_;
     if (duel.votes && (duel.phase == DuelPhase::freeze || duel.phase == DuelPhase::fight)) {
         const auto votes = static_cast<unsigned>((duel.votes & 1) + ((duel.votes >> 1) & 1));

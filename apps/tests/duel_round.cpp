@@ -2137,3 +2137,28 @@ TEST_CASE("Duel deck plays 10 valid scenes exactly twice across 20 rounds")
         CHECK(count == 2);
     }
 }
+
+TEST_CASE("Duel live buy of every gun keeps the player able to move")
+{
+    constexpr std::array<std::string_view, 22> guns{
+        "classic", "shorty", "frenzy", "ghost", "bandit", "sheriff", "headhunter",
+        "stinger", "spectre", "bucky", "judge", "bulldog", "guardian", "warden",
+        "phantom", "vandal", "marshal", "outlaw", "operator", "tourdeforce", "ares", "odin"};
+    for (const auto gun : guns) {
+        CAPTURE(gun);
+        Scenes f;
+        REQUIRE(f.publish(1, {Scenes::scene("buy-move")}));
+        f.start({}, {}, 0, "vandal");
+        f.at(1);
+        f.at(f.state().deadline);
+        REQUIRE(f.state().phase == net::DuelPhase::fight);
+        f.command(0, net::DuelControl::buyWeapon, f.tick + 1, gun);
+        f.at(f.tick + 1);
+        const auto before = f.players[0].movement.position;
+        f.moves[0].input.moveAxes[1] = 127;
+        for (int i = 0; i < 64; ++i) f.at(f.tick + 1);
+        const auto after = f.players[0].movement.position;
+        CHECK(std::hypot(after.x - before.x, after.z - before.z) > 1.0);
+        CHECK(f.state().phase == net::DuelPhase::fight);
+    }
+}
