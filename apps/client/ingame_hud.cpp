@@ -216,6 +216,11 @@ constexpr char minimap_shader[] = R"(
         // Valorant minimap geometry: muted grey walls over a dark green-grey dish.
         const float3 map_rgb = lerp(float3(0.24, 0.26, 0.25), float3(0.63, 0.65, 0.63), map_col.rgb);
         out_col.rgb = lerp(out_col.rgb, map_rgb, map_col.a * 0.95);
+        // openVaim draws a 36 degree cone, 38 pixels long at 1080p.
+        if (r < 38.0 / 135.0 && vertex.local.y < 0.0 &&
+            abs(vertex.local.x) < -vertex.local.y * 0.3249197) {
+            out_col.rgb = lerp(out_col.rgb, float3(0.506, 0.929, 0.878), 0.16);
+        }
         out_col.a = max(out_col.a, map_col.a * 0.95) * edge_aa;
         return out_col;
     }
@@ -1209,18 +1214,31 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             float nx = right_m / view_radius_meters;
             float ny = -fwd_m / view_radius_meters;
             const float len = std::hypot(nx, ny);
-            const bool clamped = len > 0.92f;
+            const float edge = 1.f - 13.f / 135.f;
+            const bool clamped = len > edge;
             if (clamped && len > 1e-4f) {
-                nx = nx / len * 0.92f;
-                ny = ny / len * 0.92f;
+                nx = nx / len * edge;
+                ny = ny / len * edge;
             }
             const ImVec2 pt(mm_cx + nx * radius_px, mm_cy + ny * radius_px);
             const bool numbered = m.order > 0;
             // port: app/site/next/js/OkAdunfX.js:950 (f() circular minimap bot order dots) @91eb5be
             const float r_dot = (numbered ? (clamped ? 5.8f : 6.8f) : (clamped ? 3.8f : 4.5f)) * scale;
             const ImU32 col = m.enemy ? IM_COL32(255, 70, 85, 240) : IM_COL32(86, 232, 184, 240);
-            dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
-            dl->AddCircleFilled(pt, r_dot, col, 16);
+            if (clamped) {
+                const float angle = std::atan2(ny, nx);
+                const ImVec2 tip(pt.x + std::cos(angle) * 6.f * scale,
+                                 pt.y + std::sin(angle) * 6.f * scale);
+                const ImVec2 left(pt.x + (-std::cos(angle) * 5.f - std::sin(angle) * 5.f) * scale,
+                                  pt.y + (-std::sin(angle) * 5.f + std::cos(angle) * 5.f) * scale);
+                const ImVec2 right(pt.x + (-std::cos(angle) * 5.f + std::sin(angle) * 5.f) * scale,
+                                   pt.y + (-std::sin(angle) * 5.f - std::cos(angle) * 5.f) * scale);
+                dl->AddTriangleFilled(tip, left, right, col);
+                dl->AddTriangle(tip, left, right, IM_COL32(23, 36, 43, 255), 1.5f * scale);
+            } else {
+                dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
+                dl->AddCircleFilled(pt, r_dot, col, 16);
+            }
             if (numbered) {
                 const auto label = std::format("{}", m.order);
                 draw_centered_text(dl, f_small, 9.5f * scale, pt,
