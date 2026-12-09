@@ -1512,8 +1512,8 @@ SessionPresentation OnlineSession::presentation(
             double age;
         };
         constexpr Sample samples[]{
-            {"Bambooz", "Opponent", "jett", "neon", "vandal", KillFeedSide::self, KillFeedSide::enemy,
-             true, false, 6.05},
+            {"Teammate", "Opponent", "sage", "neon", "phantom", KillFeedSide::ally, KillFeedSide::enemy,
+             true, false, 3.9},
             {"Opponent", "Bambooz", "neon", "jett", "operator", KillFeedSide::enemy, KillFeedSide::self,
              false, true, 3.5},
             {"Bambooz", "Opponent", "jett", "neon", "sheriff", KillFeedSide::self, KillFeedSide::enemy,
