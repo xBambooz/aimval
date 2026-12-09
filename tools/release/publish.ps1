@@ -18,8 +18,9 @@ param(
     [switch] $KeepLauncher,
     [Parameter(ParameterSetName = 'Build')]
     [string] $GitHubRemote,
-    # GitHub branch the channel builds from: dev for Dev, main for Live.
-    [ValidateSet('dev', 'main')]
+    # GitHub branch the channel builds from: dev for Dev, main for Live. devtools is a local
+    # merge of GitHub devtools and GitHub dev made by sync-dev.ps1.
+    [ValidateSet('dev', 'devtools', 'main')]
     [string] $Branch
 )
 $ErrorActionPreference = 'Stop'
@@ -112,9 +113,23 @@ try {
     if ($GitHubRemote) {
         # The branch may advance while the build runs; the built commit only has to stay on it.
         # The next sync publishes the newer tip.
-        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote, "refs/heads/$Branch")
-        & git merge-base --is-ancestor HEAD FETCH_HEAD
-        if ($LASTEXITCODE -ne 0) {
+        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote,
+            "+refs/heads/${Branch}:refs/remotes/published/$Branch")
+        & git merge-base --is-ancestor HEAD "refs/remotes/published/$Branch"
+        $onGitHub = $LASTEXITCODE -eq 0
+        if (-not $onGitHub -and $Branch -eq 'devtools') {
+            # A local merge of devtools (first parent) and dev (second parent): both must be on GitHub.
+            Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote,
+                '+refs/heads/dev:refs/remotes/published/dev')
+            $parents = @((Invoke-Checked git @('rev-list', '--parents', '-n', '1', 'HEAD')) -split ' ')
+            if ($parents.Count -eq 3) {
+                & git merge-base --is-ancestor $parents[1] 'refs/remotes/published/devtools'
+                $toolsOk = $LASTEXITCODE -eq 0
+                & git merge-base --is-ancestor $parents[2] 'refs/remotes/published/dev'
+                $onGitHub = $toolsOk -and $LASTEXITCODE -eq 0
+            }
+        }
+        if (-not $onGitHub) {
             throw "The built commit is no longer on GitHub $Branch. Run the publisher again."
         }
     }
