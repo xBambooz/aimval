@@ -182,21 +182,46 @@ lower movement, the punch is not attenuated (`DXHU7cEs.js` `bO` is not scaled by
   weaker-after-stronger tests, plus server and prediction agreement. Compare recorded movement
   over successive hits in game. Do not change replacement rules until verified.
 
-## Victim camera reaction
+## Victim camera
 
-- AimVal: landing camera shake exists in `engine/render/viewmodel/procedural.hpp:79` and
-  sessions hold it, but this alone says nothing about victim hit flinch.
-- openVaim: victim hit reaction has not yet been traced.
-- VALORANT: the asset list includes `Blueprints/Weapons/LandingCameraShakeEffect`, which is
-  landing-specific and does not establish hit shake. Whether body or head hits cause victim
-  camera shake remains unknown. Absence has not been proven.
-- An asset-name search for tagging, camera shake, hit reaction, flinch and damage camera found
-  `Characters/_Core/BaseShooterCamera`, third-person body, head and leg hit-react animations,
-  and ability-specific camera shakes. Names alone cannot establish a victim camera effect or
-  prove one is absent; the damage path and native camera logic remain to be traced.
-- Next: trace player damage effects, camera effect classes and animation references, then
-  implement only any verified reaction. Test body and survivable head hits separately in game
-  with matched camera input, including shield and unshielded cases.
+Answer: VALORANT does shake the victim's camera when a bullet hits, but only for two cases, both proven in the cooked data. A headshot plays a hit roll from the damage type, and an Odin hit on a first person victim always plays a machine gun roll. Body and leg hits from every other weapon have no camera reaction. A hit roll cannot repeat within 0.75 s. Landing while still slowed by a hit tag adds a second, larger roll. The HUD damage direction indicator is separate and is not a camera effect.
+
+What exists (VALORANT 13.09, FModel/CUE4Parse kismet exports under `assets-local/_work/victimcam/`, tool `tools/skins/extract` `kismet` mode):
+
+- Damage type property `OnHitHeadshotCameraMod` and `OnHitMovingTargetCameraMod` (class references to a camera shake). Per weapon, with inheritance resolved (full table `build/validation/victim-camera/weapon-dmgtypes.txt`, from `Equippables/Guns/**/DmgType_*` and `Weapons/Pistol/DmgType_*`):
+  - Rifle roll on headshot: Vandal, Phantom, Bulldog, Warden, Guardian (`DmgType_RifleBase`), Sheriff (`DmgType_Revolver`), Operator, Marshal, Outlaw, Chamber's Headhunter and Tour De Force, Ares and Odin.
+  - Pistol roll on headshot: Classic, Ghost, Frenzy (`DmgType_PistolBase`), Spectre and Stinger (`DmgType_SubMachineGunBase`).
+  - Shotgun roll on headshot: Bucky, Judge, Shorty.
+  - Ares and Odin (`DmgType_LightMachineGun`, `DmgType_HeavyMachineGun`) also set the moving target mod to the machine gun roll. Neon's Overdrive laser (`DmgType_Sprinter_X_LightningGun`) sets both to null. Knife, abilities and all other damage types have no camera mod.
+- `Characters/_Core/BasePawn` function `ShouldAimPunch(DamageResponse)` wraps the native `ShooterCharacter::ShouldAimPunch` (kismet 0 to 472): a result of the Shotgun, Pistol or Rifle roll is returned as is. Otherwise it returns the machine gun roll when the damage type is exactly `DmgType_HeavyMachineGun` (Odin) and the pawn `IsFirstPerson`, else null. So Ares moving target hits are filtered out, and every Odin hit on a first person victim rolls, headshot or not.
+- BasePawn defaults: `MinimumTimeBetweenCameraHitRolls` 0.75 s and `CameraShakeDamageScalar` 0.1.
+- Shake classes in `Blueprints/Weapons/`, all `LegacyCameraShake` (angles in degrees, times in seconds, blend in then out):
+
+| Class | Duration | In | Out | Pitch | Yaw | Roll |
+|---|---|---|---|---|---|---|
+| RifleHitRollEffect | 0.2 | 0.05 | 0.15 | 4.5 | 0.35 | 5 |
+| PistolHitRollEffect | 0.225 | 0.0375 | 0.2625 | 3.25 | 0.225 | 4 |
+| ShotgunHitRollEffect | 0.15 | 0.0375 | 0.2625 | 2.75 | 0.225 | 1.75 |
+| MachineGunHitRollEffect | 0.175 | 0.025 | 0.15 | 3 | 0.35 | 2 |
+| LandWhileTaggedHitRollEffect | 0.4 | 0.025 | 0.375 | -3 | 0.5 | 12 |
+
+  Pitch and yaw use `EOO_OffsetMax` (full amplitude at the start), roll uses the default random initial offset. No `Frequency` is set on any of them, and no location or FOV oscillation (the landing effect has Z -40 cm, the hit rolls have none).
+- `Characters/_Core/Comp_CharacterFalling`: on landing, when `GetCharacterTaggingSlowPercent` is above 0, `ClientPlayAimpunchSimple(LandWhileTaggedHitRollEffect, LandingCameraShakeCurve(fallDistance), true)`; then, for the locally controlled or spectated pawn, `ClientPlayAimpunchSimple(LandingCameraShakeEffect, curve, false)` (the existing landing shake). The curve is (0,0), (25,0), (200,1), (400,2) in cm. Fall damage of 600 cm or more also applies `JumpLandSlowGameplayBuff` and plays `FXC_Character_FallDamage1P` (audio only).
+
+HUD, not camera: `DmgType_Base` has `ShowDamageDirection` and `ShowNormalDamageIndicators` (true by default, false for fall damage and the bomb plant explosion), `HUD_HitIndicator` is a texture, and `Characters/_Core/Gamepad/Haptics/.../FFE_DamageTaken_Percent_{20,60,80,100}` are controller rumble.
+
+Other camera shakes found, none triggered by a bullet hit: LandingCameraShakeEffect, ability shakes (`CameraShake_Clay_X_Fire`, `CameraShake_FishingHook_Fire`, `CameraShake_Terra_C_TimeSlowGrenade_Fire`, `CameraShake_Clay_Q_Fire`, `CameraShake_Pandemic_X_Casting`, `CameraShake_Clay_P_ShellShocked`, Cashew and AggroBot landing curves), `CameraShake_Global_Concussed` through `Comp_FXC_CameraShake`, knife `CameraShake_SimpleMovement` (every melee WhileEquipped FXC), and `CameraShake_DeceptionOrb`. `package_rdeps` of the five HitRoll classes returns only BasePawn (Shotgun, Pistol, Rifle, MachineGun results) and Comp_CharacterFalling (LandWhileTagged); the damage types reference them as properties.
+
+What is not proven:
+
+- The scale the native code passes with a hit roll. `CameraShakeDamageScalar` 0.1 is only a default on BasePawn; how damage maps to scale lives in native `ShooterCharacter` (`ClientPlayAimpunch`) and is not in the pak. AimVal uses scale 1 (the class as authored), provisional.
+- The `Frequency` default of an unset oscillator and the sign of the random roll. AimVal treats the oscillators as constant offsets under the blend envelope, the same reading the existing landing shake uses, with the roll sign random per hit.
+- Whether the cooldown starts on every hit or only on a played roll. AimVal starts it on a played roll.
+- Per hit versus per shot for shotguns (several pellets share the 0.75 s window anyway).
+
+Searched and not found: openVaim (`.upstream/open-aim` `app/site/next/js`, `app/site/local`) has no hit reaction on the local camera; `enemyShot` events only feed stats (`damageTaken`) and the death replay. In VALORANT data nothing referenced a camera shake from `BaseController`, `FXC_CameraControl`, `BaseShooterCamera` (an empty scene root) or the third person `TP_Core_HitReact_*` animations (those are what other players see). A name search for flinch, camera anim, camera effect, damage flash and hurt found no victim camera asset. Not exhaustively searched: every blueprint that might call `ClientPlayAimpunchSimple` (only the asset reference graph, which lists the five classes above).
+
+AimVal: Duels learn of damage from `HitEvent` with `victim == seat` (`apps/client/online_session.cpp`, drives `DrillShotEffects::damage_from` for the HUD) and Drills from `DrillEnemyShot` (`apps/client/drill_session.cpp`). The model is `HitRollShake` in `engine/render/viewmodel/procedural.hpp`; it feeds the same camera roll and pitch path as `LandingCameraShake`.
 
 ## Weapon inspect
 
