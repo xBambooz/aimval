@@ -1,5 +1,11 @@
 # Handoff
 
+## Duel spawns under the map and map z-fighting 2026-12-09
+
+- Spawn cause (measured): the old snap accepted any floor within about 4.6 m of the authored height, moving 164 of 526 sides vertically (111 by more than 0.5 m, 24 by more than 2 m, mostly down to lower planes), and nothing checked the art mesh (`movement.projectiles`) overhead. Fix: `maxFloorSnap = 0.75`, `SpawnFault::headroom`, crowding check, same conditions in the runtime sampler (`duels.cpp`). Passing scenes: 311 total, 263 with the old snap, 156 now. The 155 rejected scenes need editor fixes (reasons per scene in `build/validation/duel-spawn-zfight/`). Check tools: `aimval_tests --check-scenes <map> <file> [--strict]`, `--diagnose-scenes`.
+- Z-fight cause (measured): materials on the same plane tied the depth test (decals, blend and cutout trim, `__VB` variants, duplicated kits). `engine/render/src/map_depth_layer.hpp` gives each material a layer (surface, trim, paint) and a hashed sub step; `static_map.cpp` applies it as depth bias. `fan_overlapping_layers` (map_data.cpp) lifts coplanar layers 2 mm each. Audit: `aimval_tests --audit-map-overlaps <pack>`; tied coplanar pairs 162,913 to 24,826 over 11 packs.
+- Server validation and spawn code changed, protocol AV16 unchanged: the live game server needs a redeploy after the client is published.
+
 ## Fix round 2026-12-09b (Opus lead, Terra and Sonnet workers)
 
 - Dev sync re-enabled by Ryan's go at 0a549c64. Shared worker rules: `build/tmp/round-2026-12-09b.md` (git-ignored); workers merge into main themselves and flag server or protocol changes.

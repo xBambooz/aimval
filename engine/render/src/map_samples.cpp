@@ -1,6 +1,7 @@
 #include "av/render/static_map.hpp"
 
 #include "map_data.hpp"
+#include "map_depth_layer.hpp"
 #include "map_pvs.hpp"
 
 #include <algorithm>
@@ -244,8 +245,14 @@ std::string audit_map_overlaps(const std::filesystem::path& path)
         return (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
     };
     unsigned exact = 0, near_pairs = 0, same_material = 0, flat_close = 0;
+    unsigned coplanar = 0, tied_before = 0, tied_after = 0;
     std::map<std::pair<std::string, std::string>, unsigned> by_material;
     std::vector<std::string> samples;
+    const auto material_alpha = [&](unsigned batch) {
+        const auto m = geometry.batches[batch].material;
+        return m < pack.scene.materials.size() ? pack.scene.materials[m].alpha_mode
+                                               : assets::AlphaMode::opaque;
+    };
     const auto material_name = [&](unsigned batch) {
         const auto m = geometry.batches[batch].material;
         return m < pack.scene.materials.size() ? pack.scene.materials[m].name : std::string("?");
@@ -274,7 +281,25 @@ std::string audit_map_overlaps(const std::filesystem::path& path)
                         const auto ma = material_name(t.batch);
                         const auto mb = material_name(o.batch);
                         if (ma == mb) ++same_material;
-                        ++by_material[{std::min(ma, mb), std::max(ma, mb)}];
+                        // A pair ties in the depth test when both sit on the same plane within
+                        // 4 mm and share a depth layer. Two blended layers never write depth.
+                        if (dist < .004f) {
+                            ++coplanar;
+                            const auto salt_a = static_cast<unsigned>(
+                                geometry.batches[t.batch].atlas + 1);
+                            const auto salt_b = static_cast<unsigned>(
+                                geometry.batches[o.batch].atlas + 1);
+                            const auto am = material_alpha(t.batch);
+                            const auto bm = material_alpha(o.batch);
+                            const bool both_blend = am == assets::AlphaMode::blend &&
+                                                    bm == assets::AlphaMode::blend;
+                            if (!both_blend && legacy_depth_state(ma) == legacy_depth_state(mb))
+                                ++tied_before;
+                            if (!both_blend && depth_state(ma, am, salt_a) == depth_state(mb, bm, salt_b)) {
+                                ++tied_after;
+                                ++by_material[{std::min(ma, mb), std::max(ma, mb)}];
+                            }
+                        }
                         if (samples.size() < 12 && dist < .002f) {
                             char text[200];
                             std::snprintf(text, sizeof text, "  at (%.2f %.2f %.2f) %s vs %s",
@@ -287,11 +312,14 @@ std::string audit_map_overlaps(const std::filesystem::path& path)
     std::string report = id + ": triangles " + std::to_string(tris.size()) + ", exact coplanar pairs " +
                          std::to_string(exact) + ", within 2 cm " + std::to_string(near_pairs) +
                          ", same material " + std::to_string(same_material) +
-                         ", flat pairs under 1.5 mm " + std::to_string(flat_close) + "\n";
+                         ", flat pairs under 1.5 mm " + std::to_string(flat_close) +
+                         "\n  coplanar within 4 mm " + std::to_string(coplanar) +
+                         ", tied in depth before " + std::to_string(tied_before) +
+                         ", tied now " + std::to_string(tied_after) + "\n";
     std::vector<std::pair<unsigned, std::pair<std::string, std::string>>> top;
     for (const auto& [names, count] : by_material) top.push_back({count, names});
     std::ranges::sort(top, std::greater{});
-    for (std::size_t i = 0; i < std::min<std::size_t>(top.size(), 8); ++i) {
+    for (std::size_t i = 0; i < std::min<std::size_t>(top.size(), 40); ++i) {
         report += "  " + std::to_string(top[i].first) + " x " + top[i].second.first + " | " + top[i].second.second + "\n";
     }
     for (const auto& line : samples) report += line + "\n";
