@@ -316,7 +316,7 @@ void DrillShotEffects::configure(const nlohmann::json& headshot)
 void DrillShotEffects::expire(double seconds)
 {
     std::erase_if(decals_, [seconds](const DrillDecal& decal) {
-        return decal.predicted && seconds - decal.seconds >= impact_flash_lifetime;
+        return seconds - decal.seconds >= DrillDecal::lifetime;
     });
     std::erase_if(tracers_, [seconds](const DrillTracer& tracer) {
         return seconds - tracer.seconds >= (tracer.look ? tracer.look->lifetime : tracer_lifetime);
@@ -370,9 +370,22 @@ void DrillShotEffects::add_tracer(DrillTracer tracer)
     tracers_.push_back(std::move(tracer));
 }
 
+float DrillDecal::opacity(double now) const
+{
+    return static_cast<float>(std::clamp((lifetime - (now - seconds)) / .25, 0., 1.));
+}
+
+void DrillShotEffects::add_decal(const WallImpact& impact, const Vec3& origin, double seconds,
+                                std::optional<std::uint32_t> prediction)
+{
+    const double distance = glm::length(impact.point - origin);
+    const double size = .22 * std::lerp(1., 2.5, std::clamp((distance - 7.) / 30., 0., 1.));
+    decals_.push_back({impact, seconds, size, prediction});
+}
+
 void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim, double seconds,
                            bool predicted, std::span<const DrillBot> bots,
-                           std::string_view weapon, std::string_view skin)
+                           std::string_view weapon, std::string_view skin, std::uint32_t shot_id)
 {
     const Vec3 right{std::cos(aim.yaw), 0, -std::sin(aim.yaw)};
     const auto view = av::map_forward(float(aim.yaw), float(aim.pitch));
@@ -406,10 +419,8 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
         if (draw_tracer)
             add_tracer({next_tracer_id_++, pellet.origin + offset * scale, end, seconds, look});
         for (const auto& impact : pellet.holes) {
-            if (decals_.size() == max_decals) {
-                decals_.erase(decals_.begin());
-            }
-            decals_.push_back({impact, seconds, predicted});
+            add_decal(impact, pellets.front().origin, seconds, predicted ? std::optional{shot_id}
+                                                                        : std::nullopt);
         }
         if (!predicted && pellet.first) {
             spawn_hit(*pellet.first, pellet.direction);
@@ -437,10 +448,16 @@ void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double 
         const auto end = shot.contact ? impact : origin + direction * (look ? 200.0 : 100.0);
         add_tracer({0, origin, end, seconds, look});
     }
+    double born = seconds;
+    if (own_prediction) {
+        std::erase_if(decals_, [&](const DrillDecal& decal) {
+            if (decal.prediction != shot.shot) return false;
+            born = std::min(born, decal.seconds);
+            return true;
+        });
+    }
     if (shot.contact && glm::dot(normal, normal) > 1e-6) {
-        if (decals_.size() == max_decals) decals_.erase(decals_.begin());
-        // The predicted spark already covered the immediate flash when this is our shot.
-        decals_.push_back({{impact, normal}, seconds - (own_prediction ? impact_flash_lifetime : 0)});
+        add_decal({impact, normal}, origin, born);
     }
 }
 
@@ -451,10 +468,6 @@ void DrillShotEffects::add_remote(const PelletResult& shot, double seconds, std:
         const auto end = shot.first ? shot.first->point :
             shot.origin + shot.direction * (look ? 200.0 : std::min(shot.range, 100.0));
         add_tracer({0, shot.origin, end, seconds, look});
-    }
-    for (const auto& contact : shot.holes) {
-        if (decals_.size() == max_decals) decals_.erase(decals_.begin());
-        decals_.push_back({contact, seconds});
     }
 }
 
@@ -1040,6 +1053,9 @@ void set_viewmodel_fire(av::ViewmodelInput& view, const WeaponState& previous,
     view.fire_burst_span = static_cast<float>((shots.last_tick - shots.first_tick) * tick_seconds);
     view.fire_burst_index = shots.index;
     view.fire_heavy = shots.heavy;
+    view.muzzle_zoomed = shots.zoomed;
+    view.muzzle_spread = shots.spread_degrees;
+    view.muzzle_firing_error = shots.firing_degrees;
     const double rate = current.zoomLevel > 0 ? weapon.zoomFireRate : weapon.fireRate;
     view.fire_interval_seconds = shots.interval_ticks > 0
         ? static_cast<float>(shots.interval_ticks * tick_seconds)

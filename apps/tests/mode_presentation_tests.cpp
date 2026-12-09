@@ -955,16 +955,16 @@ TEST_CASE("mode_presentation")
     std::ofstream(validation / "d9-drill-solo-audio.json") << audio_log.dump(2) << '\n';
 }
 
-TEST_CASE("D7 shot confirmation preserves the predicted tracer and replaces the spark with a decal")
+TEST_CASE("D7 shot confirmation preserves the predicted tracer and corrects the decal")
 {
     DrillShotEffects effects;
     PelletResult predicted;
     predicted.direction = {0, 0, -1};
     predicted.holes.push_back({{0, 0, -5}, {0, 0, 1}});
-    effects.add(std::span(&predicted, 1), {}, 0, true);
+    effects.add(std::span(&predicted, 1), {}, 0, true, {}, {}, {}, 10);
     REQUIRE(effects.tracers().size() == 1);
     REQUIRE(effects.decals().size() == 1);
-    CHECK(effects.decals().front().predicted);
+    CHECK(effects.decals().front().prediction == 10);
     CHECK(effects.bursts().empty());
 
     av::net::ShotEvent shot{10, 0, 1, {0, 0, 0}, {0, 0, -1},
@@ -973,7 +973,8 @@ TEST_CASE("D7 shot confirmation preserves the predicted tracer and replaces the 
     REQUIRE(effects.tracers().size() == 1);
     effects.expire(.08);
     REQUIRE(effects.decals().size() == 1);
-    CHECK_FALSE(effects.decals().front().predicted);
+    CHECK_FALSE(effects.decals().front().prediction.has_value());
+    CHECK(effects.decals().front().seconds == 0.);
     CHECK(effects.decals().front().impact.point.z == -4);
     CHECK(effects.bursts().empty());
 
