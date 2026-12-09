@@ -289,6 +289,10 @@ Options parse(int argc, wchar_t** argv)
             } else if (value == L"duel-summary") {
                 result.menu_capture = Screen::duel_summary;
                 result.rml_ui = true;
+            } else if (value == L"duel-lobby") {
+                // Needs --lobby and --join <code>: the capture waits for the joined lobby.
+                result.menu_capture = Screen::duel_lobby;
+                result.rml_ui = true;
             } else {
                 throw std::runtime_error("Unknown menu screen");
             }

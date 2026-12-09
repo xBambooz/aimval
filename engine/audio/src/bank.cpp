@@ -349,6 +349,18 @@ Bank::Bank(const std::filesystem::path& root)
             announcer_.push_back(std::move(line));
         }
     }
+    const auto ui_file = root / "data/audio/lobby-sfx.json";
+    if (std::filesystem::is_regular_file(ui_file)) {
+        const auto manifest = read_json(ui_file);
+        ui_gain_ = manifest.value("volume", 1.f);
+        for (const auto& [event, entry] : manifest.at("events").items()) {
+            AnnouncerLine line;
+            line.event = event;
+            line.source = entry.value("event", std::string{});
+            line.clip = "media/lobby/" + event + ".wav";
+            ui_lines_.push_back(std::move(line));
+        }
+    }
     const auto ambience_file = root / "data" / "map-ambience.json";
     std::error_code ambience_error;
     if (std::filesystem::is_regular_file(ambience_file, ambience_error)) {
@@ -560,6 +572,9 @@ std::vector<std::string> Bank::references() const
     }
     for (const auto& line : announcer_) {
         if (!line.clip.empty() && resolve(line.clip)) refs.insert(line.clip);
+    }
+    for (const auto& line : ui_lines_) {
+        if (resolve(line.clip)) refs.insert(line.clip);
     }
     refs.insert(headhunter_fire.begin(), headhunter_fire.end());
     refs.insert(warden_fire.begin(), warden_fire.end());
@@ -900,6 +915,24 @@ bool Bank::play_announcer(Mixer& mixer, std::string_view event, float volume)
     if (!path) return false;
     return mixer.play(*path, announcer_gain_ * std::clamp(volume, 0.f, 1.f), 1, {},
                       VoiceGroup::announcer);
+}
+
+const AnnouncerLine* Bank::ui_line(std::string_view event) const
+{
+    for (const auto& line : ui_lines_) {
+        if (line.event == event) return &line;
+    }
+    return nullptr;
+}
+
+bool Bank::play_ui(Mixer& mixer, std::string_view event, float volume)
+{
+    const auto* line = ui_line(event);
+    if (!line) return false;
+    const auto path = resolve(line->clip);
+    if (!path) return false;
+    return mixer.play(*path, ui_gain_ * std::clamp(volume, 0.f, 1.f), 1, {},
+                      VoiceGroup::feedback);
 }
 
 bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view skin,

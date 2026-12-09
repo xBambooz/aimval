@@ -147,6 +147,7 @@ function devAssets(add, stage) {
         'media/prelude-chaos-vandal': /\.(wav|ogg|mp3|json)$/,
         'media/kuronami-vandal': /\.(wav|ogg|mp3|json)$/,
         'media/announcer': /\.wav$/, // Duel announcer lines
+        'media/lobby': /\.wav$/, // Duel lobby join, leave, chat and match found sounds
         'ui/ads/demonstone': /\.png$/,
         'ui/ads/kuronami-vandal': /\.png$/,
         'ui/hud': /\.png$/,
