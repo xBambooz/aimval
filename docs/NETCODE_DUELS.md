@@ -196,6 +196,9 @@ Implementation notes (`engine/net/src/rooms.cpp`, tests in `apps/tests/net_arena
   `capacity`) when the game server lists an arena, `/party join` returns `started` and `/join`
   returns the token for it. Without an arena (or an AV16 server) nothing is listed. Only the Node
   lobby does this, `services/lobby-rs` is not updated.
+- Captures: `node tools/server/capture-arena.mjs build/release` runs a loopback server with the arena,
+  the real lobby and the real client on monitor 2 with the Duel bot as opponent, and writes
+  `waiting.png` and `paired.png` through `AIMVAL_TEST_ARENA_SHOT`.
 - Tests cover pairing (2, 3 and 8 players, rotation, no immediate rematch, capacity), `MapBusy`
   retry, leave and rejoin mid duel, per pod visibility and event isolation, and the lobby listing.
 
