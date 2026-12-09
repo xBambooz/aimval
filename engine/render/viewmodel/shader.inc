@@ -365,4 +365,50 @@ float4 ps_ads_ring(Pixel i) : SV_Target {
     float3 c = lerp(emissive.rgb * 1.25, float3(1, 1, 1), core * .85);
     return float4(c, clamp(smoothstep(lo, .62, m) * emissive.w, 0, .97));
 }
+
+)HLSL" R"HLSL(
+// Gaia reticle mask: Catmull-Rom over the 128x512 projector mask (gaia-runtime.mjs maskBicubic).
+float4 gaia_weights(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return float4(-.5 * t + t2 - .5 * t3, 1. - 2.5 * t2 + 1.5 * t3,
+                  .5 * t + 2. * t2 - 1.5 * t3, -.5 * t2 + .5 * t3);
+}
+
+float gaia_mask(float2 uv) {
+    uint w, h;
+    colorMap.GetDimensions(w, h);
+    float2 size = float2(w, h);
+    float2 p = uv * size - .5;
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    float4 wx = gaia_weights(f.x);
+    float4 wy = gaia_weights(f.y);
+    int2 last = int2(w, h) - 1;
+    float result = 0;
+    [unroll] for (int y = 0; y < 4; ++y) {
+        [unroll] for (int x = 0; x < 4; ++x) {
+            int2 texel = clamp(int2(cell) + int2(x - 1, y - 1), int2(0, 0), last);
+            result += colorMap.Load(int3(texel, 0)).r * wx[x] * wy[y];
+        }
+    }
+    return saturate(result);
+}
+
+// Gaia crystal reticle on the Lens bone: emissive is hue and visibility.
+float4 ps_gaia_sight(Pixel i) : SV_Target {
+    float field = gaia_mask(i.uv);
+    float edge = max(fwidth(field) * .6, .003);
+    float core = smoothstep(.03 - edge, .75 + edge, field);
+    float alpha = emissive.w * clamp(core * .8 + field * .12, 0., .94);
+    float3 radiance = lerp(emissive.rgb * 1.35, float3(1, 1, 1), core * .16);
+    return float4(srgb(radiance * alpha), alpha);
+}
+
+// Gaia wing projector, additive: faint beam from the same mask.
+float4 ps_gaia_projector(Pixel i) : SV_Target {
+    float field = gaia_mask(i.uv);
+    float alpha = emissive.w * field * field * .22;
+    return float4(srgb(emissive.rgb * .65 * alpha), alpha);
+}
 )HLSL"

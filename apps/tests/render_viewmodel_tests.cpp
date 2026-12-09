@@ -1016,6 +1016,13 @@ TEST_CASE("collection sights route by skin and gun like upstream")
     CHECK(gaia.normal_texture == "aim-viewmodel/gaia-reflex-white-normal.png");
     CHECK(gaia.orm_texture == "aim-viewmodel/gaia-reflex-white-orm.png");
     CHECK(gaia.mesh_visible);
+    // The crystal reticle and wing projectors share one mask in every variant and ship in the pack.
+    CHECK(gaia.projector_texture == "aim-viewmodel/gaia-reflex-projector.png");
+    const auto gaia_packs = av::sight::device_packs();
+    const auto gaia_pack = std::ranges::find(gaia_packs, "gaia-reflex-white",
+                                             &av::sight::DevicePack::id);
+    REQUIRE(gaia_pack != gaia_packs.end());
+    CHECK(std::ranges::find(gaia_pack->files, gaia.projector_texture) != gaia_pack->files.end());
     CHECK(route("viewmodel", "gaia-vandal-orange", "", true).variant == "orange");
     CHECK(route("viewmodel", "gaia-vandal-blue", "", true).variant == "blue");
 
