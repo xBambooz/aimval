@@ -691,6 +691,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
     int buy_menu_frames = 0;
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
+    std::optional<std::filesystem::path> arena_shot_dir;
+    if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
+        arena_shot_dir = std::filesystem::path(folder);
+    bool arena_waiting_shot = false, arena_paired_shot = false;
+    unsigned arena_shot_frames = 0;
     RenderStageTracker stage_tracker;
 
     // Dev aids for near camera checks (docs/NEAR_CAMERA_FLICKER_SPEC.md): AIMVAL_CAMERA_TRACE
@@ -948,6 +953,25 @@ nlohmann::json run(const Options& options, const Settings& settings,
             duel_smoke_image = {{"file", output.filename().string()}, {"phase", "fight"},
                                 {"tick", *frame.duel_smoke_tick},
                                 {"width", renderer.width()}, {"height", renderer.height()}};
+        }
+        // Dev aid for arena captures: AIMVAL_TEST_ARENA_SHOT=<folder> saves waiting.png once
+        // the arena reports no opponent and paired.png once a Duel fight with one is running.
+        if (online && arena_shot_dir) {
+            const auto& latest = online->client().latest();
+            const bool waiting = latest.arenaWaiting;
+            const bool fighting = !waiting && latest.duel &&
+                latest.duel->phase == av::net::DuelPhase::fight;
+            auto& taken = waiting ? arena_waiting_shot : arena_paired_shot;
+            if ((waiting || fighting) && !taken && ++arena_shot_frames > 90) {
+                const auto output = *arena_shot_dir / (waiting ? "waiting.png" : "paired.png");
+                auto temporary = output;
+                temporary += ".tmp";
+                save_render_target_png(temporary, renderer.device(), renderer.context(),
+                                       renderer.target());
+                std::filesystem::rename(temporary, output);
+                taken = true;
+            }
+            if (!waiting && !fighting) arena_shot_frames = 0;
         }
         if (profiling) {
             pass_profiler->end_pass(renderer.context());
