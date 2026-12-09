@@ -495,6 +495,7 @@ void IngameHud::load_sprites()
     (void)load_sprite("ui/hud/killfeed/headshot.png", killfeed_headshot_);
     (void)load_sprite("ui/hud/killfeed/wallpen.png", killfeed_wallpen_);
     (void)load_sprite("ui/hud/killfeed/me_border.png", killfeed_me_border_);
+    (void)load_sprite("ui/hud/killfeed/gradient.png", killfeed_gradient_);
     static constexpr std::array<const char*, 21> weapon_ids{
         "vandal", "phantom", "bulldog", "guardian", "warden", "classic", "shorty", "frenzy",
         "ghost", "bandit", "sheriff", "stinger", "spectre", "bucky", "judge", "marshal",
@@ -580,8 +581,9 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         const float bottom = top + row_h * scale;
         row_top += (row_h + row_gap) * scale;
 
-        const auto killer_colors = killfeed_colors(row.killer_side);
-        const auto victim_colors = killfeed_colors(row.victim_side);
+        const bool same_team = (row.killer_side == KillFeedSide::enemy) == (row.victim_side == KillFeedSide::enemy);
+        const auto killer_colors = killfeed_participant_colors(row.killer_side, same_team);
+        const auto victim_colors = killfeed_participant_colors(row.victim_side, same_team, true);
         const auto killer_name = fit_name(row.killer_name);
         const auto victim_name = fit_name(row.victim_name);
         const auto* weapon = weapon_icon(row.weapon);
@@ -612,28 +614,38 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
 
         // Self marker: accent bar at the outer edge, top and bottom lines fading inward, diamond.
         const auto marker = [&](bool on_left, float x0, float x1) {
-            const auto& c = on_left ? killer_colors : victim_colors;
-            const ImU32 on = color(c.tertiary, a), off = color(c.tertiary, 0.f);
+            const std::array<float, 3> border{231.f / 255.f, 236.f / 255.f, 119.f / 255.f};
+            const ImU32 on = color(border, a), off = color(border, 0.f);
             const float line = 2.f * scale;
             if (on_left) {
                 dl->AddRectFilled({x0, band_top}, {x0 + line, band_bottom}, on);
-                dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, on, off, off, on);
-                dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, on, off, off, on);
+                if (killfeed_gradient_.view) {
+                    dl->AddImage(tex(killfeed_gradient_), {x0, top}, {x1, top + line}, {0, 0}, {1, 1}, on);
+                    dl->AddImage(tex(killfeed_gradient_), {x0, bottom - line}, {x1, bottom}, {0, 0}, {1, 1}, on);
+                } else {
+                    dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, on, off, off, on);
+                    dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, on, off, off, on);
+                }
             } else {
                 dl->AddRectFilled({x1 - line, band_top}, {x1, band_bottom}, on);
-                dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, off, on, on, off);
-                dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, off, on, on, off);
+                if (killfeed_gradient_.view) {
+                    dl->AddImage(tex(killfeed_gradient_), {x0, top}, {x1, top + line}, {1, 0}, {0, 1}, on);
+                    dl->AddImage(tex(killfeed_gradient_), {x0, bottom - line}, {x1, bottom}, {1, 0}, {0, 1}, on);
+                } else {
+                    dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, off, on, on, off);
+                    dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, off, on, on, off);
+                }
             }
             if (killfeed_me_border_.view) {
                 const float d = 24.f * scale, cy = (top + bottom) * .5f;
                 const float dx = on_left ? x0 - d * .5f : x1 - d * .5f;
                 dl->AddImage(tex(killfeed_me_border_), {dx, cy - d * .5f}, {dx + d, cy + d * .5f},
                              on_left ? ImVec2(0.f, 0.f) : ImVec2(1.f, 0.f),
-                             on_left ? ImVec2(1.f, 1.f) : ImVec2(0.f, 1.f), color(c.tertiary, a));
+                             on_left ? ImVec2(1.f, 1.f) : ImVec2(0.f, 1.f), on);
             }
         };
-        if (row.killer_side == KillFeedSide::self) marker(true, left, arrow_x);
-        if (row.victim_side == KillFeedSide::self) marker(false, victim_x, right_edge);
+        if (killfeed_me_border(row.killer_side)) marker(true, left, arrow_x);
+        if (killfeed_me_border(row.victim_side)) marker(false, victim_x, right_edge);
 
         // Killer half: portrait, name, weapon, wallbang, headshot.
         float x = left;
@@ -685,9 +697,9 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
                          {1.f, 0.f}, {0.f, 1.f}, IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
         }
 
-        // InAnim: a white overlay that holds for 50 ms, then fades out.
+        // InAnim: the left participant's primary color fades out.
         if (row.flash > 0.f) {
-            dl->AddRectFilled({left, top}, {right_edge, bottom}, IM_COL32(255, 255, 255, static_cast<int>(255.f * row.flash * a)));
+            dl->AddRectFilled({left, top}, {right_edge, bottom}, color(killer_colors.primary, row.flash * a));
         }
     }
 }

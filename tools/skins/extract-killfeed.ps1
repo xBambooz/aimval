@@ -40,7 +40,7 @@ try {
     $env:AIMVAL_FMODEL = Join-Path $root 'FModel'
     $feed = 'UI/InGame/HUD/KillCallout/KillFeed_Assists/Textures'
     $pattern = "$feed/KillfeedIcons/|$feed/CharacterPortraits/|$feed/TX_Killfeed_Point|" +
-        'UI/Shared/Icons/Character/Kilfeed/TX_Killfeed_'
+        'UI/Shared/Icons/Character/Kilfeed/TX_Killfeed_|UI/Screens/OutOfGame/Pregame/CharacterSelectV2/Assets/tx_LtoR_Gradient'
     Push-Location -LiteralPath $bin
     try {
         & $exe export $pattern $work ue
@@ -68,6 +68,7 @@ try {
     & $copy "$feed/KillfeedIcons/TX_Kilfeed_Headshot.png" (Join-Path $dst 'headshot.png')
     & $copy "$feed/KillfeedIcons/TX_Kilfeed_WallPen.png" (Join-Path $dst 'wallpen.png')
     & $copy "$feed/KillfeedIcons/TX_Killfeed_MeBorder.png" (Join-Path $dst 'me_border.png')
+    & $copy 'UI/Screens/OutOfGame/Pregame/CharacterSelectV2/Assets/tx_LtoR_Gradient.png' (Join-Path $dst 'gradient.png')
 
     # Portrait id (the file name under portraits/) to the exported texture name.
     $shared = 'UI/Shared/Icons/Character/Kilfeed'
