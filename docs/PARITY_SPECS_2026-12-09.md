@@ -11,9 +11,22 @@ not committed. The game guard reported no game running before extraction.
   map radius of 135, origin margins 12 and 40, 90 meter view radius and 18 pixel arrow, all
   scaled by height divided by 1080. Map PNG and transform metadata load at lines 713 and 735.
   Rotation off is unsupported, `game/services/valorant_import.cpp:308`.
-- openVaim: `app/site/next/js/OkAdunfX.js:950` contains a canvas minimap component with
-  rotate and centered options, player icon, sound rings, and bot markers. The exact widget
-  geometry and view cone need tracing before claiming parity.
+- openVaim: `app/site/next/js/OkAdunfX.js:950` draws a circular canvas with a white ring at
+  38% opacity. Centered mode clips the map two device pixels inside the circle, keeps the
+  player at its center, and optionally rotates the map. The view cone is 38 device pixels
+  long, spans 36 degrees and uses rgba(129, 237, 224, 0.16). The portrait has a radius of
+  6 to 9 pixels and a directional teal triangle. Noncentered mode displays the whole map at
+  80% of the canvas size and places the player at its map coordinate. Centered and vision
+  cones default on at the component level. The map uses 90% opacity and brightness 1.3.
+- In the same component, living bots use red circles of radius 4.2 or 6.5 pixels with a dark
+  1.5 pixel outline; offscreen bots become directional triangles inset 13 pixels. Down markers
+  are omitted beyond the edge. Centered mode draws white sound rings in map space. Region
+  names are disabled on the small map in this source. Sizes here are device-pixel scaled.
+- The canvas size is clamped to 140 to 320 CSS pixels and zoom to 1 to 5 in steps of 0.25,
+  `app/site/next/js/BiMsX6Xn.js:19`. In centered mode the scale is 1.5 times zoom CSS pixels
+  per world meter, as derived from the transform in `OkAdunfX.js:950` and the 1.5 constant
+  in `BiMsX6Xn.js:19`. The saved defaults there are size 190, zoom 1.5, centered on,
+  rotation off, vision cones on and region names on. Widget placement still needs tracing.
 - VALORANT: extracted `ShooterGame/Content/UI/Screens/InGame/HUD/Minimap/Widgets/`
   `ShooterCharacterMinimapWidget` and `VisionConesWidget`. The inspector identifies the
   former as 115 exports and the latter as three. Layout values and parent widget remain unknown.
