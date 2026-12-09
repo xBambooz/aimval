@@ -21,8 +21,8 @@
 namespace aimval {
 namespace {
 
-constexpr std::array<const char*, 7> settings_tabs{
-    "Sensitivity", "Crosshair", "Keybinds", "Video", "Audio", "Language", "Import"
+constexpr std::array<const char*, 6> settings_tabs{
+    "Sensitivity", "Crosshair", "Keybinds", "Video", "Audio", "Language"
 };
 
 constexpr std::array<std::pair<const char*, const char*>, 28> keybind_actions{{
@@ -44,39 +44,6 @@ constexpr std::array<const char*, 9> xh_colors{
 constexpr std::array<const char*, 8> xh_hex{
     "#ffffff", "#00ff00", "#7fff00", "#dfff00", "#ffff00", "#00ffff", "#ff00ff", "#ff0000"
 };
-
-std::vector<std::filesystem::path> pick_valorant_files(HWND window)
-{
-    std::array<wchar_t, 32768> files{};
-    const auto directory = valorant_config_root();
-    OPENFILENAMEW picker{};
-    picker.lStructSize = sizeof(picker);
-    picker.hwndOwner = window;
-    picker.lpstrFilter = L"VALORANT settings\0*.ini;*.json\0\0";
-    picker.lpstrFile = files.data();
-    picker.nMaxFile = static_cast<DWORD>(files.size());
-    picker.lpstrInitialDir = directory.c_str();
-    picker.lpstrTitle = L"Choose settings from one VALORANT account";
-    picker.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
-        OFN_ALLOWMULTISELECT | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&picker)) {
-        if (CommDlgExtendedError()) {
-            throw std::runtime_error("Could not open the settings picker.");
-        }
-        return {};
-    }
-    const std::filesystem::path first(files.data());
-    const wchar_t* next = files.data() + wcslen(files.data()) + 1;
-    if (!*next) {
-        return {first};
-    }
-    std::vector<std::filesystem::path> result;
-    while (*next) {
-        result.push_back(first / next);
-        next += wcslen(next) + 1;
-    }
-    return result;
-}
 
 nlohmann::json& active_crosshair_node(nlohmann::json& root, std::string_view scope)
 {
@@ -145,6 +112,9 @@ void PlayerScreens::update_settings()
             "<button action='st-tab' index='{}' class='st-tab es-control {}'>{}</button>",
             i, i == active_tab ? "es-red-left es-red-wash" : "", t(settings_tabs[i]));
     }
+    // port: app/valorant-import-ui.js:160-165 @ e2f5531
+    tabs_rml += std::format("<button action='vi-open' class='st-tab st-import es-quiet es-red-left'>"
+                            "{}</button>", t("Import VALORANT settings"));
     set_text(document_, "st-tabs", tabs_rml);
 
     const auto num_row = [&](std::string_view id, std::string_view label, const std::string& display,
@@ -517,6 +487,9 @@ void PlayerScreens::update_settings()
         }
         body += "</div></div>";
     } else if (active_tab == 2) {
+        body += toggle_row("ctl-invert-y", "", "Invert mouse Y", menus_.settings_.invert_mouse_y);
+        body += toggle_row("ctl-default-walk", "", "Default movement: walk",
+                           menus_.settings_.default_to_walk);
         body += std::format(
             "<div class='st-row es-panel es-line'>"
             "<span class='st-row-label es-text'>{}</span>"
@@ -616,7 +589,7 @@ void PlayerScreens::update_settings()
         const auto active_preset = effective_graphics_preset(menus_.settings_);
         body += "<div class='st-row es-panel es-line'>" +
                 video_label("Graphics preset", VideoChoice::graphics_preset,
-                            "Compatibility sets sun shadows off, anti-aliasing off, 2 nearest map lamps, map culling on, and Interface Performance.") +
+                            "Compatibility trades shadows and smoothing for speed") +
                 "<div class='st-seg'>";
         constexpr std::array<std::pair<GraphicsPreset, const char*>, 4> preset_items{{
             {GraphicsPreset::compat, "Compatibility"},
@@ -639,7 +612,7 @@ void PlayerScreens::update_settings()
             "<button action='vid-interface' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
             video_label("Interface", VideoChoice::interface_mode,
-                        "Enhanced: full panel look. Performance: solid panels and fewer effects."),
+                        "Performance uses solid panels and fewer effects"),
             menus_.settings_.interface_mode == InterfaceMode::enhanced ? "es-red-wash" : "",
             t("Enhanced"),
             menus_.settings_.interface_mode == InterfaceMode::performance ? "es-red-wash" : "",
@@ -702,6 +675,7 @@ void PlayerScreens::update_settings()
                       VideoChoice::map_textures);
         body += toggle_row("vid-sun-shadows", "", "Sun shadows", menus_.settings_.sun_shadows,
                            VideoChoice::sun_shadows);
+        body += toggle_row("vid-vsync", "", "VSync", menus_.settings_.vsync, VideoChoice::vsync);
         body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
         body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
@@ -870,8 +844,6 @@ void PlayerScreens::update_settings()
         // port: app/video-settings.js:101-105 @91eb5be.
         video_choices("Sky background", "vid-skybox", menus_.settings_.skybox ? 1 : 0,
                       std::array{"Original", "Autumn Field"}, std::array{0, 1});
-        body += std::format("<div class='es-muted' style='margin-top:8px;'>{}</div>",
-                            t("Display mode, Monitor, FPS cap, NVIDIA Reflex, Pipeline, Anti-aliasing, Map lamps, and Sun shadows changes require restart."));
         body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>", t("Stats"));
         body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
                 t("Network buffering") + "</span><div class='st-seg'>";
@@ -956,76 +928,6 @@ void PlayerScreens::update_settings()
             "</div></div>",
             t("Preview"), markup(active_info.native_name),
             t("VALORANT Training"), t("Collection"), t("Settings"), t("Quick start"));
-    } else if (active_tab == 6) {
-        if (!accounts_scanned_) {
-            accounts_scanned_ = true;
-            try {
-                detected_accounts_ = discover_valorant_accounts(valorant_config_root(), true);
-            } catch (const std::exception& err) {
-                import_status_ = err.what();
-                import_status_bad_ = true;
-            }
-        }
-        const bool can_undo = has_import_backup(menus_.path_);
-        body += std::format("<h2 class='st-section-title'>{}</h2>", t("Import VALORANT settings"));
-        body += "<div class='imp-actions'>";
-        body += std::format("<button action='imp-choose' class='es-primary'>{}</button>",
-                            t("Add files..."));
-        body += std::format("<button action='imp-detect' class='es-control'>{}</button>",
-                            t("Detect VALORANT config"));
-        body += std::format("<button action='imp-clear' class='es-control'>{}</button>",
-                            t("Clear selected files"));
-        body += std::format("<button action='imp-undo' class='es-control' {}>{}</button>",
-                            can_undo ? "" : "disabled", t("Undo last import"));
-        body += "</div>";
-
-        if (!detected_accounts_.empty()) {
-            body += "<div class='st-row es-panel es-line'><span class='st-row-label es-text'>" +
-                    t("Detected accounts") + "</span><div class='st-seg'>";
-            for (size_t i = 0; i < detected_accounts_.size(); ++i) {
-                body += std::format(
-                    "<button action='imp-account' index='{}' class='es-control'>{}</button>",
-                    i, markup(detected_accounts_[i].account_id.substr(
-                           0, std::min<size_t>(12, detected_accounts_[i].account_id.size()))));
-            }
-            body += "</div></div>";
-        }
-
-        if (!import_status_.empty()) {
-            body += std::format("<div class='{}' style='margin:6px 0 10px;'>{}</div>",
-                                import_status_bad_ ? "es-red-2" : "es-green",
-                                markup(import_status_));
-        }
-
-        if (import_preview_) {
-            body += std::format("<h3 class='st-section-title st-section-gap'>{}</h3>",
-                                t("Review import"));
-            if (import_preview_->diffs.empty()) {
-                body += std::format("<div class='st-row es-panel es-line es-muted'>{}</div>",
-                                    t("Imported settings already match your current AimVal values."));
-            } else {
-                for (const auto& diff : import_preview_->diffs) {
-                    body += std::format(
-                        "<div class='imp-diff-row es-panel es-line'>"
-                        "<span class='es-text'>{}</span>"
-                        "<div class='imp-diff-vals'>"
-                        "<span class='es-muted'>{}</span>"
-                        "<span class='es-red'>-&gt;</span>"
-                        "<strong class='es-green'>{}</strong>"
-                        "</div></div>",
-                        markup(diff.label), markup(diff.before), markup(diff.after));
-                }
-            }
-            body += std::format(
-                "<div style='margin-top:12px;'>"
-                "<button action='imp-apply' class='es-primary' style='height:38px;line-height:36px;' {}>{}</button>"
-                "</div>",
-                import_preview_->changed ? "" : "disabled", t("Apply import"));
-        } else {
-            body += std::format(
-                "<div class='st-row es-panel es-line es-muted'><span>{}</span></div>",
-                t("RiotUserSettings.ini and BackupKeybinds.json are read only. VALORANT files are never modified."));
-        }
     }
 
     set_text(document_, "st-body", body);
@@ -1378,6 +1280,21 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
+    if (action == "vid-vsync") {
+        s.vsync = !s.vsync;
+        menus_.save();
+        return true;
+    }
+    if (action == "ctl-invert-y") {
+        s.invert_mouse_y = !s.invert_mouse_y;
+        menus_.save();
+        return true;
+    }
+    if (action == "ctl-default-walk") {
+        s.default_to_walk = !s.default_to_walk;
+        menus_.save();
+        return true;
+    }
     if (action == "vid-valorant-lighting") {
         s.valorant_lighting = !s.valorant_lighting;
         menus_.save();
@@ -1429,80 +1346,8 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         reload_locale();
         return true;
     }
-    if (action == "imp-detect") {
-        import_status_.clear();
-        import_status_bad_ = false;
-        try {
-            detected_accounts_ = discover_valorant_accounts(valorant_config_root(), true);
-            if (detected_accounts_.empty()) {
-                import_status_ = "No VALORANT config files found.";
-                import_status_bad_ = true;
-            } else {
-                import_preview_ = preview_valorant_import(detected_accounts_.front().files, s, true);
-            }
-        } catch (const std::exception& err) {
-            import_status_ = err.what();
-            import_status_bad_ = true;
-        }
-        return true;
-    }
-    if (action == "imp-account" && index >= 0 && size_t(index) < detected_accounts_.size()) {
-        import_status_.clear();
-        import_status_bad_ = false;
-        try {
-            import_preview_ = preview_valorant_import(detected_accounts_[index].files, s, true);
-        } catch (const std::exception& err) {
-            import_status_ = err.what();
-            import_status_bad_ = true;
-        }
-        return true;
-    }
-    if (action == "imp-choose") {
-        import_status_.clear();
-        import_status_bad_ = false;
-        try {
-            if (valorant_running()) {
-                throw std::runtime_error("Close VALORANT before importing.");
-            }
-            const auto files = pick_valorant_files(static_cast<HWND>(menus_.window_));
-            if (!files.empty()) {
-                import_preview_ = preview_valorant_import(files, s, true);
-            }
-        } catch (const std::exception& err) {
-            import_status_ = err.what();
-            import_status_bad_ = true;
-        }
-        return true;
-    }
-    if (action == "imp-clear") {
-        import_preview_.reset();
-        import_status_.clear();
-        import_status_bad_ = false;
-        return true;
-    }
-    if (action == "imp-apply" && import_preview_) {
-        try {
-            apply_valorant_import(menus_.path_, s, import_preview_->next);
-            s = import_preview_->next;
-            import_preview_.reset();
-            import_status_ = "Import applied. Backup saved.";
-            import_status_bad_ = false;
-        } catch (const std::exception& err) {
-            import_status_ = err.what();
-            import_status_bad_ = true;
-        }
-        return true;
-    }
-    if (action == "imp-undo") {
-        try {
-            s = undo_valorant_import(menus_.path_, menus_.default_settings_);
-            import_preview_.reset();
-            import_status_ = "Previous settings restored.";
-            import_status_bad_ = false;
-        } catch (const std::exception& err) {
-            import_status_ = err.what();
-            import_status_bad_ = true;
-        }
+    if (action == "vi-open") {
+        open_import_wizard();
         return true;
     }
     return false;

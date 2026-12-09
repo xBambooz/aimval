@@ -246,7 +246,8 @@ Options parse(int argc, wchar_t** argv)
                 result.rml_ui = true;
             } else if (value == L"settings" || value == L"sens" || value == L"sensitivity" ||
                        value == L"crosshair" || value == L"keybinds" || value == L"video" ||
-                       value == L"audio" || value == L"language" || value == L"import") {
+                       value == L"audio" || value == L"language" || value == L"import" ||
+                       value == L"import-preview") {
                 result.menu_capture = Screen::settings;
             } else if (value == L"collection") {
                 result.menu_capture = Screen::collection;
@@ -537,12 +538,17 @@ Options parse(int argc, wchar_t** argv)
             result.menu_tab = menu_screen_name == L"crosshair" ? 1 :
                 menu_screen_name == L"keybinds" ? 2 : menu_screen_name == L"video" ? 3 :
                 menu_screen_name == L"audio" ? 4 : menu_screen_name == L"language" ? 5 :
-                menu_screen_name == L"import" ? 6 : 0;
+                0;
         } else {
             result.menu_tab = menu_screen_name == L"keybinds" ? 1 :
                 menu_screen_name == L"video" ? 2 : menu_screen_name == L"audio" ? 3 :
                 menu_screen_name == L"import" ? 4 : 0;
         }
+    }
+    if (menu_screen_name == L"import" || menu_screen_name == L"import-preview") {
+        result.menu_capture = Screen::drills;
+        aimval::Menus::configure_startup_import(menu_screen_name == L"import"
+            ? aimval::StartupImport::capture : aimval::StartupImport::capture_preview);
     }
     if (menu_size && (!result.menu_capture || result.smoke)) {
         throw std::runtime_error("--menu-size requires --menu-screen");
@@ -685,6 +691,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 options.threaded = player.threaded;
                 options.cap_fps = player.cap;
                 options.reflex = static_cast<av::ReflexMode>(player.reflex);
+                options.vsync = options.vsync || player.vsync;
+                if (!solo && !options.join_code && !options.duel_preview && !options.smoke &&
+                    options.online.smoke_role.empty()) {
+                    aimval::Menus::configure_startup_import(aimval::StartupImport::launch);
+                }
             }
         }
         if (options.player) {

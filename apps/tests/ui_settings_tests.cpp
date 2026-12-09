@@ -483,7 +483,7 @@ TEST_CASE("3D render scale keeps upstream values and persists")
     }
 
     const auto hint = render_scale_hint(960, 540);
-    CHECK(hint.find("Lower means more FPS but a blurrier image") == 0);
+    CHECK(hint.find("Lower is faster but blurrier") == 0);
     CHECK(hint.ends_with(". Current render 960x540"));
     CHECK(render_scale_hint(0, 0).find("Current render") == std::string::npos);
 
@@ -934,4 +934,73 @@ TEST_CASE("Map-specific drills do not offer other maps in the match overlay")
     REQUIRE(local_free.size() == 2);
     CHECK(local_free[0] == "duality");
     CHECK(local_free[1] == "triad");
+}
+
+TEST_CASE("VALORANT import reads display settings, profiles and resolves bind conflicts")
+{
+    const auto account = fs::path(AV_TEST_SCRATCH) / "valorant-import-wizard/account";
+    const auto riot = account / "Windows/RiotUserSettings.ini";
+    const auto display = account / "WindowsClient/GameUserSettings.ini";
+    const auto overrides = account / "WindowsClient/BackupKeybinds.json";
+    fs::create_directories(riot.parent_path());
+    fs::create_directories(display.parent_path());
+    const auto profiles = nlohmann::json(
+        R"({"currentProfile":1,"profiles":[{"profileName":"One","primary":{"innerLines":{"lineLength":2}}},{"profileName":"Two","primary":{"innerLines":{"lineLength":7}}},{"profileName":"Bad"}]})"
+    ).dump();
+    std::ofstream(riot, std::ios::binary)
+        << "[Settings]\n"
+           "EAresFloatSettingName::OverallVolume=0.5\n"
+           "EAresBoolSettingName::LeftHanded=True\n"
+           "EAresBoolSettingName::InvertMouse=True\n"
+           "EAresBoolSettingName::DefaultToWalk=maybe\n"
+           "EAresBoolSettingName::ShowBulletTracers=False\n"
+           "EAresIntSettingName::ColorBlindMode=1\n"
+           "EAresStringSettingName::SavedCrosshairProfileData=" + profiles + "\n";
+    std::ofstream(display, std::ios::binary)
+        << "[/Script/ShooterGame.ShooterGameUserSettings]\n"
+           "bUseVSync=True\nbShouldLetterbox=False\n"
+           "ResolutionSizeX=1280\nResolutionSizeY=960\nFrameRateLimit=240\n";
+    std::ofstream(overrides, std::ios::binary)
+        << R"({"actionMappings":[{"name":"Use","key":"E","bindIndex":0}],"axisMappings":[{}]})";
+
+    PlayerSettings settings;
+    settings.binds = {{"use", {'F', 'G'}}, {"ability3", {'E'}}, {"exit", {27}}};
+    const auto parsed = read_valorant({riot, display, overrides});
+    REQUIRE(parsed.profiles.size() == 2);
+    CHECK(parsed.active_profile() == 1);
+    CHECK(parsed.unhandled == 2);
+    const auto warned = [&](std::string_view text) {
+        return std::ranges::any_of(parsed.warnings, [&](const auto& warning) {
+            return warning.find(text) != std::string::npos;
+        });
+    };
+    CHECK(warned("Default movement: walk: invalid boolean"));
+    CHECK(warned("Aspect ratio method (fill)"));
+    CHECK(warned("Render resolution 1280x960"));
+    CHECK(warned("Skipped an invalid crosshair profile."));
+
+    const auto next = parsed.apply(settings, 0);
+    CHECK(next.volume == doctest::Approx(0.5f));
+    CHECK(next.left_handed);
+    CHECK(next.invert_mouse_y);
+    CHECK_FALSE(next.default_to_walk);
+    CHECK_FALSE(next.tracers.enabled);
+    CHECK(next.enemy_highlight == 1);
+    CHECK(next.vsync);
+    CHECK(next.crosshair.at("innerLength") == 2);
+    CHECK(next.binds.at("use") == nlohmann::json({int('E'), int('G')}));
+    CHECK(next.binds.at("ability3") == nlohmann::json::array({0}));
+    CHECK(video_restart_pending(settings, next));
+
+    const auto path = account.parent_path() / "settings.json";
+    save_player_settings(path, next);
+    const auto reloaded = load_player_settings(path, PlayerSettings{});
+    CHECK(reloaded.vsync);
+    CHECK(reloaded.invert_mouse_y);
+
+    std::ofstream(display, std::ios::binary)
+        << "[/Script/ShooterGame.ShooterGameUserSettings]\n"
+           "bUseVSync=1\nResolutionSizeX=12\nResolutionSizeY=960\n";
+    const auto bad = read_valorant({display});
+    CHECK(bad.changes.empty());
 }

@@ -335,6 +335,14 @@ Menus::~Menus()
     ImGui::DestroyContext(context_);
 }
 
+namespace {
+StartupImport startup_import_mode{StartupImport::off};
+}
+
+void Menus::configure_startup_import(StartupImport mode) { startup_import_mode = mode; }
+
+StartupImport Menus::startup_import() { return startup_import_mode; }
+
 bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 {
     const bool overlay_visible = match_overlay_visible_.load() || buy_menu_open_.load();

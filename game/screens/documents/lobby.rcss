@@ -380,7 +380,6 @@
 .playlist-name {
     font-size: 26px;
     font-weight: bold;
-    text-transform: uppercase;
     color: #ffffff;
     white-space: nowrap;
     overflow: hidden;
