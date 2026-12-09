@@ -91,6 +91,8 @@ Shader constant buffers:
 
 ## Learned UE / VFX Rules
 
+- CUE4Parse skips Blueprint bytecode unless the provider enables ReadScriptData before loading
+  packages. The extractor's `kismet` mode emits ScriptBytecode in its JSON exports.
 - Jade Sword (2026-12-07): its Blender export bakes weapon scale into blade-root anchor positions.
   Multiply camera-facing card extents, ribbon width and lift by the exported weapon-frame scale
   separately, since the shader expands those in view space.
