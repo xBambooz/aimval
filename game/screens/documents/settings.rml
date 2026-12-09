@@ -4,7 +4,7 @@
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="screens.rcss"/>
 </head>
-<body class="es-bg es-text es-head">
+<body class="tb-page es-bg es-text es-head">
     <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
     <div class="tb es-chrome es-red-bottom">
         <div class="tb-brand">
