@@ -1,6 +1,5 @@
 # Handoff
 
-<<<<<<< HEAD
 ## Reticles, killfeed, lobby chat round (branch t3/reticle-killfeed-lobby-chat-1, worktree t3-21e5267f)
 
 - Item 1 reticles is on main (f9f9f59b): Gaia projected reticle, ScopeTarget aimed alignment (Guardian lens was 0.34 NDC low). The old branch t3/reticle-killfeed-lobby-chat and its worktree are removed. Remaining ctest failures (bandit 3P pack, missing-skin-blue registry, scenarios dir) fail the same on the old main build, so they predate this work.
@@ -11,13 +10,12 @@
   - Capture aid: `AIMVAL_TEST_KILLFEED=1` fills the feed with five sample rows (`OnlineSession::presentation`); run `build/tmp/kf-capture.ps1` (solo Duel, secondary monitor) after a Release build.
   - Guessed, not in the exports: hold time 6 s, row cap 5, feed position (right 25, top 60), the KillFeedGradient material (procedural, drawn as a team gradient) and the name colors.
 - Item 3 lobby chat and SFX not started: services/lobby chat op (rate limit, length cap, old clients ignore it), client panel in game/screens/documents/duel_lobby.rml, SFX from exports, publish.mjs ship list entry for any new media dir. Say on the first report line if the lobby service needs a redeploy.
-=======
+
 ## Duel spawns under the map and map z-fighting 2026-12-09
 
 - Spawn cause (measured): the old snap accepted any floor within about 4.6 m of the authored height, moving 164 of 526 sides vertically (111 by more than 0.5 m, 24 by more than 2 m, mostly down to lower planes), and nothing checked the art mesh (`movement.projectiles`) overhead. Fix: `maxFloorSnap = 0.75`, `SpawnFault::headroom`, crowding check, same conditions in the runtime sampler (`duels.cpp`). Passing scenes: 311 total, 263 with the old snap, 156 now. The 155 rejected scenes need editor fixes (reasons per scene in `build/validation/duel-spawn-zfight/`). Check tools: `aimval_tests --check-scenes <map> <file> [--strict]`, `--diagnose-scenes`.
 - Z-fight cause (measured): materials on the same plane tied the depth test (decals, blend and cutout trim, `__VB` variants, duplicated kits). `engine/render/src/map_depth_layer.hpp` gives each material a layer (surface, trim, paint) and a hashed sub step; `static_map.cpp` applies it as depth bias. `fan_overlapping_layers` (map_data.cpp) lifts coplanar layers 2 mm each. Audit: `aimval_tests --audit-map-overlaps <pack>`; tied coplanar pairs 162,913 to 24,826 over 11 packs.
 - Server validation and spawn code changed, protocol AV16 unchanged: the live game server needs a redeploy after the client is published.
->>>>>>> origin/main
 
 ## Fix round 2026-12-09b (Opus lead, Terra and Sonnet workers)
 
