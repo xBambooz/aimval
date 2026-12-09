@@ -23,6 +23,10 @@ struct KillFeedColors {
 
 // WBP_KillFeedRow_Base defaults: SelfDefaultColorPalette, AllyDefaultColorPalette,
 // EnemyDefaultColorPalette (linear colors from the export, shown as sRGB bytes).
+// Get Participant Colors selects ally or enemy for all participants, including self.
+// SetParticipantColor applies palette primary to BGGradient; SetArrowColor applies
+// each participant's primary to its arrow and the left primary to AnimateIn's brush.
+// MeBorder has fixed widget tint E7EC77.
 [[nodiscard]] inline KillFeedColors killfeed_colors(KillFeedSide side)
 {
     const auto rgb = [](int r, int g, int b) {
@@ -39,6 +43,16 @@ struct KillFeedColors {
     return {rgb(0xF1, 0x5B, 0x56), rgb(0xE2, 0x97, 0x96), rgb(0xFF, 0xCF, 0xCE)};
 }
 
+[[nodiscard]] inline KillFeedColors killfeed_participant_colors(KillFeedSide side, bool same_team = false,
+                                                                bool right = false)
+{
+    auto colors = killfeed_colors(side == KillFeedSide::self ? KillFeedSide::ally : side);
+    if (same_team && right) std::swap(colors.primary, colors.secondary);
+    return colors;
+}
+
+[[nodiscard]] inline bool killfeed_me_border(KillFeedSide side) { return side == KillFeedSide::self; }
+
 struct KillFeedEntry {
     std::string killer_name, victim_name;
     std::string killer_agent, victim_agent; // portrait ids under ui/hud/killfeed/portraits
@@ -52,7 +66,7 @@ struct KillFeedEntry {
 
 struct KillFeedRow : KillFeedEntry {
     float alpha{1.f};  // RenderOpacity of the whole row
-    float flash{};     // AnimateIn white overlay opacity
+    float flash{};     // AnimateIn overlay opacity
     float rise{};      // OutAnim RenderTransform translation, in 1080p pixels (negative is up)
 };
 

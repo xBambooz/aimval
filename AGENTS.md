@@ -7,6 +7,7 @@ Custom C++20 / D3D11 Valorant aim trainer and duel client.
 - GitHub `dev` is the Dev launcher channel and GitHub `main` is the Live launcher channel. Every agent works on `dev`. Never commit, merge or push to `main`; only Ryan's `publish-live.bat` (`tools/release/release-live.ps1`) moves `main`, and it raises the version by one.
 - Before starting, run `git fetch origin` and fast-forward `dev` when the tree is clean, so you never work on or report a bug that `origin/dev` already fixed.
 - Branch or worktree from the latest `origin/dev`. When the work is built and verified, merge it into `dev`, push `origin dev`, then delete the branch and worktree. Do this for every finished task without waiting to be asked. The sync task publishes `dev` to the Dev channel within about 10 minutes; docs-only pushes skip the build.
+- Dev tools (the backtick panel, `apps/client/devtools/`) live only on GitHub `devtools` and must never reach `dev` or `main`. Branch dev tools work from `origin/devtools`, merge it back into `devtools` and push `origin devtools`. Merging `dev` into `devtools` is fine; never merge `devtools` into `dev`. The Dev channel builds `devtools` with `dev` merged in at sync time, and `publish-live.bat` refuses a `dev` that contains `apps/client/devtools`. Build and deploy the game server and lobby from `devtools` (they carry the dev tools auth and commands); Live clients never send those messages.
 - If `dev` moved while you worked, merge `origin/dev` into your branch, rebuild and rerun your checks before merging back.
 
 ## Build, Test, and Run

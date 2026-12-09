@@ -5,6 +5,7 @@
 //                                              .usmap, then print which source each came from
 //   list <regex>                               <regex> may be @file to read it from a file
 //   json <regex> <outdir>
+//   kismet <regex> <outdir>                    JSON including Blueprint script bytecode
 //   export <regex> <outdir> [actorx|gltf|ue]   textures to png, meshes to psk, glb or uemodel,
 //                                              animations to psa (actorx) or ueanim
 //   sounds <regex> <outdir>                    Wwise events to wem or ogg files
@@ -99,6 +100,7 @@ await OodleHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, OodleHe
 using var provider = new DefaultFileProvider(gameDir, SearchOption.TopDirectoryOnly,
     new VersionContainer(game), StringComparer.OrdinalIgnoreCase);
 provider.MappingsContainer = new FileUsmapTypeMappingsProvider(usmap);
+provider.ReadScriptData = args[0] == "kismet";
 // Supply the reader for both the initial archive and IoStore partitions CUE4Parse opens later.
 // CUE4Parse's FRandomAccessFileStreamArchive.Clone reopens with the same sharing flags.
 FRandomAccessFileStreamArchive OpenArchive(string path) => new(path,
@@ -146,7 +148,7 @@ if (args[0] == "list")
 var outDir = args[2];
 Directory.CreateDirectory(outDir);
 
-if (args[0] == "json")
+if (args[0] is "json" or "kismet")
 {
     foreach (var file in hits)
     {
@@ -249,7 +251,7 @@ return GameStopped(force: true) ? 0 : 3;
 
 static void Usage()
 {
-    Console.Error.WriteLine("--dry-run | list <regex> | json <regex> <outdir> | export <regex> <outdir> [actorx|gltf|ue]"
+    Console.Error.WriteLine("--dry-run | list <regex> | json|kismet <regex> <outdir> | export <regex> <outdir> [actorx|gltf|ue]"
         + " | sounds <regex> <outdir> | index <outdir> [skin-regex]");
 }
 
