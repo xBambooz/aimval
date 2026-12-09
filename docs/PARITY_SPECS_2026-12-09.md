@@ -91,7 +91,9 @@ not committed. The game guard reported no game running before extraction.
   Rifles 5, SMGs 2.2. These are raw curve values, not proven speed multipliers or durations.
   The asset-name search also found ability-specific increased tagging buffs. Default curves,
   evaluation input, application and repeat-hit behavior remain unverified.
-- Next: trace the gameplay effect and force module lifecycle and determine whether weaker
+- Resolved 2026-12-09: see the Tagging section of `docs/WEAPONS.md`. AimVal already matches
+  VALORANT (slowest module wins, no stacking); the override curves are accuracy, not movement.
+- Old next step (done): trace the gameplay effect and force module lifecycle and determine whether weaker
   hits reset, replace, or are ignored. Add same-type repeated, stronger-after-weaker and
   weaker-after-stronger tests, plus server and prediction agreement. Compare recorded movement
   over successive hits in game. Do not change replacement rules until verified.
