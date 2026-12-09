@@ -3,7 +3,7 @@
 ## openVaim 1:1 menu pass 2026-12-08
 
 - Done: shared top bar, settings page and rail, collection, lobby sizes, combat report heading. Open items per screen: "Remaining for 1:1" in `docs/UI_MIGRATION_SPEC.md`.
-- Not on Dev yet unless the Dev sync ran after this merge.
+- Published to Dev with `d46ec32d`.
 
 ## Late run 2026-12-08
 
@@ -12,7 +12,8 @@
 - `tools/game-guard.mjs` never matched Steam, Riot or Epic paths (unescaped backslashes) until `6dbe33c6`, so earlier Dev syncs ran during games.
 - Dev published `d46ec32d`. `build/tmp/buy-capture.ps1` needs `AIMVAL_CONTENT` set to the main `content` folder for map packs and is run from `build/github-dev/source`.
 - Known: the Dev Release client crashes in d3d11.dll (0xC0000005) when closed after a hosted Solo Duel capture, seen at 18:25, 20:40 and 22:10; the match itself runs.
-- FPS boost research worker (`t3/measure-render-fps`) still running at this note.
+- FPS work merged (`5b4a9baf`): depth prepass and near cascade reuse, Ascent A Main drill about 720 to about 930 fps; details in `docs/FPS_CULLING_SPEC.md`, evidence in `build/validation/render-fps/`. Ideas left: viewmodel prepass, cascade reuse on rotation, SSAO from main depth. Ryan's 380 fps spot still needs his Pass timings screenshot.
+- Dev published `5b4a9baf`; a hosted Solo Duel on the live server joined room 4QU7AP with it (`build/validation/render-fps/hosted-solo-live-5b4a9ba.png`). All worktrees removed, HQ posted and deployed.
 
 ## Evening run 2026-12-08 (Opus lead, Sonnet medium workers on Claude Bambooz)
 
