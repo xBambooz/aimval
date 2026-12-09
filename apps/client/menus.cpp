@@ -1,4 +1,5 @@
 #include "menus.hpp"
+#include "buy_menu_input.hpp"
 #include "online_session.hpp"
 #include "player_screens.hpp"
 
@@ -363,17 +364,16 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
     }
     if (!open() && overlay_visible) {
         const bool is_buy = buy_menu_open_.load() && !match_overlay_visible_.load();
-        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
-            if (!(lp & (1 << 30))) {
-                if (!is_buy) request_match_overlay(MatchOverlayAction::resume);
+        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+            const bool repeat = (lp & (1 << 30)) != 0;
+            const auto key = static_cast<unsigned>(wp);
+            const auto action = buy_menu_key(is_buy, settings_.binds, key, repeat);
+            if (action != BuyMenuKey::pass) {
+                if (action == BuyMenuKey::close) request_buy_close(key);
+                return true;
             }
-            return true;
-        }
-        if (is_buy && msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            if (const auto it = settings_.binds.find("buyMenu"); it != settings_.binds.end() &&
-                it->is_array() && std::ranges::any_of(*it, [&](const auto& code) {
-                    return code.is_number_integer() && code.template get<int>() == static_cast<int>(wp);
-                })) {
+            if (key == VK_ESCAPE) {
+                if (!repeat) request_match_overlay(MatchOverlayAction::resume);
                 return true;
             }
         }
@@ -718,6 +718,7 @@ void Menus::open_buy_menu()
     {
         std::lock_guard lock(buy_mutex_);
         buy_request_.clear();
+        buy_close_request_.reset();
     }
     buy_menu_open_ = true;
 }
@@ -750,6 +751,18 @@ std::string Menus::poll_buy()
 {
     std::lock_guard lock(buy_mutex_);
     return std::exchange(buy_request_, {});
+}
+
+void Menus::request_buy_close(unsigned key)
+{
+    std::lock_guard lock(buy_mutex_);
+    buy_close_request_ = key;
+}
+
+std::optional<unsigned> Menus::poll_buy_close()
+{
+    std::lock_guard lock(buy_mutex_);
+    return std::exchange(buy_close_request_, std::nullopt);
 }
 
 void Menus::remember_drill_buy(const std::string& drill, std::string_view item,
@@ -797,7 +810,7 @@ void Menus::draw_buy_menu(const av::D3D11Renderer& renderer, double fov, bool re
         ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::TextUnformatted("Buy");
     ImGui::SameLine();
-    if (ImGui::Button("Close")) close_buy_menu();
+    if (ImGui::Button("Close")) request_buy_close();
     ImGui::Spacing();
     const auto state = buy_state();
     if (!state.notice.empty()) ImGui::TextUnformatted(state.notice.c_str());
