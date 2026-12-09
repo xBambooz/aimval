@@ -177,7 +177,7 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
         }
     }
     if (pass_timings && pass_timings->is_object()) {
-        ImGui::SetNextWindowPos(ImVec2(304.f * scale, 40.f * scale));
+        ImGui::SetNextWindowPos(ImVec2(8.f * scale, 420.f * scale));
         constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav;
