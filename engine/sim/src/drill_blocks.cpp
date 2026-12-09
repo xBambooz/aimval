@@ -4,6 +4,9 @@
 #include <cmath>
 
 namespace av::sim {
+namespace {
+
+enum class BlockUse { pawn, projectile, render };
 
 // port: app/site/next/js/D_iGclxB.js (mt and its helpers) @f74986c
 //
@@ -11,12 +14,14 @@ namespace av::sim {
 // Build tray shape (app/studio/drill.js gameBlock @f74986c). Upstream's mt()
 // expands each shape into collision parts: rooms are six walls, openings and
 // arches are cut boxes, pillars are 16-sided cylinders and stairs are steps.
-std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles)
+std::vector<Triangle> collect_blocks(const SceneDoc& doc, BlockUse use)
 {
     constexpr double pi = 3.14159265358979323846;
     std::vector<Triangle> triangles;
     for (const auto& block : doc.blocks) {
-        if (!(projectiles ? block.stops_bullets() : block.collidable)) {
+        const bool include = use == BlockUse::projectile ? block.stops_bullets()
+            : block.collidable && (use == BlockUse::pawn || !block.transparent.value_or(false));
+        if (!include) {
             continue;
         }
         const Vec3 position = drill_detail::point(block.position);
@@ -195,6 +200,18 @@ std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles)
         }
     }
     return triangles;
+}
+
+} // namespace
+
+std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles)
+{
+    return collect_blocks(doc, projectiles ? BlockUse::projectile : BlockUse::pawn);
+}
+
+std::vector<Triangle> drill_render_blocks(const SceneDoc& doc)
+{
+    return collect_blocks(doc, BlockUse::render);
 }
 
 } // namespace av::sim
