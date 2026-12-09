@@ -26,7 +26,7 @@
 - `docs/DUEL_BUY_MENU_SPEC.md` is implemented on `t3/duel-buy-menu`, not deployed. Game UDP is AV16 (`buyWeapon` in every room, new `buyArmor`), so the game server and lobby must ship with the client.
 - Drills: B pauses and opens the menu unless the drill has `buyMenu` off or is melee only; picks are stored as `drillLoadouts` in player settings (200 entries) and applied at the next run. Catalog and store: `engine/sim/src/buy_menu.cpp`.
 - Duels: B opens in every scene for a living player (freeze, fight, death, result, paused); picks persist per seat across scenes. A live gun buy keeps the current armor; a live armor buy equips it fresh. Tier rooms still limit guns to the tier. Same AV16; the game server needs a deploy.
-- Capture: `--menu-screen buy_menu`, or `--buy-menu` with `--solo-duel` and `--out` (opens in fight; `AIMVAL_TEST_BUY_SCENE=2` waits for scene 2) or with `--play-test` (drill).
+- Capture: `--menu-screen buy_menu`, or `--buy-menu` with `--solo-duel` and `--out` (opens in fight; `AIMVAL_TEST_BUY_SCENE=2` waits for scene 2) or with `--play-test` (drill). Live captures of the mid-scene menu are still pending (a game was running): run `build/tmp/buy-capture.ps1 duel` and `drill` from the main checkout after a Release build.
 
 ## HUD loadout, armor icon and kill banner tier
 
