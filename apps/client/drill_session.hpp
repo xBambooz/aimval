@@ -13,10 +13,12 @@
 #include "ingame_hud.hpp"
 #include "viewmodel/procedural.hpp"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <unordered_map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,6 +26,14 @@
 #include <random>
 
 namespace aimval {
+
+// Pose of a drill bot at render time between its last two ticks. Bots step at the tick rate
+// while the camera is drawn at render time, so drawing the bot at its tick pose makes it step
+// against the smooth camera and smear while the view tracks it. A jump over `teleport_m` is a
+// respawn and keeps the current pose.
+[[nodiscard]] av::sim::DrillBodies::Pose interpolate_bot_pose(
+    const av::sim::DrillBodies::Pose& previous, const av::sim::DrillBodies::Pose& current,
+    double alpha, double teleport_m = 1.5);
 
 struct DrillSkin {
     std::filesystem::path pack;
@@ -305,6 +315,14 @@ public:
     [[nodiscard]] const av::sim::WeaponDefinition& weapon() const { return round_.weapon(); }
     [[nodiscard]] const av::sim::DrillBodies& bodies() const { return bodies_; }
     [[nodiscard]] std::span<const av::sim::DrillBot> bots() const { return round_.bots(); }
+    // Session time at render `alpha`, between the last two ticks like the camera.
+    [[nodiscard]] double render_seconds(double alpha) const
+    {
+        return previous_time_ + std::clamp(alpha, 0.0, 1.0) * (result().time - previous_time_);
+    }
+    // The bot pose at render time `alpha`, matching the camera interpolation.
+    [[nodiscard]] av::sim::DrillBodies::Pose bot_draw_pose(const av::sim::DrillBot& bot,
+                                                           double alpha) const;
     [[nodiscard]] std::span<const av::sim::DrillFlashThrow> flash_throws() const
     {
         return round_.flash_throws();
@@ -406,6 +424,7 @@ private:
     std::bitset<257> held_;
     double tick_budget_{}, hit_feedback_{}, previous_time_{};
     av::sim::PlayerState previous_;
+    std::unordered_map<std::uint32_t, av::sim::DrillBodies::Pose> previous_bot_poses_;
     av::sim::WeaponState previous_weapon_;
     av::vm::AimSway aim_spring_;
     av::vm::LandingCameraShake land_shake_;
