@@ -31,6 +31,8 @@ struct DuelSceneInput {
     std::int64_t damageDealt{}, damageTaken{}; // Hundredths of a health point.
     std::array<std::int64_t, 3> hits{}; // Head, body and legs.
     std::optional<double> reactionMs, timeToKillMs;
+    // The opponent's reaction in the same scene. Kept in memory for the summary only.
+    std::optional<double> opponentReactionMs;
     std::optional<bool> firstShotHit, counterStrafe;
 };
 
@@ -38,12 +40,21 @@ struct DuelSceneRecord : DuelSceneInput {
     std::string playedAt;
 };
 
+// Median of the samples left after dropping outliers. Fewer than four samples keep everything.
+// A sample is an outlier when it lies more than max(1.5 * IQR, 25 ms) outside the quartiles.
+struct RobustReaction {
+    std::optional<double> medianMs;
+    std::size_t used{}, dropped{};
+};
+[[nodiscard]] RobustReaction robust_reaction(std::vector<double> samplesMs);
+
 struct DuelSessionSummary {
     std::string session, map, opponent;
     std::int64_t scenes{}, wins{}, losses{}, draws{}, skipped{}, abandoned{};
     std::int64_t damageDealt{}, damageTaken{};
     std::array<std::int64_t, 3> hits{};
     std::optional<double> reactionMs, timeToKillMs, firstShotAccuracy, counterStrafeRate;
+    RobustReaction ownReaction, opponentReaction; // Outliers removed, see robust_reaction.
     std::vector<DuelSceneRecord> rounds;
 };
 
