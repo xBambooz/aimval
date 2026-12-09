@@ -1417,6 +1417,7 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         model.equip_seconds = -1.f;
         model.fire_seconds = capture_fire_seconds_;
         model.fire_tick = capture_fire_seconds_ >= 0.f ? 0 : -1;
+        model.fixed_fire_pose = capture_fire_seconds_ >= 0.f;
         model.fire_burst_span = 0.f;
         model.fire_burst_index = 0;
         model.fire_heavy = false;
