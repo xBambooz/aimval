@@ -66,6 +66,7 @@ if(NOT AIMVAL_HEADLESS)
         render_agent_tests.cpp
         render_agent_combat_tests.cpp
         render_viewmodel_tests.cpp
+        sim_ads_spray.cpp
         render_viewmodel_crosshair_tests.cpp
         render_vfx_tests.cpp
         render_video_tests.cpp
