@@ -196,6 +196,15 @@ Options arguments(bool setup) {
     }
     if (options.uninstall && !options.test) options.root = executable().parent_path();
 #ifdef AIMVAL_DISTRIBUTION_TEST
+    if (!setup && options.play && !options.test) {
+        if (const wchar_t* server = _wgetenv(L"AIMVAL_TEST_UPDATE_SERVER"); server && *server) {
+            options.test = true;
+            options.headless = true;
+            options.server = server;
+            if (const wchar_t* mirror = _wgetenv(L"AIMVAL_TEST_UPDATE_MIRROR"); mirror && *mirror)
+                options.mirror = fs::absolute(mirror);
+        }
+    }
     const auto sandbox = fs::absolute(AIMVAL_TEST_INSTALL_ROOT).lexically_normal();
     const auto relative = options.root.lexically_relative(sandbox);
     if (!options.test || relative.empty() || *relative.begin() == L".." ||

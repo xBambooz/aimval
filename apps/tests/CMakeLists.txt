@@ -48,6 +48,7 @@ if(NOT AIMVAL_HEADLESS)
     )
     target_include_directories(aimval_tests PRIVATE ../../game/screens ../client)
     target_sources(aimval_tests PRIVATE ui_settings_tests.cpp)
+    target_sources(aimval_tests PRIVATE update_notify_tests.cpp)
     target_sources(aimval_tests PRIVATE online_launch_tests.cpp)
     target_link_libraries(aimval_tests PRIVATE av_player_settings)
     target_sources(aimval_tests PRIVATE
