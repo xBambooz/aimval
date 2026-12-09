@@ -1100,7 +1100,7 @@ TEST_CASE("Duel scene validation skips invalid capsules and awards environmental
     const Json doc{{"map", "test"}, {"revision", 2u}, {"setups", {
         entry("dead", {0, 0, 5}, {0, 0, -5}),
         entry("overlap", {3, 0, 5}, {3, 0, 5}),
-        entry("floating", {4, 2, 5}, {4, 0, -5}),
+        entry("floating", {4, 6, 5}, {4, 0, -5}),
         entry("valid", {3, 0, 5}, {3, 0, -5})}}};
     std::vector<std::string> skipped;
     const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
@@ -1109,6 +1109,44 @@ TEST_CASE("Duel scene validation skips invalid capsules and awards environmental
     CHECK(skipped == std::vector<std::string>{"dead", "overlap", "floating"});
     REQUIRE(list.scenes.size() == 1);
     CHECK(list.scenes.front().id == "valid");
+
+    // Website editor heights are whole metres: snap them to the real floor without moving the
+    // authored centre, and shrink an area only as far as the kill volume demands.
+    const auto area = [&](std::array<double, 3> low, std::array<double, 3> high) {
+        return Json{{"spawn", {{"area", {low, high}}, {"yaw", {0, 0}}}}};
+    };
+    const auto sceneWith = [&](const char* id, Json attacker, std::array<double, 3> defender) {
+        return Json{{"id", id}, {"freezeSeconds", 0}, {"timeLimit", 3},
+                    {"sides", {{"attacker", std::move(attacker)},
+                               {"defender", area(defender, defender)}}}};
+    };
+    const Json authored{{"map", "test"}, {"setups", {
+        sceneWith("raised", area({3, 0.9, 5}, {3, 0.9, 5}), {3, 0, -5}),
+        sceneWith("wide", area({0, 0, 5}, {4, 0, 5}), {3, 0, -5}),
+        sceneWith("floating", area({4, 6, 5}, {4, 6, 5}), {4, 0, -5})}}};
+    std::vector<std::string> strictSkipped;
+    const auto strict = net::validate_duel_list(authored, "test", *f.map, f.movement,
+        [&](std::string_view id, std::string_view reason) {
+            strictSkipped.emplace_back(std::string(id) + ": " + std::string(reason));
+        }, false);
+    CHECK(strict.scenes.empty());
+    REQUIRE(strictSkipped.size() == 3);
+    CHECK(strictSkipped[0].find("attacker has no floor") != std::string::npos);
+    CHECK(strictSkipped[1].find("kill volume") != std::string::npos);
+    std::vector<std::string> snapSkipped;
+    const auto snapped = net::validate_duel_list(authored, "test", *f.map, f.movement,
+        [&](std::string_view id, std::string_view) { snapSkipped.emplace_back(id); });
+    CHECK(snapSkipped == std::vector<std::string>{"floating"});
+    REQUIRE(snapped.scenes.size() == 2);
+    const auto& raised = snapped.scenes[0].sides[0];
+    CHECK(raised.low.x == doctest::Approx(3));
+    CHECK(raised.low.z == doctest::Approx(5));
+    CHECK(raised.low.y == doctest::Approx(0).epsilon(0.2));
+    CHECK(raised.high.y == raised.low.y);
+    const auto& wide = snapped.scenes[1].sides[0];
+    CHECK((wide.low.x + wide.high.x) / 2 == doctest::Approx(2));
+    CHECK(wide.high.x - wide.low.x < 4);
+    CHECK(wide.high.x - wide.low.x > 0);
 
     REQUIRE(f.publish(1, {Scenes::scene("environment")}));
     f.start({}, {}, 1);
@@ -1857,6 +1895,84 @@ int fix_duel_drafts_cli(std::string_view mapFilter)
     return unfixedCount == 0 ? 0 : 1;
 }
 
+// Validates one scene file for a map. strict shows the authored faults, otherwise heights are
+// snapped to the floor. With outPath the passing scenes are written with the snapped areas.
+int check_scene_file_cli(std::string_view map, const std::filesystem::path& file, bool strict,
+                         const std::filesystem::path& outPath)
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto upstream = duel_upstream_dir(root);
+    const auto rules = net::network_movement_rules();
+    const auto assets = net::map_assets(map);
+    if (!assets) {
+        std::cerr << "Unknown map " << map << '\n';
+        return 2;
+    }
+    const auto movement = net::load_movement_map(upstream, *assets, true);
+    const auto doc = read_json(file);
+    const auto total = doc.at("setups").size();
+    const auto list = net::validate_duel_list(doc, map, movement, rules,
+        [&](std::string_view id, std::string_view reason) {
+            std::cout << "REJECT " << map << ' ' << id << ": " << reason << '\n';
+        }, !strict);
+    std::size_t moved = 0;
+    std::size_t shrunk = 0;
+    double maxDy = 0;
+    double maxCenter = 0;
+    nlohmann::ordered_json out;
+    std::map<std::string, const net::DuelSetup*, std::less<>> byId;
+    for (const auto& setup : list.scenes) byId[setup.id] = &setup;
+    std::ifstream in(file, std::ios::binary);
+    in >> out;
+    auto& entries = out.at("setups");
+    nlohmann::ordered_json kept = nlohmann::ordered_json::array();
+    const auto round4 = [](double v) { return std::round(v * 10000.0) / 10000.0; };
+    for (auto& entry : entries) {
+        const auto found = byId.find(entry.at("id").get<std::string>());
+        if (found == byId.end()) continue;
+        bool changed = false;
+        for (std::size_t slot = 0; slot < 2; ++slot) {
+            auto& area = entry.at("sides").at(slot == 0 ? "attacker" : "defender")
+                             .at("spawn").at("area");
+            const auto& side = found->second->sides[slot];
+            const sim::Vec3 oldLow{area[0][0].get<double>(), area[0][1].get<double>(),
+                                   area[0][2].get<double>()};
+            const sim::Vec3 oldHigh{area[1][0].get<double>(), area[1][1].get<double>(),
+                                    area[1][2].get<double>()};
+            const auto oldMid = (oldLow + oldHigh) * 0.5;
+            const auto newMid = (side.low + side.high) * 0.5;
+            maxDy = std::max(maxDy, std::abs(newMid.y - oldMid.y));
+            maxCenter = std::max(maxCenter, std::hypot(newMid.x - oldMid.x, newMid.z - oldMid.z));
+            if (side.high.x - side.low.x < oldHigh.x - oldLow.x - 1e-9
+                || side.high.z - side.low.z < oldHigh.z - oldLow.z - 1e-9) {
+                ++shrunk;
+                changed = true;
+            }
+            if (std::abs(newMid.y - oldMid.y) > 1e-9) changed = true;
+            area = nlohmann::ordered_json::array({
+                {round4(side.low.x), round4(side.low.y), round4(side.low.z)},
+                {round4(side.high.x), round4(side.high.y), round4(side.high.z)}});
+        }
+        if (changed) ++moved;
+        kept.push_back(entry);
+    }
+    std::cout << map << " passed " << list.scenes.size() << " / " << total
+              << " changed " << moved << " areas shrunk " << shrunk
+              << " max height change " << maxDy << " m, max centre shift " << maxCenter
+              << " m\n";
+    if (!outPath.empty()) {
+        entries = kept;
+        std::ofstream(outPath, std::ios::binary) << out.dump(2) << '\n';
+        std::size_t rejected = 0;
+        const auto check = net::validate_duel_list(read_json(outPath), map, movement, rules,
+            [&](std::string_view, std::string_view) { ++rejected; }, false);
+        std::cout << map << " written " << check.scenes.size() << " scenes, strict rejects "
+                  << rejected << '\n';
+        if (rejected != 0 || check.scenes.size() != list.scenes.size()) return 1;
+    }
+    return list.scenes.size() == total ? 0 : 1;
+}
+
 TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
 {
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
@@ -1980,7 +2096,7 @@ TEST_CASE("Duel list keeps valid scenes, reports bad spawn, and nudges low floor
     };
     const Json doc{{"map", "test"}, {"revision", 1u}, {"setups", {
         entry("good-1", {3, 0, 5}, {3, 0, -5}),
-        entry("bad-high", {4, 3, 5}, {4, 0, -5}),
+        entry("bad-high", {4, 6, 5}, {4, 0, -5}),
         entry("nudged-low", {3, -0.3, 5}, {3, 0, -5})}}};
     std::vector<std::pair<std::string, std::string>> rejected;
     const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
