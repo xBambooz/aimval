@@ -131,9 +131,10 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
   - A surface value holds one or two random sequences under the same switch value, which Wwise
     plays together as layers (Concrete has two sequences of 9 wems), so a hit picks one wem from
     each layer. Wems per layer run from 1 to 9. Surface values with impact wems and a name: the
-    23 footstep surfaces plus Glass, Tree, Impenetrable, CFabric, GoldenRipple, MetalPipe and
-    Cloth (hash matches: `MetalPipe` 1712442, `Cloth` 1367384683; `Impenetrable` and `GoldenRipple`
-    come from the physical materials of the same name). One value, 1669548410 (5 wems), is still
+    23 footstep surfaces plus Glass, Tree, Impenetrable, CFabric, MetalPipe and Cloth (hash
+    matches: `MetalPipe` 1712442, `Cloth` 1367384683; `Impenetrable` comes from the physical
+    material of the same name). `GoldenRipple` exists only in the terminator events and is not
+    shipped. One value, 1669548410 (5 wems), is still
     unnamed and is not shipped. The Wwise default when no value is set is `Snow` (not copied).
   - Not known: which game code posts each event (the call sites are native or Blueprint and were
     not found by name in the package search), so "first hit uses FirstImpact, wall pass uses
@@ -143,8 +144,8 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
     range is not extracted. The port binds impacts to a measured curve of the same family as
     footsteps (`tac_e_4250`) and marks it provisional in `data/audio/impact-surfaces.json`.
   - Map binding: the surface of a hit point is the same physical material table as footsteps
-    (`data/footstep-materials.json`), extended with Glass, Tree, Impenetrable, CFabric,
-    GoldenRipple, MetalPipe and Cloth so a glass pane maps to Glass. Footsteps on those surfaces
+    (`data/footstep-materials.json`), extended with Glass, Tree, Impenetrable, CFabric, MetalPipe
+    and Cloth so a glass pane maps to Glass (3188 mapped materials, 196 more than before). Footsteps on those surfaces
     have no clips and keep playing Concrete.
 
 ## ADS spray

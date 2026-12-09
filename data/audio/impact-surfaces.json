@@ -1,0 +1,1046 @@
+{
+ "version": 1,
+ "event": "/Game/WwiseAudio/Events/SFX/Weapons/Events_Bullet_Impacts/Play_Bullet_Impact_FirstImpact.Play_Bullet_Impact_FirstImpact",
+ "defaultSurface": "Concrete",
+ "gain": 0.8,
+ "provisional": "gain and attenuation are not extracted: the Wwise volume and attenuation ShareSet are not readable with the current parser, see docs/PARITY_SPECS_2026-12-09.md, Surface audio",
+ "unnamedSurfaceValues": [
+  "1669548410"
+ ],
+ "surfaces": {
+  "Concrete": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/concrete/147873224.wav"
+     },
+     {
+      "path": "media/impacts/concrete/377774000.wav"
+     },
+     {
+      "path": "media/impacts/concrete/441466976.wav"
+     },
+     {
+      "path": "media/impacts/concrete/477958690.wav"
+     },
+     {
+      "path": "media/impacts/concrete/725124597.wav"
+     },
+     {
+      "path": "media/impacts/concrete/890082485.wav"
+     },
+     {
+      "path": "media/impacts/concrete/906965793.wav"
+     },
+     {
+      "path": "media/impacts/concrete/921648598.wav"
+     },
+     {
+      "path": "media/impacts/concrete/989576665.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/concrete/17579127.wav"
+     },
+     {
+      "path": "media/impacts/concrete/164151657.wav"
+     },
+     {
+      "path": "media/impacts/concrete/323862927.wav"
+     },
+     {
+      "path": "media/impacts/concrete/454236382.wav"
+     },
+     {
+      "path": "media/impacts/concrete/805743626.wav"
+     },
+     {
+      "path": "media/impacts/concrete/862940638.wav"
+     },
+     {
+      "path": "media/impacts/concrete/959357668.wav"
+     },
+     {
+      "path": "media/impacts/concrete/969590198.wav"
+     },
+     {
+      "path": "media/impacts/concrete/987220570.wav"
+     }
+    ]
+   ]
+  },
+  "CFabric": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/cfabric/689620707.wav"
+     }
+    ]
+   ]
+  },
+  "CarpetOnConcrete": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/carpetonconcrete/205461650.wav"
+     },
+     {
+      "path": "media/impacts/carpetonconcrete/421695903.wav"
+     },
+     {
+      "path": "media/impacts/carpetonconcrete/424802306.wav"
+     },
+     {
+      "path": "media/impacts/carpetonconcrete/470368060.wav"
+     },
+     {
+      "path": "media/impacts/carpetonconcrete/566123855.wav"
+     }
+    ]
+   ]
+  },
+  "CarpetOnWood": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/carpetonwood/205461650.wav"
+     },
+     {
+      "path": "media/impacts/carpetonwood/421695903.wav"
+     },
+     {
+      "path": "media/impacts/carpetonwood/424802306.wav"
+     },
+     {
+      "path": "media/impacts/carpetonwood/470368060.wav"
+     },
+     {
+      "path": "media/impacts/carpetonwood/566123855.wav"
+     }
+    ]
+   ]
+  },
+  "CeramicTile": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/ceramictile/17579127.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/164151657.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/323862927.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/454236382.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/805743626.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/862940638.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/959357668.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/969590198.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/987220570.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/ceramictile/147873224.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/377774000.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/441466976.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/477958690.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/725124597.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/890082485.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/906965793.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/921648598.wav"
+     },
+     {
+      "path": "media/impacts/ceramictile/989576665.wav"
+     }
+    ]
+   ]
+  },
+  "Cloth": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/cloth/205461650.wav"
+     },
+     {
+      "path": "media/impacts/cloth/421695903.wav"
+     },
+     {
+      "path": "media/impacts/cloth/424802306.wav"
+     },
+     {
+      "path": "media/impacts/cloth/470368060.wav"
+     },
+     {
+      "path": "media/impacts/cloth/566123855.wav"
+     }
+    ]
+   ]
+  },
+  "Cobblestone": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/cobblestone/17579127.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/164151657.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/323862927.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/454236382.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/805743626.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/862940638.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/959357668.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/969590198.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/987220570.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/cobblestone/147873224.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/377774000.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/441466976.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/477958690.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/725124597.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/890082485.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/906965793.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/921648598.wav"
+     },
+     {
+      "path": "media/impacts/cobblestone/989576665.wav"
+     }
+    ]
+   ]
+  },
+  "ConcretePuddle": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/concretepuddle/17579127.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/164151657.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/323862927.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/454236382.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/805743626.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/862940638.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/959357668.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/969590198.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/987220570.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/concretepuddle/75044666.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/230768074.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/602019749.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/630743978.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/634661578.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/691132523.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/735542862.wav"
+     },
+     {
+      "path": "media/impacts/concretepuddle/773521214.wav"
+     }
+    ]
+   ]
+  },
+  "CrunchyLeaves": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/crunchyleaves/44341934.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/368377042.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/505061583.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/600385407.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/608209356.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/681219663.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/793340345.wav"
+     },
+     {
+      "path": "media/impacts/crunchyleaves/1072050683.wav"
+     }
+    ]
+   ]
+  },
+  "Dirt": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/dirt/50129349.wav"
+     },
+     {
+      "path": "media/impacts/dirt/164157534.wav"
+     },
+     {
+      "path": "media/impacts/dirt/201375393.wav"
+     },
+     {
+      "path": "media/impacts/dirt/254293112.wav"
+     },
+     {
+      "path": "media/impacts/dirt/334841864.wav"
+     },
+     {
+      "path": "media/impacts/dirt/815504562.wav"
+     }
+    ]
+   ]
+  },
+  "Glass": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/glass/166765742.wav"
+     },
+     {
+      "path": "media/impacts/glass/228189092.wav"
+     },
+     {
+      "path": "media/impacts/glass/411019635.wav"
+     },
+     {
+      "path": "media/impacts/glass/414633954.wav"
+     },
+     {
+      "path": "media/impacts/glass/576137328.wav"
+     },
+     {
+      "path": "media/impacts/glass/693422408.wav"
+     },
+     {
+      "path": "media/impacts/glass/1045640179.wav"
+     }
+    ]
+   ]
+  },
+  "GlassFloor": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/glassfloor/124802463.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/211237962.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/245970423.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/293407895.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/783677346.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/796173335.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/989663915.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/995484603.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/glassfloor/166765742.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/228189092.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/411019635.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/414633954.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/576137328.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/693422408.wav"
+     },
+     {
+      "path": "media/impacts/glassfloor/1045640179.wav"
+     }
+    ]
+   ]
+  },
+  "Grass": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/grass/33076205.wav"
+     },
+     {
+      "path": "media/impacts/grass/67881523.wav"
+     },
+     {
+      "path": "media/impacts/grass/321202538.wav"
+     },
+     {
+      "path": "media/impacts/grass/362109729.wav"
+     },
+     {
+      "path": "media/impacts/grass/670823722.wav"
+     },
+     {
+      "path": "media/impacts/grass/831609888.wav"
+     }
+    ]
+   ]
+  },
+  "Gravel": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/gravel/52055665.wav"
+     },
+     {
+      "path": "media/impacts/gravel/171285278.wav"
+     },
+     {
+      "path": "media/impacts/gravel/210628128.wav"
+     },
+     {
+      "path": "media/impacts/gravel/338003962.wav"
+     },
+     {
+      "path": "media/impacts/gravel/549172653.wav"
+     },
+     {
+      "path": "media/impacts/gravel/648400151.wav"
+     },
+     {
+      "path": "media/impacts/gravel/772273288.wav"
+     },
+     {
+      "path": "media/impacts/gravel/784226163.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/gravel/186332727.wav"
+     },
+     {
+      "path": "media/impacts/gravel/265796634.wav"
+     },
+     {
+      "path": "media/impacts/gravel/302722392.wav"
+     },
+     {
+      "path": "media/impacts/gravel/688193623.wav"
+     },
+     {
+      "path": "media/impacts/gravel/722930768.wav"
+     },
+     {
+      "path": "media/impacts/gravel/853676767.wav"
+     },
+     {
+      "path": "media/impacts/gravel/920164404.wav"
+     },
+     {
+      "path": "media/impacts/gravel/1046464262.wav"
+     }
+    ]
+   ]
+  },
+  "Ice": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/ice/17579127.wav"
+     },
+     {
+      "path": "media/impacts/ice/164151657.wav"
+     },
+     {
+      "path": "media/impacts/ice/323862927.wav"
+     },
+     {
+      "path": "media/impacts/ice/454236382.wav"
+     },
+     {
+      "path": "media/impacts/ice/805743626.wav"
+     },
+     {
+      "path": "media/impacts/ice/862940638.wav"
+     },
+     {
+      "path": "media/impacts/ice/959357668.wav"
+     },
+     {
+      "path": "media/impacts/ice/969590198.wav"
+     },
+     {
+      "path": "media/impacts/ice/987220570.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/ice/147873224.wav"
+     },
+     {
+      "path": "media/impacts/ice/377774000.wav"
+     },
+     {
+      "path": "media/impacts/ice/441466976.wav"
+     },
+     {
+      "path": "media/impacts/ice/477958690.wav"
+     },
+     {
+      "path": "media/impacts/ice/725124597.wav"
+     },
+     {
+      "path": "media/impacts/ice/890082485.wav"
+     },
+     {
+      "path": "media/impacts/ice/906965793.wav"
+     },
+     {
+      "path": "media/impacts/ice/921648598.wav"
+     },
+     {
+      "path": "media/impacts/ice/989576665.wav"
+     }
+    ]
+   ]
+  },
+  "Impenetrable": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/impenetrable/381141222.wav"
+     },
+     {
+      "path": "media/impacts/impenetrable/423351970.wav"
+     },
+     {
+      "path": "media/impacts/impenetrable/498129265.wav"
+     },
+     {
+      "path": "media/impacts/impenetrable/529820567.wav"
+     },
+     {
+      "path": "media/impacts/impenetrable/777471784.wav"
+     }
+    ]
+   ]
+  },
+  "Linoleum": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/linoleum/17579127.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/164151657.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/323862927.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/454236382.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/805743626.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/862940638.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/959357668.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/969590198.wav"
+     },
+     {
+      "path": "media/impacts/linoleum/987220570.wav"
+     }
+    ]
+   ]
+  },
+  "Metal": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/metal/21421178.wav"
+     },
+     {
+      "path": "media/impacts/metal/193033005.wav"
+     },
+     {
+      "path": "media/impacts/metal/255311997.wav"
+     },
+     {
+      "path": "media/impacts/metal/400302729.wav"
+     },
+     {
+      "path": "media/impacts/metal/464002354.wav"
+     },
+     {
+      "path": "media/impacts/metal/636365702.wav"
+     },
+     {
+      "path": "media/impacts/metal/772541871.wav"
+     },
+     {
+      "path": "media/impacts/metal/985035294.wav"
+     }
+    ]
+   ]
+  },
+  "MetalNonResonant": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/metalnonresonant/117770838.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/367823183.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/514921527.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/560198425.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/744537185.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/789111403.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/990227983.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/1022003616.wav"
+     },
+     {
+      "path": "media/impacts/metalnonresonant/1048636747.wav"
+     }
+    ]
+   ]
+  },
+  "MetalPipe": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/metalpipe/847870.wav"
+     },
+     {
+      "path": "media/impacts/metalpipe/330008034.wav"
+     },
+     {
+      "path": "media/impacts/metalpipe/363759305.wav"
+     },
+     {
+      "path": "media/impacts/metalpipe/603224227.wav"
+     },
+     {
+      "path": "media/impacts/metalpipe/673157490.wav"
+     },
+     {
+      "path": "media/impacts/metalpipe/728047125.wav"
+     },
+     {
+      "path": "media/impacts/metalpipe/846368556.wav"
+     }
+    ]
+   ]
+  },
+  "MetalThin": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/metalthin/21421178.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/193033005.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/255311997.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/400302729.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/464002354.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/636365702.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/772541871.wav"
+     },
+     {
+      "path": "media/impacts/metalthin/985035294.wav"
+     }
+    ]
+   ]
+  },
+  "Mud": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/mud/129618025.wav"
+     },
+     {
+      "path": "media/impacts/mud/165157527.wav"
+     },
+     {
+      "path": "media/impacts/mud/311697601.wav"
+     },
+     {
+      "path": "media/impacts/mud/406823040.wav"
+     },
+     {
+      "path": "media/impacts/mud/666500459.wav"
+     },
+     {
+      "path": "media/impacts/mud/681748449.wav"
+     },
+     {
+      "path": "media/impacts/mud/976414340.wav"
+     },
+     {
+      "path": "media/impacts/mud/994134384.wav"
+     }
+    ]
+   ]
+  },
+  "PlasticHollow": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/plastichollow/94407007.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/271385043.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/273490122.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/468894078.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/487472727.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/747781579.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/778400860.wav"
+     },
+     {
+      "path": "media/impacts/plastichollow/789541639.wav"
+     }
+    ]
+   ]
+  },
+  "Sand": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/sand/66834230.wav"
+     },
+     {
+      "path": "media/impacts/sand/266744144.wav"
+     },
+     {
+      "path": "media/impacts/sand/325632722.wav"
+     },
+     {
+      "path": "media/impacts/sand/482345362.wav"
+     },
+     {
+      "path": "media/impacts/sand/548992327.wav"
+     },
+     {
+      "path": "media/impacts/sand/678934477.wav"
+     }
+    ]
+   ]
+  },
+  "Snow": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/snow/66834230.wav"
+     },
+     {
+      "path": "media/impacts/snow/266744144.wav"
+     },
+     {
+      "path": "media/impacts/snow/325632722.wav"
+     },
+     {
+      "path": "media/impacts/snow/482345362.wav"
+     },
+     {
+      "path": "media/impacts/snow/548992327.wav"
+     },
+     {
+      "path": "media/impacts/snow/678934477.wav"
+     }
+    ]
+   ]
+  },
+  "Tree": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/tree/22459899.wav"
+     },
+     {
+      "path": "media/impacts/tree/282516731.wav"
+     },
+     {
+      "path": "media/impacts/tree/694000618.wav"
+     },
+     {
+      "path": "media/impacts/tree/732363580.wav"
+     },
+     {
+      "path": "media/impacts/tree/931599505.wav"
+     },
+     {
+      "path": "media/impacts/tree/947131859.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/tree/6377878.wav"
+     },
+     {
+      "path": "media/impacts/tree/443132542.wav"
+     },
+     {
+      "path": "media/impacts/tree/684270772.wav"
+     },
+     {
+      "path": "media/impacts/tree/794464706.wav"
+     },
+     {
+      "path": "media/impacts/tree/936811708.wav"
+     },
+     {
+      "path": "media/impacts/tree/944332405.wav"
+     }
+    ]
+   ]
+  },
+  "Water": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/water/296188905.wav"
+     },
+     {
+      "path": "media/impacts/water/398531578.wav"
+     },
+     {
+      "path": "media/impacts/water/620281694.wav"
+     },
+     {
+      "path": "media/impacts/water/983730542.wav"
+     },
+     {
+      "path": "media/impacts/water/994541043.wav"
+     }
+    ]
+   ]
+  },
+  "Wood": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/wood/22459899.wav"
+     },
+     {
+      "path": "media/impacts/wood/282516731.wav"
+     },
+     {
+      "path": "media/impacts/wood/694000618.wav"
+     },
+     {
+      "path": "media/impacts/wood/732363580.wav"
+     },
+     {
+      "path": "media/impacts/wood/931599505.wav"
+     },
+     {
+      "path": "media/impacts/wood/947131859.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/wood/6377878.wav"
+     },
+     {
+      "path": "media/impacts/wood/443132542.wav"
+     },
+     {
+      "path": "media/impacts/wood/684270772.wav"
+     },
+     {
+      "path": "media/impacts/wood/794464706.wav"
+     },
+     {
+      "path": "media/impacts/wood/936811708.wav"
+     },
+     {
+      "path": "media/impacts/wood/944332405.wav"
+     }
+    ]
+   ]
+  },
+  "WoodPuddle": {
+   "layers": [
+    [
+     {
+      "path": "media/impacts/woodpuddle/22459899.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/282516731.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/694000618.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/732363580.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/931599505.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/947131859.wav"
+     }
+    ],
+    [
+     {
+      "path": "media/impacts/woodpuddle/75044666.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/230768074.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/602019749.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/630743978.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/634661578.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/691132523.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/735542862.wav"
+     },
+     {
+      "path": "media/impacts/woodpuddle/773521214.wav"
+     }
+    ]
+   ]
+  }
+ }
+}
