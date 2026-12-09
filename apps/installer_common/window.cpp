@@ -284,7 +284,6 @@ struct Window {
     int px(int number) const { return MulDiv(number, dpi, 96); }
     static constexpr int label_to_panel = 23;
     static constexpr int folder_top = 78 + label_to_panel;
-    static constexpr int key_top = 144 + label_to_panel;
     static constexpr int field_height = 38;
 
     void add(Id id, PCWSTR kind, PCWSTR caption, DWORD style) {
@@ -318,11 +317,9 @@ struct Window {
             SelectObject(dc, previous);
             ReleaseDC(hwnd, dc);
             const int inset = (px(field_height) - metrics.tmHeight) / 2;
-            for (const auto id : {folder, key}) {
-                const int top = id == folder ? folder_top : key_top;
-                MoveWindow(control(id), px(35), px(top) + inset, px(460), metrics.tmHeight, TRUE);
-            }
-            place(desktop, 24, 211, 156, 34);
+            MoveWindow(control(folder), px(35), px(folder_top) + inset, px(460),
+                       metrics.tmHeight, TRUE);
+            place(desktop, 24, 145, 156, 34);
             place(primary, 374, 270, 132, 38);
         } else {
             place(version, 230, 102, 276, 20);
@@ -447,7 +444,6 @@ struct Window {
         SendMessageW(control(channel), CB_SETCURSEL, options.channel == "dev", 0);
         if (setup) {
             add(folder, L"EDIT", options.root.c_str(), WS_TABSTOP | ES_AUTOHSCROLL);
-            add(key, L"EDIT", options.key.c_str(), WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD);
             add(desktop, L"BUTTON", L"Desktop shortcut", WS_TABSTOP | BS_OWNERDRAW);
         } else {
             add(version, L"STATIC", L"", SS_RIGHT);
@@ -477,7 +473,6 @@ struct Window {
                 return;
             }
             options.root = std::filesystem::path(path).lexically_normal();
-            options.key = value(control(key));
             options.desktop = shortcut;
         }
         if (options.channel == "dev" && options.dev_access.empty() && !options.test) {
@@ -605,13 +600,10 @@ struct Window {
         SelectObject(dc, body);
         if (setup) {
             label(24, 78, L"Install folder", theme::muted);
-            label(24, 144, L"Access key", theme::muted);
-            for (const auto top : {folder_top, key_top}) {
-                const auto item = control(top == folder_top ? folder : key);
-                fill(dc, {px(24), px(top), px(506), px(top + field_height)},
-                     GetFocus() == item ? theme::accent_hover : theme::border);
-                fill(dc, {px(25), px(top + 1), px(505), px(top + field_height - 1)}, theme::raised);
-            }
+            fill(dc, {px(24), px(folder_top), px(506), px(folder_top + field_height)},
+                 GetFocus() == control(folder) ? theme::accent_hover : theme::border);
+            fill(dc, {px(25), px(folder_top + 1), px(505), px(folder_top + field_height - 1)},
+                 theme::raised);
         } else {
             label(24, 102, L"Patch notes", theme::muted);
             fill(dc, {px(24), px(102 + label_to_panel), px(506), px(252)}, theme::panel);
@@ -822,7 +814,7 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLOREDIT: {
         const auto dc = reinterpret_cast<HDC>(wp);
         const auto item = reinterpret_cast<HWND>(lp);
-        const bool edit = item == window->control(folder) || item == window->control(key);
+        const bool edit = item == window->control(folder);
         const bool boxed = edit || item == window->control(notes);
         const auto background = edit ? theme::raised : boxed ? theme::panel : theme::background;
         SetBkColor(dc, background);
