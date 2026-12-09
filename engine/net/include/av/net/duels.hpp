@@ -46,9 +46,12 @@ struct DuelMap {
 using LoadDuelMap = std::function<std::optional<DuelMap>(std::string_view)>;
 inline constexpr Tick duelLoadTimeout = 90 * tickRate;
 
+// snapToFloor resolves spawn heights to the walkable floor (and shrinks an area only as far as
+// needed) when the authored heights fail validation. Pass false to see the authored faults.
 [[nodiscard]] DuelSceneList validate_duel_list(const nlohmann::json& doc, std::string_view map,
     const MovementMap& movement, const sim::MovementRules& rules,
-    const std::function<void(std::string_view, std::string_view)>& invalid);
+    const std::function<void(std::string_view, std::string_view)>& invalid,
+    bool snapToFloor = true);
 void validate_duel_spawns(const nlohmann::json& doc, std::string_view map,
     const sim::CollisionWorld& collision, const sim::MovementRules& rules,
     const std::function<void(std::string_view, std::string_view)>& invalid);

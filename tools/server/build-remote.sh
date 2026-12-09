@@ -13,7 +13,7 @@ flock 9
 test "$(uname -m)" = aarch64
 sudo -n docker build --file Dockerfile.build --tag aimval-build .
 sudo -n docker run --rm aimval-build ldd --version
-sudo -n docker run --rm --env "AIMVAL_GIT_COMMIT=$commit" \
+sudo -n docker run --rm --cpus "${AIMVAL_BUILD_CPUS:-2}" --env "AIMVAL_GIT_COMMIT=$commit" \
     --volume "$stage/source.tar:/aimval-source.tar:ro" \
     --volume "$stage:/out" aimval-build bash -eu -c '
         mkdir /aimval-src
