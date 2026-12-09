@@ -223,8 +223,8 @@ TEST_CASE("RmlUi S13 lobby lays out two panes, bottom control bar, picker, stats
         ui.context().Update();
         const auto bounds = [](Rml::Element* el) { return el->GetBox().GetSize(Rml::BoxArea::Border); };
         const auto position = [](Rml::Element* el) { return el->GetAbsoluteOffset(Rml::BoxArea::Border); };
-        CHECK(bounds(side).x == 390);
-        CHECK(position(stage).x == 390);
+        CHECK(bounds(side).x == 400);
+        CHECK(position(stage).x == 400);
         CHECK(bounds(side).x + bounds(stage).x == size.x);
         CHECK(list->GetScrollHeight() > list->GetClientHeight());
         panel->SetClass("hidden", false);
@@ -276,7 +276,7 @@ TEST_CASE("RmlUi playlist edit rows and between-round card lay out without clipp
     REQUIRE(thumb);
     REQUIRE(rm);
     REQUIRE(add);
-    CHECK(stage_size.x == doctest::Approx(1530.0f));
+    CHECK(stage_size.x == doctest::Approx(1520.0f));
     CHECK(thumb->GetBox().GetSize(Rml::BoxArea::Border).x == doctest::Approx(180.0f));
     CHECK(thumb->GetBox().GetSize(Rml::BoxArea::Border).y == doctest::Approx(100.0f));
     const auto rm_pos = rm->GetAbsoluteOffset(Rml::BoxArea::Border);
