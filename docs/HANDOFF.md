@@ -1,5 +1,10 @@
 # Handoff
 
+## Fix round 2026-12-09
+
+- Running (Claude Bambooz delegates, worktrees, each merges into main and pushes itself): openVaim muzzle flash and bullet decal 1:1 port (Sonnet high), buy menu 5 s stall on purchase plus B and Esc not closing (Sonnet high), Fast Reflex map lighting and visible border walls (Opus medium). Queued: blur on moving targets while the camera moves (Fast Reflex, noclip forward and back, tracking bots).
+- Ryan rule: redeploy the game server with every Dev publish that changes server code, without asking.
+
 ## openVaim 1:1 menu pass 2026-12-08
 
 - Done: shared top bar, settings page and rail, collection, lobby sizes, combat report heading. Open items per screen: "Remaining for 1:1" in `docs/UI_MIGRATION_SPEC.md`.
