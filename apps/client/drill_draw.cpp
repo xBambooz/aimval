@@ -693,7 +693,8 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                      bool ssao, bool map_shadows_bound,
                      std::span<const DrillBloodImpact> blood_impacts,
                      std::uint64_t effects_epoch, std::span<const HeadWallLine> head_wall_lines,
-                     double player_floor, std::span<const CloudburstVisual> clouds)
+                     double player_floor, std::span<const CloudburstVisual> clouds,
+                     double agent_seconds)
 {
     update_blood_emitters(seconds, camera, blood_impacts, effects_epoch);
     std::span<const DrillHitBurst> active_bursts = bursts;
@@ -771,8 +772,8 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     if (!mesh_.empty()) {
         draw_geometry(context, target, depth, width, height, camera, false, ssao && !mapped);
     }
-    agents_.draw(context, target, depth, width, height, camera, environment, mapped, seconds,
-                 agents, anisotropy, &ground_shadows_, map_shadows_bound);
+    agents_.draw(context, target, depth, width, height, camera, environment, mapped,
+                 agent_seconds >= 0 ? agent_seconds : seconds, agents, anisotropy, &ground_shadows_, map_shadows_bound);
     corpse_puck_.draw(context, target, depth, width, height, camera, agents);
     draw_clouds(context, target, depth, width, height, camera, clouds);
 

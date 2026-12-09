@@ -93,6 +93,8 @@ struct Frame {
     std::shared_ptr<const std::vector<HeadWallLine>> head_wall_lines;
     double player_floor{};
     double drill_seconds{};
+    // Render time on the session clock, for agent animation (drill_seconds steps per tick).
+    double agent_seconds{-1};
     unsigned visible_bots{};
     bool script_target{};
     std::string room_status;
@@ -695,7 +697,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
         std::fputs("frame,seconds,alpha,walking,x,y,z,yaw,pitch,agent,ax,ay,az\n", camera_trace.get());
     }
     const auto trace_start_ns = av::monotonic_ns();
-    constexpr double dump_step = 1.0 / 60;
+    // AIMVAL_FRAME_DUMP_FPS sets the fixed step of a dump, so a high fps capture is possible.
+    const double dump_step = [] {
+        const char* fps = std::getenv("AIMVAL_FRAME_DUMP_FPS");
+        const double value = fps ? std::atof(fps) : 0;
+        return value >= 30 && value <= 1000 ? 1.0 / value : 1.0 / 60;
+    }();
     std::optional<std::uint64_t> walk_clock_ns;
     double walk_age = -1;
     unsigned dumped_frames = 0;
@@ -796,7 +803,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.blood_impacts, frame.effects_epoch,
                              frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
                                                    : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds);
+                             frame.player_floor, frame.clouds, frame.agent_seconds);
         };
         if (map) {
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
@@ -2284,8 +2291,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     else online->set_view_angles((*view)[0], (*view)[1]);
                 }
             }
-            const int forward = walking ? options.auto_walk->forward : 0;
-            const int strafe = walking ? options.auto_walk->strafe : 0;
+            // AIMVAL_FRAME_DUMP_IDLE=1 dumps the same frames with no move input, a static camera.
+            static const bool dump_idle = std::getenv("AIMVAL_FRAME_DUMP_IDLE") != nullptr;
+            const int forward = walking && !dump_idle ? options.auto_walk->forward : 0;
+            const int strafe = walking && !dump_idle ? options.auto_walk->strafe : 0;
             if (drill) drill->set_auto_move(forward, strafe);
             else online->set_auto_move(forward, strafe);
             if (walk_age >= 0 && walked >= options.auto_walk->seconds + .5) break;
@@ -2350,6 +2359,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
 
             frame.script_target = drill->script_seeing_target();
             frame.drill_seconds = drill->result().time;
+            // AIMVAL_BOT_TICK_POSE=1 restores the tick time bot pose and clock, to A/B the fix.
+            static const bool tick_time = std::getenv("AIMVAL_BOT_TICK_POSE") != nullptr;
+            frame.agent_seconds = tick_time ? -1 : drill->render_seconds(alpha);
             frame.flash_rules = flash_rules;
             frame.blind = drill->blind();
             const auto throws = drill->flash_throws();
@@ -2386,12 +2398,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (bot.visible && (bot.alive || dead_age)) {
                     if (bot.alive) ++frame.visible_bots;
                     av::sim::DrillBodies::Shapes buffer;
+                    // Bots are drawn at render time, like the camera, not at the tick pose.
+                    const auto pose = drill->bot_draw_pose(bot, alpha);
                     const auto shapes =
-                        drill->bodies().place(*bot.body, av::sim::bot_pose(bot), buffer);
+                        drill->bodies().place(*bot.body, pose, buffer);
                     if (bot.body->shape != av::sim::BodyShape::sphere && drill_draw->has_agents()) {
                         av::agents::Instance agent{bot.id, bot.bornTick,
-                            glm::vec3(bot.position + bot.offset), float(bot.yaw),
-                            float(bot.scale * bot.body->hitbox_scale()), float(bot.crouch),
+                            glm::vec3(pose.position), float(pose.yaw),
+                            float(bot.scale * bot.body->hitbox_scale()), float(pose.crouch),
                             bot.body->look ? std::string_view(*bot.body->look) : std::string_view{},
                             bot.body->animation_motion(),
                             bot.body->weapon ? std::string_view(*bot.body->weapon)
@@ -2454,6 +2468,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 seen, options.capture && window.focused() && !suppress_game_input,
                 audio ? &*audio : nullptr);
             frame.drill_seconds = online->seconds();
+            frame.agent_seconds = online->render_seconds(online->alpha());
             previous_frame_time = now;
             if (match_overlay) menus->set_match_controls(online_match_controls());
             if (show_duel_summary()) continue;
