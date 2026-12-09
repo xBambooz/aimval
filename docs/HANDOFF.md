@@ -9,6 +9,7 @@
 - AV16 live: game server deployed through `tools/server/deploy.ps1 -ServerId 38`, lobby health reports AV16. Hosted Solo Duel with the Dev client joined room `KG6DSZ` (`build/validation/av16-dev/hosted-solo.png`).
 - Known gaps: Duel B buy works only in the scene 1 freeze. Culling B3 gave no gain (p50 1.302 vs 1.294 ms), B2, B4, B5 not done, present wait about 0.8 ms p50 is the next lead; ask Ryan for a Pass timings screenshot at his 380 fps spot. UI migration not 1:1 yet; borderline Hard ban items: combat report "Killed by" above the name, status lines under Collection and Language card names.
 - HQ: timeline posted and portfolio committed (`313cc02`), deploy skipped because Ryan was in a game. Run `deploy/deploy.ps1` in HQ Dashboard when the guard is clear.
+- Running at handoff (Claude Bambooz delegates, worktrees, each merges into main itself): buy anytime in Duels and drills (Sonnet medium, reports whether a server deploy is needed), FPS boost research (Opus medium), openVaim 1:1 UI remaining spec plus port (Sonnet medium, new "Remaining for 1:1" section in `docs/UI_MIGRATION_SPEC.md`). Check `git log main` and `git worktree list`; deploy the game server only after Dev publishes the matching client.
 - Worker environment: `build/tmp/cxf-common.md` (git-ignored) holds the shared brief, including the Dev sync test env (AIMVAL_UPSTREAM, AIMVAL_TOOLS, AIMVAL_RELEASE_ASSETS, no AIMVAL_PACK_ROOT). Workers still hit missing `maps/ascent.pack` in worktrees; the Dev sync ctest is the real gate.
 
 ## Spec run 2026-12-08 (Agy Ryan Hydrogen medium workers)
