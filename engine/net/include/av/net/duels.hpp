@@ -65,6 +65,8 @@ struct DuelRules {
     PlayerLoadoutRules loadout;
     double health, armor, absorption;
     std::map<std::string, double, std::less<>> loadoutArmor;
+    // Buyable armor: points, absorbed share, regeneration pool.
+    std::map<std::string, std::array<double, 3>, std::less<>> armorKinds;
     std::map<std::string, std::vector<std::string>, std::less<>> loadoutTiers;
     Tick resultTicks;
     std::uint16_t sceneLimit = 0;

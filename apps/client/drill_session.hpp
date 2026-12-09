@@ -4,6 +4,7 @@
 #include "drill_audio.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/combat_loadout.hpp"
+#include "av/sim/buy_menu.hpp"
 #include "av/sim/drill_history.hpp"
 #include "av/sim/lobby_data.hpp"
 #include "av/sim/route_planner.hpp"
@@ -69,6 +70,8 @@ public:
     [[nodiscard]] double ready_seconds() const;
     // Store the live state in the active slot. An empty or current slot returns nothing.
     [[nodiscard]] std::optional<Selection> select(int slot, const av::sim::WeaponState& live);
+    // Buy menu: a sidearm replaces the secondary slot, anything else the primary.
+    Selection buy(const std::string& weapon, const av::sim::WeaponState& live);
 
 private:
     struct Slot {
@@ -330,6 +333,14 @@ public:
     [[nodiscard]] double equip_seconds() const;
     [[nodiscard]] double equip_ready_at() const { return equip_ready_; }
     [[nodiscard]] int magazine() const { return round_.weapon_state().magazine; }
+    // port: app/site/next/js/OkAdunfX.js (BuyMenuLayer buy) @91eb5be
+    [[nodiscard]] bool buy_allowed() const;
+    [[nodiscard]] av::sim::BuyOriginal buy_original() const;
+    [[nodiscard]] const std::string& armor_kind() const { return armor_kind_; }
+    bool buy_weapon(const std::string& weapon);
+    bool buy_armor(const std::string& kind);
+    // Start a run with the carried picks. Returns true when a gun changed.
+    bool apply_carry(const nlohmann::json& carried);
     void set_walk_log(const std::filesystem::path& path);
 
 private:
@@ -364,6 +375,7 @@ private:
     void write_minimap_markers(std::vector<MinimapMarker>& markers, bool with_order) const;
     void write_minimap_pulses(std::vector<MinimapPulse>& pulses) const;
     std::string agent_;
+    std::string armor_kind_;
     av::sim::DrillRound round_;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;

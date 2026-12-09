@@ -11,7 +11,7 @@ enum class DuelEnd : std::uint8_t { timeout, elimination, skipped, abandoned };
 // flagStuck to flagOther are the reason a player marks the current scene.
 enum class DuelControl : std::uint8_t {
     none, mapReady, pause, resume, skip, flag, flagStuck, flagSeen, flagAngle, flagOther,
-    mapFailed, changeMap, endSession, buyWeapon
+    mapFailed, changeMap, endSession, buyWeapon, buyArmor
 };
 enum class DuelFlagReason : std::uint8_t { stuckSpawn, seenAtSpawn, unfairAngle, other };
 inline bool is_flag_control(DuelControl control)

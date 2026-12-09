@@ -193,6 +193,10 @@ DuelRules::DuelRules(const std::filesystem::path& root)
     const auto combat = read_json(root / "upstream-drills.json").at("combat");
     const auto armorData = combat.at("armor").at("heavy");
     health = number(combat.at("playerHealth"), 1, 500);
+    for (const auto& [kind, values] : combat.at("armor").items()) {
+        armorKinds[kind] = {number(values.at(0), 0, 500), number(values.at(1), 0, 1),
+                            number(values.at(2), 0, 500)};
+    }
     armor = number(armorData.at(0), 0, 500);
     absorption = number(armorData.at(1), 0, 1);
     const auto duel = read_json(require_ruleset_file(root / "duels.json"));
