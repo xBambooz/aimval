@@ -198,6 +198,9 @@ public:
     RoomRequest room_request;
     nlohmann::json party_command, party_state, servers;
     std::string duel_name{"Player"};
+    // Takes the name the lobby confirmed. A name the player applied is also written to
+    // settings.json so it survives a relaunch.
+    void adopt_duel_name(const std::string& name);
     int duel_own_color{};
     int duel_opponent_color{1};
     void duel_lobby_action(std::string_view action, const std::string& value = {});
@@ -266,6 +269,7 @@ private:
     std::array<char, 16> party_freeze_{}, party_limit_{};
     std::string party_timing_key_;
     std::array<char, 97> duel_name_input_{};
+    bool duel_name_apply_pending_{};
     int room_rank_{};
     struct DuelPanelUpdate {
         nlohmann::json list;
