@@ -1574,7 +1574,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "buy-weapon" || action == "buy-armor") {
         menus_.request_buy(element->GetAttribute<Rml::String>("item", {}));
     } else if (action == "buy-close") {
-        menus_.close_buy_menu();
+        menus_.request_buy_close();
     } else if (action == "resume") {
         action_ = MenuAction::resume;
     } else if (action == "finish") {
@@ -1799,12 +1799,12 @@ void PlayerScreens::update_buy_menu()
         html += std::format("<div class='buy-foot single es-red'><span>{}</span></div>", markup(state.notice));
     } else if (state.carry.empty()) {
         html += std::format(
-            "<div class='buy-foot single es-muted'><span>Clicking a gun equips it and resumes "
-            "play; buying armor keeps the menu open; [{}] or Esc closes</span></div>", markup(state.key));
+            "<div class='buy-foot single es-muted'><span>Buying a gun resumes play. "
+            "Armor keeps the menu open. [{}] or Esc closes.</span></div>", markup(state.key));
     } else {
         html += std::format(
-            "<div class='buy-foot es-muted'><span class='es-text'>{}</span><span>Clicking a gun "
-            "resumes play, armor keeps the menu open; [{}] closes, Esc goes back to pause</span>"
+            "<div class='buy-foot es-muted'><span class='es-text'>{}</span><span>Buying a gun "
+            "resumes play. Armor keeps the menu open. [{}] or Esc closes.</span>"
             "</div>", markup(state.carry), markup(state.key));
     }
     set_text(document_, "buy-stage", html);
