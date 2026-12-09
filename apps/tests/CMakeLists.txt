@@ -197,5 +197,5 @@ set_tests_properties(aimval_installer_tests PROPERTIES TIMEOUT 60)
 add_test(NAME aimval_installer_coexistence
     COMMAND aimval_installer_tests --test-coexistence "$<TARGET_FILE:aimval_import_test>")
 set_tests_properties(aimval_installer_tests aimval_installer_coexistence
-    PROPERTIES RESOURCE_LOCK aimval_installer_processes)
+    PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE)
 set_tests_properties(aimval_installer_coexistence PROPERTIES TIMEOUT 15)
