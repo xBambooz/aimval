@@ -305,6 +305,7 @@ struct DrillMapWorlds {
 };
 
 [[nodiscard]] std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles);
+[[nodiscard]] std::vector<Triangle> drill_render_blocks(const SceneDoc& doc);
 [[nodiscard]] ProjectileWorld drill_ground(const std::filesystem::path& collision,
                                            std::span<const Triangle> blocks,
                                            double walkableNormal);
