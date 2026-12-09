@@ -23,6 +23,8 @@ cbuffer Frame : register(b0) {
     float4 skyTint;
     SsaoParams ssaoParams;
     AgentShadowParams agentShadows;
+    float4 arenaSuns[4];
+    float4 arenaFootprints[22];
 };
 
 struct Mapping {
@@ -268,6 +270,98 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     return rgb + environment * bounce * ao * env_brdf_approx(f0, roughness, ndv);
 }
 
+)"
+R"(
+float arena_shadow(uint index, float3 world, float3 normal) {
+    if (shadowParams.w == 0) return 1;
+    float4 p = float4(world + normal * shadowParams.y, 1);
+    float3 clipPosition = index == 0 ? mul(p, shadowMatrix).xyz
+                                    : mul(p, cascadeMatrices[max(1, index) - 1]).xyz;
+    float2 uv = clipPosition.xy * float2(.5, -.5) + .5;
+    if (any(uv < 0) || any(uv > 1) || clipPosition.z > 1) return 1;
+    float z = clipPosition.z + shadowParams.x;
+    float visibility = 0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            float2 tap = uv + float2(x, y) * (2 * shadowParams.z);
+            visibility += index == 0 ? shadowMap.SampleCmpLevelZero(shadowSampler, tap, z)
+                : cascadeMaps.SampleCmpLevelZero(shadowSampler, float3(tap, max(1, index) - 1), z);
+        }
+    }
+    return visibility / 9;
+}
+
+// Cardinal samples of openVaim's procedural PMREM at roughness 1 and .8.
+// The arena's floor, walls and crates use cardinal normals and roughness .95.
+float3 arena_environment(float3 direction, float sharper) {
+    float3 x = direction.x >= 0
+        ? lerp(float3(.6949, .7006, .7074), float3(.7283, .7367, .7457), sharper)
+        : lerp(float3(.6665, .6786, .6910), float3(.7081, .7209, .7340), sharper);
+    float3 y = direction.y >= 0
+        ? lerp(float3(.1983, .2011, .2040), float3(.0762, .0772, .0782), sharper)
+        : lerp(float3(.9972, 1.0026, 1.0098), float3(1.0457, 1.0461, 1.0503), sharper);
+    float3 z = direction.z >= 0
+        ? lerp(float3(.6840, .6921, .7009), float3(.7180, .7286, .7396), sharper)
+        : lerp(float3(.6699, .6813, .6931), float3(.7098, .7223, .7352), sharper);
+    float3 weight = direction * direction;
+    return x * weight.x + y * weight.y + z * weight.z;
+}
+
+// openVaim's approved arena rig uses contact occlusion on indirect diffuse only.
+float3 arena_light(Pixel input, float3 normal, float3 color) {
+    float nearGround = exp(-max(input.world.y, 0) * 3);
+    float ao = 1;
+    [loop] for (uint i = 0; i < 22; ++i) {
+        float4 box = arenaFootprints[i];
+        float d = length(max(abs(input.world.xz - box.xy) - box.zw, 0));
+        ao *= 1 - .32 * exp(-d * 3.1) * nearGround;
+    }
+    float2 edge = abs(abs(input.world.xz) - 26.8224);
+    ao *= 1 - .24 * exp(-min(edge.x, edge.y) * 2.8) * nearGround;
+    float3 diffuse = color / pi;
+    // Linear RGB for #777568, #e6edf2 and #fff0cf.
+    float3 hemi = lerp(float3(.184475, .177888, .138432), float3(.791298, .846873, .887923),
+                       .5 + .5 * normal.y) * 1.8;
+    const float3 sunColor = float3(1, .871367, .623960) * .55;
+    const float roughness = .95;
+    const float a2 = roughness * roughness * roughness * roughness;
+    float3 view = normalize(eye.xyz - input.world);
+    float ndv = saturate(dot(normal, view));
+    float3 irradiance = arena_environment(normal, 0);
+    float3 reflection = normalize(lerp(reflect(-view, normal), normal, a2));
+    float3 radiance = arena_environment(reflection, .25);
+    float3 specular = env_brdf_approx(.04, roughness, ndv);
+    float3 rgb = (diffuse * hemi + color * (1 - specular) * irradiance) * max(ao, .42)
+               + specular * radiance;
+    [unroll] for (uint sun = 0; sun < 4; ++sun) {
+        float3 direction = arenaSuns[sun].xyz;
+        float ndl = saturate(dot(normal, direction));
+        if (ndl <= 0) continue;
+        float3 halfAngle = normalize(direction + view);
+        float ndh = saturate(dot(normal, halfAngle));
+        float vdh = saturate(dot(view, halfAngle));
+        float d = (ndh * a2 - ndh) * ndh + 1;
+        float distribution = a2 / (pi * d * d);
+        float gv = ndl * sqrt(ndv * ndv * (1 - a2) + a2);
+        float gl = ndv * sqrt(ndl * ndl * (1 - a2) + a2);
+        float visibility = .5 / max(gv + gl, 1e-6);
+        float fresnel = lerp(.04, 1, exp2((-5.55473 * vdh - 6.98316) * vdh));
+        rgb += (diffuse + distribution * visibility * fresnel) * ndl * sunColor *
+               arena_shadow(sun, input.world, normal);
+    }
+    return rgb;
+}
+
+float3 apply_map_fog(float3 rgb, float depth) {
+    if (fog.w <= 0) return rgb;
+    float factor = smoothstep(fogParams.x, fogParams.y, depth);
+    if (fogParams.z > 0) {
+        float thickness = max(0, depth - fogParams.x) * fogParams.z;
+        factor = (1 - exp(-thickness * thickness)) * fogParams.w;
+    }
+    return lerp(rgb, fog.rgb, factor);
+}
+
 float4 shade(Pixel input, bool front, bool masked) {
     bool valorant = lightingParams.x != 0;
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
@@ -293,6 +387,11 @@ float4 shade(Pixel input, bool front, bool masked) {
     float3 geometric = dot(input.normal, input.normal) > .01
         ? normalize(input.normal) * (front ? 1 : -1)
         : normalize(face);
+    if (flags.w != 0) {
+        float3 rgb = arena_light(input, geometric, color.rgb);
+        rgb *= agent_ground_visibility(input.world, geometric, agentShadows);
+        return float4(apply_map_fog(srgb(aces(rgb * .82)), input.depth), color.a);
+    }
     float3 normal = geometric;
     if (flags.x & 2) {
         float2 uv = uv_for(input, 1);
@@ -368,16 +467,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         float gray = dot(rgb, luminance);
         rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));
     }
-    rgb = srgb(rgb);
-    if (fog.w > 0) {
-        float factor = smoothstep(fogParams.x, fogParams.y, input.depth);
-        if (fogParams.z > 0) {
-            float thickness = max(0, input.depth - fogParams.x) * fogParams.z;
-            factor = (1 - exp(-thickness * thickness)) * fogParams.w;
-        }
-        rgb = lerp(rgb, fog.rgb, factor);
-    }
-    return float4(rgb, flags.y == 1 ? color.a : 1);
+    return float4(apply_map_fog(srgb(rgb), input.depth), flags.y == 1 ? color.a : 1);
 }
 
 float4 map_ps(Pixel input, bool front : SV_IsFrontFace) : SV_Target {

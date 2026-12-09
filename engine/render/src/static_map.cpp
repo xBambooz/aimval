@@ -356,6 +356,7 @@ struct MaterialDraw {
     unsigned bias{};
     bool two_sided{};
     bool mask{};
+    bool cast_shadow{true};
 };
 
 struct LocalConstants {
@@ -391,7 +392,39 @@ struct FrameConstants {
     Float4 sky_tint{1, 1, 1, 0};
     SsaoParams ssao{};
     agents::GroundShadowParams ground_shadows{};
+    std::array<Float4, 4> arena_suns{};
+    std::array<Float4, 22> arena_footprints{};
 };
+
+// openVaim training-arena-style.mjs and training-arena-config.mjs (e2f5531).
+// The Fast Reflex footprint axes are all aligned with the map axes.
+constexpr std::array<Float3, 4> fastreflex_suns{{
+    {-18, 26, -12}, {-18, 26, -8}, {-14, 26, -12}, {-14, 26, -8},
+}};
+constexpr std::array<Float4, 22> fastreflex_footprints{{
+    {-16.0528f, -18.0848f, .8128f, .8128f},
+    {-16.6624f, 0, .4064f, 5.6896f},
+    {-13.8176f, 2.032f, .8128f, .8128f},
+    {-19.5072f, 19.304f, .8128f, .8128f},
+    {-11.5824f, -7.9248f, .8128f, .8128f},
+    {-10.62736f, -3.28155f, .81281f, .8128f},
+    {-11.3792f, 9.9568f, .8128f, .8128f},
+    {-2.2352f, -12.8016f, .8128f, .8128f},
+    {-4.064f, 11.176f, .8128f, .8128f},
+    {0, -16.6624f, 5.6896f, .4064f},
+    {0, 16.6624f, 5.6896f, .4064f},
+    {.22899f, 7.7724f, .8128f, .8128f},
+    {1.6514f, -8.7376f, .8128f, .8128f},
+    {8.9408f, -8.9408f, .8128f, .8128f},
+    {12.57362f, -4.6736f, .81277f, .8128f},
+    {6.9088f, -.2032f, .8128f, .8128f},
+    {6.68081f, 10.7696f, .81277f, .8128f},
+    {2.4384f, 13.4112f, .8128f, .8128f},
+    {15.24f, -14.224f, .8128f, .8128f},
+    {14.6304f, 13.208f, .8128f, .8128f},
+    {16.6624f, 0, .4064f, 5.6896f},
+    {20.18607f, 20.89894f, .8128f, .8128f},
+}};
 
 Float4 extend(const Float3& rgb, float w = 0)
 {
@@ -635,6 +668,8 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> shadow_frame;
     ComPtr<ID3D11Buffer> shadow_constants;
     XMFLOAT4X4 shadow_matrix{};
+    std::array<XMFLOAT4X4, 3> arena_shadow_matrices{};
+    bool fastreflex{};
     bool shadow_ready{};
     bool animated_cutouts{};
     bool visual_enabled{true};
@@ -708,6 +743,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
                       const MapSky& map_sky) : device(dev), sky(map_sky)
 {
     const auto id = path.stem().string();
+    fastreflex = id == "fastreflex";
     const auto pack = assets::read_pack(path);
     const auto lightmap = map_json(pack, id + ".lightmaps.json");
     const auto pvs_data = map_json(pack, id + ".pvs.json");
@@ -812,6 +848,14 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     MaterialDraw draw;
     MaterialConstants data;
     data.base_color = src.base_color;
+    if (fastreflex && src.name.starts_with("AG_")) {
+        data.flags[3] = 1;
+        draw.cast_shadow = src.name != "AG_TrainingFloor";
+        if (src.name == "AG_OrangeCrate") {
+            data.base_color[0] *= 1.35f;
+            data.base_color[1] *= 1.15f;
+        }
+    }
     data.emissive = extend(src.emissive, src.alpha_cutoff);
     data.surface = {src.roughness, src.metallic, src.normal_scale, src.occlusion_strength};
     if (atlas) {
@@ -977,11 +1021,13 @@ constexpr unsigned shadow_size = 4096;
 constexpr float shadow_margin = 8;
 constexpr float shadow_bias = -5e-4f;
 constexpr float shadow_normal_bias = .05f;
+constexpr float arena_shadow_bias = -.00015f;
+constexpr float arena_normal_bias = .018f;
 
 void StaticMap::Impl::create_shadow()
 {
     D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = desc.Height = shadow_size;
+    desc.Width = desc.Height = fastreflex ? cascade_size : shadow_size;
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
     desc.Format = DXGI_FORMAT_R32_TYPELESS;
     desc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
@@ -1017,6 +1063,18 @@ void StaticMap::Impl::create_shadow()
         BoundingBox::CreateMerged(bounds, bounds, batch.box);
     }
     map_bounds = bounds;
+    if (fastreflex) {
+        const auto up = XMVectorSet(0, 1, 0, 0);
+        const auto projection = XMMatrixOrthographicRH(84, 84, 1, 130);
+        for (unsigned i = 0; i < fastreflex_suns.size(); ++i) {
+            const auto& sun = fastreflex_suns[i];
+            const auto position = XMVectorSet(sun[0], sun[1], sun[2], 1);
+            const auto view = XMMatrixLookAtRH(position, XMVectorZero(), up);
+            auto& matrix = i == 0 ? shadow_matrix : arena_shadow_matrices[i - 1];
+            XMStoreFloat4x4(&matrix, view * projection);
+        }
+        return;
+    }
     std::array<XMFLOAT3, 8> corners;
     bounds.GetCorners(corners.data());
     const auto e = XMVector3Normalize(XMVectorSet(lighting.sun.direction[0],
@@ -1113,6 +1171,9 @@ void StaticMap::Impl::render_shadow(ID3D11DeviceContext* context, const XMFLOAT4
         }
         const auto material = material_index(i);
         const auto& state = materials[material];
+        if (!state.cast_shadow) {
+            continue;
+        }
         if (state.mask && material != previous_mask) {
             previous_mask = material;
             ID3D11Buffer* value = state.constants.Get();
@@ -1365,6 +1426,15 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     constants.sun_color = scaled(m.lighting.sun.color, m.lighting.sun.intensity * environment.key);
     constants.sky_light = scaled(m.lighting.sky.color, m.lighting.sky.intensity *
                                  environment.ambient);
+    if (m.fastreflex) {
+        for (unsigned i = 0; i < fastreflex_suns.size(); ++i) {
+            const auto& sun = fastreflex_suns[i];
+            XMFLOAT4 direction;
+            XMStoreFloat4(&direction, XMVector3Normalize(XMVectorSet(sun[0], sun[1], sun[2], 0)));
+            constants.arena_suns[i] = {direction.x, direction.y, direction.z, 0};
+        }
+        constants.arena_footprints = fastreflex_footprints;
+    }
     constants.fog = clear;
     constants.fog[3] = environment.fog ? 1.0f : 0.0f;
     constants.fog_params = {environment.fog_near, environment.fog_far, 0, 0};
@@ -1387,8 +1457,10 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     ShadowConstants shadow{};
     shadow.shadow_matrix = m.shadow_matrix;
     shadow.sun_direction = constants.sun_direction;
-    shadow.shadow_params = {shadow_bias, shadow_normal_bias, 1.0f / shadow_size,
-                               video.shadows ? 1.0f : 0.0f};
+    const auto shadow_resolution = m.fastreflex ? cascade_size : shadow_size;
+    shadow.shadow_params = {m.fastreflex ? arena_shadow_bias : shadow_bias,
+                            m.fastreflex ? arena_normal_bias : shadow_normal_bias,
+                            1.0f / shadow_resolution, video.shadows ? 1.0f : 0.0f};
     ID3D11ShaderResourceView* shadow_views[2]{};
     context->PSSetShaderResources(10, 2, shadow_views);
     const float seconds = video.map_vfx
@@ -1398,12 +1470,26 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     constants.lighting_params[1] = seconds;
     if (video.shadows && (!m.shadow_ready || (m.visual_enabled && m.animated_cutouts))) {
         if (profiler) profiler->begin_pass(context, MapPass::full_shadow);
-        m.render_shadow(context, m.shadow_matrix, m.shadow_dsv.Get(), shadow_size, seconds);
+        m.render_shadow(context, m.shadow_matrix, m.shadow_dsv.Get(), shadow_resolution, seconds);
         if (profiler) profiler->end_pass(context);
+        if (m.fastreflex) {
+            if (!m.cascade_view) m.create_cascades();
+            for (unsigned i = 0; i < m.arena_shadow_matrices.size(); ++i) {
+                if (profiler) profiler->begin_pass(context, static_cast<MapPass>(
+                    static_cast<unsigned>(MapPass::cascade0) + i));
+                m.render_shadow(context, m.arena_shadow_matrices[i], m.cascade_dsv[i].Get(),
+                                cascade_size, seconds);
+                if (profiler) profiler->end_pass(context);
+                ++stats.shadow_passes;
+            }
+        }
         m.shadow_ready = true;
         ++stats.shadow_passes;
     }
-    if (video.shadows && video.shadow_cascades) {
+    if (video.shadows && m.fastreflex) {
+        shadow.cascade_matrices = m.arena_shadow_matrices;
+        shadow_views[1] = m.cascade_view.Get();
+    } else if (video.shadows && video.shadow_cascades) {
         if (!m.cascade_view) {
             m.create_cascades();
         }
@@ -1488,7 +1574,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->PSSetShaderResources(14, 1, &agent_view);
     ID3D11ShaderResourceView* ao_views[2]{};
     context->PSSetShaderResources(12, 2, ao_views);
-    if (video.ssao) {
+    const bool screen_space_ao = video.ssao && !m.fastreflex;
+    if (screen_space_ao) {
         m.ao.reset(m.device.Get(), (w + 1) / 2, (h + 1) / 2);
         XMFLOAT4X4 proj;
         XMStoreFloat4x4(&proj, projection);
@@ -1561,7 +1648,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             m.visible_opaque.push_back(i);
         }
     }
-    if (video.ssao) {
+    if (screen_space_ao) {
         if (profiler) profiler->begin_pass(context, MapPass::ssao_depth);
         context->OMSetRenderTargets(0, nullptr, m.ao.depth.Get());
         context->ClearDepthStencilView(m.ao.depth.Get(), D3D11_CLEAR_DEPTH, 1, 0);
@@ -1677,7 +1764,9 @@ ViewmodelLighting StaticMap::viewmodel_lighting(const MapCamera& camera,
     XMStoreFloat4x4(&inv_view, XMMatrixInverse(nullptr, view));
     std::copy_n(&inv_view.m[0][0], 16, result.view_to_world.begin());
     std::copy_n(&m.shadow_matrix.m[0][0], 16, result.shadow_matrix.begin());
-    result.shadow_params = {shadow_bias, shadow_normal_bias, 1.0f / shadow_size};
+    result.shadow_params = m.fastreflex
+        ? Float3{arena_shadow_bias, arena_normal_bias, 1.0f / cascade_size}
+        : Float3{shadow_bias, shadow_normal_bias, 1.0f / shadow_size};
     if (video.shadows && m.shadow_ready) {
         result.shadow_view = m.shadow_view.Get();
         result.shadow_sampler = m.shadow_sampler.Get();
