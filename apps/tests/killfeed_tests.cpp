@@ -1,0 +1,90 @@
+#include "../client/killfeed.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+using namespace aimval;
+
+namespace {
+
+KillFeedEntry entry(double start)
+{
+    KillFeedEntry e;
+    e.killer_name = "Ryan";
+    e.victim_name = "Bot";
+    e.weapon = "vandal";
+    e.start = start;
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("Killfeed palettes match the WBP_KillFeedRow_Base defaults")
+{
+    const auto self = killfeed_colors(KillFeedSide::self);
+    CHECK(self.primary[0] == doctest::Approx(0xEE / 255.f));
+    CHECK(self.primary[2] == doctest::Approx(0x89 / 255.f));
+    const auto ally = killfeed_colors(KillFeedSide::ally);
+    CHECK(ally.primary[1] == doctest::Approx(0xC3 / 255.f));
+    const auto enemy = killfeed_colors(KillFeedSide::enemy);
+    CHECK(enemy.primary[0] == doctest::Approx(0xF1 / 255.f));
+    CHECK(enemy.tertiary[1] == doctest::Approx(0xCF / 255.f));
+}
+
+TEST_CASE("Killfeed row flashes on entry, holds, then fades and rises")
+{
+    const auto e = entry(10.0);
+    CHECK(killfeed::row_at(e, 10.0).flash == doctest::Approx(1.f));
+    CHECK(killfeed::row_at(e, 10.0 + killfeed::flash_hold - 1e-4).flash == doctest::Approx(1.f));
+    CHECK(killfeed::row_at(e, 10.0 + killfeed::flash_end).flash == doctest::Approx(0.f));
+    const auto mid = killfeed::row_at(e, 10.0 + (killfeed::flash_hold + killfeed::flash_end) * .5);
+    CHECK(mid.flash > 0.f);
+    CHECK(mid.flash < 1.f);
+
+    const auto held = killfeed::row_at(e, 10.0 + killfeed::hold_seconds - .01);
+    CHECK(held.alpha == doctest::Approx(1.f));
+    CHECK(held.rise == doctest::Approx(0.f));
+    const auto half = killfeed::row_at(e, 10.0 + killfeed::hold_seconds + killfeed::fade_seconds * .5);
+    CHECK(half.alpha == doctest::Approx(.5f));
+    CHECK(half.rise == doctest::Approx(killfeed::rise_pixels * .5f));
+    const auto gone = killfeed::row_at(e, 10.0 + killfeed::hold_seconds + killfeed::fade_seconds);
+    CHECK(gone.alpha == doctest::Approx(0.f));
+    CHECK(gone.rise == doctest::Approx(killfeed::rise_pixels));
+}
+
+TEST_CASE("Killfeed rows expire when OutAnim ends and are capped to the newest")
+{
+    std::vector<KillFeedEntry> entries;
+    for (int i = 0; i < 7; ++i) entries.push_back(entry(i * .1));
+    const auto live = killfeed::rows(entries, 1.0);
+    REQUIRE(live.size() == killfeed::max_rows);
+    CHECK(live.front().start == doctest::Approx(.2));
+    CHECK(live.back().start == doctest::Approx(.6));
+
+    CHECK(killfeed::rows(entries, 0.6 + killfeed::lifetime() + .01).empty());
+    CHECK(killfeed::rows(entries, -1.0).empty());
+}
+
+TEST_CASE("Killfeed wallbang needs a hole on the line before the victim")
+{
+    const killfeed::Point origin{0.f, 1.5f, 0.f};
+    const killfeed::Point victim{10.f, 1.5f, 0.f};
+    const std::vector<killfeed::Point> none;
+    CHECK_FALSE(killfeed::through_wall(origin, victim, none));
+
+    const std::vector<killfeed::Point> before{{4.f, 1.5f, 0.05f}};
+    CHECK(killfeed::through_wall(origin, victim, before));
+
+    const std::vector<killfeed::Point> behind{{12.f, 1.5f, 0.f}};
+    CHECK_FALSE(killfeed::through_wall(origin, victim, behind));
+
+    const std::vector<killfeed::Point> at_victim{{9.99f, 1.5f, 0.f}};
+    CHECK_FALSE(killfeed::through_wall(origin, victim, at_victim));
+
+    const std::vector<killfeed::Point> off_line{{4.f, 1.5f, 3.f}};
+    CHECK_FALSE(killfeed::through_wall(origin, victim, off_line));
+
+    const std::vector<killfeed::Point> behind_shooter{{-2.f, 1.5f, 0.f}};
+    CHECK_FALSE(killfeed::through_wall(origin, victim, behind_shooter));
+}
