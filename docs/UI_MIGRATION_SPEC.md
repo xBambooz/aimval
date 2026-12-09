@@ -72,6 +72,8 @@ Reference: openVaim 1.5.1 (`e2f5531`) rendered headlessly at 1600x900 by running
 
 Items marked Done were implemented in this pass. Items marked Open still differ.
 
+Captures (before, after, upstream, side by side): `build/validation/ui-1to1/` in the main checkout. RmlUi has no `calc()`: size the rest of a page with a column flex body and `flex: 1 1 0`.
+
 ### Deviations that stay (Hard bans win)
 
 | Upstream | AimVal |
