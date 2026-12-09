@@ -1134,6 +1134,19 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     } else if (std::exchange(import_.dirty, false)) {
         update_import_wizard();
     }
+    const auto available_update = menus_.update_watcher.available();
+    if (auto* toast = document_->GetElementById("update-toast")) {
+        const bool visible = toast_visible(screen == Screen::drills || screen == Screen::duel_lobby,
+            import_.document || playlist_delete_pending_ || playlist_editing_,
+            menus_.dismissed_update, available_update);
+        toast->SetProperty("display", visible ? "block" : "none");
+        if (visible) set_text(document_, "update-toast-text",
+                              "AimVal " + markup(*available_update) + " is available.");
+    }
+    if (auto* updates = document_->GetElementById("nav-updates")) {
+        updates->SetInnerRML(available_update ? "Updates <span class='es-red'>●</span>" : "Updates");
+        updates->SetAttribute("title", available_update ? "AimVal " + *available_update + " is available" : "Updates");
+    }
     if (screen == Screen::results && playlist_running_ && !playlist_paused_) update_playlist_results();
     if (screen == Screen::drills && std::exchange(update_duel_panel_, false)) update_duel_panel();
     if (error_ != menus_.error_) {
@@ -1570,7 +1583,12 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "settings") {
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::settings);
+    } else if (action == "update-later") {
+        if (const auto available = menus_.update_watcher.available()) menus_.dismissed_update = *available;
+    } else if (action == "update-restart") {
+        action_ = MenuAction::update_restart;
     } else if (action == "updates") {
+        menus_.dismissed_update.clear();
         // The launcher owns updates; the game only asks it to show this build's notes.
         if (!open_updates_notes(running_build_version(av::executable_folder()))) {
             menus_.error("Could not open the AimVal launcher.");
