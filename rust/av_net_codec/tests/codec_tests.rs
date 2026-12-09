@@ -16,7 +16,7 @@ use bytes::BytesMut;
 
 #[test]
 fn transport_prefix_and_kind_validation() {
-    let mut game_pkt = Vec::from(b"AV16".as_slice());
+    let mut game_pkt = Vec::from(b"AV17".as_slice());
     game_pkt.push(Kind::Hello as u8);
     let (k, rest) = read_kind(&game_pkt).unwrap();
     assert_eq!(k, Kind::Hello);
@@ -36,7 +36,7 @@ fn transport_prefix_and_kind_validation() {
     }
 
     // Admin kind under game prefix and vice versa
-    let mut cross1 = b"AV16".to_vec();
+    let mut cross1 = b"AV17".to_vec();
     cross1.push(Kind::AdminHello as u8);
     assert!(read_kind(&cross1).is_none());
 
@@ -45,7 +45,7 @@ fn transport_prefix_and_kind_validation() {
     assert!(read_kind(&cross2).is_none());
 
     // Out-of-range kind
-    let mut bad_kind = b"AV16".to_vec();
+    let mut bad_kind = b"AV17".to_vec();
     bad_kind.push(0);
     assert!(read_kind(&bad_kind).is_none());
     bad_kind[4] = 22;
@@ -246,6 +246,34 @@ fn snapshot_delta_non_finite_and_truncation() {
         let (invalid, _) = encode_snapshot(&bad, 42, Some(&before), 0, &[]);
         assert!(decode_snapshot(&invalid, |_| Some(before.clone())).is_none());
     }
+}
+
+#[test]
+fn arena_waiting_flag_round_trips_and_rejects_unknown_flags() {
+    let waiting = Snapshot {
+        tick: 77,
+        generation: 3,
+        arena_waiting: true,
+        ..Snapshot::default()
+    };
+    let (encoded, _) = encode_snapshot(&waiting, 0, None, 0, &[]);
+    // Tick, baseline and generation come first, then one flags byte.
+    assert_eq!(encoded[20], 1);
+    let (decoded, _) = decode_snapshot(&encoded, |_| None).unwrap();
+    assert!(decoded.arena_waiting);
+    assert_eq!(decoded, waiting);
+
+    let paired = Snapshot {
+        arena_waiting: false,
+        ..waiting.clone()
+    };
+    let (encoded, _) = encode_snapshot(&paired, 0, None, 0, &[]);
+    assert_eq!(encoded[20], 0);
+    assert!(!decode_snapshot(&encoded, |_| None).unwrap().0.arena_waiting);
+
+    let mut unknown = encoded.clone();
+    unknown[20] = 2;
+    assert!(decode_snapshot(&unknown, |_| None).is_none());
 }
 
 #[test]

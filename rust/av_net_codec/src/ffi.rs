@@ -463,6 +463,7 @@ pub struct AvSnapshot {
     pub has_duel: bool,
     pub duel: AvDuelState,
     pub generation: u32,
+    pub arena_waiting: bool,
 }
 
 pub type AvSnapshotLookupFn =
@@ -792,6 +793,7 @@ fn snapshot_from_c(s: &AvSnapshot) -> Option<Snapshot> {
         players: [player_from_c(&s.players[0]), player_from_c(&s.players[1])],
         duel,
         generation: s.generation,
+        arena_waiting: s.arena_waiting,
     })
 }
 
@@ -861,6 +863,7 @@ fn snapshot_to_c(s: &Snapshot) -> AvSnapshot {
         has_duel,
         duel,
         generation: s.generation,
+        arena_waiting: s.arena_waiting,
     }
 }
 

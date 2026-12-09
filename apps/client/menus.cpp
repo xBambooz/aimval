@@ -1507,8 +1507,8 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         for (const auto& room : servers) {
             const auto code = room.at("code").get<std::string>();
             ImGui::PushID(code.c_str());
-            ImGui::Text("%s  %s  %d/2", room.at("name").get_ref<const std::string&>().c_str(),
-                        code.c_str(), room.value("count", 1));
+            ImGui::Text("%s  %s  %d/%d", room.at("name").get_ref<const std::string&>().c_str(),
+                        code.c_str(), room.value("count", 1), room.value("capacity", 2));
             ImGui::SameLine();
             if (button("Join")) duel_lobby_action("join", code);
             ImGui::PopID();
