@@ -1,0 +1,4 @@
+#pragma once
+
+// data/footstep-materials.json, embedded by CMake so installed builds need no data lookup.
+inline constexpr unsigned char stepMaterialJson[] = {@step_materials_hex@ 0};
