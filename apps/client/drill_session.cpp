@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <numbers>
 #include <stdexcept>
 #include <glm/geometric.hpp>
@@ -888,6 +889,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
+        previous_bot_poses_.clear();
+        for (const auto& bot : round_.bots()) {
+            previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
+        }
         const auto kills = result().kills;
         round_.step(input);
         if (walk_log_ && *walk_log_) {
@@ -997,6 +1002,35 @@ double DrillSession::alpha() const
     return std::clamp(tick_budget_ < 0 ? 1.0 + tick_budget_ / tick_seconds
                                        : tick_budget_ / tick_seconds,
                       0.0, 1.0);
+}
+
+av::sim::DrillBodies::Pose interpolate_bot_pose(const av::sim::DrillBodies::Pose& previous,
+                                                const av::sim::DrillBodies::Pose& current,
+                                                double alpha, double teleport_m)
+{
+    const double t = std::clamp(alpha, 0.0, 1.0);
+    const auto delta = current.position - previous.position;
+    if (glm::dot(delta, delta) > teleport_m * teleport_m) return current;
+    auto pose = current;
+    pose.position = previous.position + delta * t;
+    pose.yaw = previous.yaw + std::remainder(current.yaw - previous.yaw, 2 * std::numbers::pi) * t;
+    pose.crouch = std::lerp(previous.crouch, current.crouch, t);
+    pose.pitch = std::lerp(previous.pitch, current.pitch, t);
+    if (current.walkTime >= previous.walkTime) {
+        pose.walkTime = std::lerp(previous.walkTime, current.walkTime, t);
+    }
+    return pose;
+}
+
+av::sim::DrillBodies::Pose DrillSession::bot_draw_pose(const av::sim::DrillBot& bot,
+                                                       double alpha) const
+{
+    const auto current = av::sim::bot_pose(bot);
+    // AIMVAL_BOT_TICK_POSE=1 draws bots at the tick pose again, to A/B the render time pose.
+    static const bool tick_pose = std::getenv("AIMVAL_BOT_TICK_POSE") != nullptr;
+    const auto previous = previous_bot_poses_.find(bot.id);
+    if (tick_pose || previous == previous_bot_poses_.end()) return current;
+    return interpolate_bot_pose(previous->second, current, alpha);
 }
 
 av::MapCamera DrillSession::camera(double fov) const

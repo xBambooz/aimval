@@ -275,8 +275,10 @@ std::set<std::string> Sources::agents() const
             ids.insert("weapon-" + std::filesystem::path(name).stem().string());
         }
     }
-    for (const auto* weapon : {"warden", "bandit"}) {
-        const std::string stem = std::string("aim-viewmodel/") + weapon;
+    // The melee 3P mesh is the base knife viewmodel (weapon-melee is the slot's pack id).
+    for (const auto* weapon : {"warden", "bandit", "melee"}) {
+        const std::string stem = std::string("aim-viewmodel/") +
+            (std::string_view(weapon) == "melee" ? "knife" : weapon);
         if (resolve(stem + ".json") && resolve(stem + ".bin")) {
             ids.insert(std::string("weapon-") + weapon);
         }
@@ -322,8 +324,9 @@ Inputs Sources::agent(const std::string& id) const
                 }
             }
         } else {
-            auto vm_manifest = require("aim-viewmodel/" + weapon_id + ".json");
-            auto vm_bin = require("aim-viewmodel/" + weapon_id + ".bin");
+            const std::string view_id = weapon_id == "melee" ? "knife" : weapon_id;
+            auto vm_manifest = require("aim-viewmodel/" + view_id + ".json");
+            auto vm_bin = require("aim-viewmodel/" + view_id + ".bin");
             const auto vm = read_json(vm_manifest.path);
             const auto vm_bytes = assets::read_asset_bytes(vm_bin.path);
             inputs.dependencies.push_back(std::move(vm_manifest));
