@@ -201,8 +201,7 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
     }
     world.terrain_ = Tree(std::move(terrain));
     if (art && art->stepSurfaces.size() == art->triangles.size()) {
-        auto surfaces = std::make_shared<StepSurfaceMap>(art->triangles, art->stepSurfaces,
-                                                         art->ignorePawn);
+        auto surfaces = std::make_shared<StepSurfaceMap>(art->triangles, art->stepSurfaces);
         if (!surfaces->empty()) world.stepSurfaces_ = std::move(surfaces);
     }
 

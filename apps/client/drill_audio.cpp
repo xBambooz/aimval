@@ -51,7 +51,9 @@ void DrillAudio::play(av::audio::Cue cue, std::string_view weapon, std::string_v
             source ? "remote" : "local", av::audio::cue_names[index], weapon,
             p.x, p.y, p.z, listener_.x, listener_.y, listener_.z, mix.gain, started,
             cue == av::audio::Cue::step || cue == av::audio::Cue::land
-                ? std::format(" surface={} clip={}", av::step_surface_name(surface),
+                ? std::format(" surface={} clip={}",
+                              surface == av::unknown_step_surface ? "unknown"
+                                                                  : av::step_surface_name(surface),
                               bank_.last_clip().path)
                 : std::string{}));
     }
