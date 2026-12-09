@@ -144,6 +144,7 @@ AvSnapshot to_av_snapshot(const Snapshot& s)
     AvSnapshot out{};
     out.tick = s.tick;
     out.generation = s.generation;
+    out.arena_waiting = s.arenaWaiting;
     for (std::size_t i = 0; i < roomCapacity; ++i) {
         out.players[i] = to_av_player(s.players[i]);
     }
@@ -206,6 +207,7 @@ Snapshot from_av_snapshot(const AvSnapshot& s)
     Snapshot out;
     out.tick = s.tick;
     out.generation = s.generation;
+    out.arenaWaiting = s.arena_waiting;
     for (std::size_t i = 0; i < roomCapacity; ++i) {
         out.players[i] = from_av_player(s.players[i]);
     }
