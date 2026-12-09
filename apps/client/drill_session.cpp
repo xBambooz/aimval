@@ -403,7 +403,7 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
                 human = bot->body->shape == BodyShape::humanoid;
             }
         }
-        confirm_hit(hit.point, *hit.zone, direction, human, seconds);
+        confirm_hit(hit.point, *hit.zone, direction, human, seconds, *hit.actor);
     };
     const bool draw_tracer = !pellets.empty() && tracer_selected(false, std::string(weapon));
     std::optional<TracerLook> look;
@@ -447,7 +447,7 @@ void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double 
         const auto look = tracer_settings_.custom
             ? std::optional{enemy ? tracer_settings_.enemy : tracer_settings_.player} : std::nullopt;
         const auto end = shot.contact ? impact : origin + direction * (look ? 200.0 : 100.0);
-        add_tracer({0, origin, end, seconds, look});
+        add_tracer({next_tracer_id_++, origin, end, seconds, look, enemy ? remote_agent_id : 0});
     }
     double born = seconds;
     if (own_prediction) {
@@ -468,7 +468,7 @@ void DrillShotEffects::add_remote(const PelletResult& shot, double seconds, std:
         const auto look = tracer_settings_.custom ? std::optional{tracer_settings_.enemy} : std::nullopt;
         const auto end = shot.first ? shot.first->point :
             shot.origin + shot.direction * (look ? 200.0 : std::min(shot.range, 100.0));
-        add_tracer({0, shot.origin, end, seconds, look});
+        add_tracer({next_tracer_id_++, shot.origin, end, seconds, look, shooter});
     }
 }
 
@@ -490,7 +490,7 @@ void DrillShotEffects::confirm_hit(Vec3 point, bool headshot, double seconds)
 }
 
 void DrillShotEffects::confirm_hit(Vec3 point, HitZone zone, std::optional<Vec3> direction,
-                                   bool human, double seconds)
+                                   bool human, double seconds, std::uint32_t actor)
 {
     const ImpactRoute route = route_impact_effect(headshot_effect_, zone, human);
     if (route == ImpactRoute::blood_headshot || route == ImpactRoute::blood_body ||
@@ -498,7 +498,7 @@ void DrillShotEffects::confirm_hit(Vec3 point, HitZone zone, std::optional<Vec3>
         if (blood_impacts_.size() >= 128) {
             blood_impacts_.erase(blood_impacts_.begin());
         }
-        blood_impacts_.push_back({next_blood_impact_id_++, point, direction, zone, seconds});
+        blood_impacts_.push_back({next_blood_impact_id_++, point, direction, zone, seconds, actor});
         return;
     }
     const bool headshot = route == ImpactRoute::headshot_flipbook;
