@@ -833,11 +833,13 @@ TEST_CASE("Announcer manifest maps Duel events and local clips play with a separ
         CAPTURE(name);
         REQUIRE(events.contains(name));
     }
-    for (const auto* name : {"first_scene", "victory"}) {
+    const std::array mapped_events{"first_scene", "ten_left", "five_left", "last_scene",
+                                   "streak", "victory"};
+    for (const auto* name : mapped_events) {
         CAPTURE(name);
         CHECK_FALSE(events.at(name).at("line").get<std::string>().empty());
     }
-    for (const auto* name : {"session_start", "ten_left", "last_scene", "lead_taken",
+    for (const auto* name : {"session_start", "lead_taken",
                              "lead_lost", "tied", "defeat", "pause", "resume"}) {
         CAPTURE(name);
         CHECK(events.at(name).at("line").get<std::string>().empty());
@@ -858,7 +860,7 @@ TEST_CASE("Announcer manifest maps Duel events and local clips play with a separ
     // Keep the temp assets layer even when the test runner sets AIMVAL_ASSETS.
     AssetsOverride override_assets(root / "assets-local");
     aimval::DrillAudio audio(root, false);
-    CHECK(audio.bank().announcer_lines().size() == 11);
+    CHECK(audio.bank().announcer_lines().size() == 13);
     REQUIRE(audio.bank().announcer_line("first_scene"));
     CHECK(audio.bank().announcer_line("first_scene")->mapped());
     REQUIRE(audio.bank().announcer_line("lead_taken"));
@@ -902,7 +904,7 @@ TEST_CASE("Announcer local clips decode when the player has staged them")
     if (!decoded) {
         MESSAGE("Skipping announcer local clip check: run tools/audio/extract-announcer.ps1");
     }
-    CHECK(decoded + missing == 2);
+    CHECK(decoded + missing == 6);
 }
 
 TEST_CASE("Measured Wwise attenuation curves and directional gunfire follow the reference")

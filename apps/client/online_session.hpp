@@ -139,7 +139,11 @@ public:
         const auto& duel = client_.latest().duel;
         return duel && duel->paused;
     }
-    void request_map(std::string_view map) { client_.request_map(map); }
+    void request_map(std::string_view map)
+    {
+        client_.request_map(map);
+        queued_map_.assign(map);
+    }
     void pause() { client_.duel_control(av::net::DuelControl::pause); }
     void resume() { client_.duel_control(av::net::DuelControl::resume); }
     void end_session() { client_.duel_control(av::net::DuelControl::endSession); }
@@ -261,6 +265,7 @@ private:
     std::uint32_t result_cursor_{}, server_scene_count_{};
     std::optional<std::pair<std::uint32_t, std::uint32_t>> pending_map_outcome_;
     av::net::Tick map_failure_until_{};
+    std::string queued_map_;
     struct SlotRequest {
         int slot;
         std::optional<av::net::Tick> first_sent;
