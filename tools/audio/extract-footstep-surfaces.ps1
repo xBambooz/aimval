@@ -1,5 +1,5 @@
 # Extracts VALORANT per-surface footsteps and landings into the git-ignored assets-local layer and
-# writes data/footstep-surfaces.json (surface to clips) and data/footstep-materials.json (map GLB
+# writes data/audio/footstep-surfaces.json (surface to clips) and data/footstep-materials.json (map GLB
 # material name to surface).
 # Run with: powershell -NoProfile -ExecutionPolicy Bypass -File tools/audio/extract-footstep-surfaces.ps1
 param(

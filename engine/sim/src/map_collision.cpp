@@ -1,4 +1,5 @@
 #include "av/sim/collision.hpp"
+#include "av/sim/step_surface_map.hpp"
 #include "av/sim/studio.hpp"
 #include "av/core/json.hpp"
 #include "collision_math.hpp"
@@ -199,6 +200,11 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
         }
     }
     world.terrain_ = Tree(std::move(terrain));
+    if (art && art->stepSurfaces.size() == art->triangles.size()) {
+        auto surfaces = std::make_shared<StepSurfaceMap>(art->triangles, art->stepSurfaces,
+                                                         art->ignorePawn);
+        if (!surfaces->empty()) world.stepSurfaces_ = std::move(surfaces);
+    }
 
     for (const auto& set : doc.value("killSets", std::vector<std::string>{})) {
         expand_set(doc, set, [&](std::vector<Triangle> triangles, const auto&) {
@@ -218,6 +224,11 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
         });
     }
     return world;
+}
+
+StepSurface CollisionWorld::step_surface(Vec3 feet) const
+{
+    return stepSurfaces_ ? stepSurfaces_->at(feet) : unknown_step_surface;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 42223-42269) @f74986c
