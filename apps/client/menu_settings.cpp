@@ -230,6 +230,7 @@ void Menus::settings_page(double fov, bool reflex_available)
             }
             changed |= ImGui::Checkbox("Sun shadows", &settings_.sun_shadows);
             changed |= ImGui::Checkbox("Map culling", &settings_.map_culling);
+            changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim", &settings_.smooth_aim);
             int performance_counter = std::clamp(settings_.performance_counter, 0, 2);

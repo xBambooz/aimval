@@ -217,6 +217,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
             value.flat_map_textures = false;
         }
         read(*video, "map_culling", value.map_culling);
+        read(*video, "profile_passes", value.profile_passes);
         read(*video, "bot_ragdoll", value.bot_ragdoll);
         read(*video, "sun_shadows", value.sun_shadows);
         read(*video, "smooth_aim", value.smooth_aim);
@@ -305,6 +306,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"map_lamps", value.few_map_lamps ? "few" : "all"},
         {"map_textures", value.flat_map_textures ? "flat" : "normal"},
         {"map_culling", value.map_culling},
+        {"profile_passes", value.profile_passes},
         {"bot_ragdoll", value.bot_ragdoll},
         {"sun_shadows", value.sun_shadows},
         {"smooth_aim", value.smooth_aim},
