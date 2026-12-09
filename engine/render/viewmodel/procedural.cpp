@@ -312,19 +312,20 @@ GunMotionTuning gun_motion_tuning(std::string_view weapon)
         GunMotionTuning tuning;
     };
     // port: app/site/aim-ads/graph-runtime.mjs (gn primarySpring, secondarySpring,
-    // fire.armsMontage blendIn/blendOut, kickDistance) @f74986c
+    // fire.armsMontage blendIn/blendOut, kickDistance, adsPop, adsKickBackDistance with
+    // fireZoomed taking over when present) @f74986c
     static constexpr std::array<Entry, 11> table{{
-        {"viewmodel", {600, 0.75f, 220, 0.68f, 0, 0.25f, 1}},
-        {"phantom", {600, 0.75f, 220, 0.68f, 0, 0.1f, 0.5f}},
-        {"guardian", {600, 0.7f, 775, 0.6f, 0, 0.1f, 3}},
-        {"odin", {300, 0.75f, 220, 0.65f, 0.1f, 0.1f, 2}},
-        {"ares", {200, 0.95f, 400, 0.65f, 0, 0.2f, 1.2f}},
-        {"spectre", {600, 0.8f, 400, 0.68f, 0, 0.1f, 0.8f}},
-        {"stinger", {800, 0.75f, 500, 0.7f, 0, 0.05f, 0.9f}},
-        {"bulldog", {400, 0.75f, 700, 0.68f, 0, 0.1f, 1}},
-        {"marshal", {700, 0.65f, 600, 0.45f, 0, 0.1f, 0}},
-        {"outlaw", {700, 0.65f, 600, 0.45f, 0, 0, 0}},
-        {"operator", {270, 0.65f, 450, 0.5f, 0, 0.2f, 0}},
+        {"viewmodel", {600, 0.75f, 220, 0.68f, 0, 0.25f, 1, 0.8f, 0.8f, -5.0f}},
+        {"phantom", {600, 0.75f, 220, 0.68f, 0, 0.1f, 0.5f, 0.8f, 0.8f, -2.5f}},
+        {"guardian", {600, 0.7f, 775, 0.6f, 0, 0.1f, 3, 0.8f, 0.8f, -7.5f}},
+        {"odin", {300, 0.75f, 220, 0.65f, 0.1f, 0.1f, 2, 0.5f, 0.5f, -3.0f}},
+        {"ares", {200, 0.95f, 400, 0.65f, 0, 0.2f, 1.2f, 0.5f, 0.5f, -1.25f}},
+        {"spectre", {600, 0.8f, 400, 0.68f, 0, 0.1f, 0.8f, 0.8f, 0.8f, -2.75f}},
+        {"stinger", {800, 0.75f, 500, 0.7f, 0, 0.05f, 0.9f, 0.8f, 0.8f, -2.0f}},
+        {"bulldog", {400, 0.75f, 700, 0.68f, 0, 0.1f, 1, 0.8f, 0.8f, -5.0f}},
+        {"marshal", {700, 0.65f, 600, 0.45f, 0, 0.1f, 0, 0.5f, 0.5f, 0.0f}},
+        {"outlaw", {700, 0.65f, 600, 0.45f, 0, 0, 0, 0.3f, 0.5f, 0.0f}},
+        {"operator", {270, 0.65f, 450, 0.5f, 0, 0.2f, 0, 0.5f, 0.5f, 0.0f}},
     }};
     if (weapon.find("vandal") != std::string_view::npos) {
         return table[0].tuning;
@@ -335,6 +336,76 @@ GunMotionTuning gun_motion_tuning(std::string_view weapon)
         }
     }
     return {};
+}
+
+float ads_recovery_curve(float fraction)
+{
+    // graph-runtime.mjs default tuning adsRecoveryCurve, keys [t, value, mode, arrive, leave].
+    struct Key {
+        float t, v;
+        bool cubic;
+        float arrive, leave;
+    };
+    static constexpr std::array<Key, 4> keys{{
+        {0.0f, 0.0f, false, 5.261274f, 0.0f},
+        {0.05f, 1.0f, false, 0.0017878638f, -0.07294351f},
+        {0.06f, 1.0f, true, -0.71645916f, -2.7234092f},
+        {1.0f, 0.0f, true, -0.09716769f, -0.09716817f},
+    }};
+    if (fraction <= keys.front().t) {
+        return keys.front().v;
+    }
+    if (fraction >= keys.back().t) {
+        return keys.back().v;
+    }
+    std::size_t hi = 1;
+    while (keys[hi].t <= fraction) {
+        ++hi;
+    }
+    const Key& a = keys[hi - 1];
+    const Key& b = keys[hi];
+    const float c = b.t - a.t;
+    const float l = c > 0.0f ? (fraction - a.t) / c : 0.0f;
+    if (!a.cubic) {
+        return a.v + (b.v - a.v) * l;
+    }
+    const float f = a.v + a.leave * c / 3.0f;
+    const float d = b.v - b.arrive * c / 3.0f;
+    const float h = 1.0f - l;
+    return h * h * h * a.v + 3.0f * h * h * l * f + 3.0f * h * l * l * d + l * l * l * b.v;
+}
+
+glm::mat4 ads_placement(const GunMotionTuning& tuning, const AdsPlacementInput& in)
+{
+    const float alpha = std::clamp(in.ads, 0.0f, 1.0f);
+    if (alpha <= 1e-5f) {
+        return glm::mat4{1};
+    }
+    // pose(): ao = camRecoil - recoil * follow; the mesh turns by (recoil + pop * ao) - camRecoil,
+    // scaled by the zoom FOV ratio. The upstream roll term is zero for spray recoil.
+    const float ao_pitch = in.cam_recoil_pitch_deg - in.recoil_pitch_deg * in.follow_pitch;
+    const float ao_yaw = in.cam_recoil_yaw_deg - in.recoil_yaw_deg * in.follow_yaw;
+    const float pop_pitch = (in.recoil_pitch_deg + tuning.ads_pop_pitch * ao_pitch -
+                             in.cam_recoil_pitch_deg) * in.zoom_scale;
+    const float pop_yaw = (in.recoil_yaw_deg + tuning.ads_pop_yaw * ao_yaw -
+                           in.cam_recoil_yaw_deg) * in.zoom_scale;
+    // Pitch up is +X; recoil yaw is positive right, which is -Y in the right-handed view.
+    const glm::quat pop = glm::angleAxis(glm::radians(-pop_yaw), glm::vec3{0, 1, 0}) *
+        glm::angleAxis(glm::radians(pop_pitch), glm::vec3{1, 0, 0});
+    // DXHU7cEs.js: component blend toward the pop, then normalize (nlerp, shorter arc).
+    const float sign = pop.w >= 0.0f ? 1.0f : -1.0f;
+    const glm::quat blended = glm::normalize(glm::quat{pop.w * alpha + (1.0f - alpha) * sign,
+        pop.x * alpha, pop.y * alpha, pop.z * alpha});
+    float kick_cm = 0.0f;
+    if (in.shot_seconds >= 0.0f && in.cycle_seconds > 0.0f) {
+        const float fraction = std::clamp(in.shot_seconds / in.cycle_seconds, 0.0f, 1.0f);
+        kick_cm = tuning.ads_kick_cm * ads_recovery_curve(fraction);
+    }
+    // The pivot is the eye (the view origin), so only the kick moves the gun: alpha * R * kick.
+    const glm::vec3 kick{0.0f, 0.0f, -kick_cm / 100.0f};
+    glm::mat4 out = glm::mat4_cast(blended);
+    out[3] = glm::vec4(alpha * (pop * kick), 1.0f);
+    return out;
 }
 
 float movement_alpha(float speed_mps, float run_speed_mps, bool crouch, bool walk,
