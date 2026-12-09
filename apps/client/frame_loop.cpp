@@ -1284,6 +1284,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
     nlohmann::json switches = nlohmann::json::array();
     nlohmann::json switch_timings = nlohmann::json::array();
     bool first_game_frame = false;
+    // AIMVAL_TEST_INSPECT=<seconds> presses the bound inspect key once, that long after the
+    // first game frame of a Drill or Duel, and logs what the session did with it.
+    const char* inspect_test_text = std::getenv("AIMVAL_TEST_INSPECT");
+    const double inspect_test_delay = inspect_test_text ? std::strtod(inspect_test_text, nullptr) : -1.;
+    std::optional<std::uint64_t> inspect_test_from;
+    unsigned inspect_test_log_frames = 0;
+    bool inspect_test_done = false;
     std::uint64_t previous_frame_time{};
     std::uint64_t round_started{}, results_started{};
     std::optional<av::MapCamera> death_camera;
@@ -2418,7 +2425,32 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const av::InputSample empty;
         const bool first_game_input = std::exchange(first_game_frame, false);
         const bool suppress_game_input = ui_overlay || (first_game_input && !options.play_test);
-        const auto& game_input = suppress_game_input ? empty : sample;
+        av::InputSample inspect_test_sample;
+        if (inspect_test_delay >= 0 && !inspect_test_done && !suppress_game_input && menus &&
+            (drill || online)) {
+            const auto now = av::monotonic_ns();
+            if (!inspect_test_from) inspect_test_from = now;
+            if (static_cast<double>(now - *inspect_test_from) / 1e9 >= inspect_test_delay) {
+                const auto key = menus->settings().binds.at("inspect").at(0).get<unsigned>();
+                inspect_test_sample.edges.push_back({key, true, 0});
+                inspect_test_sample.edges.push_back({key, false, 0});
+                inspect_test_done = true;
+                inspect_test_log_frames = 3;
+            }
+        }
+        const auto& game_input = suppress_game_input ? empty
+            : inspect_test_done && !inspect_test_sample.edges.empty() ? inspect_test_sample : sample;
+        const auto log_inspect_test = [&](const av::ViewmodelInput& view_input, std::string_view weapon) {
+            if (inspect_test_log_frames == 0 || --inspect_test_log_frames != 0) return;
+            av::log(av::LogLevel::info, std::format(
+                "Inspect test: weapon={} clips=[{},{},{}] skins=[{},{},{}] inspect_seconds={} result={}",
+                weapon,
+                slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
+                slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
+                slot_viewmodels[2] && slot_viewmodels[2]->has_inspect(),
+                slot_skins[0].id, slot_skins[1].id, slot_skins[2].id,
+                view_input.inspect_seconds, view_input.inspect_seconds >= 0 ? "inspecting" : "rejected"));
+        };
         if (drill) {
             drill->apply_input(game_input, menus->settings(), settings);
         } else if (!online) {
@@ -2453,6 +2485,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     : fast_test ? .1
                     : std::min(.1, static_cast<double>(now - previous_frame_time) / 1e9);
                 drill->advance(elapsed, audio ? &*audio : nullptr);
+                log_inspect_test(drill->weapon_view(), drill->active_weapon());
                 fired = drill->fired();
                 if (options.switch_test && previous_slot != drill->active_slot()) {
                     switch_timings.push_back({{"slot", drill->active_slot()},
@@ -2583,6 +2616,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
                 seen, options.capture && window.focused() && !suppress_game_input,
                 audio ? &*audio : nullptr);
+            log_inspect_test(online->weapon_view(), online->start_weapon());
             frame.drill_seconds = online->seconds();
             frame.agent_seconds = online->render_seconds(online->alpha());
             previous_frame_time = now;
