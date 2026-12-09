@@ -163,6 +163,8 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read(doc, "raw_input_buffer", value.raw_input_buffer);
     read(doc, "default_to_walk", value.default_to_walk);
     read(doc, "killBanner", value.killBanner);
+    read(doc, "minimapRotates", value.minimap_rotates);
+    read_range(doc, "minimapZoom", value.minimap_zoom, 1.f, 5.f);
     if (const auto it = doc.find("bulletTracers"); it != doc.end() && it->is_object()) {
         read(*it, "enabled", value.tracers.enabled);
         std::string mode;
@@ -362,6 +364,8 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"raw_input_buffer", value.raw_input_buffer},
         {"default_to_walk", value.default_to_walk},
         {"killBanner", value.killBanner},
+        {"minimapRotates", value.minimap_rotates},
+        {"minimapZoom", value.minimap_zoom},
         {"bulletTracers", {{"enabled", value.tracers.enabled},
                            {"mode", value.tracers.custom ? "custom" : "original"},
                            {"player", write_tracer_look(value.tracers.player, true)},
