@@ -13,8 +13,8 @@ namespace av::net {
 
 inline constexpr std::size_t maxDatagram = 1024;
 inline constexpr int tickRate = 128;
-// AV15 adds hit-tag slow state to PlayerState and lethal hit metadata to Duel snapshots.
-inline constexpr std::string_view gameUdpVersion = "AV15";
+// AV16 reserves the protocol version for Duel buy menu changes.
+inline constexpr std::string_view gameUdpVersion = "AV16";
 inline constexpr std::string_view adminProtocolVersion = "AV3";
 inline constexpr std::size_t sealedOverhead = gameUdpVersion.size() + sizeof(std::uint8_t)
     + 3 * sizeof(std::uint64_t) + 16;

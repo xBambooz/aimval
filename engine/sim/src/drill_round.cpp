@@ -1289,6 +1289,14 @@ void DrillRound::equip(std::string_view weapon, WeaponState state, double readyS
     state_->equip(weapon, state, readySeconds);
 }
 void DrillRound::cancel_ability_weapon() { state_->cancel_ability_weapon(); }
+void DrillRound::set_armor(std::string_view kind)
+{
+    const auto values = state_->rules.at("combat").at("armor")
+        .at(std::string(kind)).get<std::array<double, 3>>();
+    state_->armor = state_->armorMax = values[0];
+    state_->armorAbsorb = values[1];
+    state_->armorPool = state_->armorReserve = values[2];
+}
 std::uint64_t DrillRound::tick() const { return state_->tick; }
 const PlayerState& DrillRound::player() const { return state_->player; }
 const WeaponState& DrillRound::weapon_state() const { return state_->gun; }

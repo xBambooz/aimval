@@ -281,12 +281,17 @@ Options parse(int argc, wchar_t** argv)
             } else if (value == L"combat-report") {
                 result.menu_capture = Screen::combat_report;
                 result.rml_ui = true;
+            } else if (value == L"buy_menu" || value == L"buy-menu") {
+                result.menu_capture = Screen::buy_menu;
+                result.rml_ui = true;
             } else if (value == L"duel-summary") {
                 result.menu_capture = Screen::duel_summary;
                 result.rml_ui = true;
             } else {
                 throw std::runtime_error("Unknown menu screen");
             }
+        } else if (flag == L"--buy-menu") {
+            result.buy_menu = true;
         } else if (flag == L"--menu-size") {
             const auto value = arg();
             const auto x = value.find(L'x');

@@ -38,6 +38,8 @@ struct Options {
     std::optional<std::filesystem::path> agent_shot;
     std::optional<std::filesystem::path> output;
     std::optional<std::filesystem::path> death_shot;
+    // Capture aid: open the buy menu in the first Duel freeze before saving --output.
+    bool buy_menu{};
     av::MapVideo map_video;
     std::optional<av::AgentShadowMode> agent_shadows;
     std::optional<int> anti_aliasing;

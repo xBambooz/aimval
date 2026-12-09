@@ -1,5 +1,7 @@
 #pragma once
 
+#include "av/sim/buy_menu.hpp"
+
 #include "player_settings.hpp"
 #include "ui_preferences.hpp"
 #include "av/sim/drill_history.hpp"
@@ -93,6 +95,23 @@ class PlayerScreens;
 // Whether the VALORANT import opens over the lobby on this run.
 enum class StartupImport { off, launch, capture, capture_preview };
 
+struct BuyState {
+    std::string gun{"vandal"};
+    std::string armor;
+    // Scene defaults, marked on their tiles. Empty in Duels.
+    av::sim::BuyOriginal original;
+    std::string carry;
+    std::string notice;
+    std::string key{"B"};
+    bool operator==(const BuyState& other) const
+    {
+        return gun == other.gun && armor == other.armor && carry == other.carry
+            && notice == other.notice && key == other.key
+            && original.gun == other.original.gun
+            && original.armor == other.original.armor;
+    }
+};
+
 class Menus {
 public:
     static void configure_duel_panel(std::wstring lobby, bool capture,
@@ -131,12 +150,15 @@ public:
     void close_buy_menu();
     [[nodiscard]] bool buy_menu_open() const { return buy_menu_open_.load(); }
     [[nodiscard]] bool buy_menu_visible() const { return buy_menu_open_.load(); }
-    void set_buy_weapon(std::string weapon);
-    [[nodiscard]] std::string buy_weapon() const;
-    void request_buy_weapon(std::string weapon);
-    [[nodiscard]] std::string poll_buy_weapon();
+    void set_buy_state(BuyState state);
+    [[nodiscard]] BuyState buy_state() const;
+    void request_buy(std::string item);
+    [[nodiscard]] std::string poll_buy();
+    // {weapons: {id: stats}, armor: {kind: [points, absorb, pool]}}
+    [[nodiscard]] const nlohmann::json& buy_data() const { return buy_data_; }
+    void remember_drill_buy(const std::string& drill, std::string_view item,
+                            const av::sim::BuyOriginal& original);
     void draw_buy_menu(const av::D3D11Renderer&, double fov, bool reflex_available);
-    [[nodiscard]] std::vector<std::pair<std::string, std::vector<std::string>>> duel_buy_groups() const;
     void set_language(std::string_view code);
     void results(DrillResult value);
     void select_drill(std::string_view file);
@@ -270,8 +292,9 @@ private:
     std::vector<OverlayMessage> match_messages_;
     std::atomic_bool buy_menu_open_{};
     mutable std::mutex buy_mutex_;
-    std::string buy_weapon_request_;
-    std::string current_buy_weapon_{"vandal"};
+    std::string buy_request_;
+    BuyState buy_state_;
+    nlohmann::json buy_data_;
     std::optional<av::sim::DuelSessionSummary> duel_summary_;
     DrillLaunchConfig launch_config_;
     std::unique_ptr<PlayerScreens> player_screens_;
