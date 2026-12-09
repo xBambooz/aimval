@@ -5,7 +5,8 @@
 Ryan asked for six VALORANT parity subjects (openVaim first, then FModel 1:1), a killfeed matching the real game, and an in-client update notice. Research notes: `docs/PARITY_SPECS_2026-12-09.md`.
 
 - Done on dev: killfeed (18eb6bde, checked against an in-game screenshot at build/validation/killfeed/valorant-reference.png), minimap from openVaim (3af17732), update notice (5f834c7a), Prelude inspect in Duels (0206bb06), ADS spray viewmodel placement (ddb29842, playfix ran clean in its fast check). Each has an HQ post. Surface footsteps and landings: clips follow the GLB material under the pawn (`CollisionWorld::step_surface`, no pack change, design in the Surface audio section of `docs/PARITY_SPECS_2026-12-09.md`). Real Lotus checks: doctest plus a scripted Release client walk, `build/validation/surface-audio/lotus-steps.log` shows Water then Concrete steps.
-- Running (delegates of the continuation lead thread, Sonnet): hit slow research and fix, bullet impact sounds per surface (reuses the footstep surface map), victim camera research. Each works in its own worktree and merges to dev itself; the lead posts to HQ after checking captures.
+- Hit slow done (6bf126d6): VALORANT resets the slow on a repeat hit and never stacks, AimVal already matched; docs and a doctest only.
+- Paused on the Claude Ryan 5-hour limit (resume scheduled 2026-12-10 00:40 UTC): bullet impact sounds on branch t3/impact-audio-per-surface (cb0d7fb3, worktree t3-9e9af2f7, needs build, client proof, fast check, merge) and victim camera on branch t3/victim-camera-hit-reaction (87d42119, worktree t3-d07b85ac, research proven in PARITY_SPECS: headshot hit rolls per damage type, implementation unbuilt).
 - Known fast-check failures that predate this round: the 3P packs test and the map PVS test (missing weapon-bandit.pack and aimrush1.pack).
 - Routing: implementers on Claude Ryan Sonnet (Ryan, 2026-12-09). Codex accounts were out of usage at 14:00.
 
