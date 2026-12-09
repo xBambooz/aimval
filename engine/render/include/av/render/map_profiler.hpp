@@ -22,9 +22,17 @@ enum class MapPass : unsigned {
     viewmodel,
     finish,
     ui,
+    // Detail passes, recorded only after set_detail(true). The first four nest inside
+    // map_draw; map_post covers the drill shapes, map effects and the resolve after it.
+    map_sky,
+    map_prepass,
+    map_lit,
+    map_blend,
+    map_post,
 };
 
-inline constexpr unsigned map_pass_count = 10;
+inline constexpr unsigned map_pass_count = 15;
+inline constexpr unsigned map_first_detail_pass = static_cast<unsigned>(MapPass::map_sky);
 
 [[nodiscard]] const char* map_pass_name(MapPass pass);
 
@@ -50,8 +58,10 @@ public:
     // Returns true when this call opened the frame, so a nested caller leaves it open.
     bool begin_frame(ID3D11DeviceContext* context);
     void end_frame(ID3D11DeviceContext* context);
+    // Passes nest to a depth of four; every begin_pass needs its own end_pass.
     void begin_pass(ID3D11DeviceContext* context, MapPass pass);
     void end_pass(ID3D11DeviceContext* context);
+    void set_detail(bool enabled);
 
     // Harvest finished frames. Returns the number of samples added; wait false never blocks.
     unsigned collect(ID3D11DeviceContext* context, bool wait);

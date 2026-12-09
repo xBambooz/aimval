@@ -227,6 +227,8 @@ Options parse(int argc, wchar_t** argv)
             result.pvs_dump = true;
         } else if (flag == L"--perf-idle") {
             result.perf_idle = true;
+        } else if (flag == L"--perf-sweep") {
+            result.perf_sweep = true;
         } else if (flag == L"--profile-passes") {
             result.profile_passes = true;
         } else if (flag == L"--walk-log") {
@@ -350,8 +352,14 @@ Options parse(int argc, wchar_t** argv)
     if (result.play_test_fixed_step && (!result.play_test || !result.smoke)) {
         throw std::runtime_error("--play-test-fixed-step requires --play-test and --smoke");
     }
-    if (result.perf_idle && (!result.play_test || result.switch_test || result.auto_walk)) {
-        throw std::runtime_error("--perf-idle requires --play-test without scripted movement");
+    if (result.perf_idle && ((!result.play_test && result.online.solo.map.empty() &&
+                              !result.duel_preview) ||
+                             result.switch_test || result.auto_walk)) {
+        throw std::runtime_error(
+            "--perf-idle requires --play-test, --solo-duel or --duel-preview without scripted movement");
+    }
+    if (result.perf_sweep && !result.perf_idle) {
+        throw std::runtime_error("--perf-sweep requires --perf-idle");
     }
     if (result.walk_log && !result.play_test) {
         throw std::runtime_error("--walk-log requires --play-test");
