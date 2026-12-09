@@ -914,7 +914,8 @@ void PlayerScreens::update_lobby()
             logo->SetProperty("display", "none");
         }
     }
-    set_text(document_, "ml-hours", std::format("Played {}", av::sim::format_hours_played(lobby_hours_.total)));
+    const auto played = av::sim::format_hours_played(lobby_hours_.total);
+    set_text(document_, "ml-hours", markup(std::format("Played {}", played)));
 
     const fs::path cache = lobby_cache_dir();
 

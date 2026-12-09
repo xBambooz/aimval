@@ -1019,7 +1019,7 @@ std::string ensure_tool_icon_png(
     bool active)
 {
     const std::string key = safe_key(name);
-    const std::string fname = std::format("tool_{}{}_v1.png", key, active ? "_on" : "");
+    const std::string fname = std::format("tool_{}{}_v2.png", key, active ? "_on" : "");
     const fs::path out = cache_dir / fname;
     if (png_signature_ok(out)) {
         return "lobby-cache/" + fname;
@@ -1071,8 +1071,8 @@ std::string ensure_tool_icon_png(
         line(29, 16, 26, 25);
     } else if (key == "set-language") {
         cv.stroke_circle(16, 16, 12.f, 2.4f, ink);
-        cv.stroke_circle(16, 16, 5.f, 2.f, ink);
         line(4, 16, 28, 16);
+        line(16, 4, 16, 28);
     } else if (key == "full") {
         // 4 corners expand icon
         cv.draw_line(15 * sc, 3 * sc, 21 * sc, 3 * sc, 2.f, ink);

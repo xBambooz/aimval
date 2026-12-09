@@ -1,5 +1,10 @@
 # Handoff
 
+## openVaim 1:1 menu pass 2026-12-08
+
+- Done: shared top bar, settings page and rail, collection, lobby sizes, combat report heading. Open items per screen: "Remaining for 1:1" in `docs/UI_MIGRATION_SPEC.md`.
+- Not on Dev yet unless the Dev sync ran after this merge.
+
 ## Evening run 2026-12-08 (Opus lead, Sonnet medium workers on Claude Bambooz)
 
 - Solo Duel fix: Dev had stayed on AV14 `64c6caca` while server and lobby went to AV15, because every Dev sync failed ctest. Fixed (DPI ACCESS_DENIED, unfiltered trace collision, S4U swap chain skip, publish asset lists). Dev `0.1.0-dev.8117ccdcb77b` published and joined a hosted Solo Duel (`build/validation/av15-dev/hosted-solo.png`).
