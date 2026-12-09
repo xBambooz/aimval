@@ -116,3 +116,9 @@ not committed. The game guard reported no game running before extraction.
   bound key and `inspect_clips_` per slot, then trace the current state gate in drill and duel.
   Fix the observed break, not the old one. Test both clips, input and cancellation, and capture
   an interactive inspect and its sound after the equip lock.
+- 2026-12-09 cause found: a Duel session never received its inspect clip flags when it was
+  created (`apps/client/frame_loop.cpp`), so every gun inspect press was dropped in Duels while
+  Drills worked. Fixed there. `tools/inspect-smoke.ps1` presses inspect in a Drill or local Duel
+  (`AIMVAL_TEST_INSPECT`). Only Prelude, Jade Sword, Damascus Karambit and Arcane Sheriff packs
+  carry `armsInspect` and `gunInspect`; Kuronami Vandal has the arms clip only; every other pack
+  has neither, so those guns still cannot inspect.
