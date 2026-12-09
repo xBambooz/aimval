@@ -2429,8 +2429,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
             static const bool dump_idle = std::getenv("AIMVAL_FRAME_DUMP_IDLE") != nullptr;
             const int forward = walking && !dump_idle ? options.auto_walk->forward : 0;
             const int strafe = walking && !dump_idle ? options.auto_walk->strafe : 0;
-            if (drill) drill->set_auto_move(forward, strafe);
-            else online->set_auto_move(forward, strafe);
+            if (drill) {
+                drill->set_auto_move(forward, strafe);
+                drill->set_auto_fire(options.auto_fire && walking);
+            } else {
+                online->set_auto_move(forward, strafe);
+            }
             if (walking && !buy_script.empty()) {
                 // Buy and movement check: log the local position twice a second.
                 static std::uint64_t last_position_log = 0;
