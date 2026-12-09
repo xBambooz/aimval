@@ -1,5 +1,5 @@
 {
-  "status": "local import only: Riot announcer audio is never committed or shipped",
+  "status": "Riot announcer audio is never committed; the release ships the extracted clips",
   "source": "Team Deathmatch Wwise announcer events from the player's own VALORANT install",
   "language": "en-US",
   "volume": 0.9,
