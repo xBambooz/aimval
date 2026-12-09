@@ -4,9 +4,8 @@
 
 Ryan asked for six VALORANT parity subjects (openVaim first, then FModel 1:1), a killfeed matching the real game, and an in-client update notice. Research notes: `docs/PARITY_SPECS_2026-12-09.md`.
 
-- Done on dev: killfeed (18eb6bde, checked against an in-game screenshot at build/validation/killfeed/valorant-reference.png), minimap from openVaim (3af17732), update notice (5f834c7a). Each has an HQ post. Surface footsteps and landings: clips follow the GLB material under the pawn (`CollisionWorld::step_surface`, no pack change, design in the Surface audio section of `docs/PARITY_SPECS_2026-12-09.md`). Real Lotus checks: doctest plus a scripted Release client walk, `build/validation/surface-audio/lotus-steps.log` shows Water then Concrete steps.
-- Running: Prelude inspect fix and ADS spray recoil parity (delegates of the lead thread).
-- Not started: bullet impact sounds per surface (reuse the footstep surface map), hit slow research (movement.cpp:358 replaces one tag; repeat-hit rule unknown), victim camera research (only landing and ability shakes found so far).
+- Done on dev: killfeed (18eb6bde, checked against an in-game screenshot at build/validation/killfeed/valorant-reference.png), minimap from openVaim (3af17732), update notice (5f834c7a), Prelude inspect in Duels (0206bb06), ADS spray viewmodel placement (ddb29842, playfix ran clean in its fast check). Each has an HQ post. Surface footsteps and landings: clips follow the GLB material under the pawn (`CollisionWorld::step_surface`, no pack change, design in the Surface audio section of `docs/PARITY_SPECS_2026-12-09.md`). Real Lotus checks: doctest plus a scripted Release client walk, `build/validation/surface-audio/lotus-steps.log` shows Water then Concrete steps.
+- Running (delegates of the continuation lead thread, Sonnet): hit slow research and fix, bullet impact sounds per surface (reuses the footstep surface map), victim camera research. Each works in its own worktree and merges to dev itself; the lead posts to HQ after checking captures.
 - Known fast-check failures that predate this round: the 3P packs test and the map PVS test (missing weapon-bandit.pack and aimrush1.pack).
 - Routing: implementers on Claude Ryan Sonnet (Ryan, 2026-12-09). Codex accounts were out of usage at 14:00.
 
