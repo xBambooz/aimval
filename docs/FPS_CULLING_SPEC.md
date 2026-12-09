@@ -120,3 +120,54 @@ Each change was measured A/B on one binary, interleaved, 3 rounds.
   0.47 to 0.52 ms.
 - Not done: rotation invariant cascade fit (sphere fit, changes shadow texel density), viewmodel
   depth prepass (0.15 ms), reusing the full depth for SSAO (changes AO), material sort for submit.
+
+## Results, 2026-12-09 (render fps pass 2)
+
+Release, RTX 5070, 1080p buffer, MSAA 4, AF 16, shadows, cascades, SSAO, Valorant lighting,
+background fps cap off. `tools/render/fps-ab.ps1` runs interleaved configs of one aimval.exe,
+5 runs each (4 for Haven), values are median of run medians with the run to run range.
+Switches are chosen with the AIMVAL_AB environment variable (`engine/render/include/av/render/ab_switch.hpp`):
+`prepass`, `cascade_reuse`, `depth_lean`, `depth_stream`.
+
+- New nested pass timings under `map_draw`: `map_sky`, `map_prepass`, `map_lit`, `map_blend`, `map_post`.
+- Ranking before the change (Ascent drill sweep GPU ms p50): map_lit 0.57, prepass 0.18, ssao_depth 0.12,
+  ssao_ao 0.10, cascades 0.19, viewmodel 0.07, finish 0.04, sky 0.03, post 0.03, ui 0.02.
+  Haven Solo Duel: map_lit 0.39, ssao_depth 0.26, prepass 0.24.
+- Shipped, default on: `depth_stream`. Depth only passes (cascades, SSAO depth, prepass) bind a
+  position only vertex buffer (12 bytes instead of 80) and a minimal `depth_vs` for solid batches.
+  Masked batches still use the full stream. The clip position expression matches `map_vs`.
+  `AIMVAL_AB=depth_stream=0` restores the old path. `depth_lean` alone (fewer state changes, full
+  stream) showed no gain in the duel and stays off.
+- Pixel compare (`tools/render/fps-shots.ps1` and `pixel-diff.py`): 20 fixed poses (ascent, triad,
+  juliett, bonsai, port, poses 0, 3, 6, 9) at 2560 by 1440, MSAA 4. Base against a second base run
+  differs in 6492 pixels in total (max 21/255, all at one spot in ascent 0). Base against
+  depth_stream differs in 7140 pixels (max 21/255, same spot). Pixels over 2/255 across all
+  20 frames (73.7M pixels): 25 for base against base, 41 for base against depth_stream, at most 28 in one
+  frame. No holes or z-fight seen; the remaining difference is a few pixels at the noise level.
+
+| Scene, metric | before | after (depth_stream) |
+|---|---|---|
+| Ascent drill sweep, frame p50 | 1.368 (1.363..1.376) | 1.266 (1.260..1.278) |
+| Ascent drill sweep, frame p99 | 2.323 (2.276..2.370) | 2.238 (2.127..2.263) |
+| Ascent drill sweep, gpu_frame p50 | 1.359 | 1.258 |
+| Ascent drill sweep, ssao_depth p50 | 0.122 | 0.074 |
+| Ascent drill sweep, cascade0 p50 | 0.067 | 0.059 |
+| Ascent drill sweep, map_prepass p50 | 0.179 | 0.179 |
+| Ascent drill sweep, map_lit p50 | 0.573 | 0.557 |
+| Ascent drill static, frame p50 | 1.344 (1.202..1.367) | 1.170 (1.012..1.179) |
+| Haven Solo Duel (pinned spawn), frame p50 | 1.038 (1.037..1.039) | 0.791 (0.782..0.795) |
+| Haven Solo Duel, frame p99 | 1.797 (1.787..1.812) | 1.759 (1.754..1.828) |
+| Haven Solo Duel, ssao_depth p50 | 0.260 | 0.057 |
+| Haven Solo Duel, map_prepass p50 | 0.244 | 0.217 |
+
+- Frame time is GPU bound in the drill and close to CPU bound in duels (submit about 0.5 ms), so
+  the Haven gain shows up in the frame time because the GPU frame was the longer of the two.
+- Not understood: with depth_stream `ssao_ao` p50 also dropped (static drill 0.102 to 0.026,
+  Haven 0.032 to 0.010) although the AO shader did not change. The whole GPU frame drops by about
+  the same amount as the sum of the pass drops, so the totals hold. The cause is unchecked.
+- Harness notes: Solo Duel spawns are random, so `tools/render/fixtures/perf-duel-haven.json` pins
+  the spawn through `--duel-preview`. `--perf-sweep` (with `--perf-idle`) replays a fixed yaw and
+  pitch sweep so frames are comparable. The harness needs AIMVAL_PACK_ROOT, AIMVAL_UPSTREAM and
+  AIMVAL_ASSETS pointed at the main checkout, and an absolute `-Out`.
+- Not done: sky after opaque with a depth test (sky is 0.03 ms), viewmodel depth prepass (0.07),
+  SSAO from the main depth (changes AO), submit CPU reductions.

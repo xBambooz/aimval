@@ -41,6 +41,7 @@
 - Known: the Dev Release client crashes in d3d11.dll (0xC0000005) when closed after a hosted Solo Duel capture, seen at 18:25, 20:40 and 22:10; the match itself runs.
 - FPS work merged (`5b4a9baf`): depth prepass and near cascade reuse, Ascent A Main drill about 720 to about 930 fps; details in `docs/FPS_CULLING_SPEC.md`, evidence in `build/validation/render-fps/`. Ideas left: viewmodel prepass, cascade reuse on rotation, SSAO from main depth. Ryan's 380 fps spot still needs his Pass timings screenshot.
 - Dev published `5b4a9baf`; a hosted Solo Duel on the live server joined room 4QU7AP with it (`build/validation/render-fps/hosted-solo-live-5b4a9ba.png`). All worktrees removed, HQ posted and deployed.
+- FPS pass 2 (2026-12-09): position only depth stream for cascade, SSAO depth and prepass draws is on by default (`AIMVAL_AB=depth_stream=0` turns it off). Ascent drill sweep frame p50 1.368 to 1.266 ms, Haven Solo Duel 1.038 to 0.791 ms, pixel diff equals run to run noise on 20 poses. A/B harness `tools/render/fps-ab.ps1`, pixel compare `tools/render/fps-shots.ps1` + `pixel-diff.py`. Details in `docs/FPS_CULLING_SPEC.md`.
 
 ## Evening run 2026-12-08 (Opus lead, Sonnet medium workers on Claude Bambooz)
 

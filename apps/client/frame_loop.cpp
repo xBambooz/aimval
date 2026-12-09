@@ -38,6 +38,7 @@
 #include <glm/geometric.hpp>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <memory>
 #include <mutex>
 #include <numbers>
@@ -127,6 +128,8 @@ struct Results {
     std::vector<Frame> ring;
     std::vector<double> times_ms;
     std::deque<double> recent_ms;
+    // Frames the pass table and total cover. The live overlay keeps 240, perf runs widen it.
+    unsigned window{240};
     std::uint64_t frames{};
     std::uint64_t last_present_ns{};
     std::uint64_t bad_order{};
@@ -142,7 +145,7 @@ struct Results {
             last_frame_ms = static_cast<double>(now - last_present_ns) / 1'000'000.0;
             if (profile) {
                 recent_ms.push_back(last_frame_ms);
-                if (recent_ms.size() > 240) recent_ms.pop_front();
+                if (recent_ms.size() > window) recent_ms.pop_front();
             } else {
                 recent_ms.clear();
             }
@@ -161,7 +164,8 @@ struct Results {
 nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& results)
 {
     auto table = nlohmann::json::object();
-    const auto add = [&](const char* name, std::vector<double> values) {
+    const double frame_count = static_cast<double>(profiler.samples().size());
+    const auto add = [&](const char* name, std::vector<double> values, double frames = 0) {
         std::ranges::sort(values);
         const auto percentile = [&](double fraction) {
             const auto rank = static_cast<std::size_t>(std::ceil(fraction * values.size()));
@@ -171,6 +175,10 @@ nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& r
         if (!values.empty()) {
             table[name]["p50_ms"] = percentile(.5);
             table[name]["p99_ms"] = percentile(.99);
+            if (frames > 0) {
+                // Cost per frame over all frames, counting frames where the pass did not run.
+                table[name]["mean_ms"] = std::accumulate(values.begin(), values.end(), 0.0) / frames;
+            }
         }
     };
     for (unsigned i = 0; i < av::map_pass_count; ++i) {
@@ -178,14 +186,15 @@ nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& r
         for (const auto& sample : profiler.samples()) {
             if (sample.pass_ms[i] >= 0) values.push_back(sample.pass_ms[i]);
         }
-        add(av::map_pass_name(static_cast<av::MapPass>(i)), std::move(values));
+        add(av::map_pass_name(static_cast<av::MapPass>(i)), std::move(values), frame_count);
     }
     std::vector<double> spans;
     for (const auto& sample : profiler.samples()) spans.push_back(sample.span_ms);
-    add("gpu_frame", std::move(spans));
+    add("gpu_frame", std::move(spans), frame_count);
     const auto cpu = [&](const char* name, FrameStep first, FrameStep last) {
         std::vector<double> values;
-        const auto keep = std::min<std::uint64_t>({240, results.frames, results.ring.size()});
+        const auto keep = std::min<std::uint64_t>({results.window, results.frames,
+                                                  results.ring.size()});
         for (auto i = results.frames - keep; i < results.frames; ++i) {
             const auto& trace = results.ring[i % results.ring.size()].trace;
             std::uint64_t start = 0, end = 0;
@@ -572,7 +581,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
     }
     av::RoundPriority priority;
     av::ViewAngles view;
-    Results results(std::max(240u, settings.trace_frames));
+    const unsigned pass_window = options.profile_passes ? 2400u : 240u;
+    Results results(std::max({pass_window, settings.trace_frames}));
+    results.window = pass_window;
     std::unique_ptr<av::MapGpuProfiler> pass_profiler;
     nlohmann::json live_pass_timings;
     std::unique_ptr<av::StaticMap> map;
@@ -734,7 +745,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const bool profile_gpu = map &&
             (options.profile_passes || (menus && menus->settings().profile_passes));
         if (profile_gpu && !pass_profiler) {
-            pass_profiler = std::make_unique<av::MapGpuProfiler>(renderer.device(), 8, 240);
+            pass_profiler = std::make_unique<av::MapGpuProfiler>(renderer.device(), 8, pass_window);
+            pass_profiler->set_detail(options.profile_passes);
         } else if (!profile_gpu) {
             pass_profiler.reset();
         }
@@ -2165,7 +2177,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
             }
         }
+        // Perf sweep: a fixed look pattern by frame index, the same for every run and config.
+        av::InputSample sweep_sample;
+        if (options.perf_sweep) {
+            constexpr double tau = 6.283185307179586;
+            const double phase = tau * static_cast<double>(results.frames);
+            sweep_sample.dx = std::llround(7.0 * std::cos(phase / 600.0));
+            sweep_sample.dy = std::llround(2.0 * std::cos(phase / 900.0));
+        }
         const auto& sample = buy_script_open ? buy_script_sample
+            : options.perf_sweep ? sweep_sample
             : options.switch_test ? switch_sample
             : options.play_test ? scripted : raw;
         marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);

@@ -97,6 +97,16 @@ Pixel map_vs(Vertex input) {
     return output;
 }
 
+// Depth only stream for solid batches. It must compute the clip position with the exact
+// expression map_vs uses, so the lit pass LESS_EQUAL test against the prepass depth holds.
+struct DepthVertex {
+    float3 world : POSITION;
+};
+
+float4 depth_vs(DepthVertex input) : SV_Position {
+    return mul(float4(input.world, 1), viewProjection);
+}
+
 float2 uv_for(Pixel input, uint index) {
     Mapping map = maps[index];
     float2 uv = (map.rotationUv.z != 0 ? input.uv1 : input.uv) * map.scaleOffset.xy;
