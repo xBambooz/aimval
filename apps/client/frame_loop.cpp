@@ -1291,6 +1291,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::optional<std::uint64_t> inspect_test_from;
     unsigned inspect_test_log_frames = 0;
     bool inspect_test_done = false;
+    // A Duel only reads input from a focused window, so the hook keeps its session active.
+    bool inspect_test_active = false;
     std::uint64_t previous_frame_time{};
     std::uint64_t round_started{}, results_started{};
     std::optional<av::MapCamera> death_camera;
@@ -2435,6 +2437,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 inspect_test_sample.edges.push_back({key, true, 0});
                 inspect_test_sample.edges.push_back({key, false, 0});
                 inspect_test_done = true;
+                inspect_test_active = true;
                 inspect_test_log_frames = 3;
             }
         }
@@ -2442,6 +2445,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             : inspect_test_done && !inspect_test_sample.edges.empty() ? inspect_test_sample : sample;
         const auto log_inspect_test = [&](const av::ViewmodelInput& view_input, std::string_view weapon) {
             if (inspect_test_log_frames == 0 || --inspect_test_log_frames != 0) return;
+            inspect_test_active = false;
             av::log(av::LogLevel::info, std::format(
                 "Inspect test: weapon={} clips=[{},{},{}] skins=[{},{},{}] inspect_seconds={} result={}",
                 weapon,
@@ -2614,7 +2618,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             fired = online->step(game_input, menus->settings(), settings,
                 frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, options.capture && window.focused() && !suppress_game_input,
+                seen, (options.capture && window.focused() && !suppress_game_input) || inspect_test_active,
                 audio ? &*audio : nullptr);
             log_inspect_test(online->weapon_view(), online->start_weapon());
             frame.drill_seconds = online->seconds();
