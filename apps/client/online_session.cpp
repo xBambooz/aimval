@@ -82,7 +82,8 @@ std::wstring lobby_key(const std::filesystem::path& root)
             launch_settings = std::filesystem::path(local) / "Programs/AimVal/launcher.json";
         }
         if (!std::filesystem::is_regular_file(launch_settings)) return {};
-        key = av::read_json(launch_settings).at("key").get<std::string>();
+        key = av::read_json(launch_settings).value("key", std::string{});
+        if (key.empty()) return {};
     }
     if (key.empty() || key.size() > 32 || key.find_first_not_of(
         "0123456789abcdefABCDEF") != key.npos) {

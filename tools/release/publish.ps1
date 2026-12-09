@@ -17,7 +17,10 @@ param(
     [Parameter(ParameterSetName = 'Build')]
     [switch] $KeepLauncher,
     [Parameter(ParameterSetName = 'Build')]
-    [string] $GitHubRemote
+    [string] $GitHubRemote,
+    # GitHub branch the channel builds from: dev for Dev, main for Live.
+    [ValidateSet('dev', 'main')]
+    [string] $Branch
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -47,10 +50,11 @@ try {
     $Channel = $Channel.ToLowerInvariant()
     if ($KeepLauncher -and $Channel -ne 'dev') { throw 'KeepLauncher requires Dev.' }
     $omitSetup = $KeepSetup -or $KeepLauncher
-    if ($Channel -eq 'dev' -and -not $LocalRoot) {
+    if (-not $Branch) { $Branch = if ($Channel -eq 'dev') { 'dev' } else { 'main' } }
+    if (-not $Promote -and -not $LocalRoot) {
         $commit = Invoke-Checked git @('rev-parse', 'HEAD')
-        $main = Invoke-Checked git @('rev-parse', 'refs/heads/main')
-        if ($commit -ne $main) { throw 'Dev publishes must build the current main commit.' }
+        $tip = Invoke-Checked git @('rev-parse', "refs/heads/$Branch")
+        if ($commit -ne $tip) { throw "$Channel publishes must build the current $Branch commit." }
     }
     if ($LocalRoot) { $LocalRoot = [IO.Path]::GetFullPath($LocalRoot) }
     $destination = if ($LocalRoot) { $LocalRoot } else { '/var/www/aimval' }
@@ -98,20 +102,20 @@ try {
 
     $status = Invoke-Checked git @('status', '--porcelain', '--untracked-files=all')
     if ($status) { throw 'The build changed the Git tree.' }
-    if ($Channel -eq 'dev' -and -not $LocalRoot) {
+    if (-not $Promote -and -not $LocalRoot) {
         $head = Invoke-Checked git @('rev-parse', 'HEAD')
-        & git merge-base --is-ancestor $commit refs/heads/main
+        & git merge-base --is-ancestor $commit "refs/heads/$Branch"
         if ($commit -ne $head -or $LASTEXITCODE -ne 0) {
-            throw 'The build checkout changed or its commit was removed from main.'
+            throw "The build checkout changed or its commit was removed from $Branch."
         }
     }
     if ($GitHubRemote) {
-        # Main may advance while the build runs; the built commit only has to stay on GitHub main.
+        # The branch may advance while the build runs; the built commit only has to stay on it.
         # The next sync publishes the newer tip.
-        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote, 'refs/heads/main')
+        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote, "refs/heads/$Branch")
         & git merge-base --is-ancestor HEAD FETCH_HEAD
         if ($LASTEXITCODE -ne 0) {
-            throw 'The built commit is no longer on GitHub main. Run the Dev publisher again.'
+            throw "The built commit is no longer on GitHub $Branch. Run the publisher again."
         }
     }
     $arguments = @($publish, $Channel, $promotion)
