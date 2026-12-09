@@ -104,3 +104,10 @@ Shader constant buffers:
 - The openVaim stock muzzle manifest references optional textures that never shipped.
   Skip each emitter with a missing material dependency. The fake-light mesh multiplies
   the viewmodel through its stencil mask, and the flash composites in a separate pass.
+- Gaia Vandal's reticle is a projected mask (`gaia-reflex-projector.png`, one file for all variants),
+  not a mesh texture: the crystal sight is premultiplied alpha and the wing projectors are additive,
+  both skinned to the bone named in `effects.attach` and fading in over .25 s after the aim opens.
+  Captures need `--view-seconds 1` or the fade is still zero.
+- Upstream centers the sight device's `ScopeTarget` bone for the aimed pose (`DXHU7cEs.js` camera
+  anchor). Aiming only from the armsAds clip leaves each gun at its own grip height (Guardian sat
+  0.34 NDC low); `viewmodel.cpp` now derives `ads_x` and `ads_y` from that bone for every sight gun.

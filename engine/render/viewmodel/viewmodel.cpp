@@ -1653,6 +1653,38 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             } catch (const std::exception& exception) {
                 av::log(LogLevel::warning, std::string("Sight unavailable: ") + exception.what());
             }
+            if (sight) {
+                // port: app/site/next/js/DXHU7cEs.js:182 (__aimSightPhysical). Upstream puts the
+                // camera on the device's ScopeTarget bone for the aimed pose, so every gun with a
+                // sight device lines its lens up with the crosshair. The aimed pose alone leaves
+                // each gun wherever its own grip height puts it (Guardian sat 0.34 low).
+                auto ads_arms = idle_arms;
+                if (const auto clip = clips.find("armsAds"); clip != clips.end()) {
+                    clip->second.sample(0, false, ads_arms);
+                }
+                auto rest_gun = gun.bind;
+                if (const auto clip = clips.find("gunIdle"); clip != clips.end()) {
+                    clip->second.sample(0, false, rest_gun);
+                }
+                auto device_pose = sight->rig.bind;
+                if (sight->open_pose) {
+                    device_pose = *sight->open_pose;
+                } else if (sight->idle) {
+                    sight->idle->sample(0.f, device_pose);
+                }
+                const auto target_bone = sight->rig.index("ScopeTarget");
+                const int gun_bone = ik.wgo >= 0 ? ik.wgo : attach_bone;
+                if (target_bone >= 0 && gun_bone >= 0) {
+                    const auto device = camera * arms.world(ads_arms)[
+                            static_cast<std::size_t>(gun_bone)] * attachment *
+                        gun.world(rest_gun)[static_cast<std::size_t>(sight->socket)] *
+                        glm::translate(glm::mat4{1}, {0.f, 0.f, sight->route.mount_z});
+                    const auto target = device *
+                        sight->rig.world(device_pose)[static_cast<std::size_t>(target_bone)][3];
+                    ads_x = -target.x;
+                    ads_y = -target.y;
+                }
+            }
             std::ostringstream diag;
             diag << "load id=" << id << " weapon=" << weapon << " skin=" << skin
                  << " device=" << sight_device_name(sight_route.device)
@@ -1673,6 +1705,14 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                      << " montages=" << sight->montage_open << ',' << sight->montage_close;
             } else {
                 diag << " sight=null";
+            }
+            if (const auto clip = clips.find("armsAds"); clip != clips.end()) {
+                auto ads_arms = idle_arms;
+                clip->second.sample(0, false, ads_arms);
+                const auto ads_p = (camera * arms.world(ads_arms)[attach_bone])[3];
+                const auto idle_p = (camera * idle_world[attach_bone])[3];
+                diag << " attach_idle=" << idle_p.x << ',' << idle_p.y << ',' << idle_p.z
+                     << " attach_ads=" << ads_p.x << ',' << ads_p.y << ',' << ads_p.z;
             }
             diag << " ads_x=" << ads_x << " ads_y=" << ads_y << " hip_y=" << hip_y
                  << " view_offset=" << manifest.contains("viewOffsetCm")
@@ -2597,6 +2637,13 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                     if (std::abs(clip.w) > 1e-6f) {
                         diag << " lens_ndc=" << clip.x / clip.w << ',' << clip.y / clip.w
                              << ',' << clip.z / clip.w;
+                    }
+                }
+                if (const auto target = sight->rig.index("ScopeTarget"); target >= 0) {
+                    const auto clip = cb.projection * device_world *
+                        pose.sw[static_cast<std::size_t>(target)][3];
+                    if (std::abs(clip.w) > 1e-6f) {
+                        diag << " target_ndc=" << clip.x / clip.w << ',' << clip.y / clip.w;
                     }
                 }
                 const auto wing = device_world * pose.sw[2] * sight->rig.inverse[2];

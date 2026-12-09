@@ -54,7 +54,7 @@ ImageUsage usage_for(const std::string& name)
     if (stem.ends_with("-ao") || stem.ends_with("-roughness") || stem.ends_with("-metallic")) {
         return ImageUsage::red;
     }
-    if (stem.ends_with("-orm") || stem.ends_with("-mask")) {
+    if (stem.ends_with("-orm") || stem.ends_with("-mask") || stem.ends_with("-projector")) {
         return ImageUsage::linear;
     }
     return ImageUsage::color;
