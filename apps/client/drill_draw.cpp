@@ -660,6 +660,18 @@ void DrillDraw::resolve_tracers(std::span<DrillTracer> tracers, const av::MapCam
         }
         if (const auto it = resolved_tracers_.find(tracer.id); it != resolved_tracers_.end()) {
             tracer.start = it->second;
+        } else if (tracer.shooter) {
+            // The muzzle is the one from the last draw. A target closer than the muzzle keeps the
+            // shot origin so the tracer never points backwards.
+            auto start = tracer.start;
+            if (const auto muzzle = agents_.muzzle(tracer.shooter)) {
+                const av::sim::Vec3 point{muzzle->x, muzzle->y, muzzle->z};
+                if (glm::dot(tracer.end - point, tracer.end - tracer.start) > 0) {
+                    start = point;
+                }
+            }
+            resolved_tracers_.emplace(tracer.id, start);
+            tracer.start = start;
         } else if (muzzle_view) {
             const auto start = tracer_world_start(
                 camera, viewmodel_fov_degrees, *muzzle_view, tracer.end);
@@ -1032,6 +1044,7 @@ void DrillDraw::clear_blood_emitters()
     fallback_previous_burst_ = -1;
     last_blood_impact_id_ = 0;
     last_effects_epoch_ = 0;
+    blood_anchor_last_.clear();
 }
 
 void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camera,
@@ -1049,6 +1062,7 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
             fallback_bursts_.clear();
             fallback_previous_burst_ = -1;
             last_blood_impact_id_ = 0;
+            blood_anchor_last_.clear();
         }
         last_effects_epoch_ = effects_epoch;
     }
@@ -1063,7 +1077,16 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
                   : impact.zone == HitZone::legs ? &blood_leg_
                                                  : &blood_body_;
         const double spawn_tick = seconds_to_impact_tick(impact.seconds);
-        if (set->sim && set->sim->spawn(impact.point, spawn_tick, impact.direction, camera_eye)) {
+        const auto key = blood_anchor_key(impact.actor, impact.zone);
+        if (key) {
+            const auto pose = std::ranges::find(blood_anchors_, impact.actor, &BloodAnchorPose::actor);
+            if (pose != blood_anchors_.end()) {
+                blood_anchor_last_.try_emplace(
+                    key, BloodAnchorLast{pose->zone[static_cast<std::size_t>(impact.zone)], pose->yaw});
+            }
+        }
+        if (set->sim &&
+            set->sim->spawn(impact.point, spawn_tick, impact.direction, camera_eye, key)) {
             continue;
         }
         const bool headshot = impact.zone == HitZone::head && !burst_atlases_.empty();
@@ -1080,6 +1103,31 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
             fallback_bursts_.erase(fallback_bursts_.begin());
         }
         fallback_bursts_.push_back({impact.point, variant, impact.seconds, headshot});
+    }
+
+    // Blood follows the part it hit. An actor that is gone leaves its blood where it was.
+    for (auto it = blood_anchor_last_.begin(); it != blood_anchor_last_.end();) {
+        const auto key = it->first;
+        const bool live = std::ranges::any_of(blood_impacts, [key](const DrillBloodImpact& impact) {
+            return blood_anchor_key(impact.actor, impact.zone) == key;
+        });
+        if (!live) {
+            it = blood_anchor_last_.erase(it);
+            continue;
+        }
+        const auto actor = static_cast<std::uint32_t>((key - 1) >> 2);
+        const auto zone = static_cast<std::size_t>((key - 1) & 3);
+        const auto pose = std::ranges::find(blood_anchors_, actor, &BloodAnchorPose::actor);
+        if (pose != blood_anchors_.end() && zone < pose->zone.size()) {
+            auto& last = it->second;
+            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+                if (set->sim) {
+                    set->sim->follow(key, last.origin, pose->zone[zone], pose->yaw - last.yaw);
+                }
+            }
+            last = {pose->zone[zone], pose->yaw};
+        }
+        ++it;
     }
 
     std::erase_if(fallback_bursts_, [this, seconds](const DrillHitBurst& burst) {
