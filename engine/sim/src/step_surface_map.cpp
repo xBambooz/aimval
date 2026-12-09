@@ -16,12 +16,11 @@ constexpr double min_up = 0.3;
 }
 
 StepSurfaceMap::StepSurfaceMap(std::span<const Triangle> triangles,
-                               std::span<const StepSurface> surfaces,
-                               std::span<const std::uint8_t> ignorePawn)
+                               std::span<const StepSurface> surfaces)
 {
     if (surfaces.size() != triangles.size()) return;
     for (std::size_t i = 0; i < triangles.size(); ++i) {
-        if (surfaces[i] == unknown_step_surface || (i < ignorePawn.size() && ignorePawn[i])) continue;
+        if (surfaces[i] == unknown_step_surface) continue;
         const auto& t = triangles[i];
         const auto normal = glm::cross(glm::dvec3(t[1] - t[0]), glm::dvec3(t[2] - t[0]));
         const auto length = glm::length(normal);
