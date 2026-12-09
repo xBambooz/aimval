@@ -107,9 +107,11 @@ TEST_CASE("Two full player deltas pack the largest event burst across the UDP bu
     Tick tick = 0;
     std::uint64_t baseline = 0, mask = 0;
     std::uint32_t generation = 0;
+    std::uint8_t flags = 0;
     REQUIRE(reader.get(tick));
     REQUIRE(reader.get(baseline));
     REQUIRE(reader.get(generation));
+    REQUIRE(reader.get(flags));
     REQUIRE(read_events(reader, tick, generation, batch));
     REQUIRE(reader.get(mask));
     CHECK(std::popcount(mask) == 60);
