@@ -1368,3 +1368,102 @@ TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the ef
     CHECK(*std::ranges::max_element(samples) == doctest::Approx(0).epsilon(.001));
     fs::remove_all(root);
 }
+
+TEST_CASE("Footsteps and landings choose the clip set of the surface under the pawn")
+{
+    using av::audio::Cue;
+    const auto root = fs::temp_directory_path() / ("aimval-step-surfaces-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root / "data/audio");
+    const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 20, .2f);
+    // Concrete and Water have both sets, Grass only a run set, Mud lists a clip that is missing.
+    const std::vector<std::pair<std::string, std::string>> staged{
+        {"concrete", "run_1"}, {"concrete", "run_2"}, {"concrete", "land_1"},
+        {"water", "run_1"}, {"water", "run_2"}, {"water", "run_3"}, {"water", "land_1"},
+        {"grass", "run_1"}};
+    nlohmann::json surfaces = nlohmann::json::object();
+    for (const auto& [surface, clip] : staged) {
+        const auto relative = "media/footsteps/" + surface + "/" + clip + ".wav";
+        fs::create_directories((root / "assets-local" / relative).parent_path());
+        REQUIRE(av::audio::write_wave(root / "assets-local" / relative, tone));
+        auto name = surface;
+        name[0] = static_cast<char>(std::toupper(name[0]));
+        auto& entry = surfaces[name];
+        if (entry.is_null()) entry = {{"run", nlohmann::json::array()}, {"land", nlohmann::json::array()}};
+        entry[clip.starts_with("run") ? "run" : "land"].push_back({{"path", relative}});
+    }
+    surfaces["Mud"] = {{"run", {{{"path", "media/footsteps/mud/run_1.wav"}}}},
+                       {"land", nlohmann::json::array()}};
+    surfaces["NotASurface"] = {{"run", {{{"path", "media/footsteps/concrete/run_1.wav"}}}},
+                               {"land", nlohmann::json::array()}};
+    std::ofstream(root / "data/audio/footstep-surfaces.json")
+        << nlohmann::json{{"version", 1}, {"surfaces", surfaces}}.dump() << '\n';
+
+    {
+        AssetsOverride override_assets(root / "assets-local");
+        av::audio::Bank bank(root);
+        Mixer mixer;
+        const auto water = av::step_surface_from_name("Water");
+        const auto grass = av::step_surface_from_name("Grass");
+        const auto mud = av::step_surface_from_name("Mud");
+        const auto concrete = av::step_surface_from_name("Concrete");
+
+        CHECK(bank.step_clips(Cue::step, water).size() == 3);
+        CHECK(bank.step_clips(Cue::land, water).size() == 1);
+        // Unknown surface, a surface with no land clips and one whose clips are missing all fall
+        // back to the default surface, so a step never selects nothing.
+        CHECK(bank.step_clips(Cue::step, av::unknown_step_surface).size() == 2);
+        CHECK(bank.step_clips(Cue::land, grass).size() == 1);
+        CHECK(bank.step_clips(Cue::land, grass)[0] == "media/footsteps/concrete/land_1.wav");
+        CHECK(bank.step_clips(Cue::step, mud).size() == 2);
+        CHECK(bank.step_clips(Cue::step, 250).size() == 2);
+        CHECK(bank.step_clips(Cue::step, concrete)[0] == "media/footsteps/concrete/run_1.wav");
+
+        const auto played_from = [&](Cue cue, av::StepSurface surface, std::string_view folder) {
+            for (int i = 0; i < 40; ++i) {
+                if (!bank.play(mixer, cue, "vandal", {}, 1, {}, {}, false, false, surface)) return false;
+                if (bank.last_clip().path.find(folder) == std::string::npos) return false;
+            }
+            return true;
+        };
+        CHECK(played_from(Cue::step, water, "/water/run_"));
+        CHECK(played_from(Cue::land, water, "/water/land_"));
+        CHECK(played_from(Cue::step, av::unknown_step_surface, "/concrete/run_"));
+        CHECK(played_from(Cue::land, mud, "/concrete/land_"));
+        // Remote footsteps use the same selection.
+        CHECK(bank.play(mixer, Cue::step, "vandal", {}, 1, glm::vec3{1, 0, 2}, {}, false, false, water));
+        CHECK(bank.last_clip().path.find("/water/run_") != std::string::npos);
+    }
+    fs::remove_all(root);
+}
+
+TEST_CASE("Footsteps keep the generic upstream set without a surface manifest")
+{
+    using av::audio::Cue;
+    const auto root = fs::temp_directory_path() / ("aimval-step-generic-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root / "data");
+    {
+        av::audio::Bank bank(root);
+        CHECK(bank.step_clips(Cue::step, av::step_surface_from_name("Water")).empty());
+        CHECK(bank.step_clips(Cue::land, av::unknown_step_surface).empty());
+    }
+    fs::remove_all(root);
+}
+
+TEST_CASE("The shipped footstep surface manifest names only known surfaces and the default has clips")
+{
+    const auto manifest_path = test::root / "data/audio/footstep-surfaces.json";
+    REQUIRE(fs::is_regular_file(manifest_path));
+    const auto manifest = av::read_json(manifest_path);
+    CHECK(manifest.at("defaultSurface") == std::string(av::default_step_surface_name));
+    for (const auto& [name, entry] : manifest.at("surfaces").items()) {
+        CHECK_MESSAGE(av::step_surface_from_name(name) != av::unknown_step_surface, name);
+        CHECK_FALSE(entry.at("run").empty());
+        CHECK_FALSE(entry.at("land").empty());
+    }
+    CHECK(manifest.at("surfaces").contains(std::string(av::default_step_surface_name)));
+    for (const auto id : {"Water", "Grass", "Metal", "Wood", "Gravel", "Dirt"}) {
+        CHECK(manifest.at("surfaces").contains(id));
+    }
+}

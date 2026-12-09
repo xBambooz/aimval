@@ -45,12 +45,18 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${map_decor_coll
 file(READ "${map_decor_collision_file}" map_decor_collision)
 string(REPLACE "\n" "\n)AimValJson\"\nR\"AimValJson(" map_decor_collision "${map_decor_collision}")
 configure_file(engine/sim/decor_collision_data.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/decor_collision_data.hpp" @ONLY)
+set(step_materials_file "${CMAKE_CURRENT_SOURCE_DIR}/data/footstep-materials.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${step_materials_file}")
+file(READ "${step_materials_file}" step_materials_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," step_materials_hex "${step_materials_hex}")
+configure_file(engine/sim/step_material_data.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/step_material_data.hpp" @ONLY)
 
 aimval_module(sim engine/sim av_core)
 target_include_directories(av_sim PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(av_sim PRIVATE
     engine/sim/src/collision.cpp
     engine/sim/src/map_collision.cpp
+    engine/sim/src/step_surface_map.cpp
     engine/sim/src/route_planner.cpp
 )
 target_sources(av_sim PRIVATE engine/sim/src/movement.cpp engine/sim/src/movement_rules.cpp)

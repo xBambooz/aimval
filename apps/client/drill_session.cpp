@@ -956,7 +956,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             std::ranges::stable_sort(combat_report_.opponents, std::greater{}, &CombatParticipantReport::is_killer);
         }
         if (audio) {
-            audio->step(round_, input.alternate);
+            audio->step(round_, input.alternate, [this](av::sim::Vec3 feet) {
+                return collision_.step_surface(feet);
+            });
         }
         tick_budget_ -= tick_seconds;
         if (result().fell) {

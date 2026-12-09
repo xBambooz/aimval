@@ -9,7 +9,7 @@
 //   pmDir     extractor `json` output for ShooterGame/Content/Environment/PhysicalMaterials
 //   mapsDir   upstream aim-maps folder, read for the material names each map GLB uses
 //   assets    assets-local root (git-ignored); wavs go to media/footsteps/<surface>/
-//   dataDir   data/ folder; writes footstep-surfaces.json and footstep-materials.json
+//   dataDir   data/ folder; writes audio/footstep-surfaces.json and footstep-materials.json
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -178,13 +178,14 @@ for (const surface of ordered) {
   }
 }
 
-writeJson(path.join(dataDir, 'footstep-surfaces.json'), {
+writeJson(path.join(dataDir, 'audio', 'footstep-surfaces.json'), {
   version: 1,
   boot: 'QuietSneaker',
   events: { run: kinds.run, land: kinds.land },
   defaultSurface: 'Concrete',
   surfaces: manifestSurfaces,
 });
-writeJson(path.join(dataDir, 'footstep-materials.json'), { version: 1, materials });
+// One line: CMake embeds this file in the sim library, see step_material_data.hpp.in.
+fs.writeFileSync(path.join(dataDir, 'footstep-materials.json'), JSON.stringify({ version: 1, materials }) + '\n', 'utf8');
 console.log(`${ordered.length} surfaces, ${Object.keys(materials).length} mapped materials, `
   + `${unmapped} without a footstep surface, ${conflicts.length} conflicting: ${conflicts.join(', ')}`);
