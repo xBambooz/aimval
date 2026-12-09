@@ -131,6 +131,10 @@ public:
     }
     [[nodiscard]] const AnnouncerLine* announcer_line(std::string_view event) const;
     bool play_announcer(Mixer& mixer, std::string_view event, float volume = 1);
+    // Out-of-game UI sounds mapped in data/audio/lobby-sfx.json (join, leave, chat, match_found).
+    // They play on the effects channel, and a missing clip stays silent.
+    [[nodiscard]] const AnnouncerLine* ui_line(std::string_view event) const;
+    bool play_ui(Mixer& mixer, std::string_view event, float volume = 1);
     std::size_t play_ambience(Mixer& mixer, std::string_view map);
 
 private:
@@ -153,6 +157,8 @@ private:
     std::map<std::string, FalloffCurve, std::less<>> falloff_curves_;
     std::array<const FalloffCurve*, cue_names.size()> cue_curves_{};
     std::vector<AnnouncerLine> announcer_;
+    std::vector<AnnouncerLine> ui_lines_;
+    float ui_gain_{1};
     PlayedClip last_clip_;
     float announcer_gain_{1};
     float elevation_{}, above_pitch_{1}, below_pitch_{1}, occluded_gain_{1};

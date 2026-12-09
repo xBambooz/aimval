@@ -1196,6 +1196,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (audio) audio->stop_ambience();
     };
     bool awaiting_escape_release = false;
+    // Dev aids for the duel-lobby capture: AIMVAL_TEST_CHAT_SEND sends one chat line once the
+    // lobby is open, AIMVAL_TEST_CHAT_WAIT holds the capture until that many lines have arrived.
+    const char* test_chat = std::getenv("AIMVAL_TEST_CHAT_SEND");
+    const char* test_chat_wait_text = std::getenv("AIMVAL_TEST_CHAT_WAIT");
+    const std::size_t test_chat_wait = test_chat_wait_text ? std::strtoul(test_chat_wait_text, nullptr, 10) : 0;
+    bool test_chat_sent = false;
+    unsigned lobby_capture_settle = 0;
     unsigned awaiting_buy_release = 0;
     bool buy_capture_opened = false;
     // --buy-menu opens the menu in live play of this Duel scene.
@@ -1629,7 +1636,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         action = sequence[flow_step++];
                     }
                 }
-                if (options.menu_capture && options.output && menu_frames + 1 >= 2) {
+                if (options.menu_capture == Screen::duel_lobby && test_chat && !test_chat_sent &&
+                    menus->duel_lobby_chat(test_chat)) {
+                    test_chat_sent = true;
+                }
+                const bool lobby_capture_ready = options.menu_capture != Screen::duel_lobby ||
+                    (!menus->party_state.is_null() &&
+                     menus->duel_chat.lines().size() >= test_chat_wait &&
+                     ++lobby_capture_settle >= 20);
+                if (options.menu_capture && options.output && menu_frames + 1 >= 2 &&
+                    lobby_capture_ready) {
                     save_render_target_png(*options.output, renderer.device(),
                                            renderer.context(), renderer.target());
                     break;
@@ -1659,6 +1675,25 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 menus->party_busy = false;
                 try {
                     auto response = party_request.get();
+                    if (response.is_object() && response.contains("players") &&
+                        response.at("players").is_array()) {
+                        const bool same_lobby = !menus->party_state.is_null() &&
+                            menus->party_state.value("code", std::string{}) ==
+                                response.value("code", std::string{});
+                        const std::size_t before = same_lobby ? menus->party_state.at("players").size() : 0;
+                        const std::size_t after = response.at("players").size();
+                        const auto fresh = menus->duel_chat.absorb(response);
+                        if (fresh.lines) menus->refresh_party();
+                        if (audio) {
+                            if (fresh.others) (void)audio->ui_sound("chat");
+                            if (same_lobby && after > before) (void)audio->ui_sound("join");
+                            if (same_lobby && after < before) (void)audio->ui_sound("leave");
+                            if (response.value("started", false) &&
+                                !(same_lobby && menus->party_state.value("started", false))) {
+                                (void)audio->ui_sound("match_found");
+                            }
+                        }
+                    }
                     if (party_operation == "list") {
                         const auto& rooms = response.at("rooms");
                         if (menus->servers != rooms) {
@@ -1748,7 +1783,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (party_request.valid() && party_operation == "update" && !party_heartbeat.valid() &&
                 !menus->party_state.is_null() && party_now >= next_party_heartbeat) {
                 nlohmann::json poll{{"op", "poll"}, {"code", menus->party_state.at("code")},
-                                    {"ticket", menus->party_state.at("ticket")}};
+                                    {"ticket", menus->party_state.at("ticket")},
+                                    {"chatSince", menus->duel_chat.cursor()}};
                 party_heartbeat = std::async(std::launch::async, duel_lobby_request, root,
                                              std::move(poll), options.online.lobby);
                 next_party_heartbeat = party_now + std::chrono::seconds(1);
@@ -1766,7 +1802,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
                 if (!command.is_null()) {
                     party_operation = command.at("op").get<std::string>();
-                    menus->party_busy = party_operation != "poll" && party_operation != "list";
+                    if (party_operation != "host" && party_operation != "join" &&
+                        party_operation != "list" && !menus->party_state.is_null()) {
+                        command["chatSince"] = menus->duel_chat.cursor();
+                    }
+                    menus->party_busy = party_operation != "poll" && party_operation != "list" &&
+                                        party_operation != "chat";
                     party_request = std::async(std::launch::async, duel_lobby_request, root,
                                                std::move(command), options.online.lobby);
                 }

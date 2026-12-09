@@ -647,6 +647,30 @@ void PlayerScreens::update_duel_lobby()
     set_text(document_, "duel-preview",
              duel_preview_markup(own_color, has_asset("/ui/hud/combat_report/agent_kayo.png")));
     set_text(document_, "party-ready", ready ? "Unready" : "Ready");
+    // The newest lines that fit the log; each name keeps its seat color.
+    const auto& chat = menus_.duel_chat;
+    if (auto* section = document_->GetElementById("duel-chat")) {
+        section->SetProperty("display", chat.supported() ? "block" : "none");
+    }
+    constexpr std::size_t visible_chat_lines = 6;
+    std::string chat_markup;
+    const auto first_line = chat.lines().size() > visible_chat_lines
+        ? chat.lines().size() - visible_chat_lines : std::size_t{0};
+    for (std::size_t i = first_line; i < chat.lines().size(); ++i) {
+        const auto& line = chat.lines()[i];
+        chat_markup += std::format(
+            "<div class='duel-chat-line'><span class='duel-chat-name' style='color: {};'>{}</span>"
+            "<span class='es-soft'> {}</span></div>",
+            color_hexes[std::clamp(line.color, 0, 7)], markup(line.name), markup(line.text));
+    }
+    if (chat_markup.empty()) chat_markup = "<div class='duel-chat-line es-muted'>No messages yet</div>";
+    set_text(document_, "duel-chat-log", chat_markup);
+}
+
+void PlayerScreens::send_lobby_chat()
+{
+    auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("duel-chat-input"));
+    if (field && menus_.duel_lobby_chat(field->GetValue())) field->SetValue("");
 }
 
 std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
@@ -1337,7 +1361,9 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     }
     if (target && target->GetTagName() == "input") {
         if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) {
-            if (screen_ == Screen::drills && target->GetId() == "panel-code") {
+            if (screen_ == Screen::duel_lobby && target->GetId() == "duel-chat-input") {
+                send_lobby_chat();
+            } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
                 menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
                 handle_input_commit(target, false);
@@ -1505,6 +1531,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         if (index >= 0 && index <= 7) {
             menus_.duel_lobby_action("color", std::to_string(index));
         }
+    } else if (action == "send-chat") {
+        send_lobby_chat();
     } else if (action == "save-name" || action == "ready-party") {
         auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("duel-name"));
         if (field) {

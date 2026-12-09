@@ -27,6 +27,8 @@ public:
     void set_volume(float master, float effects);
     void set_announcer_volume(float volume);
     bool announcer(std::string_view event);
+    // Out-of-game UI sound (join, leave, chat, match_found); silent when the clip is missing.
+    bool ui_sound(std::string_view event);
     void listen(const av::sim::MovementPose&);
     void positioned(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source, bool occluded = false);
     void enemy_fire(std::string_view weapon, av::sim::Vec3 source, av::sim::Vec3 direction,

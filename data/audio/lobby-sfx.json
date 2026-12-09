@@ -1,0 +1,23 @@
+{
+  "status": "Riot UI audio is never committed; the release ships the extracted clips",
+  "source": "Out-of-game UI Wwise events from the player's own VALORANT install",
+  "volume": 0.8,
+  "events": {
+    "join": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_OutofGame/PlayScreen/Play_UI_PlayScreen_OpenParty",
+      "note": "party panel opening, used when a player joins the Duel lobby"
+    },
+    "leave": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_OutofGame/PlayScreen/Play_UI_PlayScreen_CloseParty",
+      "note": "party panel closing, used when a player leaves the Duel lobby"
+    },
+    "chat": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_Common/Chat/Play_UI_MainLobby_ChatTick",
+      "note": "chat tick for an incoming lobby message"
+    },
+    "match_found": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_OutofGame/PlayScreen/Play_UI_MatchFound_Sweetener",
+      "note": "match found sweetener when the Duel starts"
+    }
+  }
+}
