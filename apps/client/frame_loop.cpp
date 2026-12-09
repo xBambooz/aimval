@@ -22,6 +22,7 @@
 #include "../../game/services/video_settings.hpp"
 
 #include <algorithm>
+#include <sstream>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -1115,14 +1116,20 @@ nlohmann::json run(const Options& options, const Settings& settings,
         drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
             slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
             slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
+        auto tmp = av::monotonic_ns();
         for (int slot = 0; audio && slot < 3; ++slot) {
             if (!drill->slot_weapon(slot).empty()) {
                 audio->preload(drill->slot_weapon(slot), slot_skins[slot].id);
+                av::log(av::LogLevel::info, std::format("TMP buy audio {} {:.1f} ms",
+                    drill->slot_weapon(slot), (av::monotonic_ns() - tmp) / 1e6));
+                tmp = av::monotonic_ns();
             }
         }
         const auto& held = drill->active_weapon();
         crosshair.emplace(renderer.device(), root,
                           av::sniper_scope(std::wstring(held.begin(), held.end())));
+        av::log(av::LogLevel::info, std::format("TMP buy crosshair {:.1f} ms",
+            (av::monotonic_ns() - tmp) / 1e6));
     };
     const auto start_with_carry = [&] {
         if (drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
@@ -1180,6 +1187,19 @@ nlohmann::json run(const Options& options, const Settings& settings,
     const auto refuse_buy = [&] { buy_notice_until = av::monotonic_ns() + 2'000'000'000; };
     bool awaiting_agent_release = false;
     unsigned menu_frames = 0;
+    // AIMVAL_TEST_BUY_SCRIPT runs buy menu steps without real input, one every 1.5 s of play:
+    // open (bind edge), escape and b (window messages), buy:<item> (the menu's click path).
+    std::vector<std::string> buy_script;
+    if (const char* steps = std::getenv("AIMVAL_TEST_BUY_SCRIPT")) {
+        std::istringstream list(steps);
+        for (std::string step; std::getline(list, step, ',');) buy_script.push_back(step);
+    }
+    std::size_t buy_script_step = 0;
+    std::uint64_t buy_script_next = 0;
+    // Click to equipped time of the last gun purchase.
+    std::string buy_timed_item;
+    std::uint64_t buy_timed_ns = 0, buy_timed_previous = 0;
+    double buy_timed_gap = 0;
     std::string creator_ambience_map;
     unsigned flow_step = 0;
     // Scripted 2, 3, 1 slot test. Each stage sends a real bind edge through apply_input.
@@ -1290,6 +1310,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             if (const auto item = menus->poll_buy(); !item.empty() && menus->buy_menu_open()) {
                 const bool armor = av::sim::buy_is_armor(item);
+                if (!armor) {
+                    buy_timed_item = item;
+                    buy_timed_ns = buy_timed_previous = av::monotonic_ns();
+                    buy_timed_gap = 0;
+                }
                 if (online) {
                     if (!online->can_buy()) {
                         refuse_buy();
@@ -2068,6 +2093,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         auto scripted = options.play_test && !options.switch_test &&
                               !options.play_test_fixed_step && !options.perf_idle && !options.auto_walk
+            && buy_script.empty()
             ? drill->scripted_input(menus->settings(), settings) : av::InputSample{};
         if (options.death_shot && options.play_test) {
             const auto& fire_keys = menus->settings().binds.at("fire");
@@ -2075,7 +2101,38 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 return std::ranges::any_of(fire_keys, [&](const auto& key) { return key == edge.key; });
             });
         }
-        const auto& sample = options.switch_test ? switch_sample
+        av::InputSample buy_script_sample;
+        bool buy_script_open = false;
+        if (menus && buy_script_step <= buy_script.size() && !buy_script.empty() &&
+            (online ? online->can_buy() : drill && drill->result().time > 3)) {
+            const auto now = av::monotonic_ns();
+            if (!buy_script_next) buy_script_next = now + 1'500'000'000;
+            if (now >= buy_script_next) {
+                buy_script_next = now + 1'500'000'000;
+                const auto step = buy_script_step < buy_script.size()
+                    ? buy_script[buy_script_step] : std::string("end");
+                ++buy_script_step;
+                const auto* duel = online && online->client().latest().duel
+                    ? &*online->client().latest().duel : nullptr;
+                av::log(av::LogLevel::info, std::format(
+                    "Buy script {}: menu={} pause={} capture_wanted={} phase={}", step,
+                    menus->buy_menu_open(), menus->match_overlay_open(),
+                    !ui_overlay,
+                    duel ? static_cast<int>(duel->phase) : -1));
+                if (step == "open") {
+                    const auto key = menus->settings().binds.at("buyMenu").at(0).get<unsigned>();
+                    buy_script_sample.edges.push_back({key, true, 0});
+                    buy_script_open = true;
+                } else if (step == "escape" || step == "b") {
+                    PostMessageW(window.handle(), WM_KEYDOWN,
+                                 step == "b" ? 'B' : VK_ESCAPE, 1);
+                } else if (step.starts_with("buy:")) {
+                    menus->request_buy(step.substr(4));
+                }
+            }
+        }
+        const auto& sample = buy_script_open ? buy_script_sample
+            : options.switch_test ? switch_sample
             : options.play_test ? scripted : raw;
         marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
         if (awaiting_escape_release && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
@@ -2631,6 +2688,19 @@ nlohmann::json run(const Options& options, const Settings& settings,
         frame.weapon.left_handed = left_handed;
         if (av::monotonic_ns() < buy_notice_until) {
             frame.room_status = std::string(av::sim::buyRefusedNotice);
+        }
+        if (buy_timed_ns) {
+            const auto now = av::monotonic_ns();
+            buy_timed_gap = std::max(buy_timed_gap, double(now - buy_timed_previous) / 1e6);
+            buy_timed_previous = now;
+            const bool equipped = drill ? drill->active_weapon() == buy_timed_item
+                : online && loaded_online_weapon == buy_timed_item;
+            if (equipped && presentation && slot_viewmodels[presentation->slot]) {
+                av::log(av::LogLevel::info, std::format(
+                    "Buy {}: equipped in {:.1f} ms, longest frame {:.1f} ms", buy_timed_item,
+                    double(now - buy_timed_ns) / 1e6, buy_timed_gap));
+                buy_timed_ns = 0;
+            }
         }
         if (presentation) {
             const auto& p = *presentation;
