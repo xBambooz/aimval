@@ -1462,7 +1462,10 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         if (available_update) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("AimVal %s is available", available_update->c_str());
             ImGui::SameLine();
-            ImGui::TextColored(ink(theme::accent), "*");
+            const auto position = ImGui::GetCursorScreenPos();
+            ImGui::Dummy({8, 8});
+            ImGui::GetWindowDrawList()->AddCircleFilled({position.x + 4, position.y + 4}, 3,
+                                                       ImGui::GetColorU32(ink(theme::accent)));
         }
         ImGui::SameLine();
         if (button("Quit")) {
