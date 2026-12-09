@@ -3,6 +3,8 @@
 #include "av/core/json.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <cctype>
 #include <cmath>
 #include <numbers>
@@ -99,15 +101,32 @@ const Json& scene_entries(const Json& doc, std::string_view map)
     return entries;
 }
 
-enum class SpawnFault { none, noFloor, floorHeight, wall, killVolume };
+// How far an authored spawn height may move to meet a walkable floor. Any floor farther away
+// is another level (often the ground plane under the whole map), so the scene is rejected and
+// the editor must fix it.
+constexpr double maxFloorSnap = 0.75;
+
+enum class SpawnFault { none, noFloor, floorHeight, wall, killVolume, headroom };
 
 struct SpawnCheck {
     SpawnFault fault = SpawnFault::none;
     double error = 0;
+    // Signed height of the nearest walkable floor under the area centre, if any is in reach.
+    std::optional<double> nearestFloor;
 };
 
+// Art solids over the standing capsule (a ceiling or a wall mesh the pawn collision lacks).
+bool blocked_overhead(const sim::ProjectileWorld* art, const sim::Capsule& capsule,
+                      sim::Vec3 feet)
+{
+    constexpr double clearFromFeet = 0.3;
+    const double height = 2 * capsule.halfHeight;
+    return art && art->raycast_solid(feet + sim::Vec3(0, clearFromFeet, 0), {0, 1, 0},
+                                     height - clearFromFeet).has_value();
+}
+
 SpawnCheck check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
-                        const sim::Capsule& capsule)
+                        const sim::Capsule& capsule, const sim::ProjectileWorld* art)
 {
     const sim::Vec3 lift(0, capsule.halfHeight, 0);
     const sim::Vec3 nudge(0, 0.45, 0);
@@ -133,11 +152,24 @@ SpawnCheck check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
                     ok = landed.grounded && !landed.hitWall
                         && std::abs(stand.y - feet.y) <= 0.50;
                 }
+                bool overhead = false;
+                bool crowded = false;
+                if (ok && collision.overlaps_capsule(landed.center + sim::Vec3(0, 0.01, 0),
+                        capsule.radius - 0.01, capsule.halfHeight - capsule.radius)) {
+                    ok = false;
+                    crowded = true;
+                }
+                if (ok && blocked_overhead(art, capsule, stand)) {
+                    ok = false;
+                    overhead = true;
+                }
                 if (!ok || collision.in_kill_volume(feet) || collision.in_kill_volume(stand)) {
                     if (result.fault == SpawnFault::none) {
                         result.error = stand.y - feet.y;
                         if (collision.in_kill_volume(feet) || collision.in_kill_volume(stand))
                             result.fault = SpawnFault::killVolume;
+                        else if (overhead) result.fault = SpawnFault::headroom;
+                        else if (crowded) result.fault = SpawnFault::wall;
                         else if (!natural.grounded) result.fault = SpawnFault::noFloor;
                         else if (natural.hitWall || landed.hitWall) result.fault = SpawnFault::wall;
                         else result.fault = SpawnFault::floorHeight;
@@ -153,27 +185,48 @@ SpawnCheck check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
     return result;
 }
 
-// Walkable floor height under a spawn column, probed down from a little above its top.
-std::optional<double> floor_under(const sim::CollisionWorld& collision,
-                                  const sim::Capsule& capsule, double x, double top, double z,
-                                  double above)
+// Walkable floor heights in [low, high] under one column, from the top down.
+void floors_in_band(const sim::CollisionWorld& collision, const sim::Capsule& capsule,
+                    double x, double z, double low, double high, std::vector<double>& floors)
 {
-    constexpr double reach = 4.6;
-    const double originY = top + above;
-    const double hit = collision.floor_distance({x, originY, z}, reach, capsule.walkableNormal);
-    if (hit >= reach) return std::nullopt;
-    return originY - hit;
+    constexpr double step = 0.05;
+    const double reach = high - low + 0.5;
+    double top = high + 0.1;
+    for (int found = 0; found < 8; ++found) {
+        const double hit = collision.floor_distance({x, top, z}, reach, capsule.walkableNormal);
+        if (hit >= reach) return;
+        const double floor = top - hit;
+        if (floor < low) return;
+        if (floor <= high && std::ranges::none_of(floors, [&](double known) {
+                return std::abs(known - floor) < 0.01;
+            })) {
+            floors.push_back(floor);
+        }
+        top = floor - step;
+    }
 }
 
-// Keeps the authored spawn centre and yaw. Heights are resolved to the real floor, and the
-// area shrinks toward its centre only as far as the floor, walls and kill volumes demand.
+// Keeps the authored spawn centre and yaw. The height moves at most maxFloorSnap, to the walkable
+// floor nearest the authored height. The area shrinks toward its centre only as far as the floor,
+// walls, headroom and kill volumes demand.
 SpawnCheck settle_spawn(DuelSide& side, const sim::CollisionWorld& collision,
-                        const sim::Capsule& capsule)
+                        const sim::Capsule& capsule, const sim::ProjectileWorld* art)
 {
-    const auto first = check_spawns(side, collision, capsule);
-    if (first.fault == SpawnFault::none) return first;
+    auto first = check_spawns(side, collision, capsule, art);
     const DuelSide authored = side;
     const auto center = (authored.low + authored.high) * 0.5;
+    {
+        std::vector<double> reachable;
+        floors_in_band(collision, capsule, center.x, center.z, center.y - 4.5, center.y + 4.5,
+                       reachable);
+        for (const double floor : reachable) {
+            if (!first.nearestFloor
+                || std::abs(floor - center.y) < std::abs(*first.nearestFloor)) {
+                first.nearestFloor = floor - center.y;
+            }
+        }
+    }
+    if (first.fault == SpawnFault::none) return first;
     for (const double scale : {1.0, 0.75, 0.5, 0.25, 0.0}) {
         DuelSide shrunk = authored;
         for (const int axis : {0, 2}) {
@@ -181,51 +234,60 @@ SpawnCheck settle_spawn(DuelSide& side, const sim::CollisionWorld& collision,
             shrunk.high[axis] = center[axis] + (authored.high[axis] - center[axis]) * scale;
         }
         std::vector<double> floors;
-        const auto add = [&](double x, double z, double above) {
-            if (const auto floor = floor_under(collision, capsule, x, authored.high.y, z, above)) {
-                if (std::ranges::none_of(floors, [&](double known) {
-                        return std::abs(known - *floor) < 0.01;
-                    })) {
-                    floors.push_back(*floor);
-                }
-            }
+        const auto add = [&](double x, double z) {
+            floors_in_band(collision, capsule, x, z, center.y - maxFloorSnap,
+                           center.y + maxFloorSnap, floors);
         };
-        add(center.x, center.z, 0.6);
-        add(center.x, center.z, 1.6);
+        add(center.x, center.z);
         for (const double x : {shrunk.low.x, shrunk.high.x}) {
-            for (const double z : {shrunk.low.z, shrunk.high.z}) add(x, z, 0.6);
+            for (const double z : {shrunk.low.z, shrunk.high.z}) add(x, z);
         }
+        std::ranges::sort(floors, [&](double a, double b) {
+            return std::abs(a - center.y) < std::abs(b - center.y);
+        });
         for (const double y : floors) {
             DuelSide trial = shrunk;
             trial.low.y = trial.high.y = y;
             trial.peek = (trial.low + trial.high) * 0.5;
-            if (check_spawns(trial, collision, capsule).fault == SpawnFault::none) {
+            if (check_spawns(trial, collision, capsule, art).fault == SpawnFault::none) {
                 side = std::move(trial);
                 return {};
             }
         }
     }
     side = authored;
-    check_spawns(side, collision, capsule);
+    check_spawns(side, collision, capsule, art);
     return first;
 }
 
 std::string describe_fault(const SpawnCheck& check)
 {
+    const auto meters = [](double value) {
+        std::array<char, 24> text;
+        std::snprintf(text.data(), text.size(), "%.2f m", std::abs(value));
+        return std::string(text.data());
+    };
     switch (check.fault) {
-    case SpawnFault::noFloor: return "has no floor within reach";
-    case SpawnFault::floorHeight:
-        return "floor height is off by " + std::to_string(std::abs(check.error)).substr(0, 4)
-            + " m";
+    case SpawnFault::noFloor:
+    case SpawnFault::floorHeight: {
+        std::string text = "has no floor within " + meters(maxFloorSnap) + " of its height";
+        if (check.nearestFloor) {
+            text += " (nearest floor " + meters(*check.nearestFloor)
+                + (*check.nearestFloor < 0 ? " below)" : " above)");
+        }
+        return text;
+    }
     case SpawnFault::wall: return "touches a wall";
     case SpawnFault::killVolume: return "is inside a kill volume";
+    case SpawnFault::headroom: return "has a ceiling or solid mesh over its head";
     case SpawnFault::none: break;
     }
     return "is valid";
 }
 
 DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view map,
-    const sim::CollisionWorld& collision, const sim::MovementRules& rules,
+    const sim::CollisionWorld& collision, const sim::ProjectileWorld* art,
+    const sim::MovementRules& rules,
     const std::function<void(std::string_view, std::string_view)>& invalid,
     bool snapToFloor = true)
 {
@@ -244,10 +306,10 @@ DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view 
                 id = entry.at("id").get<std::string>();
             auto setup = read_setup(entry);
             auto& [a, b] = setup.sides;
-            const auto faultA = snapToFloor ? settle_spawn(a, collision, capsule)
-                                            : check_spawns(a, collision, capsule);
-            const auto faultB = snapToFloor ? settle_spawn(b, collision, capsule)
-                                            : check_spawns(b, collision, capsule);
+            const auto faultA = snapToFloor ? settle_spawn(a, collision, capsule, art)
+                                            : check_spawns(a, collision, capsule, art);
+            const auto faultB = snapToFloor ? settle_spawn(b, collision, capsule, art)
+                                            : check_spawns(b, collision, capsule, art);
             if (faultA.fault != SpawnFault::none || faultB.fault != SpawnFault::none) {
                 std::string reason = "Spawn rejected:";
                 if (faultA.fault != SpawnFault::none)
@@ -361,7 +423,9 @@ DuelSceneList validate_duel_list(const nlohmann::json& doc, std::string_view map
     const MovementMap& movement, const sim::MovementRules& rules,
     const std::function<void(std::string_view, std::string_view)>& invalid, bool snapToFloor)
 {
-    auto list = validate_duel_entries(doc, map, movement.collision, rules, invalid, snapToFloor);
+    const auto* art = movement.projectiles.triangle_count() > 0 ? &movement.projectiles : nullptr;
+    auto list = validate_duel_entries(doc, map, movement.collision, art, rules, invalid,
+                                      snapToFloor);
     find_duel_peeks(list.scenes, movement, rules);
     return list;
 }
@@ -370,7 +434,7 @@ void validate_duel_spawns(const nlohmann::json& doc, std::string_view map,
     const sim::CollisionWorld& collision, const sim::MovementRules& rules,
     const std::function<void(std::string_view, std::string_view)>& invalid)
 {
-    (void)validate_duel_entries(doc, map, collision, rules, invalid);
+    (void)validate_duel_entries(doc, map, collision, nullptr, rules, invalid);
 }
 
 std::shared_ptr<DuelSceneLists> load_duel_scene_lists(
