@@ -4,11 +4,13 @@
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/melee_motion.hpp"
+#include "av/core/step_surface.hpp"
 
 #include <array>
 #include <cstddef>
 #include <map>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -99,7 +101,12 @@ public:
     void preload(Mixer& mixer, std::string_view weapon, std::string_view skin);
     bool play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view skin = {},
               unsigned stage = 1, std::optional<glm::vec3> position = {}, SpatialMix mix = {},
-              bool preload = false, bool stock_actions = false);
+              bool preload = false, bool stock_actions = false,
+              StepSurface surface = unknown_step_surface);
+    // The clip paths a footstep or landing on this surface chooses from, as data/audio/
+    // footstep-surfaces.json lists them. An unknown surface, or one with no clips, yields the
+    // default surface's clips, and an empty span means the manifest is missing.
+    [[nodiscard]] std::span<const std::string> step_clips(Cue cue, StepSurface surface) const;
     // The last clip play() started, for audio traces and tests.
     [[nodiscard]] const PlayedClip& last_clip() const noexcept { return last_clip_; }
     // port: app/fan-audio.js:19-30,56-60 @91eb5be
@@ -156,6 +163,10 @@ private:
     std::map<std::string, float, std::less<>> suppressed_fire_ranges_;
     std::map<std::string, FalloffCurve, std::less<>> falloff_curves_;
     std::array<const FalloffCurve*, cue_names.size()> cue_curves_{};
+    struct SurfaceClips {
+        std::vector<std::string> run, land;
+    };
+    std::array<SurfaceClips, av::step_surface_names.size()> surface_clips_;
     std::vector<AnnouncerLine> announcer_;
     std::vector<AnnouncerLine> ui_lines_;
     float ui_gain_{1};
