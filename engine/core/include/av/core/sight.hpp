@@ -65,6 +65,7 @@ struct Route {
     std::string orm_texture;
     std::string reticle_texture;   // Kuronami's own lens reticle mask
     std::string ring_texture;      // Mystbloom's soft ADS ring mask on the Lens bone
+    std::string projector_texture; // Gaia's crystal reticle and wing projector mask
     bool mesh_visible{};           // upstream DXHU7cEs.js:182 device mesh rule
     bool reticle{};                // upstream DXHU7cEs.js:33 red dot fallback rule
     float mount_z{};               // upstream DXHU7cEs.js:35 rail offset in centimetres
@@ -263,6 +264,10 @@ struct Route {
     if (out.device == Device::mystbloom) {
         out.ring_texture = "aim-viewmodel/mystbloom-ads-ring.png";
     }
+    if (out.device == Device::gaia) {
+        // app/site/aim-ads/reflex/gaia-runtime.mjs:29 loads one projector mask for all variants.
+        out.projector_texture = "aim-viewmodel/gaia-reflex-projector.png";
+    }
     if (out.device == Device::kuronami) {
         out.reticle_texture = out.manifest + "-reticle.png";
     }
@@ -365,7 +370,8 @@ struct DevicePack {
     files.push_back(route.binary);
     for (const auto* texture : {&route.body_texture, &route.normal_texture,
                                 &route.orm_texture, &route.emissive_texture,
-                                &route.reticle_texture, &route.ring_texture}) {
+                                &route.reticle_texture, &route.ring_texture,
+                                &route.projector_texture}) {
         if (!texture->empty()) {
             files.push_back(*texture);
         }
