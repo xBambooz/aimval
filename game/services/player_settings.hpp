@@ -105,6 +105,9 @@ struct PlayerSettings {
     // VALORANT settings import: bUseVSync, InvertMouse and DefaultToWalk.
     bool vsync{false};
     bool invert_mouse_y{false};
+    // VALORANT's Raw Input Buffer (patch 3.07, Beta). Off is the VALORANT default, inferred
+    // from "enabling" in the patch notes; see docs/INPUT_LATENCY.md.
+    bool raw_input_buffer{false};
     bool default_to_walk{false};
     bool ads_toggle{true};
     bool scope_zoom_key_only{false};

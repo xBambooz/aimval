@@ -2089,6 +2089,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
+        input.set_buffered(player_settings().raw_input_buffer);
         const auto& raw = input.drain(options.capture && !ui_overlay);
         av::InputSample switch_sample;
         if (options.switch_test && drill && switch_stage < switch_stages.size()) {
