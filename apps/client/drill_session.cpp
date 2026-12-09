@@ -664,6 +664,7 @@ void DrillSession::resume()
     intent_.zoom = 0;
     aim_spring_.reset();
     land_shake_.reset();
+    hit_roll_.reset();
     last_spring_yaw_ = view_.yaw;
     last_spring_pitch_ = view_.pitch;
 }
@@ -836,6 +837,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
     hit_feedback_ = std::max(0.0, hit_feedback_ - elapsed);
     aim_spring_.step(static_cast<float>(elapsed));
     land_shake_.advance(static_cast<float>(elapsed));
+    hit_roll_.advance(static_cast<float>(elapsed));
     kill_events_.clear();
     tick_budget_ += elapsed;
     // Borrow at most one fixed tick so a fresh click can use this frame's eye and aim.
@@ -900,6 +902,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         }
         if (!previous_.grounded && round_.player().grounded) {
             land_shake_.trigger(static_cast<float>(std::max(0.0, -previous_.velocity.y)));
+            if (av::sim::tag_scale(round_.player()) < 1.0) {
+                hit_roll_.on_land_tagged(static_cast<float>(std::max(0.0, -previous_.velocity.y)),
+                                         hit_roll_.next_phase());
+            }
         }
         if (const auto pellets = round_.pellets(); !pellets.empty()) {
             shot_effects_.add(pellets, round_.player().view, result().time, false, round_.bots(),
@@ -936,6 +942,12 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             if (shot.trace) shot_effects_.add_remote(*shot.trace, result().time, shot.id);
             if (!shot.hit || shot.damage <= 0) continue;
             shot_effects_.damage_from(shot.origin, result().time);
+            {
+                const auto bot = std::ranges::find(round_.bots(), shot.id, &DrillBot::id);
+                std::string shooter_weapon;
+                if (bot != round_.bots().end()) shooter_weapon = bot->body->weapon.value_or(bot->armed ? "vandal" : "");
+                hit_roll_.on_hit(shooter_weapon, shot.zone == av::sim::HitZone::head, hit_roll_.next_phase());
+            }
             if (drill_.doc.rules.playerDeath == "endRound") {
                 auto& row = participant(shot.id);
                 row.record(false, shot.zone, shot.damage);
@@ -1040,9 +1052,10 @@ av::MapCamera DrillSession::camera(double fov, double a) const
     const double zoom_mag = std::lerp(previous_weapon_.zoomMagnification, gun.zoomMagnification, interp);
     const double zoom_fov = 2 * std::atan(std::tan(fov * radians / 2) / zoom_mag) / radians;
     const auto shake = land_shake_.sample();
+    const auto roll = hit_roll_.sample();
     return {{float(pose.eye.x), float(pose.eye.y) + shake.eye_y_m, float(pose.eye.z)},
-            float(view_.yaw * radians + cam_yaw),
-            float(view_.pitch * radians + cam_pitch), float(zoom_fov), shake.roll_rad};
+            float(view_.yaw * radians + cam_yaw) + roll.yaw_rad,
+            float(view_.pitch * radians + cam_pitch) + roll.pitch_rad, float(zoom_fov), shake.roll_rad + roll.roll_rad};
 }
 
 void set_viewmodel_fire(av::ViewmodelInput& view, const WeaponState& previous,
