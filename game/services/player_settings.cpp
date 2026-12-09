@@ -124,6 +124,9 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read(doc, "duelWeapon", value.duel_weapon);
     read_range(doc, "duelBotRank", value.duel_bot_rank, 0, 8);
     read_range(doc, "duelColor", value.duel_color, 0, 7);
+    std::string duel_name;
+    read(doc, "duelName", duel_name);
+    if (!duel_name.empty() && duel_name.size() <= 96) value.duel_name = std::move(duel_name);
     read(doc, "movementRuleset", value.movement_ruleset);
     if (!valid_movement_ruleset(value.movement_ruleset)) {
         value.movement_ruleset = "valorant";
@@ -367,7 +370,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"announcerVolume", value.announcer_volume},
         {"duelMap", value.duel_map}, {"duelWeapon", value.duel_weapon},
         {"duelBotRank", value.duel_bot_rank},
-        {"duelColor", value.duel_color},
+        {"duelColor", value.duel_color}, {"duelName", value.duel_name},
         {"movementRuleset", value.movement_ruleset},
         {"kayoTint", value.kayo_tint},
         {"enemy_highlight", value.enemy_highlight},
