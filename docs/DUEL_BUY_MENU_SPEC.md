@@ -148,7 +148,7 @@ Client:
 
 | Behaviour | Drill | Duel |
 |---|---|---|
-| B opens the menu | running or paused | freeze phase |
+| B opens the menu | running or paused | any scene while alive |
 | Gun pick | equips and resumes | equips, server confirms |
 | Armor pick | stays open | stays open |
 | Carry | next run of the same drill | next scene of the same room |

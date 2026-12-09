@@ -8,21 +8,31 @@
 </head>
 <body class="lobby-screen es-bg es-text es-head">
     <!-- S13 VALORANT Training lobby layout; open-aim/app/match-lobby.js @ 91eb5be -->
-    <div class="bar es-chrome es-red-bottom">
-        <div class="brand">
+    <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
+    <div class="tb es-chrome es-red-bottom">
+        <div class="tb-brand">
             <img id="brand-logo" class="brand-logo"/>
-            <h1 id="brand-title">VALORANT Training</h1>
+            <span id="brand-title" class="tb-word">AimVal</span>
         </div>
-        <div class="toolbar">
+        <div class="tb-tabs">
+            <button id="nav-lobby" class="tb-tab on"><div class="tb-slant"></div><span id="nav-lobby-l">VALORANT Training</span></button>
+            <button id="nav-creator" action="creator" class="tb-tab"><div class="tb-slant"></div><span id="nav-creator-l">Creator</span></button>
+            <button id="nav-online" action="online" class="tb-tab"><div class="tb-slant"></div><span id="nav-online-l">Online</span></button>
+            <button id="nav-collection" action="collection" class="tb-tab"><div class="tb-slant"></div><span id="nav-collection-l">Collection</span></button>
+            <button id="nav-settings" action="settings" class="tb-tab"><div class="tb-slant"></div><span id="nav-settings-l">Settings</span></button>
+        </div>
+        <div class="tb-end">
             <span id="ml-hours" class="ml-hours-pill es-raised es-line es-soft">Played 0 min</span>
             <button id="btn-duels-drawer" action="ml-toggle-duels" class="es-control">Duels</button>
             <button id="quick-start" action="quick-start" class="es-primary">Quick start</button>
-            <button id="nav-creator" action="creator" class="es-control">Creator</button>
-            <button id="nav-online" action="online" class="es-control">Online</button>
-            <button id="nav-collection" action="collection" class="es-control">Collection</button>
-            <button id="nav-settings" action="settings" class="es-control">Settings</button>
             <button id="nav-updates" action="updates" class="es-control">Updates</button>
             <button id="nav-quit" action="quit" class="es-control">Quit</button>
+            <div class="tb-sens es-bg es-line">
+                <span class="tb-sens-label es-muted">Sens</span>
+                <button action="bar-sens" step="-0.01" class="tb-step es-muted">-</button>
+                <span id="tb-sens-val" class="tb-sens-val es-red"></span>
+                <button action="bar-sens" step="0.01" class="tb-step es-muted">+</button>
+            </div>
         </div>
     </div>
 

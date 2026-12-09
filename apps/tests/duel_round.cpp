@@ -295,14 +295,17 @@ TEST_CASE("Duel buying accepts freeze picks, rejects fight picks, and persists b
     CHECK(v0.players[1].weapon.magazine == f.rules->weapons.weapon("spectre").magazineSize);
     CHECK(v0.players[1].weapon.armor == 25 * 100);
 
-    // Purchases outside freeze are rejected.
+    // A live buy swaps the gun and keeps the armor.
     f.at(f.state().deadline);
     REQUIRE(f.state().phase == net::DuelPhase::fight);
     f.command(0, DuelControl::buyWeapon, f.tick + 1, "spectre");
     f.at(f.tick + 1);
     v0 = snapshot_for(0);
-    CHECK(v0.duel->weapon == "operator");
+    CHECK(v0.duel->weapon == "spectre");
+    CHECK(v0.players[0].weapon.magazine == f.rules->weapons.weapon("spectre").magazineSize);
     CHECK(v0.players[0].weapon.armor == 50 * 100);
+    f.command(0, DuelControl::buyWeapon, f.tick + 1, "operator");
+    f.at(f.tick + 1);
 
     // Advance to next round; picks persist
     f.command(0, DuelControl::skip, f.tick + 1);
@@ -370,7 +373,7 @@ TEST_CASE("Duel buying accepts freeze picks, rejects fight picks, and persists b
     CHECK(tv.duel->weapon == "sheriff");
 }
 
-TEST_CASE("Buy menu armor is accepted in freeze only and survives the next scene")
+TEST_CASE("Buy menu armor is accepted in live play and survives the next scene")
 {
     Scenes tier;
     REQUIRE(tier.publish(1, {Scenes::scene("one"), Scenes::scene("two")}));
@@ -390,14 +393,14 @@ TEST_CASE("Buy menu armor is accepted in freeze only and survives the next scene
     REQUIRE(tier.state().phase == net::DuelPhase::fight);
     tier.command(0, net::DuelControl::buyArmor, tier.tick + 1, "light");
     tier.at(tier.tick + 1);
-    CHECK(armor() == 50 * 100);
+    CHECK(armor() == 25 * 100);
     const auto round = tier.state().round;
     tier.command(0, net::DuelControl::skip, tier.tick + 1);
     tier.command(1, net::DuelControl::skip, tier.tick + 1);
     tier.at(tier.tick + 2);
     for (int i = 0; i < 2000 && tier.state().round == round; ++i) tier.at(tier.tick + 1);
     REQUIRE(tier.state().round > round);
-    CHECK(armor() == 50 * 100);
+    CHECK(armor() == 25 * 100);
 }
 
 TEST_CASE("D7 Duel zoom works during freeze and Classic alternate traces three pellets")
@@ -961,6 +964,11 @@ TEST_CASE("Duel simultaneous lethal hits draw and retain both players through de
         CHECK(view.players[0].weapon.health == 0);
         CHECK(view.players[1].weapon.health == 0);
     }
+    // A dead player cannot buy.
+    f.command(0, net::DuelControl::buyWeapon, killed + 1, "sheriff");
+    net::Snapshot refused{f.tick, f.players};
+    f.room->personalize(refused, 0);
+    CHECK(refused.duel->weapon == "vandal");
     f.command(0, net::DuelControl::pause, killed + 1);
     f.at(killed + 258);
     CHECK(f.state().phase == paused);
