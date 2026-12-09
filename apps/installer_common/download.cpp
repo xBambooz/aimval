@@ -211,7 +211,7 @@ void DownloadSession::download(std::wstring_view url, std::wstring_view access_k
             continue;
         } else if (status == 401 || status == 403) {
             throw HttpAccessDenied(static_cast<int>(status),
-                "Access denied. Enter a valid access key in AimVal Setup.");
+                "Access denied by the AimVal server.");
         } else {
             throw std::runtime_error("Download HTTP status " + std::to_string(status));
         }

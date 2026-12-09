@@ -1,9 +1,14 @@
 # AimVal release
 
 Run from a clean checkout in PowerShell. The Release preset builds and tests the
-artifacts. Run `publish-dev.bat` to publish Dev from the committed tip of `main` at build start.
-A Dev version uses the vcpkg package version and commit ID. Promotion
-reuses the signed manifest and blobs from the current or previous Dev version.
+artifacts. GitHub `dev` is the Dev channel and GitHub `main` is the Live channel.
+Agents push to `dev`. Run `publish-live.bat` (`tools/release/release-live.ps1`) to release:
+it raises the `vcpkg.json` version by one (0.1.9 becomes 0.2.0), pushes that commit to `dev`
+and `main`, tags `v<version>` and starts the sync task, which publishes `main` to Live.
+Add `-DryRun` to print the next version without changing anything.
+A Dev version is the vcpkg version plus the commit ID. A Live version is the plain vcpkg
+version, and Live refuses to publish the same version twice. Live needs no access code.
+`publish-dev.bat` publishes Dev by hand from the committed tip of local `dev`.
 
 ## Automatic Dev builds
 
@@ -16,12 +21,15 @@ Existing installations get that launcher from the normal Dev update. The public
 setup remains usable for new installations.
 
 On the Windows signing PC, run `sync-dev.ps1 -MinimumCommit <full-commit-sha>`
-with Task Scheduler every five minutes while the owner is signed in. Use the
+with Task Scheduler every minute while the owner is signed in. Each run publishes
+GitHub `main` to Live (`build/github-live`) and then GitHub `dev` to Dev
+(`build/github-dev`). Pushes that only change `docs/` or Markdown files (other than
+`PATCH_NOTES.md`) are recorded without a build. Use the
 commit of the published checkbox build as the minimum so the task waits for that
 build to reach GitHub. Add `-CheckOnly` to check readiness without publishing.
-The task builds and tests GitHub `main` from a separate checkout, remembers the
-last successful publish, and skips builds while a game is running. Its log is
-`build/github-dev/sync.log`. Publishing waits for this PC to be available.
+The task builds and tests each branch in its own checkout, remembers the
+last successful publish, and skips builds while a game is running. Its logs are
+`build/github-live/sync.log` and `build/github-dev/sync.log`. Publishing waits for this PC to be available.
 Automatic publishes reuse the existing setup and sign the current Dev launcher.
 The signing checkout reads the generated Dev runtime assets from
 `AIMVAL_RELEASE_ASSETS` (by default, the main checkout's `assets-local`).
@@ -58,7 +66,7 @@ key handling, building or connecting.
 
 The served `.json` files are signed envelopes. Each starts with 128 lowercase
 hex characters and a line feed. The remainder is the exact signed UTF-8 JSON.
-Clients send `X-AimVal-Key` for manifest and blob requests. Fetch a fresh
+Clients may send `X-AimVal-Key` from older installs; the server ignores it. Fetch a fresh
 manifest on each check, and retry reading both files if the channel index and
 manifest versions differ during a publish. A verified channel manifest is
 sufficient to specify all of that version's blobs. The previous manifest is
