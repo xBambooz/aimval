@@ -67,6 +67,11 @@ public:
                     unsigned height, const av::MapCamera&, av::sim::Vec3 source,
                     double amount);
     [[nodiscard]] std::size_t blood_live_count() const;
+    // Poses of the actors that can be hit this frame, so their blood follows them.
+    void set_blood_anchors(std::span<const BloodAnchorPose> poses)
+    {
+        blood_anchors_.assign(poses.begin(), poses.end());
+    }
 
 private:
     void draw_geometry(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
@@ -77,11 +82,6 @@ private:
                              const av::MapCamera&, double seconds, std::span<const DrillDecal>,
                              std::span<const DrillHitBurst>);
     void clear_blood_emitters();
-    // Poses of the actors that can be hit this frame, so their blood follows them.
-    void set_blood_anchors(std::span<const BloodAnchorPose> poses)
-    {
-        blood_anchors_.assign(poses.begin(), poses.end());
-    }
     void update_blood_emitters(double seconds, const av::MapCamera&,
                                std::span<const DrillBloodImpact>, std::uint64_t effects_epoch);
     void draw_blood_emitters(ID3D11DeviceContext*, ID3D11RenderTargetView*,
