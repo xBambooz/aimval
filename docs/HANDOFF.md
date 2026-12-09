@@ -1,5 +1,14 @@
 # Handoff
 
+## Evening run 2026-12-08 (Opus lead, Sonnet medium workers on Claude Bambooz)
+
+- Solo Duel fix: Dev had stayed on AV14 `64c6caca` while server and lobby went to AV15, because every Dev sync failed ctest. Fixed (DPI ACCESS_DENIED, unfiltered trace collision, S4U swap chain skip, publish asset lists). Dev `0.1.0-dev.8117ccdcb77b` published and joined a hosted Solo Duel (`build/validation/av15-dev/hosted-solo.png`).
+- Merged `a243dc18`: openVaim 1.5.1 pin (`e2f5531`), Mystbloom Phantom, Phaseguard Splitter, Phaseguard Ghost fire audio, Collection lists every upstream weapon. Main `.upstream/open-aim` moved to `e2f5531`. Evidence: `build/validation/skins-151/`. Dev sync on `a243dc18` was running at handoff; check `build/github-dev/published.txt`.
+- Left from 1.5.1 and weapon coverage: Frenzy model (VALORANT import), 1.5.1 module review (fast equip, melee timings, Oni, Gaia, Prime Kunai, playlist round length), Mystbloom kill icons, per-weapon equip/fire/reload/inspect checks.
+- Buy menu: done on branch `t3/duel-buy-menu` at `f62555c6` (worktree `C:/Users/Ryan/.t3/worktrees/AimVal/t3-07050eea-6fb20531ac58e34f`), NOT merged. It is AV16 (`buyWeapon`, `buyArmor`). Ship order: merge into main, wait for Dev to publish the AV16 client, then deploy game server (`tools/server/deploy.ps1 -ServerId 38`) and lobby together. Known gap: Duel B works only in the scene 1 freeze because later scenes have no freeze; picks carry forward. Capture: `build/validation/buy-menu/solo-duel.png` in that worktree.
+- Running at handoff: FPS culling + loading screen (branch `t3/fps-culling-loading-screen`, worktree `t3-10c1c0b1`), GameUserSettings wizard + UI migration (new worktree). Merge each when its report passes review.
+- Worker environment: `build/tmp/cxf-common.md` (git-ignored) holds the shared brief, including the Dev sync test env (AIMVAL_UPSTREAM, AIMVAL_TOOLS, AIMVAL_RELEASE_ASSETS, no AIMVAL_PACK_ROOT). Workers still hit missing `maps/ascent.pack` in worktrees; the Dev sync ctest is the real gate.
+
 ## Spec run 2026-12-08 (Agy Ryan Hydrogen medium workers)
 
 - Merged and pushed to main: Duel scene start, combat report icons and player hit slow (`54e825a8`); near-camera flicker fixes, Duel camera interpolation, SSAO radius clamp and fade, zero map MipLODBias, `playerSide` preview override (`e858709a`); decor collision from extracted UE BodySetup rules, Duel scene coverage with `rejectedScenes`, solo bot room timeout and `listRooms` (`9e4f8573`); death puck render, minimap pulse and tests (`5276f6f0`).
