@@ -17,6 +17,12 @@ not committed. The game guard reported no game running before extraction.
 - VALORANT: extracted `ShooterGame/Content/UI/Screens/InGame/HUD/Minimap/Widgets/`
   `ShooterCharacterMinimapWidget` and `VisionConesWidget`. The inspector identifies the
   former as 115 exports and the latter as three. Layout values and parent widget remain unknown.
+- The local player slot in `ShooterCharacterMinimapWidget` is 24 by 31 in screen size space,
+  centered at 0.5, 0.5, with world position and rotation space. Its `LocalPlayerIcon` brush
+  references `TX_Minimap_CharacterContainer`, has image size 34 by 43, a Y translation of -4,
+  and specified linear tint (1, 1, 0.371238, 1). The brush size is not the slot size.
+  `VisionConesWidget` inherits native `AresVisionConesWidget`; its three exports do not expose
+  cone geometry. These asset defaults alone do not establish final rendered size or behavior.
 - Next: inspect widget properties and parent UMG, determine map projection, zoom and cone data,
   then change `IngameHud::draw_minimap` and its shader to match. Test world-to-map transforms,
   orientation and clipping. Compare captures at identical position, yaw, settings and resolution.
@@ -67,6 +73,11 @@ not committed. The game guard reported no game running before extraction.
   multiplayer victim movement implements hit tagging has not been established.
 - VALORANT: `ShooterGame/Content/Equippables/Guns/_Core/Curves/TaggingOverrideCurveRifles`
   was extracted. Its role, values and stacking or replacement behavior are not established.
+- Seven override curves contain constant keys at time 0 with value 0 and time 0.25 with these
+  values: AutoPistol 1.25, BasePistol 2, LugerPistol 2, MachineGuns 5.5, RevolverPistol 2.3,
+  Rifles 5, SMGs 2.2. These are raw curve values, not proven speed multipliers or durations.
+  The asset-name search also found ability-specific increased tagging buffs. Default curves,
+  evaluation input, application and repeat-hit behavior remain unverified.
 - Next: trace the gameplay effect and force module lifecycle and determine whether weaker
   hits reset, replace, or are ignored. Add same-type repeated, stronger-after-weaker and
   weaker-after-stronger tests, plus server and prediction agreement. Compare recorded movement
@@ -80,6 +91,10 @@ not committed. The game guard reported no game running before extraction.
 - VALORANT: the asset list includes `Blueprints/Weapons/LandingCameraShakeEffect`, which is
   landing-specific and does not establish hit shake. Whether body or head hits cause victim
   camera shake remains unknown. Absence has not been proven.
+- An asset-name search for tagging, camera shake, hit reaction, flinch and damage camera found
+  `Characters/_Core/BaseShooterCamera`, third-person body, head and leg hit-react animations,
+  and ability-specific camera shakes. Names alone cannot establish a victim camera effect or
+  prove one is absent; the damage path and native camera logic remain to be traced.
 - Next: trace player damage effects, camera effect classes and animation references, then
   implement only any verified reaction. Test body and survivable head hits separately in game
   with matched camera input, including shield and unshielded cases.
