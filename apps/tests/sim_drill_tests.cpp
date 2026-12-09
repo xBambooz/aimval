@@ -1678,3 +1678,42 @@ TEST_CASE("Hunter v1 navigates around solid box to holdRange and honors v2 chaos
         CHECK(vanished);
     }
 }
+
+TEST_CASE("Robust reaction drops outliers and the Duel summary compares both seats")
+{
+    // Too few samples to judge an outlier: all are kept.
+    const auto few = robust_reaction({200, 210, 900});
+    CHECK(few.dropped == 0);
+    CHECK(few.medianMs.value_or(0) == doctest::Approx(210));
+    // A 1400 ms stall is far outside the fences and is excluded.
+    const auto stalled = robust_reaction({200, 210, 220, 230, 1400});
+    CHECK(stalled.dropped == 1);
+    CHECK(stalled.used == 4);
+    CHECK(stalled.medianMs.value_or(0) == doctest::Approx(215));
+    // Tight spread keeps the 25 ms floor so a 20 ms deviation is not an outlier.
+    CHECK(robust_reaction({200, 200, 200, 200, 220}).dropped == 0);
+    CHECK_FALSE(robust_reaction({}).medianMs);
+    CHECK(robust_reaction({-5, 200}).used == 1);
+
+    std::vector<DuelSceneRecord> rows;
+    const std::array own{190.0, 200.0, 210.0, 205.0, 2000.0};
+    const std::array rival{250.0, 240.0, 260.0, 255.0, 245.0};
+    for (std::size_t i = 0; i < own.size(); ++i) {
+        DuelSceneRecord row;
+        row.scene = static_cast<std::uint32_t>(i + 1);
+        row.reactionMs = own[i];
+        row.opponentReactionMs = rival[i];
+        rows.push_back(row);
+    }
+    DuelSceneRecord skipped;
+    skipped.scene = 6;
+    skipped.skipped = true;
+    skipped.reactionMs = 1;
+    skipped.opponentReactionMs = 1;
+    rows.push_back(skipped);
+    const auto summary = summarize_duel_session("s", std::move(rows));
+    CHECK(summary.ownReaction.dropped == 1);
+    CHECK(summary.ownReaction.medianMs.value_or(0) == doctest::Approx(202.5));
+    CHECK(summary.opponentReaction.dropped == 0);
+    CHECK(summary.opponentReaction.medianMs.value_or(0) == doctest::Approx(250));
+}

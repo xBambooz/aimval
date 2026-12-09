@@ -186,6 +186,8 @@ av::sim::DuelSessionSummary duel_summary_fixture()
     summary.damageTaken = 31000;
     summary.hits = {9, 24, 5};
     summary.reactionMs = 198;
+    summary.ownReaction = {196, 6, 0};
+    summary.opponentReaction = {214, 5, 1};
     summary.timeToKillMs = 438;
     summary.firstShotAccuracy = 0.67;
     summary.counterStrafeRate = 0.5;
@@ -211,6 +213,7 @@ av::sim::DuelSessionSummary duel_summary_fixture()
                       3 + static_cast<std::int64_t>(i % 4),
                       static_cast<std::int64_t>(i % 2)};
         round.reactionMs = 170.0 + static_cast<double>(i) * 15;
+        round.opponentReactionMs = 190.0 + static_cast<double>(i) * 12;
         round.timeToKillMs = 380.0 + static_cast<double>(i) * 30;
         round.firstShotHit = i % 3 != 1;
         round.counterStrafe = i % 2 == 0;
