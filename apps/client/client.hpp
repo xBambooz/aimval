@@ -83,6 +83,8 @@ struct Options {
     std::filesystem::path settings_file;
     std::optional<std::string> language;
     std::optional<AutoWalk> auto_walk;
+    // Dev aid: hold fire while --auto-walk walks, so a scripted run can shoot the map.
+    bool auto_fire{};
     std::optional<std::filesystem::path> walk_log;
 };
 
