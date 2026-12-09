@@ -2865,6 +2865,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
             frame.ingame_hud = std::move(presentation->hud);
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
+            frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
+            frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom;
             {
                 const auto& binds = menus->settings().binds;
                 const auto slot_for = [&](std::string_view wid) -> int {
