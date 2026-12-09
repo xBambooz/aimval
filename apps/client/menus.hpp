@@ -3,6 +3,7 @@
 #include "av/sim/buy_menu.hpp"
 
 #include "player_settings.hpp"
+#include "updates.hpp"
 #include "ui_preferences.hpp"
 #include "av/sim/drill_history.hpp"
 #include "av/sim/lobby_data.hpp"
@@ -28,7 +29,7 @@ namespace aimval {
 enum class Screen { drills, settings, collection, agent_picker, creator, pause, results,
                     playing, loading, connecting, online, online_hud, duel_setups, duel_lobby,
                     servers, combat_report, match_overlay, buy_menu, duel_summary };
-enum class MenuAction { none, start, resume, finish, leave, quit, connect };
+enum class MenuAction { none, start, resume, finish, leave, quit, connect, update_restart };
 enum class MatchOverlayAction {
     none, resume, settings, leave, pause, unpause, change_map, back_to_lobby, end_session,
     skip, flag_stuck, flag_seen, flag_angle, flag_other
@@ -220,6 +221,9 @@ public:
     float loading_fill{-1};
     bool using_rml() const { return use_rml_ && bool(player_screens_); }
     void error(std::string value) { error_ = std::move(value); }
+    UpdateWatcher update_watcher;
+    std::string dismissed_update;
+    void save_for_update() { save(); }
 
 private:
     friend class PlayerScreens;
