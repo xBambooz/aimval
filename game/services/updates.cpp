@@ -142,8 +142,17 @@ void UpdateWatcher::run()
 {
     std::unique_lock lock(mutex_);
     auto delay = std::chrono::seconds(30);
+#ifdef AIMVAL_DISTRIBUTION_TEST
+    const wchar_t* test_server = _wgetenv(L"AIMVAL_TEST_UPDATE_SERVER");
+    const bool local_test = test_server && std::wstring_view(test_server).starts_with(L"http://127.0.0.1:") &&
+        std::wstring_view(test_server).find_first_of(L"?#@") == std::wstring_view::npos;
+    if (local_test) delay = std::chrono::seconds(1);
+#endif
     while (!wake_.wait_for(lock, delay, [this] { return stopped_; })) {
         delay = std::chrono::seconds(600);
+#ifdef AIMVAL_DISTRIBUTION_TEST
+        if (local_test) delay = std::chrono::seconds(1);
+#endif
         lock.unlock();
         try {
             const auto config = av::read_json(root_ / L"launcher.json");
@@ -160,7 +169,11 @@ void UpdateWatcher::run()
                 (L"aimval-channels-" + std::to_wstring(GetCurrentProcessId()) + L".json");
             std::error_code ignored;
             fs::remove(temp, ignored);
-            av::installer::download(L"https://bambooz.dev/aimval/channels.json", key, temp, {}, dev);
+            std::wstring url = L"https://bambooz.dev/aimval/channels.json";
+#ifdef AIMVAL_DISTRIBUTION_TEST
+            if (local_test) url = std::wstring(test_server) + L"/channels.json";
+#endif
+            av::installer::download(url, key, temp, {}, dev);
             std::ifstream input(temp, std::ios::binary);
             const std::string bytes{std::istreambuf_iterator<char>(input), {}};
             fs::remove(temp, ignored);
