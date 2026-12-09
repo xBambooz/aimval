@@ -24,6 +24,8 @@ struct Options {
     bool vsync{};
     bool smoke{};
     bool perf_idle{};
+    // Deterministic yaw and pitch sweep for perf runs, so shadow cascades refit like in play.
+    bool perf_sweep{};
     bool pvs_dump{};
     bool profile_passes{};
     bool latency_report{};
