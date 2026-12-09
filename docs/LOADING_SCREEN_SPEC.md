@@ -43,3 +43,7 @@ Use the upstream split composition and appropriate art for drill load, initial D
 ## Open questions
 
 1. If upstream enforces a minimum screen duration, should AimVal match it even when loading completes sooner? Recommended: match only after measuring the upstream behavior.
+
+## Results, 2026-12-08
+
+Upstream timing (`ChJ6FlD4.js` at 91eb5be): the bar fills no faster than 900 ms (`z7`) and the screen holds 280 ms (`j7`). AimVal holds drill starts and local map changes for the same 1180 ms. Duel loading has no hold because the room-ready wait owns it. No percentage is shown; minimap pins and the agent art are not ported.

@@ -1625,7 +1625,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
                                             ImGuiWindowFlags_NoInputs |
                                             ImGuiWindowFlags_AlwaysAutoResize |
                                             ImGuiWindowFlags_NoSavedSettings);
-        ImGui::TextUnformatted("Connecting to room...");
+        ImGui::TextUnformatted("Loading");
         ImGui::End();
         break;
     case Screen::match_overlay:
@@ -1678,37 +1678,58 @@ void Menus::draw_combat_report(const av::D3D11Renderer& renderer, const CombatRe
 
 void Menus::draw_loading(av::D3D11Renderer& renderer)
 {
-    if (!use_rml_) {
-        return;
-    }
-    try {
-        if (!player_screens_) {
-            player_screens_ = std::make_unique<PlayerScreens>(*this, renderer);
-        }
-        player_screens_->draw(renderer, Screen::loading, false, 103.0, false);
-        (void)renderer.present(false);
-    } catch (const std::exception& failure) {
-        use_rml_ = false;
-        player_screens_.reset();
-        error_ = failure.what();
-    }
+    draw_load_screen(renderer, Screen::loading);
 }
 
 void Menus::draw_connecting(av::D3D11Renderer& renderer)
 {
-    if (!use_rml_) {
-        return;
-    }
-    try {
-        if (!player_screens_) {
-            player_screens_ = std::make_unique<PlayerScreens>(*this, renderer);
+    draw_load_screen(renderer, Screen::connecting);
+}
+
+void Menus::draw_load_screen(av::D3D11Renderer& renderer, Screen screen)
+{
+    if (use_rml_) {
+        try {
+            if (!player_screens_) {
+                player_screens_ = std::make_unique<PlayerScreens>(*this, renderer);
+            }
+            auto key = std::format("{}|{}|{}|{}", static_cast<int>(screen), connecting_map,
+                                   loading_step, loading_fill);
+            if (key != load_key_) {
+                load_key_ = std::move(key);
+                player_screens_->invalidate();
+            }
+            player_screens_->draw(renderer, screen, false, 103.0, false);
+            (void)renderer.present(false);
+            return;
+        } catch (const std::exception& failure) {
+            use_rml_ = false;
+            player_screens_.reset();
+            error_ = failure.what();
         }
-        player_screens_->draw(renderer, Screen::connecting, false, 103.0, false);
-        (void)renderer.present(false);
-    } catch (const std::exception& failure) {
-        use_rml_ = false;
-        player_screens_.reset();
-        error_ = failure.what();
     }
+    draw_load_fallback(renderer);
+}
+
+// Plain centered text for when the RmlUi screens cannot start.
+void Menus::draw_load_fallback(av::D3D11Renderer& renderer)
+{
+    constexpr float background[4]{.043f, .051f, .071f, 1};
+    renderer.clear(background);
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({float(renderer.width()) / 2, float(renderer.height()) / 2},
+                            ImGuiCond_Always, {.5f, .5f});
+    ImGui::Begin("Loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::TextUnformatted("Loading");
+    if (!connecting_map.empty()) ImGui::TextUnformatted(map_name(connecting_map));
+    ImGui::End();
+    ImGui::Render();
+    auto* target = renderer.target();
+    renderer.context()->OMSetRenderTargets(1, &target, nullptr);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    (void)renderer.present(false);
 }
 }
