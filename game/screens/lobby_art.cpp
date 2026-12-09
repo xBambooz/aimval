@@ -1019,7 +1019,7 @@ std::string ensure_tool_icon_png(
     bool active)
 {
     const std::string key = safe_key(name);
-    const std::string fname = std::format("tool_{}{}_v1.png", key, active ? "_on" : "");
+    const std::string fname = std::format("tool_{}{}_v2.png", key, active ? "_on" : "");
     const fs::path out = cache_dir / fname;
     if (png_signature_ok(out)) {
         return "lobby-cache/" + fname;
@@ -1029,7 +1029,51 @@ std::string ensure_tool_icon_png(
     Canvas cv(S, S, {0, 0, 0, 0});
     const Rgba ink = active ? Rgba{0xff, 0x46, 0x55, 255} : Rgba{0xc6, 0xcb, 0xd4, 255};
     const float sc = S / 24.f;
-    if (key == "full") {
+    const auto line = [&](float x0, float y0, float x1, float y1) {
+        cv.draw_line(x0, y0, x1, y1, 2.4f, ink);
+    };
+    if (key == "set-general") {
+        for (int row = 0; row < 3; ++row) {
+            const float y = 7.f + row * 9.f;
+            line(4, y, 28, y);
+            cv.stroke_circle(row == 1 ? 21.f : 11.f, y, 3.f, 2.4f, ink);
+        }
+    } else if (key == "set-controls") {
+        line(3, 8, 29, 8);
+        line(3, 24, 29, 24);
+        line(3, 8, 3, 24);
+        line(29, 8, 29, 24);
+        for (float x : {8.f, 14.f, 20.f}) line(x, 14, x + 3, 14);
+        line(10, 19, 22, 19);
+    } else if (key == "set-crosshair") {
+        cv.stroke_circle(16, 16, 10.f, 2.4f, ink);
+        line(16, 2, 16, 11);
+        line(16, 21, 16, 30);
+        line(2, 16, 11, 16);
+        line(21, 16, 30, 16);
+    } else if (key == "set-video") {
+        line(3, 6, 29, 6);
+        line(3, 22, 29, 22);
+        line(3, 6, 3, 22);
+        line(29, 6, 29, 22);
+        line(10, 28, 22, 28);
+        line(16, 22, 16, 28);
+    } else if (key == "set-audio") {
+        line(4, 12, 10, 12);
+        line(4, 20, 10, 20);
+        line(4, 12, 4, 20);
+        line(10, 12, 17, 6);
+        line(10, 20, 17, 26);
+        line(17, 6, 17, 26);
+        line(22, 11, 24, 16);
+        line(24, 16, 22, 21);
+        line(26, 7, 29, 16);
+        line(29, 16, 26, 25);
+    } else if (key == "set-language") {
+        cv.stroke_circle(16, 16, 12.f, 2.4f, ink);
+        line(4, 16, 28, 16);
+        line(16, 4, 16, 28);
+    } else if (key == "full") {
         // 4 corners expand icon
         cv.draw_line(15 * sc, 3 * sc, 21 * sc, 3 * sc, 2.f, ink);
         cv.draw_line(21 * sc, 3 * sc, 21 * sc, 9 * sc, 2.f, ink);
