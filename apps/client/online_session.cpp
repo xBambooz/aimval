@@ -612,7 +612,9 @@ std::string_view OnlineSession::slot_weapon(int slot) const
 
 std::string_view OnlineSession::remote_slot_weapon(int slot) const
 {
-    return slot == 0 ? std::string_view(remote_primary_weapon_) : slot_weapon(slot);
+    // The remote player's own loadout, never the local one: their sidearm and melee are not ours.
+    const auto weapon = loadout_rules_.weapon_in_slot(remote_primary_weapon_, slot);
+    return weapon.empty() ? std::string_view(remote_primary_weapon_) : weapon;
 }
 
 std::string OnlineSession::skin_key(int slot) const

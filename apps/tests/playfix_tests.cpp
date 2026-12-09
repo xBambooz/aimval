@@ -12,6 +12,7 @@
 #include <doctest/doctest.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <numbers>
 #include <stdexcept>
@@ -175,6 +176,18 @@ TEST_CASE("Switch map loads the new map with the same drill config and fails cle
     CHECK_THROWS((void)map_pack(source, L"nonexistent-map"));
     CHECK(loaded_map == "duality");
     CHECK(static_cast<bool>(current_map));
+}
+
+TEST_CASE("Playfix remote player slots come from the remote start weapon, not the local loadout")
+{
+    const auto rules = DrillLoadoutRules::load(source / "data/rulesets/player-loadout.json");
+    CHECK(rules.weapon_in_slot("vandal", 0) == "vandal");
+    CHECK(rules.weapon_in_slot("vandal", 1) == "classic");
+    CHECK(rules.weapon_in_slot("vandal", 2) == "melee");
+    // A remote player who started with a pistol holds it in the sidearm slot.
+    CHECK(rules.weapon_in_slot("ghost", 1) == "ghost");
+    CHECK(rules.weapon_in_slot("ghost", 2) == "melee");
+    CHECK(rules.weapon_in_slot("ghost", 0).empty());
 }
 
 TEST_CASE("Playfix drill loadout keeps both gun magazines across slot switches")
@@ -1800,4 +1813,34 @@ TEST_CASE("Switch map loads the new map with the same drill config and fails cle
     CHECK_THROWS((void)map_pack(source, L"nonexistent-map"));
     CHECK(loaded_map == "duality");
     CHECK(static_cast<bool>(current_map));
+}
+
+TEST_CASE("Drill bots are drawn at render time between ticks, like the camera")
+{
+    using Pose = av::sim::DrillBodies::Pose;
+    Pose previous;
+    previous.position = {1, 0, 2};
+    previous.yaw = 0.1;
+    previous.walkTime = 1;
+    Pose current = previous;
+    current.position = {1.05, 0, 2.02};
+    current.yaw = 0.2;
+    current.walkTime = 1.01;
+
+    const auto start = interpolate_bot_pose(previous, current, 0);
+    CHECK(start.position.x == doctest::Approx(1));
+    const auto middle = interpolate_bot_pose(previous, current, .5);
+    CHECK(middle.position.x == doctest::Approx(1.025));
+    CHECK(middle.position.z == doctest::Approx(2.01));
+    CHECK(middle.yaw == doctest::Approx(0.15));
+    CHECK(middle.walkTime == doctest::Approx(1.005));
+    CHECK(interpolate_bot_pose(previous, current, 1).position.x == doctest::Approx(1.05));
+    // The shortest way around the yaw seam, not the long way.
+    previous.yaw = 3.1;
+    current.yaw = -3.1;
+    const auto seam = interpolate_bot_pose(previous, current, .5);
+    CHECK(std::abs(std::remainder(seam.yaw - 3.1416, 2 * std::numbers::pi)) < 0.05);
+    // A respawn jump keeps the new pose instead of sliding across the map.
+    current.position = {9, 0, 9};
+    CHECK(interpolate_bot_pose(previous, current, .5).position.x == doctest::Approx(9));
 }
