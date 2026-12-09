@@ -171,6 +171,9 @@ nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& r
         }
         add(av::map_pass_name(static_cast<av::MapPass>(i)), std::move(values));
     }
+    std::vector<double> spans;
+    for (const auto& sample : profiler.samples()) spans.push_back(sample.span_ms);
+    add("gpu_frame", std::move(spans));
     const auto cpu = [&](const char* name, FrameStep first, FrameStep last) {
         std::vector<double> values;
         const auto keep = std::min<std::uint64_t>({240, results.frames, results.ring.size()});
@@ -705,6 +708,21 @@ nlohmann::json run(const Options& options, const Settings& settings,
         stage_tracker.set(RenderStage::render, frame.id);
         marker(frame, FrameStep::render_submit_start, LatencyMarker::render_submit_start);
         frame.trace.record(FrameStep::render);
+        const bool profile_gpu = map &&
+            (options.profile_passes || (menus && menus->settings().profile_passes));
+        if (profile_gpu && !pass_profiler) {
+            pass_profiler = std::make_unique<av::MapGpuProfiler>(renderer.device(), 8, 240);
+        } else if (!profile_gpu) {
+            pass_profiler.reset();
+        }
+        // The frame loop owns the profiler frame so its span covers the whole GPU frame.
+        const bool profiling = pass_profiler && pass_profiler->begin_frame(renderer.context());
+        const auto gpu_pass = [&](av::MapPass pass) {
+            if (profiling) pass_profiler->begin_pass(renderer.context(), pass);
+        };
+        const auto gpu_pass_end = [&] {
+            if (profiling) pass_profiler->end_pass(renderer.context());
+        };
         auto video = options.map_video;
         auto agent_shadow_mode = av::AgentShadowMode::blob;
         const int aa = menus ? menus->settings().anti_aliasing : options.anti_aliasing.value_or(0);
@@ -767,21 +785,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.player_floor, frame.clouds);
         };
         if (map) {
-            const bool profile = options.profile_passes || (menus && menus->settings().profile_passes);
-            if (profile && !pass_profiler) {
-                pass_profiler = std::make_unique<av::MapGpuProfiler>(renderer.device(), 8, 240);
-            } else if (!profile) {
-                pass_profiler.reset();
-            }
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
                                    layout.scene_height, frame.map_camera, map_environment,
                                    video, options.pvs && video.map_culling, -1,
                                    drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
                                    agent_shadows, pass_profiler.get());
-            if (pass_profiler) {
-                pass_profiler->collect(renderer.context(), false);
-                if (results.frames % 30 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
-            }
         } else if (drill_draw) {
             renderer.clear(background);
             renderer.context()->ClearRenderTargetView(scene.target(), background);
@@ -793,6 +801,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                     layout.scene_width, layout.scene_height);
         }
         if (frame.viewmodel && frame.hud.scope == 0) {
+            gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
             weapon.anisotropy = video.anisotropy;
             weapon.valorant_lighting = video.valorant_lighting;
@@ -801,8 +810,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             frame.viewmodel->draw(renderer.context(), scene.target(), layout.scene_width,
                                   layout.scene_height, weapon);
+            gpu_pass_end();
         }
+        gpu_pass(av::MapPass::finish);
         scene.finish(renderer.context(), renderer.target(), frame.fade);
+        gpu_pass_end();
+        gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
         if (crosshair && !frame.combat_report && frame.fade == 0) {
             auto hud = frame.hud;
@@ -895,6 +908,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
             duel_smoke_image = {{"file", output.filename().string()}, {"phase", "fight"},
                                 {"tick", *frame.duel_smoke_tick},
                                 {"width", renderer.width()}, {"height", renderer.height()}};
+        }
+        if (profiling) {
+            pass_profiler->end_pass(renderer.context());
+            pass_profiler->end_frame(renderer.context());
+        }
+        if (pass_profiler) {
+            pass_profiler->collect(renderer.context(), false);
+            if (results.frames % 30 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
         }
         marker(frame, FrameStep::render_submit_end, LatencyMarker::render_submit_end);
         marker(frame, FrameStep::present_start, LatencyMarker::present_start);
