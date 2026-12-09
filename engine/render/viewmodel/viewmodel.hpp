@@ -52,6 +52,13 @@ struct ViewmodelInput {
     float land_speed{};
     float recoil_yaw{};
     float recoil_pitch{};
+    // Camera recoil (same signs as recoil_yaw/pitch) and hipFire.cam follow, which drive the ADS pop.
+    float cam_recoil_yaw{};
+    float cam_recoil_pitch{};
+    float cam_follow_yaw{.5f};
+    float cam_follow_pitch{.5f};
+    float zoom_scale{1.f}; // 1 / current zoom magnification (tan(world fov / 2) ratio).
+    float fire_cycle_seconds{}; // Last shot's 1 / rate plus its spray recovery seconds.
     float firing_error{};
     float muzzle_spread{};
     float muzzle_firing_error{};

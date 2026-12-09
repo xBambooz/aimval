@@ -22,6 +22,10 @@ struct GunMotionTuning {
     float fire_blend_in{0.0f};
     float fire_blend_out{0.25f};
     float kick_distance{1.0f};
+    // adsPop (pitch, yaw) and the zoomed fire adsKickBackDistance in centimeters.
+    float ads_pop_pitch{0.8f};
+    float ads_pop_yaw{0.8f};
+    float ads_kick_cm{0.0f};
 };
 
 // Accepts a sim weapon id, a skin id or a graph stem ("viewmodel" is the Vandal).
@@ -150,6 +154,27 @@ struct RecoilKickResult {
                                                       float kick_distance = 1.0f);
 
 [[nodiscard]] float fallback_fire_envelope(float elapsed, float burst_span, float last_interval);
+struct AdsPlacementInput {
+    float ads{};
+    float recoil_pitch_deg{};
+    float recoil_yaw_deg{};
+    float cam_recoil_pitch_deg{};
+    float cam_recoil_yaw_deg{};
+    float follow_pitch{0.5f};
+    float follow_yaw{0.5f};
+    float zoom_scale{1.0f};
+    float shot_seconds{-1.0f};
+    float cycle_seconds{};
+};
+
+// Upstream adsRecoveryCurve (graph-runtime.mjs default tuning), sampled by the shot cycle fraction.
+[[nodiscard]] float ads_recovery_curve(float fraction);
+
+// Whole-gun ADS placement in view space (eye at the origin, looking down -Z). Port of the
+// pose() adsMeshQ/adsKickCm and DXHU7cEs.js __aimPlacement: the gun points where the bullet goes
+// (pop rotation) and kicks back along +Z by adsKickBackDistance * adsRecoveryCurve.
+[[nodiscard]] glm::mat4 ads_placement(const GunMotionTuning& tuning, const AdsPlacementInput& in);
+
 [[nodiscard]] glm::mat4 fallback_rig_motion(const glm::vec3& movement_pivot, const glm::vec3& punch_pivot,
     const ProceduralOffset& lean, const ProceduralOffset& lower, float hip_weight,
     float fire_envelope, unsigned burst_index);
