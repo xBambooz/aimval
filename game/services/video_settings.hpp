@@ -96,6 +96,7 @@ enum class VideoChoice {
     map_culling,
     bot_ragdoll,
     smooth_aim,
+    vsync,
 };
 
 struct VideoChoiceMeta {
@@ -104,7 +105,7 @@ struct VideoChoiceMeta {
     bool requires_restart;
 };
 
-inline constexpr std::array<VideoChoiceMeta, 14> video_choice_meta{{
+inline constexpr std::array<VideoChoiceMeta, 15> video_choice_meta{{
     {VideoChoice::graphics_preset, "Graphics preset", false},
     {VideoChoice::interface_mode, "Interface", false},
     {VideoChoice::display_mode, "Display mode", true},
@@ -119,6 +120,7 @@ inline constexpr std::array<VideoChoiceMeta, 14> video_choice_meta{{
     {VideoChoice::map_culling, "Map culling", false},
     {VideoChoice::bot_ragdoll, "Bot ragdoll", false},
     {VideoChoice::smooth_aim, "Smooth aim", false},
+    {VideoChoice::vsync, "VSync", true},
 }};
 
 [[nodiscard]] inline constexpr bool video_choice_requires_restart(VideoChoice id) noexcept
@@ -238,8 +240,7 @@ struct RenderScaleLayout {
 // Dc2Dm9E6.js:2 hint, including the current render size when one is known.
 [[nodiscard]] inline std::string render_scale_hint(unsigned scene_width, unsigned scene_height)
 {
-    std::string hint = "Lower means more FPS but a blurrier image. If you stutter, lower this "
-                       "first; it helps more than turning off shadows";
+    std::string hint = "Lower is faster but blurrier";
     if (scene_width > 0) {
         hint += ". Current render " + std::to_string(scene_width) + "x" +
                 std::to_string(scene_height);

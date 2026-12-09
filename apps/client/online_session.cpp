@@ -959,7 +959,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     if (active && !local_dead) {
         view_.apply_look(sample, settings.yaw_per_count * player.sensitivity,
             settings.pitch_limit,
-            av::sim::weapon_sensitivity(gun_, loadout_.weapon(), player.ads, player.scope));
+            av::sim::weapon_sensitivity(gun_, loadout_.weapon(), player.ads, player.scope),
+            player.invert_mouse_y);
         aim_spring_.configure(weapon());
         if (last_spring_yaw_ && last_spring_pitch_) {
             // Upstream feeds the spring -yaw (AdsSession yawDeg): a turn to the right is negative.
@@ -989,7 +990,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         crouch_toggled_ = false;
         crouch_held_ = crouch_last_pressed_;
     }
-    walk_held_ = pressed("walk");
+    walk_held_ = pressed("walk") != player.default_to_walk;
     if (crouch_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::crouch);
     if (walk_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::walk);
     bool fired = false;

@@ -724,7 +724,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         }
     }
     view_.apply_look(sample, settings.yaw_per_count * player.sensitivity,
-                     settings.pitch_limit, zoom);
+                     settings.pitch_limit, zoom, player.invert_mouse_y);
     aim_spring_.configure(weapon().id);
     if (last_spring_yaw_ && last_spring_pitch_) {
         // Upstream feeds the spring -yaw (AdsSession yawDeg): a turn to the right is negative.
@@ -739,7 +739,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         : int(pressed("moveForward")) - int(pressed("moveBack"));
     intent_.movement.strafe = auto_move_[1] ? auto_move_[1]
         : int(pressed("moveRight")) - int(pressed("moveLeft"));
-    intent_.movement.walk = pressed("walk");
+    intent_.movement.walk = pressed("walk") != player.default_to_walk;
     intent_.movement.crouch = pressed("crouch");
     intent_.fire = pressed("fire");
     intent_.inspectHeld = pressed("inspect");

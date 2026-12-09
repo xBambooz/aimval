@@ -2444,7 +2444,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             death_look.apply_look(look_sample,
                 settings.yaw_per_count * player_settings().sensitivity,
-                settings.pitch_limit, 1.0);
+                settings.pitch_limit, 1.0, player_settings().invert_mouse_y);
 
             const auto desired_offset = death_camera_offset(death_camera->yaw, path_age);
             const float offset_len = std::sqrt(

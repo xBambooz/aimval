@@ -155,6 +155,9 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read_range(doc, "scroll_jump", value.scroll_jump, 0, 3);
     read(doc, "scroll_cycle", value.scroll_cycle);
     read(doc, "left_handed", value.left_handed);
+    read(doc, "vsync", value.vsync);
+    read(doc, "invert_mouse_y", value.invert_mouse_y);
+    read(doc, "default_to_walk", value.default_to_walk);
     read(doc, "killBanner", value.killBanner);
     if (const auto it = doc.find("bulletTracers"); it != doc.end() && it->is_object()) {
         read(*it, "enabled", value.tracers.enabled);
@@ -346,6 +349,8 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"crouch_toggle", value.crouch_toggle},
         {"scroll_jump", value.scroll_jump}, {"scroll_cycle", value.scroll_cycle},
         {"left_handed", value.left_handed},
+        {"vsync", value.vsync}, {"invert_mouse_y", value.invert_mouse_y},
+        {"default_to_walk", value.default_to_walk},
         {"killBanner", value.killBanner},
         {"bulletTracers", {{"enabled", value.tracers.enabled},
                            {"mode", value.tracers.custom ? "custom" : "original"},
