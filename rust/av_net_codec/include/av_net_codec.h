@@ -256,6 +256,7 @@ typedef struct AvSnapshot {
     bool has_duel;
     AvDuelState duel;
     uint32_t generation;
+    bool arena_waiting;
 } AvSnapshot;
 
 typedef bool (*AvSnapshotLookupFn)(const void* ctx, uint64_t sequence, AvSnapshot* out_snapshot);

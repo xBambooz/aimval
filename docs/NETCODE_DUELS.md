@@ -139,7 +139,7 @@ so a diagonal approach slides around instead of sticking. Tests: `apps/tests/net
 0 and 60 ms, gap never below contact minus 6 cm, no per tick step above 8 cm, and no extra
 correction over the walk away baseline at 40 ms. Drill bots already block through the same path.
 
-### Always-on arena (design, not implemented)
+### Always-on arena (implemented, AV17)
 
 Goal: one persistent room on the game server for up to 8 players running several independent
 1v1 Duels at once on the same map, like a CS2 duel or arena plugin. Players only see, hear and hit
@@ -176,11 +176,28 @@ the player count) and issues a normal room token for it on join; the hosting men
 the private room controls. The arena is created from the server config at startup (map, weapon
 tier, `arenaCapacity`), so a server restart keeps it without lobby help.
 
-Tests to write: pairing (random pair, no immediate rematch with a spare choice, 3 player
-rotation, 8 players make 4 pods), visibility filtering (a player in pod A never receives a
-snapshot, event or hit from pod B), join and leave mid duel (survivor re-queues, a late joiner
-pairs with them), `MapBusy` retry, and a smoke run with the server and 3 clients through
-`apps/netbot` and the existing smoke-net tools.
+Implementation notes (`engine/net/src/rooms.cpp`, tests in `apps/tests/net_arena.cpp`):
+
+- The arena room ID is the fixed tag `ARENA` (hex `4152454e410000000000000000000000`). A token for
+  it routes to `connect_arena`, which seats the session in a solo free play pod (mode `pvp`).
+  `arena.capacity` (2 to 8) bounds the sessions, and the arena does not count toward `maxRooms`.
+- Every pairing is a new pod from the simulation factory with the arena's `mode`
+  (`duels[-weapon][-scenes]`). Pod generation and event ids start above everything the two source
+  pods used, so the client resets prediction and accepts the new event stream. The client takes its
+  seat from the snapshot player ids (`Client::seat()` follows it), not from the welcome.
+- Deviation from the design: there is no seat reservation. A peer that times out leaves the arena
+  like `leave`, and a returning player gets a fresh session and a solo pod.
+- Arena pods ignore the `changeMap` and `endSession` controls and the config has no scene limit
+  (a completed pod would send `complete` and the client would end its session), so a pod only
+  ends when someone leaves. If a pod does finish anyway, both players are re-queued.
+- A new pod's duel starts its `loadId` at 1. `frame_loop` resets `attempted_online_load` while
+  `arenaWaiting` so the next pairing stages its map.
+- Lobby: the fixed code `ARENA2` is listed first by the party `list` op (`arena: true`, `count`,
+  `capacity`) when the game server lists an arena, `/party join` returns `started` and `/join`
+  returns the token for it. Without an arena (or an AV16 server) nothing is listed. Only the Node
+  lobby does this, `services/lobby-rs` is not updated.
+- Tests cover pairing (2, 3 and 8 players, rotation, no immediate rematch, capacity), `MapBusy`
+  retry, leave and rejoin mid duel, per pod visibility and event isolation, and the lobby listing.
 
 ## Loadouts
 
