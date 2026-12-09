@@ -118,3 +118,6 @@ Shader constant buffers:
   not ported) and is approximated by a ring mask on the Lens bone. Sight meshes skin with
   `world * inverse(bind)`; Lens-space planes must skin with `world` alone, and the emissive pass
   writes alpha 0 so it needs an additive blend or nothing shows.
+- Inspect (2026-12-09): a gun inspects only when its session holds the clip flag from
+  `Viewmodel::has_inspect`; every new session must call `set_inspect_clips` after its slots load
+  (Drill did, Duel did not). `tools/inspect-smoke.ps1` presses it headlessly in either mode.
