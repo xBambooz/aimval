@@ -5,7 +5,7 @@
 #include "av/core/json.hpp"
 
 #include <d3d11.h>
-#include <d3dcompiler.h>
+#include "shader_bytecode.hpp"
 #include <wrl/client.h>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -637,18 +637,6 @@ constexpr char shader[] =
 #include "muzzle_shader.inc"
 ;
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
-{
-    ComPtr<ID3DBlob> code, errors;
-    const auto result = D3DCompile(shader, sizeof(shader) - 1, "muzzle", nullptr, nullptr,
-                                   entry, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-    if (FAILED(result)) {
-        throw std::runtime_error(errors ? static_cast<const char*>(errors->GetBufferPointer())
-                                        : "Compile muzzle shader");
-    }
-    return code;
-}
-
 ComPtr<ID3D11BlendState> blend(ID3D11Device* device, D3D11_BLEND source, D3D11_BLEND destination,
                               D3D11_BLEND source_alpha, D3D11_BLEND destination_alpha)
 {
@@ -715,11 +703,12 @@ struct MuzzleFlash::Impl {
 void MuzzleFlash::Impl::prepare_gpu()
 {
     auto* gpu = device.Get();
-    static const auto vs = compile("particle_vs", "vs_5_0");
-    static const auto ps = compile("particle_ps", "ps_5_0");
-    static const auto screen = compile("screen_vs", "vs_5_0");
-    static const auto composite = compile("composite_ps", "ps_5_0");
-    static const auto light = compile("light_ps", "ps_5_0");
+    static ShaderBytecode bytecode(shader, "muzzle");
+    const auto vs = bytecode.get("particle_vs", "vs_5_0");
+    const auto ps = bytecode.get("particle_ps", "ps_5_0");
+    const auto screen = bytecode.get("screen_vs", "vs_5_0");
+    const auto composite = bytecode.get("composite_ps", "ps_5_0");
+    const auto light = bytecode.get("light_ps", "ps_5_0");
     require(gpu->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr,
                                     &particle_vs), "Create muzzle vertex shader");
     require(gpu->CreateVertexShader(screen->GetBufferPointer(), screen->GetBufferSize(), nullptr,
@@ -819,7 +808,8 @@ void MuzzleFlash::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         last_fire_tick = -1;
         last_fire_time = -1.f;
     }
-    const float dt = last_time >= 0 && !reset ? std::min(.1f, input.seconds - last_time) : 0.f;
+    const float dt = last_time >= 0 && !reset && !input.fixed_fire_pose
+        ? std::min(.1f, input.seconds - last_time) : 0.f;
     last_time = input.seconds;
     last_equip = input.equip_seconds;
     const auto current_mount = [&](const ShotSystem& system) {

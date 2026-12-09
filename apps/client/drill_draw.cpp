@@ -553,7 +553,7 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
 
     const auto layers = av::FileLayers::upward(root);
     if (const auto file = layers.resolve("aim-impact/bullet-hole.png")) {
-        decal_texture_ = load_sprite(device, *file);
+        decal_texture_ = load_emitter_texture(device, *file);
     }
     std::random_device rd;
     for (const auto& [set, dir] : {
