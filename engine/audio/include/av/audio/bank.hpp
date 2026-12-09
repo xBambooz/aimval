@@ -18,12 +18,12 @@ namespace av::audio {
 
 enum class Cue {
     fire, alternate, enemy, equip, reload, body, head, kill, step, land, grid,
-    inspect, jump, countdown, fight, win, loss, count
+    inspect, jump, countdown, fight, win, loss, impact, count
 };
 
 inline constexpr std::array<std::string_view, static_cast<unsigned>(Cue::count)> cue_names{
     "fire", "alternate", "enemy", "equip", "reload", "body", "head", "kill", "step", "land", "grid",
-    "inspect", "jump", "countdown", "fight", "win", "loss"
+    "inspect", "jump", "countdown", "fight", "win", "loss", "impact"
 };
 
 struct SpatialMix {
@@ -107,6 +107,15 @@ public:
     // footstep-surfaces.json lists them. An unknown surface, or one with no clips, yields the
     // default surface's clips, and an empty span means the manifest is missing.
     [[nodiscard]] std::span<const std::string> step_clips(Cue cue, StepSurface surface) const;
+    // The layers of a bullet impact on this surface, as data/audio/impact-surfaces.json lists
+    // them: a hit plays one random clip of every layer. An unknown surface, or one with no clips,
+    // yields the default surface's layers, and an empty span means the manifest is missing.
+    [[nodiscard]] std::span<const std::vector<std::string>> impact_layers(StepSurface surface) const;
+    // The clips the last Cue::impact play() chose, one per layer, for audio traces and tests.
+    [[nodiscard]] const std::vector<std::string>& last_impact_clips() const noexcept
+    {
+        return last_impact_clips_;
+    }
     // The last clip play() started, for audio traces and tests.
     [[nodiscard]] const PlayedClip& last_clip() const noexcept { return last_clip_; }
     // port: app/fan-audio.js:19-30,56-60 @91eb5be
@@ -167,6 +176,9 @@ private:
         std::vector<std::string> run, land;
     };
     std::array<SurfaceClips, av::step_surface_names.size()> surface_clips_;
+    std::array<std::vector<std::vector<std::string>>, av::step_surface_names.size()> impact_clips_;
+    std::vector<std::string> last_impact_clips_;
+    float impact_gain_{.8f};
     std::vector<AnnouncerLine> announcer_;
     std::vector<AnnouncerLine> ui_lines_;
     float ui_gain_{1};

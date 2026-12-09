@@ -41,6 +41,8 @@ public:
     // Footstep and landing at a pawn's feet: the surface there picks the clip set.
     void positioned_step(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source,
                          av::StepSurface surface, bool occluded = false);
+    // Bullet impact on a wall at the hit point: the surface there picks the clip layers.
+    void impact(av::sim::Vec3 source, av::StepSurface surface, bool occluded = false);
     void enemy_fire(std::string_view weapon, av::sim::Vec3 source, av::sim::Vec3 direction,
                     bool occluded = false);
     void round_cue(av::audio::Cue cue) { emit(cue, {}); }

@@ -33,9 +33,11 @@
     "land": "tac_e_4250",
     "jump": "tac_d_3250",
     "reload": "tac_c_2250",
-    "equip": "tac_a_750"
+    "equip": "tac_a_750",
+    "impact": "tac_e_4250"
   },
   "unbound": {
+    "impact": "provisional: the bullet impact Wwise attenuation is not extracted, tac_e_4250 is the land curve",
     "enemy": "provisional: third-person gunfire has no measured curve in this manifest",
     "occlusion": "provisional: no measured occlusion gain or low-pass filter"
   }
