@@ -101,3 +101,8 @@ MetalThin
 MetalNonResonant
 WoodPuddle
 FirstPerson
+MetalPipe
+Cloth
+Enemy
+Ally
+Self
