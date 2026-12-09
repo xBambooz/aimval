@@ -46,3 +46,22 @@ Check each shared screen from a drill and from a Duel where it is reachable. Mod
 ## Open questions
 
 1. When AimVal has a Duel-specific screen without a direct upstream equivalent, should it use the closest upstream visual language? Recommended: yes, while preserving its room controls.
+
+## Comparison results (2026-12-08)
+
+Method: AimVal captures at 1600x900 before and after, plus a read of upstream CSS for the settings import, pause and dialog rules. Upstream screens were not captured side by side, so 1:1 visual parity is not established for any row.
+
+| AimVal document | Changed | Still open |
+|---|---|---|
+| `valorant_import.rml` | New, ported from `app/valorant-import-ui.js` | Native file drop and detect not exercised by hand |
+| `settings.rml` | Import tab replaced by wizard button, saved note and long hints removed, three new toggles | Category by category comparison with upstream |
+| `lobby.rml` | Uppercase and eyebrow labels removed from playlist cards | Cards, navigation and states not compared |
+| `creator.rml` | Letter spacing removed | Editing and 3D preview not compared |
+| `combat_report.rml` | Sentence case, no letter spacing | "Killed by" line above the name kept |
+| `pause.rml`, `match_overlay.rml`, `results.rml`, `agent_picker.rml` | Shared dialog styling | Keyboard behavior not exercised |
+| `online.rml`, `servers.rml`, `duel_lobby.rml`, `duel_setups.rml`, `duel_summary.rml` | Shared dialog styling where it applies | No verified upstream equivalent; `duel_lobby.rml` not captured |
+| `online_hud.rml` | None | Not compared |
+| `collection.rml` | None | Not compared |
+| `loading.rml`, `buy_menu.rml` | Excluded, owned by other work | |
+
+Upstream playlist and workshop surfaces were not compared. Batches 2 to 6 are only partly done: styling and Hard ban fixes, no keyboard, scrolling, failure state or window size checks.
