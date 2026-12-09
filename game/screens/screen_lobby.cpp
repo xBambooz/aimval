@@ -736,17 +736,18 @@ void PlayerScreens::update_playlist_results()
             const auto next_it = lobby_by_code_.find(next.code);
             const std::string next_name = done ? std::string("Results")
                 : (next_it == lobby_by_code_.end() ? next.code : next_it->second.name);
-            const std::string left_kicker = current.rounds > 1
-                ? std::format("Finished · round {} of {}", playlist_round_ + 1, current.rounds)
-                : std::string("Finished");
+            const std::string left_meta = current.rounds > 1
+                ? std::format("<div class='pl-card-meta'>Round {} of {}</div>",
+                              playlist_round_ + 1, current.rounds)
+                : std::string{};
 
             std::string right_html;
             if (done) {
-                right_html = "<div class='pl-card-kicker'>Next</div><h2 class='pl-card-title'>Results</h2>";
+                right_html = "<h2 class='pl-card-title'>Results</h2>";
             } else {
-                const std::string next_kicker = again
-                    ? std::format("Again · round {} of {}", playlist_round_ + 2, current.rounds)
-                    : std::format("Next · {} of {}", playlist_index_ + 2, playlist_queue_.size());
+                const std::string next_meta = again
+                    ? std::format("Again, round {} of {}", playlist_round_ + 2, current.rounds)
+                    : std::format("Next, {} of {}", playlist_index_ + 2, playlist_queue_.size());
                 const std::string next_thumb = next_it != lobby_by_code_.end()
                     ? playlist_drill_thumb(next_it->second)
                     : std::string{};
@@ -754,8 +755,8 @@ void PlayerScreens::update_playlist_results()
                     ? "<div class='pl-card-th-box'></div>"
                     : std::format("<div class='pl-card-th-box'><img class='pl-card-th' src='/{}'/></div>", next_thumb);
                 right_html = std::format(
-                    "<div class='pl-card-kicker'>{}</div><h2 class='pl-card-title'>{}</h2>{}",
-                    next_kicker, markup(next_name), thumb_html);
+                    "<h2 class='pl-card-title'>{}</h2>{}<div class='pl-card-meta'>{}</div>",
+                    markup(next_name), thumb_html, next_meta);
             }
 
             set_text(document_, "playlist-result", std::format(
@@ -763,8 +764,8 @@ void PlayerScreens::update_playlist_results()
                 "<button action='pl-hide' class='pl-card-hide'><span>\u00d7</span></button>"
                 "<div class='pl-card-seg'>{}</div>"
                 "<div class='pl-card-in'>"
-                "<div class='pl-card-left'><div class='pl-card-kicker'>{}</div><h2 class='pl-card-title'>{}</h2>"
-                "<div class='pl-card-sc'>{}</div>{}</div>"
+                "<div class='pl-card-left'><h2 class='pl-card-title'>{}</h2>"
+                "<div class='pl-card-sc'>{}</div>{}{}</div>"
                 "<div class='playlist-ring-wrap'>"
                 "<playlistarc class='playlist-arc es-playlist-track' progress='1.0'></playlistarc>"
                 "<playlistarc id='pl-arc-fill' class='playlist-arc es-red' progress='{:.6f}'></playlistarc>"
@@ -778,7 +779,7 @@ void PlayerScreens::update_playlist_results()
                 "<button action='pl-stop' class='pl-card-ft-btn'><span class='pl-kbd'>Esc</span><span>stop playlist</span></button>"
                 "</div>"
                 "</div>",
-                segs_html, left_kicker, markup(cur_name), score_text, pb_html,
+                segs_html, markup(cur_name), score_text, pb_html, left_meta,
                 progress, ring_text, right_html));
         }
         if (result_el) result_el->SetClass("hidden", false);
