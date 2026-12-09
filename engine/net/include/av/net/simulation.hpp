@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -77,7 +78,12 @@ struct MovementMap {
                                             const sim::MovementRules& rules,
                                             const sim::CollisionWorld& world,
                                             std::string_view weapon = "vandal",
-                                            double zoomMoveRatio = 1);
+                                            double zoomMoveRatio = 1,
+                                            std::span<const sim::MovementBlocker> blockers = {});
+// Another player as a movement blocker: capsules stop at the sum of their radii and only
+// overlap while their heights do. Server and client prediction build it the same way.
+[[nodiscard]] sim::MovementBlocker player_blocker(const sim::MovementRules& rules,
+                                                  const PlayerState& other);
 [[nodiscard]] std::unique_ptr<RoomSimulation> make_movement_simulation(
     std::shared_ptr<const MovementMap> map, const sim::MovementRules& rules);
 

@@ -396,3 +396,178 @@ TEST_CASE("Duel hit slow replicates in snapshot and matches client prediction")
     }
     CHECK(clients[1].latest().players[1].movement.hitTagType == 0);
 }
+
+namespace {
+
+struct CollisionRun {
+    double minGap = 1e9;
+    double maxPredictedStep = 0;
+    double maxCorrection = 0;
+    double finalGap = 0;
+    double travelled = 0;
+    bool fought = false;
+};
+
+// Two duelists on a flat floor 4 m apart, each holding the given inputs for the whole fight.
+CollisionRun run_collision(const std::array<sim::PlayerInput, 2>& held, int latencyMs,
+                           Tick fightTicks = tickRate * 6)
+{
+    const auto data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    const std::array floor{
+        sim::Triangle{{{-30, 0, -30}, {30, 0, 30}, {30, 0, -30}}},
+        sim::Triangle{{{-30, 0, -30}, {-30, 0, 30}, {30, 0, 30}}}};
+    const auto map = std::make_shared<const MovementMap>(MovementMap{
+        sim::CollisionWorld(floor), {}, sim::ProjectileWorld()});
+    auto rules = std::make_shared<DuelRules>(data / "rulesets");
+    const auto movement = network_movement_rules();
+    const sim::Vec3 a{0.0, 0.0, 2.0}, b{0.0, 0.0, -2.0};
+    auto setups = std::make_shared<std::vector<DuelSetup>>();
+    setups->push_back({"collide", {{{a, a, 0.0, 0.0, a}, {b, b, 0.0, 0.0, b}}}, 2,
+                       tickRate * 30, 1});
+    const auto secret = random_secret();
+    Rooms rooms(1, secret, [&](std::string_view, std::string_view) {
+        return make_duel_simulation(map, movement, rules, setups, 109, "vandal", 1);
+    });
+    const auto room = create_test_room(rooms, secret);
+    std::array<std::optional<Client>, 2> clients;
+    for (std::size_t seat = 0; seat < 2; ++seat) {
+        clients[seat].emplace(issue_token(secret, room, 1030),
+            [&, seat](PlayerState p, const sim::PlayerInput& in) {
+                std::array<sim::MovementBlocker, 1> blockers;
+                std::size_t count = 0;
+                for (const auto& other : clients[seat]->latest().players) {
+                    if (other.id == 0 || other.id == p.id) continue;
+                    blockers[count++] = player_blocker(movement, other);
+                    break;
+                }
+                return predict_movement(p, in, movement, map->collision, "vandal", 1,
+                    std::span<const sim::MovementBlocker>(blockers.data(), count));
+            });
+    }
+    constexpr std::array<UdpEndpoint, 2> endpoints{{{10, 9200}, {10, 9201}}};
+    netbot::SimulatedLink link(latencyMs * 1000);
+    CollisionRun run;
+    std::optional<Tick> fightStart;
+    std::array<std::optional<sim::Vec3>, 2> previous;
+    std::optional<sim::Vec3> start;
+    for (Tick now = 0; now < tickRate * 20; ++now) {
+        const SendPacket serverSend = [&](UdpEndpoint to, std::string_view bytes) {
+            link.send(now, to.port - endpoints.front().port, false, bytes);
+        };
+        const auto receive = [&](const netbot::Delivery& delivery) {
+            if (delivery.toServer) {
+                rooms.receive(endpoints[delivery.player], delivery.packet, now, 1000, serverSend);
+            } else {
+                clients[delivery.player]->receive(delivery.packet, now);
+            }
+        };
+        link.deliver(now, receive);
+        const bool fighting = std::ranges::all_of(clients, [](const auto& client) {
+            const auto& duel = client->latest().duel;
+            return duel && duel->phase == DuelPhase::fight;
+        });
+        if (fighting && !fightStart) fightStart = now;
+        if (fightStart && now - *fightStart >= fightTicks) break;
+        for (std::size_t i = 0; i < 2; ++i) {
+            sim::PlayerInput input;
+            if (fightStart) {
+                input = held[i];
+            } else if (const auto& snap = clients[i]->latest(); snap.duel) {
+                input.yaw = 0;
+            }
+            const auto packet = clients[i]->step(now, input);
+            if (!packet.empty()) link.send(now, i, true, packet);
+        }
+        link.deliver(now, receive);
+        rooms.step(now, serverSend);
+        link.deliver(now, receive);
+        if (!fightStart) continue;
+        run.fought = true;
+        const auto& latest = clients[0]->latest();
+        if (latest.players[0].id && latest.players[1].id) {
+            const auto& p0 = latest.players[0].movement.position;
+            const auto& p1 = latest.players[1].movement.position;
+            const double gap = std::hypot(p0.x - p1.x, p0.z - p1.z);
+            run.minGap = std::min(run.minGap, gap);
+            run.finalGap = gap;
+        }
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto& predicted = clients[i]->predicted().movement.position;
+            if (previous[i]) {
+                run.maxPredictedStep = std::max(run.maxPredictedStep,
+                    std::hypot(predicted.x - previous[i]->x, predicted.z - previous[i]->z));
+            }
+            previous[i] = predicted;
+            const auto self = std::ranges::find(clients[i]->latest().players, clients[i]->id(),
+                                                &PlayerState::id);
+            if (self != clients[i]->latest().players.end()) {
+                const auto& auth = self->movement.position;
+                run.maxCorrection = std::max(run.maxCorrection,
+                    std::hypot(predicted.x - auth.x, predicted.z - auth.z));
+            }
+        }
+        if (!start) start = clients[0]->predicted().movement.position;
+        run.travelled = glm::length(clients[0]->predicted().movement.position - *start);
+    }
+    return run;
+}
+
+} // namespace
+
+TEST_CASE("Duelists block each other like capsules without push through or jitter")
+{
+    constexpr double contact = 0.84;
+    for (const int latencyMs : {0, 60}) {
+        CAPTURE(latencyMs);
+        for (const int sign : {1, -1}) {
+            CAPTURE(sign);
+            // Both walk straight at each other: the forward axis faces the other seat for
+            // one sign and away from it for the other.
+            std::array<sim::PlayerInput, 2> head_on{};
+            head_on[0].moveAxes[0] = static_cast<std::int8_t>(127 * sign);
+            head_on[1].moveAxes[0] = static_cast<std::int8_t>(127 * sign);
+            const auto head = run_collision(head_on, latencyMs);
+            REQUIRE(head.fought);
+            CHECK(head.minGap >= contact - 0.06);
+            CHECK(head.maxPredictedStep <= 0.08);
+            if (head.minGap < 3.0) {
+                // They met: the gap settles at the capsule contact distance and stays there.
+                CHECK(head.finalGap == doctest::Approx(contact).epsilon(0.08));
+            }
+
+            // One walks into a standing player.
+            std::array<sim::PlayerInput, 2> into_standing{};
+            into_standing[0].moveAxes[0] = static_cast<std::int8_t>(127 * sign);
+            const auto walk_in = run_collision(into_standing, latencyMs);
+            CHECK(walk_in.minGap >= contact - 0.06);
+            CHECK(walk_in.maxPredictedStep <= 0.08);
+
+            // Diagonal approach slides around the other capsule instead of sticking.
+            std::array<sim::PlayerInput, 2> diagonal{};
+            diagonal[0].moveAxes[0] = static_cast<std::int8_t>(127 * sign);
+            diagonal[0].moveAxes[1] = 127;
+            const auto slide = run_collision(diagonal, latencyMs);
+            CHECK(slide.minGap >= contact - 0.06);
+            CHECK(slide.maxPredictedStep <= 0.08);
+        }
+    }
+}
+
+TEST_CASE("Duelists blocked at contact do not drift or rubber band")
+{
+    std::array<sim::PlayerInput, 2> held{};
+    // One sign walks toward the other seat and the other away: the walk away has the same
+    // latency lead with no contact, so contact must add almost nothing to the correction.
+    std::array<CollisionRun, 2> runs;
+    for (std::size_t i = 0; i < 2; ++i) {
+        held[0].moveAxes[0] = static_cast<std::int8_t>(i ? -127 : 127);
+        runs[i] = run_collision(held, 40, tickRate * 8);
+        REQUIRE(runs[i].fought);
+    }
+    const auto& toward = runs[0].minGap < runs[1].minGap ? runs[0] : runs[1];
+    const auto& away = runs[0].minGap < runs[1].minGap ? runs[1] : runs[0];
+    CHECK(toward.minGap >= 0.78);
+    CHECK(toward.minGap <= 0.9);
+    CHECK(away.minGap > 3.0);
+    CHECK(toward.maxCorrection <= away.maxCorrection + 0.15);
+}

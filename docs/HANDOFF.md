@@ -1,5 +1,12 @@
 # Handoff
 
+## Guardian reticle, duel collision, arena 2026-12-09 (branch t3/guardian-reticle-duel-collision-arena)
+
+- Guardian "sight 110 px low" is by design, not a bug: the base red dot rig puts `ScopeTarget` 2.4 cm above the device body (reddot.json bones, Lens z 4.88, ScopeTarget z 4.55, body top 2.15), so the black body sits below the aim line after the ScopeTarget alignment. What was missing is the holo reticle: upstream draws it as Niagara systems (`vfx` in reddot.json, DXBC materials, not ported). Stand-in on main (b977926c): a ring with gaps and centre dot on the Lens bone (`red_dot_reticle_mask` in viewmodel.cpp), additive, slid to the eye ray through ScopeTarget. Captures: `build/validation/ads-recheck/sheet-t8.png` (Guardian, Vandal yellow skin, Phantom, Ares, Spectre; Operator is the old scope overlay, unchanged). Ring centre residual 5 px at 1080p (Guardian), ads_x and ads_y come from load time armsAds, not the runtime IK frame.
+- Open: the real Niagara reticle (ADS_Base_Lines mesh, 64 vertices, stride unknown), the tritium glow and Kuronami reticle likely draw nothing (default `blend` has alpha 0 output, and Lens-space meshes skin with the inverse bind: same two fixes as the red dot, not verified on Kuronami).
+- Item 2 done on main (4be56d9e): Duelists block as capsules, server (`DuelRoom::move_player`, movement room) and prediction (`OnlineSession::predict`), `player_blocker` in simulation.cpp. `apps/netbot` still predicts without blockers (test tool only).
+- Item 3 arena: design written in docs/NETCODE_DUELS.md ("Always-on arena"), no code yet. Start with `Rooms::State` pods and the pairing manager, then AV17 `arenaWaiting`, HUD text, lobby always-on entry, tests listed there.
+
 ## Reticles, killfeed, lobby chat round (branch t3/reticle-killfeed-lobby-chat-1, worktree t3-21e5267f)
 
 - Item 1 reticles is on main (f9f9f59b): Gaia projected reticle, ScopeTarget aimed alignment (Guardian lens was 0.34 NDC low). The old branch t3/reticle-killfeed-lobby-chat and its worktree are removed. Remaining ctest failures (bandit 3P pack, missing-skin-blue registry, scenarios dir) fail the same on the old main build, so they predate this work.
