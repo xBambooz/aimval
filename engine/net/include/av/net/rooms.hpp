@@ -23,6 +23,25 @@ inline constexpr Tick noHumanTimeout = 10 * tickRate;
 inline constexpr Tick emptyRoomTimeout = 60 * tickRate;
 inline constexpr std::uint64_t maxTokenLifetime = 60;
 
+// The always-on arena: one standing room on the game server where up to 8 players run
+// independent 1v1 Duels at once. Its token room ID is fixed; every pairing is a pod.
+inline constexpr Tag arenaRoomId{'A', 'R', 'E', 'N', 'A'};
+inline constexpr std::size_t maxArenaCapacity = 8;
+inline constexpr Tick arenaPairDelay = tickRate;
+
+struct ArenaConfig {
+    std::string map;
+    std::string mode = "duels"; // Pod mode for a pairing, passed to the simulation factory.
+    std::string weapon = "vandal"; // The loadout the lobby shows for the arena.
+    std::size_t capacity = maxArenaCapacity;
+    std::uint32_t seed = 0; // Pairing randomness, 0 for a random seed.
+};
+
+struct ArenaPod {
+    std::array<std::uint64_t, roomCapacity> sessions{}; // 0 is an empty seat.
+    bool duel = false; // False for a player waiting alone.
+};
+
 struct RoomToken {
     Tag room{};
     Tag nonce{};
@@ -63,6 +82,10 @@ public:
     [[nodiscard]] std::size_t peer_count() const;
     [[nodiscard]] std::uint64_t hit_count() const;
     [[nodiscard]] DuelStorage duel_storage() const;
+    // Turns on the arena. Call once before the first packet.
+    void enable_arena(ArenaConfig config);
+    [[nodiscard]] std::size_t arena_players() const;
+    [[nodiscard]] std::vector<ArenaPod> arena_pods() const;
 
 private:
     struct State;

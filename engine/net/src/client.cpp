@@ -514,6 +514,10 @@ void Client::receive(std::string_view packet, Tick localTick)
         snapshotAck_ = header.sequence;
         previous_ = latest_;
         latest_ = *snapshot;
+        // The arena moves a session between pods, so its seat can change mid-connection.
+        for (std::size_t i = 0; i < latest_.players.size(); ++i) {
+            if (latest_.players[i].id == session_) seat_ = static_cast<std::uint8_t>(i);
+        }
         lastSnapshotLocalTick_ = localTick;
         currentLocalTick_ = std::max(currentLocalTick_, localTick);
         eventClock_ = std::max(eventClock_ + (localTick - localEventClock_), latest_.tick);

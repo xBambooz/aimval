@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { queryGameStatus } from '../../tools/server/game-status.mjs';
 import {
-    adminProtocolVersion, createRoom, endRoomSession, issueRoomToken, roomSessionStatus,
+    adminProtocolVersion, arenaRoomId, createRoom, endRoomSession, issueRoomToken, listRooms,
+    roomSessionStatus,
     roomSessionScene, validRoomBot, validRoomScenes, validRoomWeapon
 } from '../../tools/server/rooms.mjs';
 import { mapInfo, randomMapId, randomWeaponId, weaponInfo } from './catalog.mjs';
@@ -16,6 +17,9 @@ const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codeFormat = /^[2-9A-HJ-NP-Z]{6}$/i;
 const inviteFormat = /^aimval:\/\/join\/([2-9A-HJ-NP-Z]{6})$/i;
 const roomModes = new Set(['pvp', 'duel', 'duels']);
+// The always-on arena has one fixed lobby code. Joiners get an ordinary token for it.
+const arenaCode = 'ARENA2';
+const arenaCacheMs = 1000;
 const bodyLimit = 2048;
 const rateWindowMs = 60_000;
 const maxAddresses = 2048;
@@ -65,7 +69,7 @@ export function createLobby({
     secret, address, gamePort, adminHost = address, adminPort = gamePort,
     maxCodes = 128, rateLimit = 30, sweepMs = 1000,
     create = createRoom, status = roomSessionStatus, end = endRoomSession,
-    scene = roomSessionScene, now = Date.now, launchRetryMs = 250,
+    scene = roomSessionScene, listGameRooms = listRooms, now = Date.now, launchRetryMs = 250,
     stateDirectory = process.env.STATE_DIRECTORY
 }) {
     if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32
@@ -108,6 +112,8 @@ export function createLobby({
         }
     }
     let statusRequest;
+    let arenaCache = { at: -Infinity, value: null };
+    let arenaRequest;
     let pending = 0;
     let creating = 0;
     let cursor = codes.entries();
@@ -126,6 +132,33 @@ export function createLobby({
         }
         return ++limit.requests <= (route === 'party' ? rateLimit * 12 :
             route === 'health' ? rateLimit * 4 : rateLimit);
+    }
+
+    // The arena entry from the game server's room list, or null when it has no arena. A game
+    // server without an arena (or an older one) simply lists none.
+    async function arena(fresh = false) {
+        if (!fresh && now() - arenaCache.at < arenaCacheMs) return arenaCache.value;
+        arenaRequest ??= (async () => {
+            let value = null;
+            try {
+                const list = await listGameRooms({ ...admin });
+                value = Array.isArray(list)
+                    ? list.find(room => room?.id === arenaRoomId && room.mode === 'arena') ?? null
+                    : null;
+            } catch {
+                // An unreachable game server means no arena in the list.
+            }
+            arenaCache = { at: now(), value };
+            return value;
+        })().finally(() => { arenaRequest = undefined; });
+        return arenaRequest;
+    }
+
+    async function openArena() {
+        const info = await arena(true);
+        if (!info) throw new RequestError(404, 'Room closed or code unknown');
+        if (info.humans >= info.capacity) throw new RequestError(409, 'The arena is full');
+        return info;
     }
 
     function nextCode() {
@@ -359,6 +392,14 @@ export function createLobby({
         if (op === 'finish' || op === 'reconnect' || op === 'results') return sessionAction(body);
         if (op === 'list') {
             const rooms = [];
+            const standing = await arena();
+            if (standing) {
+                const info = mapInfo(standing.map) ?? { id: standing.map, name: standing.map,
+                    image: null };
+                rooms.push({ code: arenaCode, map: info.id, name: 'Arena', image: info.image,
+                    weapon: standing.weapon ?? 'vandal', count: standing.humans,
+                    capacity: standing.capacity, arena: true });
+            }
             for (const [code, entry] of codes) {
                 if (!entry.players || entry.room || entry.launching || entry.bot) continue;
                 expireParty(code, entry);
@@ -382,6 +423,11 @@ export function createLobby({
         if ((op === 'host' || op === 'join' || op === 'update')
             && (!name || Array.from(name).length > 24 || /[\p{C}\u2028\u2029]/u.test(name))) {
             throw new RequestError(400, 'Enter a display name of 1 to 24 characters');
+        }
+        if (op === 'join' && typeof body.code === 'string' && roomCode(body) === arenaCode) {
+            const info = await openArena();
+            return { started: true, code: arenaCode, map: info.map, mode: 'duels',
+                weapon: info.weapon ?? 'vandal' };
         }
         let code, entry, ticket;
         if (op === 'host') {
@@ -695,6 +741,16 @@ export function createLobby({
                 }
             } else {
                 const code = roomCode(body);
+                if (code === arenaCode) {
+                    const info = await openArena();
+                    return reply(response, 200, { address, port: gamePort, map: info.map,
+                        mode: 'duels', weapon: info.weapon ?? 'vandal', players: info.humans,
+                        capacity: info.capacity,
+                        ...(body.describe === true ? {} : {
+                            token: issueRoomToken({ secret, room: arenaRoomId })
+                        })
+                    });
+                }
                 const entry = codes.get(code);
                 if (entry?.players && (!entry.players.has(body.ticket) || !entry.room)) {
                     throw new RequestError(409, 'Join the duel lobby and ready up first');

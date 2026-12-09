@@ -179,6 +179,7 @@ pub struct Snapshot {
     pub players: [PlayerState; ROOM_CAPACITY],
     pub duel: Option<DuelState>,
     pub generation: u32,
+    pub arena_waiting: bool,
 }
 
 fn put_f64_if_changed(
@@ -547,7 +548,7 @@ pub fn encode_snapshot(
         }
     }
 
-    const PREFIX_SIZE: usize = 8 + 8 + 4;
+    const PREFIX_SIZE: usize = 8 + 8 + 4 + 1;
     const EVENT_HEADER: usize = 8 + 1;
     const RESERVED_BYTES: usize = 32;
     let base_size = PREFIX_SIZE + body.len() + EVENT_HEADER;
@@ -557,6 +558,7 @@ pub fn encode_snapshot(
     out.put_u64_le(snapshot.tick);
     out.put_u64_le(baseline);
     out.put_u32_le(snapshot.generation);
+    out.put_u8(u8::from(snapshot.arena_waiting));
     let written = write_events(&mut out, event_through, events, event_bytes);
     out.put_slice(&body);
     (out.to_vec(), written)
@@ -591,12 +593,16 @@ pub fn decode_snapshot<F>(
 where
     F: FnOnce(u64) -> Option<Snapshot>,
 {
-    if rest.len() < 20 {
+    if rest.len() < 21 {
         return None;
     }
     let tick = rest.get_u64_le();
     let baseline = rest.get_u64_le();
     let generation = rest.get_u32_le();
+    let flags = rest.get_u8();
+    if flags > 1 {
+        return None;
+    }
     let events = read_events(&mut rest, tick, generation)?;
     if rest.len() < 8 {
         return None;
@@ -746,6 +752,7 @@ where
             players,
             duel,
             generation,
+            arena_waiting: flags & 1 != 0,
         },
         events,
     ))

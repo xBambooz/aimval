@@ -101,6 +101,20 @@ With the URL empty, reinstall writes the startup script and JSON and keeps the
 existing binary. `SERVER_NAME` and `MAX_ROOMS` seed the JSON on install or reinstall.
 For a config-only change, edit `aimval-server.json` in Pelican Files and restart.
 
+### Always-on arena
+
+Add an `arena` block to `aimval-server.json` to run one standing arena (needs the lobby secret):
+
+```json
+"arena": { "map": "ascent", "weapon": "vandal", "capacity": 8 }
+```
+
+`map` is required, `weapon` defaults to `vandal` and `capacity` is 2 to 8 (default 8). The
+arena needs the map's Duel scenes like any Duel room (scene files or `duelSceneUrl`), and
+its pods have no scene limit. The arena is listed in the lobby as `ARENA2`
+and shows up in the servers menu. Protocol AV17 changes the snapshot, so deploy the new client, the
+game server and the Node lobby together. Without the block nothing changes.
+
 ## Rollback
 
 Use the Pelican **Stop** button and wait until the server is offline. On

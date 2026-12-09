@@ -91,7 +91,37 @@ struct Settings {
     bool fetchCollision = true;
     std::size_t maxLoadedMaps = 6;
     std::string duelSceneUrl;
+    std::optional<av::net::ArenaConfig> arena;
 };
+
+// "arena": {"map": "ascent", "weapon": "vandal", "capacity": 8}
+av::net::ArenaConfig parse_arena(const nlohmann::json& json)
+{
+    if (!json.is_object()) throw std::runtime_error("arena must be an object");
+    av::net::ArenaConfig arena;
+    arena.map = json.value("map", std::string{});
+    if (arena.map.empty() || arena.map.size() > 32
+        || arena.map.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")
+               != std::string::npos) {
+        throw std::runtime_error("arena.map must name a map");
+    }
+    arena.weapon = json.value("weapon", std::string("vandal"));
+    const bool tier = arena.weapon == "random-early" || arena.weapon == "random-mid"
+        || arena.weapon == "random-end";
+    if (!tier && (arena.weapon.empty() || arena.weapon.size() > 24
+        || arena.weapon.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789")
+               != std::string::npos)) {
+        throw std::runtime_error("arena.weapon must name a loadout");
+    }
+    // The arena has no scene limit: a pod that completed would end its players' sessions.
+    arena.mode = arena.weapon != "vandal" ? "duels-" + arena.weapon : "duels";
+    const auto capacity = json.value("capacity", static_cast<int>(av::net::maxArenaCapacity));
+    if (capacity < 2 || capacity > static_cast<int>(av::net::maxArenaCapacity)) {
+        throw std::runtime_error("arena.capacity must be 2 to 8");
+    }
+    arena.capacity = static_cast<std::size_t>(capacity);
+    return arena;
+}
 
 std::string read_secret_file(const std::string& name)
 {
@@ -160,6 +190,7 @@ Settings load_config()
             }
             config.maxRooms = rooms.get<int>();
         }
+        if (json.contains("arena")) settings.arena = parse_arena(json.at("arena"));
         if (json.contains("maxLoadedMaps")) {
             const auto& maps = json.at("maxLoadedMaps");
             if (!maps.is_number_integer() || maps < 1 || maps > 10) {
@@ -293,6 +324,12 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
             std::ofstream("duel-flags.jsonl", std::ios::app) << payload << '\n';
             return true;
         });
+    if (settings.arena) {
+        if (!roomsEnabled) throw std::runtime_error("The arena needs a lobby secret");
+        rooms.enable_arena(*settings.arena);
+        std::cout << "AimVal arena ready on " << settings.arena->map << " for up to "
+                  << settings.arena->capacity << " players" << std::endl;
+    }
     UdpSocket socket;
     socket.bind(port, loopback);
     std::optional<UdpSocket> admin;

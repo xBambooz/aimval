@@ -17,7 +17,9 @@ const deadline = Date.now() + Number(maxText) * 60 * 1000;
 let since = 0;
 while (Date.now() < deadline) {
     try {
-        const rooms = await listRooms({ host, port, secret });
+        // The standing arena is always listed. It only counts as busy while players are in it.
+        const rooms = (await listRooms({ host, port, secret }))
+            .filter(room => !(room.mode === 'arena' && room.humans === 0));
         if (rooms.length === 0) since ||= Date.now();
         else since = 0;
         if (since && Date.now() - since >= quiet) {

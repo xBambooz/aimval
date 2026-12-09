@@ -24,6 +24,7 @@ add_executable(aimval_tests
     net_duel.cpp
     net_movement_snapshot.cpp
     net_rewind.cpp
+    net_arena.cpp
     net_rooms.cpp
     net_transport.cpp
 )

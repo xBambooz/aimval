@@ -11,7 +11,10 @@
 #include <deque>
 #include <map>
 #include <numbers>
+#include <random>
 #include <stdexcept>
+#include <tuple>
+#include <vector>
 #include <utility>
 
 namespace av::net {
@@ -90,6 +93,8 @@ struct Room {
     std::uint64_t lastEvent = 0;
     std::deque<RoomEvent> events;
     std::array<SlotSkins, roomCapacity> skins{};
+    bool arenaPod = false; // Owned by the arena, never listed or ended by the lobby.
+    bool arenaSolo = false; // A pod holding one human who runs around alone.
 
     [[nodiscard]] std::optional<Tick> admission_deadline() const
     {
@@ -179,6 +184,21 @@ std::string hex_tag(const Tag& tag)
     }
     return out;
 }
+
+struct ArenaSeat {
+    Tick since = 0; // When this session last became unpaired.
+    std::uint64_t last = 0; // The previous opponent's session.
+};
+
+struct Arena {
+    ArenaConfig config;
+    std::mt19937 random;
+    Tick nextPair = 0;
+    Tick lastFailureLog = 0;
+    std::uint32_t generation = 0;
+    std::uint64_t eventBase = 0;
+    std::map<std::uint64_t, ArenaSeat> seats;
+};
 
 struct AdminResult {
     Tick expires;
@@ -284,6 +304,7 @@ struct Rooms::State {
     std::uint64_t unixSeconds = 0;
     std::uint64_t nextSession = 1;
     std::uint64_t hits = 0;
+    std::optional<Arena> arena;
 
     State(std::size_t limit, std::string secret, SimulationFactory simulation, RewindMode rewind,
           SoloBotFactory soloBot, DuelHistory history,
@@ -306,6 +327,272 @@ struct Rooms::State {
         }
     }
 
+    [[nodiscard]] std::size_t private_rooms() const
+    {
+        return static_cast<std::size_t>(std::ranges::count_if(rooms, [](const auto& entry) {
+            return !entry.second.arenaPod;
+        }));
+    }
+
+    // A pod is a normal two seat room the arena owns. A new pod starts its snapshot generation
+    // and event ids above everything its players saw, so a client treats the move as a new scene.
+    Room* make_pod(Tick now, bool solo, std::initializer_list<const Room*> sources)
+    {
+        auto& arena = *this->arena;
+        const auto& mode = solo ? std::string("pvp") : arena.config.mode;
+        std::unique_ptr<RoomSimulation> next;
+        try {
+            next = simulation(arena.config.map, mode);
+        } catch (const MapLoading&) {
+            return nullptr;
+        } catch (const MapBusy&) {
+            return nullptr;
+        } catch (const std::exception& error) {
+            if (now - arena.lastFailureLog >= 60 * tickRate || arena.lastFailureLog == 0) {
+                arena.lastFailureLog = now;
+                av::log(av::LogLevel::error, std::string("Arena pod unavailable: ") + error.what());
+            }
+            return nullptr;
+        } catch (const NoPlayableScenes&) {
+            return nullptr;
+        }
+        if (!next) return nullptr;
+        Tag id;
+        do {
+            id = random_tag();
+        } while (id == Tag{} || id == arenaRoomId || rooms.contains(id)
+                 || std::ranges::find(closedSessions, id, &ClosedSession::id)
+                        != closedSessions.end());
+        auto& room = rooms.try_emplace(id).first->second;
+        room.id = id;
+        room.createdAt = now;
+        room.emptySince = now;
+        room.load(std::move(next));
+        room.map = arena.config.map;
+        room.mode = mode;
+        room.arenaPod = true;
+        room.arenaSolo = solo;
+        auto generation = arena.generation;
+        auto events = arena.eventBase;
+        for (const auto* source : sources) {
+            generation = std::max(generation, source->generation);
+            events = std::max(events, source->lastEvent);
+        }
+        room.generation = arena.generation = generation + 1;
+        room.lastEvent = arena.eventBase = events;
+        return &room;
+    }
+
+    Peer detach(Room& room, std::size_t seat)
+    {
+        Peer peer = std::move(room.players[seat]);
+        room.players[seat] = {};
+        room.skins[seat] = {};
+        sessions.erase(peer.session);
+        return peer;
+    }
+
+    // Seats a session in a pod and drops everything tied to its old pod's streams.
+    void place(Room& target, std::size_t seat, Peer peer, const SlotSkins& skins)
+    {
+        peer.snapshots = {};
+        peer.moves = {};
+        peer.snapshotAck = 0;
+        peer.eventAck = peer.lastEventSent = target.lastEvent;
+        target.players[seat] = std::move(peer);
+        auto& slot = target.players[seat];
+        sessions[slot.session] = {&target, &slot};
+        target.skins[seat] = skins;
+        target.simulation->set_skins(seat, skins);
+    }
+
+    void announce_skins(Room& pod, Tick now)
+    {
+        for (std::size_t seat = 0; seat < pod.players.size(); ++seat) {
+            if (pod.players[seat].session == 0) continue;
+            pod.add_event(now, SkinsEvent{static_cast<std::uint8_t>(seat), pod.skins[seat]});
+        }
+    }
+
+    // Ends a pod: its remaining players each get a fresh solo pod. False when a solo pod could
+    // not be made yet (map busy), in which case nothing changed and the caller retries.
+    bool dissolve(const Tag& podId, Tick now)
+    {
+        const auto found = rooms.find(podId);
+        if (found == rooms.end()) return true;
+        auto& pod = found->second;
+        std::array<Room*, roomCapacity> solos{};
+        for (std::size_t seat = 0; seat < pod.players.size(); ++seat) {
+            if (pod.players[seat].session == 0) continue;
+            solos[seat] = make_pod(now, true, {&pod});
+            if (!solos[seat]) {
+                for (auto* solo : solos) if (solo) rooms.erase(solo->id);
+                return false;
+            }
+        }
+        if (!pod.arenaSolo && pod.simulation->duel_state()) {
+            pod.end(now);
+            pod.record_result(pod.id, history);
+        }
+        std::array<std::uint64_t, roomCapacity> before{};
+        for (std::size_t seat = 0; seat < pod.players.size(); ++seat)
+            before[seat] = pod.players[seat].session;
+        for (std::size_t seat = 0; seat < pod.players.size(); ++seat) {
+            if (!solos[seat]) continue;
+            const auto skins = pod.skins[seat];
+            auto peer = detach(pod, seat);
+            auto& info = arena->seats[peer.session];
+            info.since = now;
+            if (!pod.arenaSolo && before[1 - seat]) info.last = before[1 - seat];
+            place(*solos[seat], 0, std::move(peer), skins);
+        }
+        rooms.erase(found);
+        return true;
+    }
+
+    // A session leaves the arena: it closes, times out or sends leave.
+    void arena_leave(std::uint64_t session, Tick now)
+    {
+        const auto found = sessions.find(session);
+        if (found == sessions.end()) return;
+        auto* room = found->second.first;
+        const auto seat = static_cast<std::size_t>(found->second.second - room->players.data());
+        const auto podId = room->id;
+        arena->seats.erase(session);
+        const bool alone = std::ranges::count_if(room->players, [](const Peer& p) {
+            return p.session != 0;
+        }) == 1;
+        if (!room->arenaSolo && !alone) {
+            // Record who left so the survivor's next pairing can avoid a replay.
+            const auto other = room->players[1 - seat].session;
+            arena->seats[other].last = session;
+        }
+        static_cast<void>(detach(*room, seat));
+        if (room->arenaSolo || alone) {
+            rooms.erase(podId);
+        } else {
+            leavers.emplace_back(podId);
+            dissolve_pending(now);
+        }
+    }
+
+    void dissolve_pending(Tick now)
+    {
+        std::erase_if(leavers, [&](const Tag& id) { return dissolve(id, now); });
+    }
+
+    // Pairs unpaired sessions that waited at least a second, one pod per pair.
+    void arena_pair(Tick now)
+    {
+        auto& arena = *this->arena;
+        struct Waiter {
+            Tag pod;
+            std::uint64_t session;
+            Tick since;
+            std::uint64_t last;
+        };
+        std::vector<Waiter> waiters;
+        for (const auto& [id, room] : rooms) {
+            if (!room.arenaPod || !room.arenaSolo || room.players[0].session == 0) continue;
+            const auto& seat = arena.seats[room.players[0].session];
+            if (now - seat.since >= arenaPairDelay)
+                waiters.push_back({id, room.players[0].session, seat.since, seat.last});
+        }
+        std::ranges::sort(waiters, [](const Waiter& a, const Waiter& b) {
+            return std::tie(a.since, a.session) < std::tie(b.since, b.session);
+        });
+        while (waiters.size() >= 2) {
+            using Option = std::pair<std::size_t, std::size_t>;
+            std::vector<Option> any, fresh;
+            for (std::size_t i = 0; i < waiters.size(); ++i) {
+                for (std::size_t j = i + 1; j < waiters.size(); ++j) {
+                    if (waiters.size() == 3 && i != 0) continue; // The oldest waiter plays.
+                    any.emplace_back(i, j);
+                    if (waiters[i].last != waiters[j].session
+                        && waiters[j].last != waiters[i].session) fresh.emplace_back(i, j);
+                }
+            }
+            const auto& pool = fresh.empty() ? any : fresh;
+            const auto [a, b] = pool[arena.random() % pool.size()];
+            const std::array<Room*, 2> solos{&rooms.at(waiters[a].pod), &rooms.at(waiters[b].pod)};
+            auto* pod = make_pod(now, false, {solos[0], solos[1]});
+            if (!pod) {
+                arena.nextPair = now + tickRate;
+                return;
+            }
+            const std::size_t flip = arena.random() & 1;
+            std::array<SlotSkins, 2> skins{solos[0]->skins[0], solos[1]->skins[0]};
+            for (std::size_t i = 0; i < 2; ++i) {
+                auto peer = detach(*solos[i], 0);
+                place(*pod, i ^ flip, std::move(peer), skins[i]);
+            }
+            announce_skins(*pod, now);
+            rooms.erase(waiters[a].pod);
+            rooms.erase(waiters[b].pod);
+            waiters.erase(waiters.begin() + b);
+            waiters.erase(waiters.begin() + a);
+        }
+    }
+
+    void arena_step(Tick now)
+    {
+        std::vector<std::uint64_t> timedOut;
+        std::vector<Tag> finished;
+        for (const auto& [id, room] : rooms) {
+            if (!room.arenaPod) continue;
+            std::size_t humans = 0;
+            for (const auto& peer : room.players) {
+                if (peer.session == 0) continue;
+                ++humans;
+                if (now - peer.lastPacket >= peerTimeout) timedOut.push_back(peer.session);
+            }
+            if (!room.arenaSolo && (humans < roomCapacity || room.simulation->finished()
+                                    || room.endedAt)) finished.push_back(id);
+        }
+        for (const auto session : timedOut) arena_leave(session, now);
+        leavers.insert(leavers.end(), finished.begin(), finished.end());
+        dissolve_pending(now);
+        if (now >= arena->nextPair) arena_pair(now);
+    }
+
+    void connect_arena(UdpEndpoint from, const Challenge& proof, const RoomToken& token,
+                       const SlotSkins& skins, Tick now, const SendPacket& send)
+    {
+        if (!arena) return;
+        for (const auto& [session, where] : sessions) {
+            const auto& [room, peer] = where;
+            if (room->arenaPod && peer->endpoint == from && peer->joinNonce == token.nonce
+                && peer->handshakeNonce == proof.nonce
+                && same_tag(peer->key, session_key(proof, token))) {
+                welcome(*room, *peer, static_cast<std::size_t>(peer - room->players.data()), send);
+                return;
+            }
+        }
+        if (redeemed.size() >= maxRedemptions || redeemed.contains(token.nonce)
+            || arena->seats.size() >= arena->config.capacity
+            || std::ranges::any_of(sessions, [&](const auto& entry) {
+                   return entry.second.second->endpoint == from;
+               })) return;
+        auto* pod = make_pod(now, true, {});
+        if (!pod) return;
+        redeemed.emplace(token.nonce, token.expires);
+        auto& slot = pod->players[0];
+        slot.endpoint = from;
+        slot.session = nextSession++;
+        slot.joinNonce = token.nonce;
+        slot.handshakeNonce = proof.nonce;
+        slot.key = session_key(proof, token);
+        slot.lastPacket = slot.joined = now;
+        slot.eventAck = slot.lastEventSent = pod->lastEvent;
+        pod->skins[0] = skins;
+        pod->simulation->set_skins(0, skins);
+        sessions.emplace(slot.session, std::pair(pod, &slot));
+        arena->seats[slot.session] = {now, 0};
+        welcome(*pod, slot, 0, send);
+    }
+
+    std::vector<Tag> leavers;
+
     void connect(UdpEndpoint from, Reader& body, Tick now, const SendPacket& send)
     {
         Challenge proof;
@@ -318,6 +605,10 @@ struct Rooms::State {
             || !cookies.verify(from, proof, now, Kind::hello)
             || token->expires <= unixSeconds || token->expires - unixSeconds > maxTokenLifetime
             || !same_tag(token->signature, token_signature(secret, *token))) {
+            return;
+        }
+        if (token->room == arenaRoomId) {
+            connect_arena(from, proof, *token, joinSkins, now, send);
             return;
         }
         const auto found = rooms.find(token->room);
@@ -511,6 +802,10 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         }
         if (kind == Kind::leave) {
             if (body.rest.empty() && header.sequence > peer->received.newest()) {
+                if (room->arenaPod) {
+                    state.arena_leave(session, now);
+                    return;
+                }
                 if (room->simulation->duel_state() || room->seats[0] != Tag{} || room->bot)
                     room->end(now);
                 state.remove(*room, *peer, now);
@@ -537,7 +832,9 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         if (header.ack > peer->snapshotAck && ack) {
             peer->snapshotAck = header.ack;
         }
-        if (newest && ack && ack->duel && batch->control != DuelControl::none) {
+        if (newest && ack && ack->duel && batch->control != DuelControl::none
+            && !(room->arenaPod && (batch->control == DuelControl::changeMap
+                                    || batch->control == DuelControl::endSession))) {
             const std::string_view arg = batch->control == DuelControl::buyWeapon
                     || batch->control == DuelControl::buyArmor
                 ? std::string_view(batch->weapon) : std::string_view(batch->map);
@@ -603,7 +900,20 @@ void Rooms::admin(UdpEndpoint from, std::string_view packet, Tick now, const Sen
         auto reply = message(Kind::roomList);
         reply.put(proof.nonce);
         nlohmann::json list = nlohmann::json::array();
+        if (state.arena) {
+            list.push_back({
+                {"id", hex_tag(arenaRoomId)},
+                {"map", state.arena->config.map},
+                {"mode", "arena"},
+                {"weapon", state.arena->config.weapon},
+                {"humans", state.arena->seats.size()},
+                {"capacity", state.arena->config.capacity},
+                {"bots", 0},
+                {"ageSeconds", 0},
+            });
+        }
         for (const auto& [id, room] : state.rooms) {
+            if (room.arenaPod) continue;
             const std::size_t humans = room.bot
                 ? (room.players[0].session != 0 ? 1u : 0u)
                 : static_cast<std::size_t>(std::ranges::count_if(
@@ -694,7 +1004,8 @@ void Rooms::admin(UdpEndpoint from, std::string_view packet, Tick now, const Sen
         auto reply = message(Kind::roomStatus);
         reply.put(proof.nonce);
         const auto found = state.rooms.find(roomId);
-        reply.put(found != state.rooms.end() && !found->second.endedAt ? roomId : Tag{});
+        reply.put((found != state.rooms.end() && !found->second.endedAt)
+                      || (state.arena && roomId == arenaRoomId) ? roomId : Tag{});
         reply.put(mac(state.secret, reply.data));
         send(from, reply.data);
         return;
@@ -712,7 +1023,7 @@ void Rooms::admin(UdpEndpoint from, std::string_view packet, Tick now, const Sen
         std::unique_ptr<RoomSimulation> simulation;
         std::unique_ptr<DuelBot> bot;
         try {
-            if (state.rooms.size() < state.limit && (botRank.empty() || state.soloBot)) {
+            if (state.private_rooms() < state.limit && (botRank.empty() || state.soloBot)) {
                 simulation = state.simulation(map, mode);
                 if (simulation && !simulation->set_duel_timing(timing)) simulation.reset();
                 if (simulation && !botRank.empty()) {
@@ -769,6 +1080,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
 {
     auto& state = *state_;
     std::size_t activeRooms = 0;
+    if (state.arena) state.arena_step(now);
     for (auto& [id, room] : state.rooms) {
         if (room.endedAt && !room.simulation->duel_state()) {
             for (auto& peer : room.players) state.remove(room, peer, now);
@@ -779,7 +1091,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             else send(to, packet);
         };
         for (auto& peer : room.players) {
-            if (!peer.session || now - peer.lastPacket < peerTimeout) continue;
+            if (room.arenaPod || !peer.session || now - peer.lastPacket < peerTimeout) continue;
             state.remove(room, peer, now);
             if (!room.endedAt && (room.seats[0] != Tag{} || room.bot)) {
                 if (!room.initialJoinUntil && !room.reconnectUntil)
@@ -791,7 +1103,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 room.end(now);
             }
         }
-        if (!room.endedAt && (room.bot || room.seats[0] == Tag{})
+        if (!room.endedAt && !room.arenaPod && (room.bot || room.seats[0] == Tag{})
             && room.noHumanSince && now - *room.noHumanSince >= noHumanTimeout)
             room.end(now);
         if (const auto deadline = room.admission_deadline(); deadline && now >= *deadline)
@@ -885,6 +1197,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             const auto sequence = peer.nextSnapshot++;
             Snapshot view{now, players};
             view.generation = room.generation;
+            view.arenaWaiting = room.arenaSolo;
             room.simulation->personalize(view, i);
             const auto through = std::max(peer.eventAck, retiredThrough);
             const auto start = static_cast<std::size_t>(through - retiredThrough);
@@ -906,6 +1219,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         state.closedSessions.pop_front();
     std::erase_if(state.rooms, [&](const auto& entry) {
         const auto& room = entry.second;
+        if (room.arenaPod) return false;
         const bool empty = std::ranges::all_of(room.players, [](const Peer& p) { return !p.session; });
         if (room.endedAt && (empty || now - *room.endedAt >= emptyRoomTimeout)) {
             for (const auto& peer : room.players) state.sessions.erase(peer.session);
@@ -918,6 +1232,38 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             && now - room.emptySince >= emptyRoomTimeout && empty;
     });
     return activeRooms;
+}
+
+void Rooms::enable_arena(ArenaConfig config)
+{
+    auto& state = *state_;
+    if (state.arena || config.map.empty() || config.map.size() > 32 || config.mode.size() > 32
+        || config.capacity < 2 || config.capacity > maxArenaCapacity) {
+        throw std::invalid_argument("Invalid or repeated arena configuration");
+    }
+    const auto seed = config.seed ? config.seed : std::random_device{}();
+    state.arena.emplace();
+    state.arena->config = std::move(config);
+    state.arena->random.seed(seed);
+}
+
+std::size_t Rooms::arena_players() const
+{
+    return state_->arena ? state_->arena->seats.size() : 0;
+}
+
+std::vector<ArenaPod> Rooms::arena_pods() const
+{
+    std::vector<ArenaPod> pods;
+    for (const auto& [id, room] : state_->rooms) {
+        if (!room.arenaPod) continue;
+        ArenaPod pod;
+        pod.duel = !room.arenaSolo;
+        for (std::size_t seat = 0; seat < room.players.size(); ++seat)
+            pod.sessions[seat] = room.players[seat].session;
+        pods.push_back(pod);
+    }
+    return pods;
 }
 
 std::size_t Rooms::room_count() const { return state_->rooms.size(); }

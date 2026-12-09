@@ -656,12 +656,13 @@ std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
     return std::format(
             "<div class='server-row es-raised'>{}<div class='server-map'><strong>{}</strong>"
             "<span class='es-muted'>{}</span></div>"
-            "<span class='server-count es-soft'>{}/2</span>"
+            "<span class='server-count es-soft'>{}/{}</span>"
             "<button action='join-server' code='{}' class='es-primary'>Join</button></div>",
             image.empty() ? "" : std::format("<img class='server-thumb' src='{}'/>", markup(image)),
             markup(entry.at("name").get<std::string>()),
             markup(title_case(entry.at("weapon").get<std::string>())),
-            entry.at("count").get<int>(), markup(entry.at("code").get<std::string>()));
+            entry.at("count").get<int>(), entry.value("capacity", 2),
+            markup(entry.at("code").get<std::string>()));
 }
 
 void PlayerScreens::update_servers()
