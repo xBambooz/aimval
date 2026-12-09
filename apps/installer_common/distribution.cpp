@@ -522,21 +522,6 @@ bool UpdateControl::pause_for_valorant(bool headless) {
     return game_running;
 }
 
-std::wstring load_dev_access_code(const fs::path& root) {
-    const auto path = root / L"dev-access.json";
-    if (!fs::exists(path)) return {};
-    try {
-        const auto json = Json::parse(read(path));
-        const auto code = json.value("code", std::string{});
-        if (code.empty() || code.find_first_of("\r\n") != code.npos || code.find('\0') != code.npos) {
-            return {};
-        }
-        return wide(code);
-    } catch (const std::exception&) {
-        return {};
-    }
-}
-
 void save_dev_access_code(const fs::path& root, std::wstring_view code) {
     if (code.empty() || code.find_first_of(L"\r\n") != code.npos ||
         code.find(L'\0') != code.npos) {

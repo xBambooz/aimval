@@ -51,7 +51,8 @@ or install anything itself, and must not duplicate signature checks: link or cal
    Never block the render thread.
 2. Version compare. Use the same rule the launcher uses to decide an update is needed (find it in
    `distribution.cpp`, do not write a second semver parser if one exists). Dev versions look like
-   `0.4.0-dev.17` and running builds can carry `+<sha>`.
+   `0.4.0-dev.17` and running builds can carry `+<sha>`. Any different signed channel version
+   counts as an update, including a change only in the hash suffix.
 3. Pending state. When newer: store `pendingVersion` in memory and in a small file under
    `%APPDATA%\AimVal\` (like openVaim's `release-updates.json`), so the Updates button shows a red dot
    right after a restart. Clear it when the running version is equal or newer.
@@ -78,7 +79,7 @@ version, so the toast can be captured without publishing.
 
 ## Tests
 
-- Version compare cases: equal, newer patch, newer dev number, `+sha` suffix ignored, dev checkout
+- Version compare cases: equal, newer patch, newer dev number, changed `+sha` suffix, dev checkout
   (empty running version) never notifies.
 - Toast visibility rules: menu shown, drill or round hidden, modal open hidden, Later hides until a
   newer version.
