@@ -1,5 +1,6 @@
 #pragma once
 
+#include "av/core/step_surface.hpp"
 #include "av/sim/weapons.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -19,6 +20,8 @@ struct ProjectileTriangle {
     Triangle vertices;
     ShotSurface surface;
     bool isVolume = false;
+    // Material of the map art triangle (data/footstep-materials.json), for impact audio.
+    StepSurface material = unknown_step_surface;
 };
 
 struct SurfaceCrossing {
@@ -32,6 +35,7 @@ struct SurfaceCrossing {
 struct ProjectileHit {
     double distance = 0.0;
     Vec3 normal{};
+    StepSurface material = unknown_step_surface;
 };
 
 class ProjectileWorld {
@@ -48,6 +52,10 @@ public:
     [[nodiscard]] std::optional<ProjectileHit> raycast_solid(
         Vec3 origin, Vec3 direction,
         double limit = std::numeric_limits<double>::infinity()) const;
+    // Material of the art triangle a bullet hit at `point`, whose surface faces along `normal`,
+    // found by casting a short ray into the surface. unknown_step_surface when the map carries no
+    // material there (scenario blocks, authored volumes, old data). Impact audio plays it.
+    [[nodiscard]] StepSurface material_at(Vec3 point, Vec3 normal) const;
     // Fast sight-line check matching upstream Fs(...) (OkAdunfX.js:39 at 91eb5be),
     // skipping projectile volume triangles (sightSkip).
     [[nodiscard]] bool sight_clear(Vec3 from, Vec3 to, double margin = 0.03) const;
