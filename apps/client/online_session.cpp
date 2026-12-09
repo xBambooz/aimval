@@ -1736,6 +1736,7 @@ std::string OnlineSession::status() const
         return "Connection lost";
     }
     if (!client_.snapshot_count()) return "Connecting";
+    if (snapshot.arenaWaiting) return "Waiting for opponent";
     if (!snapshot.duel) return "PvP";
     const auto& duel = *snapshot.duel;
     if (duel.phase == DuelPhase::waiting) {
