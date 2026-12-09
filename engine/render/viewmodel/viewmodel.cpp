@@ -17,13 +17,15 @@
 #include "av/core/sight.hpp"
 #include "av/render/d3d11_renderer.hpp"
 
-#include <d3dcompiler.h>
+#include "../shader_bytecode.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <format>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -129,14 +131,8 @@ void require(HRESULT status, const char* action)
 
 ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
 {
-    ComPtr<ID3DBlob> code;
-    ComPtr<ID3DBlob> error;
-    if (FAILED(D3DCompile(shader, sizeof(shader) - 1, "viewmodel", nullptr, nullptr, entry,
-                          profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &error))) {
-        throw std::runtime_error(error ? static_cast<const char*>(error->GetBufferPointer())
-                                       : "Could not compile viewmodel shader");
-    }
-    return code;
+    static ShaderBytecode bytecode(shader, "viewmodel");
+    return bytecode.get(entry, profile);
 }
 
 ComPtr<ID3D11Buffer> buffer(ID3D11Device* device, unsigned bytes, unsigned binding,
@@ -1402,6 +1398,16 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                       const std::filesystem::path& root, std::string_view id)
     : device(gpu)
 {
+    const bool trace_buy = std::getenv("AIMVAL_TEST_BUY_SCRIPT") != nullptr;
+    auto phase_start = trace_buy ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
+    const auto trace_phase = [&](const char* phase) {
+        if (!trace_buy) return;
+        const auto now = std::chrono::steady_clock::now();
+        av::log(av::LogLevel::info, std::format("Buy viewmodel {} {} {:.1f} ms", id, phase,
+            std::chrono::duration<double, std::milli>(now - phase_start).count()));
+        phase_start = now;
+    };
     if (av::agents::find_kayo_tints_file(root)) {
         tints = av::agents::load_kayo_tints(root);
     }
@@ -1409,6 +1415,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     const auto stem = "aim-viewmodel/" + std::string(id);
     auto manifest = parse(blob(pack, stem + ".json"));
     const auto& payload = blob(pack, stem + ".bin").bytes;
+    trace_phase("read_pack");
     if (payload.size() == 1205380 &&
         (id == "vct-2026-sigil-green" || id == "vct-2026-sigil-purple-red")) {
         // These f74986c binaries omit the gun tangent and aura blocks listed in the manifest.
@@ -1732,6 +1739,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
         }
     }
 
+    trace_phase("meshes_textures");
     // Skin effects (docs/SKINS_VFX.md): skins listed in data/skins/registry.json bring a descriptor
     // and the meshes the importer packed next to the viewmodel.
     std::string weapon_key(id);
@@ -1797,6 +1805,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             });
     }
 
+    trace_phase("effects");
     const auto vertex = compile("vs_main", "vs_5_0");
     const auto pixel = compile("ps_main", "ps_5_0");
     const auto emissive_pixel = compile("ps_emissive", "ps_5_0");
@@ -1811,6 +1820,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     require(gpu->CreatePixelShader(ring_pixel->GetBufferPointer(), ring_pixel->GetBufferSize(),
                                    nullptr, &ring_ps),
             "Create viewmodel sight ring shader");
+    trace_phase("shaders");
     constexpr D3D11_INPUT_ELEMENT_DESC elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, position)},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, normal)},

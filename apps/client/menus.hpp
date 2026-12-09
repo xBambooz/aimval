@@ -154,6 +154,8 @@ public:
     [[nodiscard]] BuyState buy_state() const;
     void request_buy(std::string item);
     [[nodiscard]] std::string poll_buy();
+    void request_buy_close(unsigned key = 0);
+    [[nodiscard]] std::optional<unsigned> poll_buy_close();
     // {weapons: {id: stats}, armor: {kind: [points, absorb, pool]}}
     [[nodiscard]] const nlohmann::json& buy_data() const { return buy_data_; }
     void remember_drill_buy(const std::string& drill, std::string_view item,
@@ -293,6 +295,7 @@ private:
     std::atomic_bool buy_menu_open_{};
     mutable std::mutex buy_mutex_;
     std::string buy_request_;
+    std::optional<unsigned> buy_close_request_;
     BuyState buy_state_;
     nlohmann::json buy_data_;
     std::optional<av::sim::DuelSessionSummary> duel_summary_;

@@ -5,7 +5,7 @@
 #include "av/core/file_layers.hpp"
 #include "av/render/d3d11_renderer.hpp"
 
-#include <d3dcompiler.h>
+#include "shader_bytecode.hpp"
 #include <nlohmann/json.hpp>
 #include <wrl/client.h>
 
@@ -103,15 +103,8 @@ void require(HRESULT status, const char* action)
 
 ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
 {
-    ComPtr<ID3DBlob> code;
-    ComPtr<ID3DBlob> error;
-    const auto hr = D3DCompile(shader, sizeof(shader) - 1, "crosshair", nullptr, nullptr, entry,
-                               profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &error);
-    if (FAILED(hr) && error) {
-        throw std::runtime_error(static_cast<const char*>(error->GetBufferPointer()));
-    }
-    require(hr, "Compile crosshair shader");
-    return code;
+    static ShaderBytecode bytecode(shader, "crosshair");
+    return bytecode.get(entry, profile);
 }
 
 struct Constants {

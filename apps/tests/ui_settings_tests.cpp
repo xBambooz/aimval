@@ -1,4 +1,5 @@
 #include "match_overlay.hpp"
+#include "buy_menu_input.hpp"
 #include "player_settings.hpp"
 #include "crouch_toggle.hpp"
 #include "scroll_input.hpp"
@@ -1003,4 +1004,19 @@ TEST_CASE("VALORANT import reads display settings, profiles and resolves bind co
            "bUseVSync=1\nResolutionSizeX=12\nResolutionSizeY=960\n";
     const auto bad = read_valorant({display});
     CHECK(bad.changes.empty());
+}
+TEST_CASE("buy menu consumes Escape and the configured buy binding")
+{
+    using aimval::BuyMenuKey;
+    using aimval::buy_menu_key;
+    constexpr unsigned escape = 0x1b;
+    const nlohmann::json binds{{"buyMenu", {'B', 'P', "unbound"}}};
+    CHECK(buy_menu_key(true, binds, escape, false) == BuyMenuKey::close);
+    CHECK(buy_menu_key(true, binds, 'B', false) == BuyMenuKey::close);
+    CHECK(buy_menu_key(true, binds, 'P', false) == BuyMenuKey::close);
+    CHECK(buy_menu_key(true, binds, escape, true) == BuyMenuKey::swallow);
+    CHECK(buy_menu_key(true, binds, 'B', true) == BuyMenuKey::swallow);
+    CHECK(buy_menu_key(true, binds, 'F', false) == BuyMenuKey::pass);
+    CHECK(buy_menu_key(false, binds, escape, false) == BuyMenuKey::pass);
+    CHECK(buy_menu_key(false, binds, 'B', false) == BuyMenuKey::pass);
 }

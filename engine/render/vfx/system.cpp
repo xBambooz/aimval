@@ -1,7 +1,7 @@
 #include "system.hpp"
 
 #include <d3d11.h>
-#include <d3dcompiler.h>
+#include "../shader_bytecode.hpp"
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <wrl/client.h>
@@ -144,14 +144,8 @@ void require(HRESULT status, const char* action)
 
 ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
 {
-    ComPtr<ID3DBlob> code;
-    ComPtr<ID3DBlob> error;
-    if (FAILED(D3DCompile(shader, sizeof(shader) - 1, "vfx", nullptr, nullptr, entry, profile,
-                          D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &error))) {
-        throw std::runtime_error(error ? static_cast<const char*>(error->GetBufferPointer())
-                                       : "Could not compile the VFX shader");
-    }
-    return code;
+    static ShaderBytecode bytecode(shader, "vfx");
+    return bytecode.get(entry, profile);
 }
 
 ComPtr<ID3D11Buffer> buffer(ID3D11Device* device, unsigned bytes, unsigned binding,
