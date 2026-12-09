@@ -32,27 +32,40 @@ function Test-DocsOnly([string] $Checkout, [string] $From, [string] $To) {
     return $true
 }
 
-function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work) {
+function Get-RemoteTip([string] $Branch) {
+    $ErrorActionPreference = 'Continue'
+    $ref = & git ls-remote --exit-code $remote "refs/heads/$Branch" 2>$null
+    $found = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Stop'
+    if ($found) { ($ref -split '\s+')[0] } else { '' }
+}
+
+function Read-Marker([string] $Path) {
+    if (Test-Path -LiteralPath $Path) { (Get-Content -LiteralPath $Path -Encoding ASCII -Raw).Trim() } else { '' }
+}
+
+# Dev tools live only on GitHub devtools and never reach dev or main. The Dev channel builds
+# devtools with dev merged in locally, so the sync task never needs to push.
+function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work, [string] $ToolsBranch) {
     $checkout = Join-Path $Work 'source'
     $lastPublished = Join-Path $Work 'published.txt'
+    $lastSources = Join-Path $Work 'published-sources.txt'
     $lastVersion = Join-Path $Work 'published-version.txt'
     New-Item -ItemType Directory -Force -Path $Work | Out-Null
     Start-Transcript -Path (Join-Path $Work 'sync.log') | Out-Null
     try {
-        $ErrorActionPreference = 'Continue'
-        $ref = & git ls-remote --exit-code $remote "refs/heads/$Branch" 2>$null
-        $found = $LASTEXITCODE -eq 0
-        $ErrorActionPreference = 'Stop'
-        if (-not $found) {
+        $commit = Get-RemoteTip $Branch
+        if (-not $commit) {
             Write-Host "GitHub has no $Branch branch yet."
             return
         }
-        $commit = ($ref -split '\s+')[0]
-        $published = if (Test-Path -LiteralPath $lastPublished) {
-            (Get-Content -LiteralPath $lastPublished -Encoding ASCII -Raw).Trim()
-        } else { '' }
-        if ($published -eq $commit) {
-            Write-Host "$Channel $commit is already published."
+        $tools = if ($ToolsBranch) { Get-RemoteTip $ToolsBranch } else { '' }
+        $sources = if ($tools) { "$commit $tools" } else { $commit }
+        $published = Read-Marker $lastPublished
+        $publishedSources = Read-Marker $lastSources
+        if (-not $publishedSources) { $publishedSources = $published }
+        if ($publishedSources -eq $sources) {
+            Write-Host "$Channel $sources is already published."
             return
         }
         if (-not (Test-Path -LiteralPath (Join-Path $checkout '.git'))) {
@@ -67,9 +80,17 @@ function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work) {
             Write-Host "Waiting for GitHub $Branch to include $MinimumCommit."
             return
         }
-        if ($published -and (Test-DocsOnly $checkout $published $commit)) {
-            Write-Host "$Channel skipped ${commit}: only docs changed since $published."
-            Set-Content -LiteralPath $lastPublished -Value $commit -Encoding ASCII
+        if ($tools) {
+            Invoke-Git -C $checkout fetch --quiet --no-tags $remote "refs/heads/${ToolsBranch}"
+            $tools = Invoke-Git -C $checkout rev-parse FETCH_HEAD
+            $sources = "$commit $tools"
+        }
+        $old = @($publishedSources -split ' ')
+        $docsOnly = $published -and (Test-DocsOnly $checkout $old[0] $commit) -and
+            (-not $tools -or ($old.Count -gt 1 -and (Test-DocsOnly $checkout $old[1] $tools)))
+        if ($docsOnly) {
+            Write-Host "$Channel skipped ${sources}: only docs changed since $publishedSources."
+            Set-Content -LiteralPath $lastSources -Value $sources -Encoding ASCII
             return
         }
         $version = ((Invoke-Git -C $checkout show "${commit}:vcpkg.json") -join "`n" |
@@ -87,7 +108,25 @@ function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work) {
         if ($LASTEXITCODE -eq 1) { return }
         if ($LASTEXITCODE -ne 0) { throw 'Could not check for a running game.' }
         if (Invoke-Git -C $checkout status --porcelain) { throw "The $Channel build checkout has changes." }
-        Invoke-Git -C $checkout checkout --quiet -B $Branch $commit
+        if ($tools) {
+            Invoke-Git -C $checkout checkout --quiet -B $ToolsBranch $tools
+            & git -C $checkout merge-base --is-ancestor $commit $tools
+            if ($LASTEXITCODE -ne 0) {
+                $ErrorActionPreference = 'Continue'
+                & git -C $checkout -c user.name=aimval-sync -c user.email=sync@aimval.invalid merge `
+                    --quiet --no-ff --no-edit -m "Merge dev $($commit.Substring(0, 12)) into devtools" $commit
+                $merged = $LASTEXITCODE -eq 0
+                if (-not $merged) { & git -C $checkout merge --abort 2>$null }
+                $ErrorActionPreference = 'Stop'
+                if (-not $merged) {
+                    throw "GitHub $ToolsBranch conflicts with $Branch $commit. Merge $Branch into $ToolsBranch by hand and push."
+                }
+            }
+            $Branch = $ToolsBranch
+        } else {
+            Invoke-Git -C $checkout checkout --quiet -B $Branch $commit
+        }
+        $built = Invoke-Git -C $checkout rev-parse HEAD
 
         $pin = Get-Content -LiteralPath (Join-Path $checkout 'upstream.lock.json') -Encoding UTF8 -Raw |
             ConvertFrom-Json
@@ -116,13 +155,14 @@ function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work) {
         $env:AIMVAL_RELEASE_ASSETS = Join-Path $repo 'assets-local'
         $publish = Join-Path $checkout 'tools/release/publish.ps1'
         if ($Channel -eq 'dev') {
-            & $publish -Channel dev -Branch dev -KeepSetup -GitHubRemote $remote
+            & $publish -Channel dev -Branch $Branch -KeepSetup -GitHubRemote $remote
         } else {
             # Live ships the public setup, so new installs start on the newest release.
             & $publish -Channel live -Branch main -GitHubRemote $remote
             Set-Content -LiteralPath $lastVersion -Value $version -Encoding ASCII
         }
-        Set-Content -LiteralPath $lastPublished -Value $commit -Encoding ASCII
+        Set-Content -LiteralPath $lastPublished -Value $built -Encoding ASCII
+        Set-Content -LiteralPath $lastSources -Value $sources -Encoding ASCII
     } finally {
         Stop-Transcript | Out-Null
     }
@@ -139,11 +179,11 @@ try {
 try {
     $failure = $null
     foreach ($channel in @(
-        @{ Name = 'live'; Branch = 'main'; Work = Join-Path $repo 'build/github-live' },
-        @{ Name = 'dev'; Branch = 'dev'; Work = Join-Path $repo 'build/github-dev' }
+        @{ Name = 'live'; Branch = 'main'; Work = Join-Path $repo 'build/github-live'; Tools = '' },
+        @{ Name = 'dev'; Branch = 'dev'; Work = Join-Path $repo 'build/github-dev'; Tools = 'devtools' }
     )) {
         try {
-            Sync-Channel $channel.Name $channel.Branch $channel.Work
+            Sync-Channel $channel.Name $channel.Branch $channel.Work $channel.Tools
         } catch {
             # One broken channel must not hold back the other.
             if (-not $failure) { $failure = $_ }
