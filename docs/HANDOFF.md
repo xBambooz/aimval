@@ -7,6 +7,11 @@
 - Live needs no access key or code (nginx gate removed for channels.json, the Live manifest, blobs and the lobby). The Dev manifest still needs the Dev access code. Setup no longer has an Access key field.
 - Release ctest runs 4 jobs; the installer tests run alone (RUN_SERIAL).
 
+## In-client update notification done 2026-12-09 (branch t3/in-client-update-notify)
+
+- Toast and Updates red dot follow `docs/UPDATE_NOTIFY_SPEC.md`. Toast margins are 27px right and bottom (the lobby panel gutter). Captures: `build/validation/update-notify/menu-toast.png` and `duel-lobby-toast.png` (RmlUi, `AIMVAL_TEST_UPDATE_AVAILABLE=9.9.9`, Duel lobby needs a loopback lobby fixture plus a health stub). Sandbox end to end passed (watcher saw B, test hook handed off to the launcher, `current.json` and `played.json` show B).
+- Fast check on 2026-12-09: only `all Duel weapons have 3P packs` and `map PVS never culls` fail (missing `content/agents/weapon-bandit.pack`), identical on a clean origin/dev build. Installer tests failed once under load and pass alone.
+
 ## Always-on arena done 2026-12-09 (AV17, branch t3/always-on-arena-pods-1)
 
 - Protocol AV17 (snapshot `arenaWaiting`, one flags byte after `generation`). AV16 clients and servers reject each other, so the client (Dev publish), game server and Node lobby move together. `services/lobby-rs` is not updated.
