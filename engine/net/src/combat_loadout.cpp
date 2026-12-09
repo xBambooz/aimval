@@ -38,6 +38,14 @@ int PlayerLoadoutRules::slot_for(std::string_view weapon) const
     return std::ranges::find(sidearms, weapon) != sidearms.end() ? 1 : 0;
 }
 
+std::string_view PlayerLoadoutRules::weapon_in_slot(std::string_view start, int slot) const
+{
+    if (slot == slot_for(start)) return start;
+    if (slot == 1) return secondaryWeapon;
+    if (slot == 2) return meleeWeapon;
+    return {};
+}
+
 double PlayerLoadoutRules::ready_seconds(int slot, const sim::WeaponDefinition& definition) const
 {
     if (definition.equipReadySeconds > 0) return definition.equipReadySeconds;

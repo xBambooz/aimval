@@ -1,6 +1,7 @@
 #include "av/sim/drill_history.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <sqlite3.h>
 
@@ -354,6 +355,30 @@ std::optional<DuelSessionSummary> DrillHistory::duel_session(std::string_view se
     return summarize_duel_session(session, std::move(rows));
 }
 
+RobustReaction robust_reaction(std::vector<double> samples)
+{
+    std::erase_if(samples, [](double value) { return !std::isfinite(value) || value < 0; });
+    std::ranges::sort(samples);
+    const auto quantile = [&](const std::vector<double>& sorted, double q) {
+        const double position = q * static_cast<double>(sorted.size() - 1);
+        const auto low = static_cast<std::size_t>(position);
+        const auto high = std::min(low + 1, sorted.size() - 1);
+        return sorted[low] + (sorted[high] - sorted[low]) * (position - static_cast<double>(low));
+    };
+    RobustReaction result;
+    if (samples.empty()) return result;
+    std::vector<double> kept = samples;
+    if (samples.size() >= 4) {
+        const double q1 = quantile(samples, .25), q3 = quantile(samples, .75);
+        const double margin = std::max(1.5 * (q3 - q1), 25.0);
+        std::erase_if(kept, [&](double value) { return value < q1 - margin || value > q3 + margin; });
+    }
+    result.medianMs = quantile(kept, .5);
+    result.used = kept.size();
+    result.dropped = samples.size() - kept.size();
+    return result;
+}
+
 DuelSessionSummary summarize_duel_session(std::string_view session, std::vector<DuelSceneRecord> rows)
 {
     DuelSessionSummary summary;
@@ -361,6 +386,7 @@ DuelSessionSummary summarize_duel_session(std::string_view session, std::vector<
     std::int64_t reactionCount = 0, ttkCount = 0, firstShotCount = 0, firstShotHits = 0;
     std::int64_t counterStrafeCount = 0, counterStrafeHits = 0;
     double reactionTotal = 0, ttkTotal = 0;
+    std::vector<double> ownSamples, opponentSamples;
     for (const auto& row : rows) {
         if (!row.map.empty()) summary.map = row.map;
         if (!row.opponent.empty()) summary.opponent = row.opponent;
@@ -378,7 +404,9 @@ DuelSessionSummary summarize_duel_session(std::string_view session, std::vector<
             if (row.reactionMs) {
                 reactionTotal += *row.reactionMs;
                 ++reactionCount;
+                ownSamples.push_back(*row.reactionMs);
             }
+            if (row.opponentReactionMs) opponentSamples.push_back(*row.opponentReactionMs);
             if (row.timeToKillMs) {
                 ttkTotal += *row.timeToKillMs;
                 ++ttkCount;
@@ -393,6 +421,8 @@ DuelSessionSummary summarize_duel_session(std::string_view session, std::vector<
             }
         }
     }
+    summary.ownReaction = robust_reaction(std::move(ownSamples));
+    summary.opponentReaction = robust_reaction(std::move(opponentSamples));
     if (reactionCount) summary.reactionMs = reactionTotal / reactionCount;
     if (ttkCount) summary.timeToKillMs = ttkTotal / ttkCount;
     if (firstShotCount) summary.firstShotAccuracy =

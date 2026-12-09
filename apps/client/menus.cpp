@@ -186,6 +186,8 @@ av::sim::DuelSessionSummary duel_summary_fixture()
     summary.damageTaken = 31000;
     summary.hits = {9, 24, 5};
     summary.reactionMs = 198;
+    summary.ownReaction = {196, 6, 0};
+    summary.opponentReaction = {214, 5, 1};
     summary.timeToKillMs = 438;
     summary.firstShotAccuracy = 0.67;
     summary.counterStrafeRate = 0.5;
@@ -211,6 +213,7 @@ av::sim::DuelSessionSummary duel_summary_fixture()
                       3 + static_cast<std::int64_t>(i % 4),
                       static_cast<std::int64_t>(i % 2)};
         round.reactionMs = 170.0 + static_cast<double>(i) * 15;
+        round.opponentReactionMs = 190.0 + static_cast<double>(i) * 12;
         round.timeToKillMs = 380.0 + static_cast<double>(i) * 30;
         round.firstShotHit = i % 3 != 1;
         round.counterStrafe = i % 2 == 0;
@@ -232,6 +235,7 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
       settings_tab_(initial_tab), use_rml_(use_rml && !has_imgui_preference(path_))
 {
     duel_own_color = std::clamp(settings_.duel_color, 0, 7);
+    duel_name = settings_.duel_name;
     const auto data = av::executable_folder() / "data";
     settings_.profile_directory = default_settings_.profile_directory = path_.parent_path();
     const auto duel_rules = av::read_json(data / "rulesets/duels.json");
@@ -449,6 +453,16 @@ void Menus::save()
             error_ = "Could not save AimVal settings.";
         }
     }
+}
+
+void Menus::adopt_duel_name(const std::string& name)
+{
+    duel_name = name;
+    // Only a name the player applied is stored. Scripted lobby runs set duel_name directly.
+    if (!std::exchange(duel_name_apply_pending_, false)) return;
+    if (name.empty() || settings_.duel_name == name) return;
+    settings_.duel_name = name;
+    save();
 }
 
 void Menus::save_ui_prefs()
@@ -1121,6 +1135,7 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
             const bool ready = me != players.end() && me->at("ready") == true;
             party_command["op"] = "update";
             party_command["name"] = value;
+            duel_name_apply_pending_ = !value.empty();
             party_command["revision"] = party_state.at("revision");
             party_command["color"] = settings_.duel_color;
             party_command["ready"] = action == "ready" ? !ready : ready;
