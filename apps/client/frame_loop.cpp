@@ -779,7 +779,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                    agent_shadows, pass_profiler.get());
             if (pass_profiler) {
                 pass_profiler->collect(renderer.context(), false);
-                if (results.frames % 240 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
+                if (results.frames % 30 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
             }
         } else if (drill_draw) {
             renderer.clear(background);

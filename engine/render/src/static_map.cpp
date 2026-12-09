@@ -40,6 +40,7 @@ constexpr const char* shader =
 constexpr DXGI_FORMAT color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT depth_format = DXGI_FORMAT_D32_FLOAT;
 // Batches smaller than this half diagonal in metres are always drawn, see the PVS note below.
+constexpr float pvs_min_radius = 3;
 
 void require(HRESULT result, const char* operation)
 {
@@ -784,11 +785,13 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         visual_materials.push_back(visual != visual_lookup.end() ? visual->second : entry->second);
     }
     // The baked PVS comes from 384 px ID renders where only opaque batches occlude. It misses
-    // blended surfaces and coplanar overlays, so those are always drawn. Cutouts and small props
-    // follow the bake: --verify-pvs shows no changed pixels for them on the checked maps.
+    // coplanar overlays and cutouts, non-opaque surfaces and small props that never fill a
+    // pixel from the sample points (checked with --verify-pvs). These batches are always drawn.
     for (unsigned i = 0; i < batches.size(); ++i) {
         const auto& state = materials[draw_materials[i]];
-        if (state.blend || state.bias) {
+        const auto& box = batches[i].box;
+        const float radius = XMVectorGetX(XMVector3Length(XMLoadFloat3(&box.Extents)));
+        if (state.blend || state.mask || state.bias || radius < pvs_min_radius) {
             batches[i].pvs_bits.clear();
         }
     }
