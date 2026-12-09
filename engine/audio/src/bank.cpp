@@ -334,6 +334,23 @@ Bank::Bank(const std::filesystem::path& root)
             if (index && curve != falloff_curves_.end()) cue_curves_[*index] = &curve->second;
         }
     }
+    const auto surfaces_file = root / "data/audio/footstep-surfaces.json";
+    if (std::filesystem::is_regular_file(surfaces_file)) {
+        const auto manifest = read_json(surfaces_file);
+        for (const auto& [name, entry] : manifest.at("surfaces").items()) {
+            const auto id = av::step_surface_from_name(name);
+            if (id == av::unknown_step_surface) continue;
+            for (const auto& [kind, clips] : {std::pair{"run", &surface_clips_[id].run},
+                                              std::pair{"land", &surface_clips_[id].land}}) {
+                for (const auto& clip : entry.at(kind)) {
+                    // Clips live in the git-ignored asset layer. A missing file drops out here
+                    // so a partial extraction never selects silence.
+                    const auto path = clip.at("path").get<std::string>();
+                    if (resolve(path)) clips->push_back(path);
+                }
+            }
+        }
+    }
     const auto announcer_file = root / "data/audio/announcer.json";
     if (std::filesystem::is_regular_file(announcer_file)) {
         const auto announcer = read_json(announcer_file);
@@ -580,6 +597,10 @@ std::vector<std::string> Bank::references() const
     refs.insert(warden_fire.begin(), warden_fire.end());
     refs.insert(bandit_fire.begin(), bandit_fire.end());
     refs.insert(footsteps.begin(), footsteps.end());
+    for (const auto& clips : surface_clips_) {
+        refs.insert(clips.run.begin(), clips.run.end());
+        refs.insert(clips.land.begin(), clips.land.end());
+    }
     for (const std::string_view folder : rifle_folders) {
         for (const auto* action : {"equip", "reload"}) {
             refs.insert("media/" + std::string(folder) + "/" + action + ".wav");
@@ -935,9 +956,18 @@ bool Bank::play_ui(Mixer& mixer, std::string_view event, float volume)
                       VoiceGroup::feedback);
 }
 
+std::span<const std::string> Bank::step_clips(Cue cue, StepSurface surface) const
+{
+    const auto clips = [&](StepSurface id) -> const std::vector<std::string>& {
+        return cue == Cue::land ? surface_clips_[id].land : surface_clips_[id].run;
+    };
+    if (surface < surface_clips_.size() && !clips(surface).empty()) return clips(surface);
+    return clips(av::step_surface_from_name(av::default_step_surface_name));
+}
+
 bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view skin,
                 unsigned stage, std::optional<glm::vec3> position, SpatialMix mix, bool preload,
-                bool stock_actions)
+                bool stock_actions, StepSurface surface)
 {
     // Upstream OkAdunfX.js:72 @ 91eb5be (playEnemyFire) connects the shot straight to the
     // master bus, so enemy fire plays centered unless enemy_fire_spatial opts into panning.
@@ -965,18 +995,26 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
     };
     const auto& fallback = extra_clips_[static_cast<unsigned>(cue)];
     if (cue >= Cue::jump) return emit(fallback);
-    if (cue == Cue::step) {
-        const auto count = static_cast<int>(footsteps.size());
-        auto index = std::uniform_int_distribution(0, count - 1)(random_);
-        if (index == previous_step_) {
-            index = (index + 1) % count;
+    if (cue == Cue::step || cue == Cue::land) {
+        // VALORANT picks a random wem of the surface under the pawn. Without extracted
+        // surface clips the upstream generic set plays, as before.
+        const auto surface_set = step_clips(cue, surface);
+        if (cue == Cue::step) {
+            const auto count = static_cast<int>(surface_set.empty() ? footsteps.size()
+                                                                    : surface_set.size());
+            auto index = std::uniform_int_distribution(0, count - 1)(random_);
+            if (index == previous_step_) {
+                index = (index + 1) % count;
+            }
+            previous_step_ = index;
+            return emit({surface_set.empty() ? std::string(footsteps[index]) : surface_set[index],
+                         .5f},
+                        std::uniform_real_distribution(.97f, 1.03f)(random_));
         }
-        previous_step_ = index;
-        return emit({footsteps[index], .5f},
-                    std::uniform_real_distribution(.97f, 1.03f)(random_));
-    }
-    if (cue == Cue::land) {
-        return emit({landing, .85f}, std::uniform_real_distribution(.98f, 1.02f)(random_));
+        const auto index = surface_set.empty()
+            ? 0 : std::uniform_int_distribution<std::size_t>(0, surface_set.size() - 1)(random_);
+        return emit({surface_set.empty() ? std::string(landing) : surface_set[index], .85f},
+                    std::uniform_real_distribution(.98f, 1.02f)(random_));
     }
     if (cue == Cue::grid) {
         return emit({grid_hit});

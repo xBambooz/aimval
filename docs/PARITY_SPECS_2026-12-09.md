@@ -84,7 +84,7 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
   but AimVal plays `Concrete` for an unknown surface (an AimVal choice, not VALORANT data).
 - Not known: whether VALORANT's native `FootstepsComponent` traces the complex mesh per section
   or the simple collision body material. This port reads the mesh material under the feet.
-- Regenerate: `tools/audio/extract-footstep-surfaces.ps1` writes `data/footstep-surfaces.json`
+- Regenerate: `tools/audio/extract-footstep-surfaces.ps1` writes `data/audio/footstep-surfaces.json`
   and `data/footstep-materials.json` and the wavs in `assets-local/media/footsteps/`.
 - Impacts: the same material table gives the physical material of a hit triangle. The impact
   Wwise events and their switch are not looked up yet.

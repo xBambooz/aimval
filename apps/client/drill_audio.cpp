@@ -36,28 +36,34 @@ void DrillAudio::trace(std::string message) const
 }
 
 void DrillAudio::play(av::audio::Cue cue, std::string_view weapon, std::string_view skin,
-                      unsigned stage, std::optional<glm::vec3> source, av::audio::SpatialMix mix)
+                      unsigned stage, std::optional<glm::vec3> source, av::audio::SpatialMix mix,
+                      av::StepSurface surface)
 {
     const auto index = static_cast<unsigned>(cue);
     ++requested[index];
     if (source) ++remote_requested[index];
-    const bool started = bank_.play(mixer, cue, weapon, skin, stage, source, mix, false, true);
+    const bool started = bank_.play(mixer, cue, weapon, skin, stage, source, mix, false, true, surface);
     played[index] += started;
     if (trace_enabled_) {
         const auto p = source.value_or(listener_);
         trace(std::format("{} {} weapon={} position=({:.3f},{:.3f},{:.3f}) "
-            "listener=({:.3f},{:.3f},{:.3f}) gain={:.3f} played={}",
+            "listener=({:.3f},{:.3f},{:.3f}) gain={:.3f} played={}{}",
             source ? "remote" : "local", av::audio::cue_names[index], weapon,
-            p.x, p.y, p.z, listener_.x, listener_.y, listener_.z, mix.gain, started));
+            p.x, p.y, p.z, listener_.x, listener_.y, listener_.z, mix.gain, started,
+            cue == av::audio::Cue::step || cue == av::audio::Cue::land
+                ? std::format(" surface={} clip={}", av::step_surface_name(surface),
+                              bank_.last_clip().path)
+                : std::string{}));
     }
 }
 
-void DrillAudio::emit(av::audio::Cue cue, std::string_view weapon, unsigned stage)
+void DrillAudio::emit(av::audio::Cue cue, std::string_view weapon, unsigned stage,
+                      av::StepSurface surface)
 {
     if (cue == av::audio::Cue::inspect) gun_inspecting_ = true;
     if (cue == av::audio::Cue::equip || cue == av::audio::Cue::reload) gun_inspecting_ = false;
     const auto skin = skins_.find(weapon);
-    play(cue, weapon, skin != skins_.end() ? skin->second : skin_, stage);
+    play(cue, weapon, skin != skins_.end() ? skin->second : skin_, stage, {}, {}, surface);
 }
 
 void DrillAudio::positioned(av::audio::Cue cue, std::string_view weapon,
@@ -65,6 +71,14 @@ void DrillAudio::positioned(av::audio::Cue cue, std::string_view weapon,
 {
     const auto point = position(source);
     play(cue, weapon, {}, 1, point, bank_.spatial_mix(cue, listener_, point, occluded, weapon));
+}
+
+void DrillAudio::positioned_step(av::audio::Cue cue, std::string_view weapon,
+                                av::sim::Vec3 source, av::StepSurface surface, bool occluded)
+{
+    const auto point = position(source);
+    play(cue, weapon, {}, 1, point, bank_.spatial_mix(cue, listener_, point, occluded, weapon),
+         surface);
 }
 
 void DrillAudio::enemy_fire(std::string_view weapon, av::sim::Vec3 source,
@@ -419,9 +433,12 @@ void DrillAudio::step(const av::sim::PlayerState& player, const av::sim::Movemen
                       const av::sim::WeaponDefinition& definition,
                       const av::sim::WeaponState& gun, std::uint64_t shots, bool alternate,
                       std::uint32_t swaps, bool silent_movement, bool ability_weapon,
-                      bool suppress_land)
+                      bool suppress_land, const StepSurfaceLookup& surfaces)
 {
     using av::audio::Cue;
+    const auto surface_at = [&](av::sim::Vec3 feet) {
+        return surfaces ? surfaces(feet) : av::unknown_step_surface;
+    };
     listen(pose);
     const auto& weapon = definition.id;
     const bool first_equip = !std::exchange(equipped_, true);
@@ -444,7 +461,7 @@ void DrillAudio::step(const av::sim::PlayerState& player, const av::sim::Movemen
     } else {
         const bool landed = !suppress_land && airborne_ && airborne_height_ - pose.feet.y >= 1.05;
         if (landed) {
-            emit(Cue::land, weapon);
+            emit(Cue::land, weapon, 1, surface_at(pose.feet));
         }
         const auto speed = std::hypot(player.velocity.x, player.velocity.z);
         const auto run = definition.runSpeed;
@@ -461,7 +478,7 @@ void DrillAudio::step(const av::sim::PlayerState& player, const av::sim::Movemen
         if (step_time_ >= .29) {
             step_time_ -= .29;
             if (!landed && speed >= (walk + run) * .5) {
-                emit(Cue::step, weapon);
+                emit(Cue::step, weapon, 1, surface_at(pose.feet));
             }
         }
     }
@@ -528,7 +545,8 @@ void DrillAudio::melee_inspect(av::melee::NaruForm form)
 }
 
 // Upstream app/site/aim-audio/hit-feedback.mjs:83-101 @ f74986c (per actor).
-void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
+void DrillAudio::step(const av::sim::DrillRound& round, bool alternate,
+                      const StepSurfaceLookup& surfaces)
 {
     using av::audio::Cue;
     using av::sim::BodyShape;
@@ -543,7 +561,7 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
         round.ability_state().highGear;
     step(round.player(), round.pose(), weapon, round.weapon_state(),
          result.shots, alternate, round.equip_count(), neon_foley_active,
-         round.ability_state().bladestormActive, neon_foley_active);
+         round.ability_state().bladestormActive, neon_foley_active, surfaces);
     const auto bot_for = [&](auto id) {
         return std::ranges::find(round.bots(), id, &av::sim::DrillBot::id);
     };
@@ -582,7 +600,8 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
             positioned(Cue::equip, equipped, source);
         }
         if (foley.airborne != bot.airborne) {
-            positioned(bot.airborne ? Cue::jump : Cue::land, equipped, source);
+            if (bot.airborne) positioned(Cue::jump, equipped, source);
+            else positioned_step(Cue::land, equipped, source, surfaces ? surfaces(bot.position) : av::unknown_step_surface);
         }
         if (bot.reloading && !foley.reloading) positioned(Cue::reload, equipped, source);
         foley.tick = round.tick();
@@ -591,7 +610,7 @@ void DrillAudio::step(const av::sim::DrillRound& round, bool alternate)
         foley.step_time = bot.running ? foley.step_time + av::sim::tick_seconds : 0;
         if (foley.step_time >= .29) {
             foley.step_time -= .29;
-            positioned(Cue::step, equipped, source);
+            positioned_step(Cue::step, equipped, source, surfaces ? surfaces(bot.position) : av::unknown_step_surface);
         }
     }
     std::erase_if(actor_foley_, [&](const auto& entry) { return entry.second.tick != round.tick(); });

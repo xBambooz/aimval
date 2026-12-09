@@ -5,9 +5,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
+
+#include "av/core/step_surface.hpp"
 
 #include <glm/vec3.hpp>
 #include <nlohmann/json_fwd.hpp>
@@ -18,6 +21,7 @@ using Vec3 = glm::dvec3;
 using Triangle = std::array<glm::vec3, 3>;
 struct StudioLevels;
 struct TerrainArt;
+class StepSurfaceMap;
 struct DrillMapWorlds;
 
 struct MapRope {
@@ -61,6 +65,9 @@ public:
         return floor_hit(origin, reach, minNormal);
     }
     [[nodiscard]] bool in_kill_volume(Vec3 feet) const;
+    // Footstep surface under feet from the map art materials; unknown_step_surface when the map
+    // has none (scenario blocks, old content, nothing mapped there).
+    [[nodiscard]] StepSurface step_surface(Vec3 feet) const;
     [[nodiscard]] std::optional<double> ray_hit(
         Vec3 origin, Vec3 direction, double maxDistance,
         double minAbsNy = -std::numeric_limits<double>::infinity()) const;
@@ -128,6 +135,7 @@ private:
     Tree terrain_;
     std::vector<KillVolume> killVolumes_;
     std::vector<MapRope> ropes_;
+    std::shared_ptr<const StepSurfaceMap> stepSurfaces_;
 };
 
 }
