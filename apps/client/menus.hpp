@@ -7,6 +7,7 @@
 #include "av/sim/drill_history.hpp"
 #include "av/sim/lobby_data.hpp"
 #include "combat_report.hpp"
+#include "lobby_chat.hpp"
 #include "match_overlay.hpp"
 
 #include <array>
@@ -204,6 +205,10 @@ public:
     int duel_own_color{};
     int duel_opponent_color{1};
     void duel_lobby_action(std::string_view action, const std::string& value = {});
+    // Sends a lobby chat line. False when it was not queued (empty, no chat on the lobby service,
+    // or another lobby command is waiting), so the caller keeps the text in its field.
+    bool duel_lobby_chat(const std::string& text);
+    LobbyChat duel_chat;
     void refresh_party();
     void copy_match_code(bool invite = false);
     bool connecting{};

@@ -23,6 +23,11 @@ const maxPending = 32;
 const seatLeaseMs = 45_000;
 const summaryRetentionMs = 60_000;
 const lobbyApiVersion = 2;
+const chatMaxLength = 120;
+const chatKeep = 20;
+const chatBurst = 5;
+const chatBurstMs = 10_000;
+const chatGapMs = 400;
 
 class RequestError extends Error {
     constructor(status, message) {
@@ -229,18 +234,48 @@ export function createLobby({
             results: entry.summary.results[seat] };
     }
 
-    function partyState(code, entry, ticket) {
+    // Chat lines newer than `since` (a message id), at most the last chatKeep.
+    function chatSince(entry, since, ticket) {
+        const after = Number.isSafeInteger(since) && since >= 0 ? since : 0;
+        return (entry.chat ?? []).filter(line => line.id > after).slice(-chatKeep)
+            .map(({ id, name, color, text, from }) => ({ id, name, color, text, you: from === ticket }));
+    }
+
+    function postChat(entry, player, ticket, body) {
+        if (typeof body.text !== 'string') throw new RequestError(400, 'Enter a message');
+        const text = body.text.replace(/\s+/gu, ' ').trim();
+        if (!text) throw new RequestError(400, 'Enter a message');
+        if (Array.from(text).length > chatMaxLength || /[\p{C}\u2028\u2029]/u.test(text)) {
+            throw new RequestError(400, `Messages are 1 to ${chatMaxLength} characters`);
+        }
+        const time = now();
+        player.chatTimes = (player.chatTimes ?? []).filter(sent => time - sent < chatBurstMs);
+        const last = player.chatTimes.at(-1);
+        if (player.chatTimes.length >= chatBurst || (last !== undefined && time - last < chatGapMs)) {
+            throw new RequestError(429, 'Slow down');
+        }
+        player.chatTimes.push(time);
+        entry.chat ??= [];
+        entry.chatId = (entry.chatId ?? 0) + 1;
+        entry.chat.push({ id: entry.chatId, name: player.name, color: player.color ?? 0, text,
+            from: ticket });
+        if (entry.chat.length > chatKeep * 2) entry.chat.splice(0, entry.chat.length - chatKeep);
+    }
+
+    function partyState(code, entry, ticket, since) {
         const info = mapInfo(entry.map) ?? { id: entry.map, name: entry.map, image: null };
         const players = [...entry.players].map(([seat, player]) =>
             ({ name: player.name, color: player.color ?? 0, ready: player.ready,
                 you: seat === ticket }));
         const summary = partySummary(entry, ticket);
+        const chat = chatSince(entry, since, ticket);
         return { code, ticket, map: info.id, mapName: info.name, mapImage: info.image,
             weapon: entry.weapon, scenes: entry.scenes ?? 0,
             freezeSeconds: entry.freezeSeconds ?? null,
             timeLimitSeconds: entry.timeLimitSeconds ?? null, bot: entry.bot ?? null,
             revision: entry.revision ?? 0, started: !!entry.room,
-            host: entry.hostTicket === ticket, players,
+            host: entry.hostTicket === ticket, players, chatMax: chatMaxLength,
+            ...(chat.length ? { chat } : {}),
             ...(summary ? { summary } : {}) };
     }
 
@@ -492,7 +527,7 @@ export function createLobby({
                         entry.summary = undefined;
                         bumpRevision(entry);
                     }
-                    return partyState(code, entry, ticket);
+                    return partyState(code, entry, ticket, body.chatSince);
                 }
                 if (op === 'kick') {
                     hostEntry(entry, ticket);
@@ -513,9 +548,9 @@ export function createLobby({
                     entry.players.delete(target);
                     entry.summary = undefined;
                     bumpRevision(entry);
-                    return partyState(code, entry, ticket);
+                    return partyState(code, entry, ticket, body.chatSince);
                 }
-                if (op !== 'poll' && op !== 'update') {
+                if (op !== 'poll' && op !== 'update' && op !== 'chat') {
                     throw new RequestError(400, 'Invalid lobby action');
                 }
                 if (op === 'update') checkRevision(body, entry);
@@ -524,6 +559,7 @@ export function createLobby({
                 } else {
                     player.until = now() + seatLeaseMs;
                 }
+                if (op === 'chat') postChat(entry, player, ticket, body);
                 if (op === 'update' && !entry.launching && !entry.room) {
                     if (typeof body.ready !== 'boolean') {
                         throw new RequestError(400, 'Invalid ready state');
@@ -533,12 +569,12 @@ export function createLobby({
                     player.color = color;
                     player.ready = body.ready;
                     if (await launch(code, entry)) {
-                        return partyState(code, entry, ticket);
+                        return partyState(code, entry, ticket, body.chatSince);
                     }
                 }
             }
         }
-        return partyState(code, entry, ticket);
+        return partyState(code, entry, ticket, body.chatSince);
     }
 
     function updateRoom(code, entry, report, room) {

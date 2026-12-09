@@ -857,3 +857,56 @@ test('RULESETS_MISSING returns HTTP 503 immediately without retry', async t => {
     assert.equal(attempts, 2);
     assert.ok(elapsedMs < 1000, `expected < 1000 ms, got ${elapsedMs} ms`);
 });
+
+test('lobby chat delivers lines to both seats, caps length, rate limits and stays optional',
+    async t => {
+        let clock = 1_000_000;
+        const { call } = await fixture(t, { now: () => clock });
+        const [, host] = await call('/party', { op: 'host', map: 'ascent', name: 'Host' });
+        const code = host.code;
+        const [, guest] = await call('/party', { op: 'join', code, name: 'Guest' });
+        const from = (seat, op, fields) => call('/party', { op, code, ticket: seat.ticket, ...fields });
+        assert.equal(host.chatMax, 120);
+        assert.equal('chat' in (await from(host, 'poll'))[1], false);
+
+        const [status, sent] = await from(host, 'chat', { text: '  gl   hf  ' });
+        assert.equal(status, 200);
+        assert.deepEqual(sent.chat, [{ id: 1, name: 'Host', color: 0, text: 'gl hf', you: true }]);
+        clock += 500;
+        await from(guest, 'chat', { text: 'you too' });
+        clock += 500;
+        const polled = (await from(guest, 'poll'))[1];
+        assert.deepEqual(polled.chat.map(line => [line.id, line.name, line.text, line.you]),
+            [[1, 'Host', 'gl hf', false], [2, 'Guest', 'you too', true]]);
+        assert.equal(JSON.stringify(polled).includes(host.ticket), false);
+        const after = (await from(host, 'poll', { chatSince: 1 }))[1];
+        assert.deepEqual(after.chat.map(line => line.id), [2]);
+        assert.equal('chat' in (await from(host, 'poll', { chatSince: 2 }))[1], false);
+
+        // A chat line never changes the lobby revision, so nobody has to ready again.
+        assert.equal(polled.revision, host.revision + 1);
+        assert.equal((await from(host, 'poll'))[1].revision, polled.revision);
+
+        for (const text of ['', '   ', 'x'.repeat(121), 'bad\u0007text', 'a\u200Eb', 5, undefined]) {
+            clock += 500;
+            assert.equal((await from(host, 'chat', { text }))[0], 400, JSON.stringify(text));
+        }
+        clock += 500;
+        assert.equal((await from(host, 'chat', { text: 'x'.repeat(120) }))[0], 200);
+
+        // Spacing and burst limits apply per player.
+        assert.equal((await from(host, 'chat', { text: 'again' }))[0], 429);
+        clock += 10_000;
+        for (let i = 0; i < 5; i++) {
+            assert.equal((await from(host, 'chat', { text: `m${i}` }))[0], 200);
+            clock += 500;
+        }
+        assert.equal((await from(host, 'chat', { text: 'one more' }))[0], 429);
+        clock += 500;
+        assert.equal((await from(guest, 'chat', { text: 'still fine' }))[0], 200);
+
+        // Old clients ignore chat, and a stranger cannot post.
+        assert.equal((await call('/party', { op: 'chat', code, ticket: 'f'.repeat(32),
+            text: 'hi' }))[0], 404);
+        assert.equal((await call('/party', { op: 'chat', code, text: 'hi' }))[0], 404);
+    });
