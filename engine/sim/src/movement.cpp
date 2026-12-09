@@ -208,9 +208,11 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
     // port: BiMsX6Xn.js:48 (__aimBotClip) @91eb5be.
     double pushX = 0, pushZ = 0;
     for (const auto& bot : modifiers.blockers) {
-        if (player.position.y >= bot.position.y + 1.96 * bot.scale
+        const double botHeight = bot.height > 0 ? bot.height : 1.96 * bot.scale;
+        if (player.position.y >= bot.position.y + botHeight
             || player.position.y + 1.96 - .6 * player.crouchAmount <= bot.position.y) continue;
-        const double radius = capsule_.radius + .2 * bot.scale;
+        const double radius = bot.radius > 0 ? capsule_.radius + bot.radius
+                                             : capsule_.radius + .2 * bot.scale;
         const double dx = player.position.x - bot.position.x;
         const double dz = player.position.z - bot.position.z;
         const double distance2 = dx * dx + dz * dz;
