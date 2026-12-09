@@ -31,6 +31,14 @@ $main = (Invoke-Git -C $repo rev-parse "$remote/main").Trim()
 if ($LASTEXITCODE -ne 0) {
     throw 'GitHub main has commits that dev lacks. Merge main into dev first, then run this again.'
 }
+# Dev tools must never reach main: they live only on the devtools branch.
+$ErrorActionPreference = 'Continue'
+& git -C $repo cat-file -e "${dev}:apps/client/devtools" 2>$null
+$hasTools = $LASTEXITCODE -eq 0
+$ErrorActionPreference = 'Stop'
+if ($hasTools) {
+    throw 'GitHub dev contains apps/client/devtools. Dev tools belong only on the devtools branch; revert them from dev first.'
+}
 $current = ((Invoke-Git -C $repo show "${dev}:vcpkg.json") -join "`n" | ConvertFrom-Json).'version-string'
 $next = Get-NextVersion $current
 $count = (Invoke-Git -C $repo rev-list --count "$main..$dev").Trim()
