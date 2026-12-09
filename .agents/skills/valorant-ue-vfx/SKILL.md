@@ -111,3 +111,8 @@ Shader constant buffers:
 - Upstream centers the sight device's `ScopeTarget` bone for the aimed pose (`DXHU7cEs.js` camera
   anchor). Aiming only from the armsAds clip leaves each gun at its own grip height (Guardian sat
   0.34 NDC low); `viewmodel.cpp` now derives `ads_x` and `ads_y` from that bone for every sight gun.
+- The base red dot (Guardian, Phantom, Ares, Spectre, Odin, Bulldog, Stinger) puts `ScopeTarget` 2.4 cm above its body, so
+  the black device sits low in ADS by design; its holo reticle is Niagara (`vfx` in `reddot.json`,
+  not ported) and is approximated by a ring mask on the Lens bone. Sight meshes skin with
+  `world * inverse(bind)`; Lens-space planes must skin with `world` alone, and the emissive pass
+  writes alpha 0 so it needs an additive blend or nothing shows.

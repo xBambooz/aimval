@@ -950,6 +950,43 @@ Mesh sight_reticle(ID3D11Device* gpu, const json& data, int lens, const Material
     return mesh;
 }
 
+// The base red dot's holo reticle is a Niagara system upstream (ADS_Base_ProjectionPannel_VFX on
+// the Lens bone, DXBC materials), which this engine does not run. This stands in for it: a thin
+// ring broken at the four compass points with a centre dot, as a mask for the Lens plane.
+assets::Texture red_dot_reticle_mask()
+{
+    constexpr unsigned size = 256;
+    assets::Texture texture;
+    texture.format = assets::TextureFormat::rgba8;
+    texture.srgb = false;
+    assets::TextureMip mip;
+    mip.width = size;
+    mip.height = size;
+    mip.bytes.assign(static_cast<std::size_t>(size) * size * 4, 0);
+    constexpr float pi = 3.14159265358979f;
+    for (unsigned y = 0; y < size; ++y) {
+        for (unsigned x = 0; x < size; ++x) {
+            const float dx = (static_cast<float>(x) + .5f) / size * 2.f - 1.f;
+            const float dy = (static_cast<float>(y) + .5f) / size * 2.f - 1.f;
+            const float radius = std::sqrt(dx * dx + dy * dy);
+            const float angle = std::atan2(dy, dx);
+            // Four gaps of 18 degrees centred on the axes.
+            const float quarter = std::fmod(std::abs(angle) + pi * .25f, pi * .5f) - pi * .25f;
+            const bool gap = std::abs(quarter) > pi * .25f - pi * .05f;
+            float mask = 0.f;
+            if (!gap) {
+                mask = std::clamp(1.f - std::abs(radius - .9f) / .035f, 0.f, 1.f);
+            }
+            mask = std::max(mask, std::clamp(1.f - radius / .045f, 0.f, 1.f));
+            const auto value = static_cast<std::uint8_t>(std::lround(mask * 255.f));
+            auto* texel = mip.bytes.data() + (static_cast<std::size_t>(y) * size + x) * 4;
+            texel[0] = texel[1] = texel[2] = texel[3] = value;
+        }
+    }
+    texture.mips.push_back(std::move(mip));
+    return texture;
+}
+
 // port: app/site/next/js/CnrSARj_.js Cw (aimFxRotation) with the Y reflection that
 // app/site/aim-ads/reflex/gaia-runtime.mjs:95 wraps around it @e2f5531
 glm::mat3 fx_rotation(float roll, float pitch, float yaw)
@@ -1238,6 +1275,22 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         if (lens >= 0) {
             sight.reticle = sight_reticle(gpu, data, lens, material);
         }
+    }
+    if (const auto lens = sight.rig.index("Lens");
+        sight.route.device == av::sight::Device::red_dot && sight.reticle.groups.empty() &&
+        lens >= 0) {
+        sight.views.push_back(upload(gpu, red_dot_reticle_mask(), false, false));
+        Material material = glow;
+        material.emissive = {1.f, .13f, .08f, 0.f};
+        const std::array<const ViewTexture*, 6> bound{
+            &sight.views.back(), &white, &white, &sight.views.back(), &white, &white};
+        for (std::size_t slot = 0; slot < bound.size(); ++slot) {
+            material.textures[slot] = bound[slot]->legacy.Get();
+            material.valorant_textures[slot] = bound[slot]->enhanced();
+        }
+        constexpr float diameter = 4.f;
+        const json plane{{"reticle", {{"width", diameter}, {"height", diameter}}}};
+        sight.reticle = sight_reticle(gpu, plane, lens, material);
     }
     if (const auto lens = sight.rig.index("Lens"); !sight.route.ring_texture.empty() && lens >= 0) {
         // port: app/site/aim-ads/reflex/oni-runtime.mjs addRing @e2f5531
@@ -1698,6 +1751,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                      << sight->bind_max.y << ',' << sight->bind_max.z
                      << " body_groups=" << sight->body.groups.size()
                      << " glow_groups=" << sight->glow.groups.size()
+                     << " reticle_groups=" << sight->reticle.groups.size()
                      << " open_pose=" << (sight->open_pose ? 1 : 0)
                      << " tracks=" << (sight->open ? static_cast<int>(sight->open->bones.size()) : -1)
                      << ',' << (sight->idle ? static_cast<int>(sight->idle->bones.size()) : -1)
@@ -2714,8 +2768,34 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         }
         if (!sight->reticle.groups.empty() && pose.sight_open) {
             bind_sight(sight->reticle);
+            // The emissive pass writes alpha 0, so the default alpha blend would draw nothing;
+            // the red dot's holo mask is additive like its upstream projector.
+            const bool holo = sight->route.device == av::sight::Device::red_dot;
+            // The mask is authored in Lens bone space, so skin it without the inverse bind.
+            const auto lens = static_cast<std::size_t>(sight->rig.index("Lens"));
+            const auto saved = holo && lens < cb.palette.size()
+                ? std::optional<glm::mat4>{cb.palette[lens]} : std::nullopt;
+            if (saved) {
+                // Slide the mask along the Lens plane to where the eye ray through ScopeTarget
+                // crosses it, so the ring stays centred on the aim line.
+                const auto lens_world = device_world * pose.sw[lens];
+                glm::vec2 slide{0.f};
+                if (const auto target = sight->rig.index("ScopeTarget"); target >= 0) {
+                    const auto eye = glm::vec3(glm::inverse(lens_world) * glm::vec4{0, 0, 0, 1});
+                    const auto aim = glm::vec3(glm::inverse(pose.sw[lens]) *
+                        pose.sw[static_cast<std::size_t>(target)][3]);
+                    if (std::abs(aim.z - eye.z) > 1e-4f) {
+                        const float along = -eye.z / (aim.z - eye.z);
+                        slide = glm::vec2(eye) + along * (glm::vec2(aim) - glm::vec2(eye));
+                    }
+                }
+                cb.palette[lens] = lens_world * glm::translate(glm::mat4{1}, {slide, 0.f});
+            }
             for (const auto& group : sight->reticle.groups) {
-                draw_group(group, true);
+                draw_group(group, true, nullptr, holo ? additive_blend.Get() : nullptr);
+            }
+            if (saved) {
+                cb.palette[lens] = *saved;
             }
         }
         // The ring fades in over .12 s, .15 s after the sight starts to open.
