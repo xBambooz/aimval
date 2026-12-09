@@ -319,13 +319,22 @@ void Client::request_map(std::string_view map)
 
 void Client::buy_weapon(std::string_view weapon)
 {
-    if (!latest_.duel || !latest_.duel->anyLoadout
-        || (latest_.duel->phase != DuelPhase::freeze && latest_.duel->phase != DuelPhase::fight)
+    if (!latest_.duel || latest_.duel->phase != DuelPhase::freeze
         || weapon.empty() || weapon.size() > maxDuelWeaponId) {
         return;
     }
     duelControl_ = PendingControl{latest_.duel->round, latest_.duel->mapGeneration, DuelControl::buyWeapon,
                                   std::string(weapon), 0};
+}
+
+void Client::buy_armor(std::string_view kind)
+{
+    if (!latest_.duel || latest_.duel->phase != DuelPhase::freeze
+        || kind.empty() || kind.size() > maxDuelWeaponId) {
+        return;
+    }
+    duelControl_ = PendingControl{latest_.duel->round, latest_.duel->mapGeneration,
+                                  DuelControl::buyArmor, std::string(kind), 0};
 }
 
 std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews* shotViews)
@@ -416,8 +425,10 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
                     && duel->phase == DuelPhase::loading &&
                     (duel->loadingMap == pending.map || pending.map == "random"))
                 || (pending.command == DuelControl::buyWeapon
-                    && ((duel->phase != DuelPhase::freeze && duel->phase != DuelPhase::fight)
+                    && (duel->phase != DuelPhase::freeze
                         || duel->weapon == pending.map))
+                || (pending.command == DuelControl::buyArmor
+                    && duel->phase != DuelPhase::freeze)
                 || (pending.command == DuelControl::endSession
                     && duel->phase == DuelPhase::complete);
             const bool expired = localTick >= pending.since
@@ -428,7 +439,10 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
             } else {
                 batch_.control = pending.command;
                 if (pending.command == DuelControl::changeMap) batch_.map = pending.map;
-                if (pending.command == DuelControl::buyWeapon) batch_.weapon = pending.map;
+                if (pending.command == DuelControl::buyWeapon
+                    || pending.command == DuelControl::buyArmor) {
+                    batch_.weapon = pending.map;
+                }
             }
         }
     }

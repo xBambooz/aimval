@@ -539,6 +539,7 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         }
         if (newest && ack && ack->duel && batch->control != DuelControl::none) {
             const std::string_view arg = batch->control == DuelControl::buyWeapon
+                    || batch->control == DuelControl::buyArmor
                 ? std::string_view(batch->weapon) : std::string_view(batch->map);
             room->simulation->duel_control(static_cast<std::size_t>(peer - room->players.data()),
                                            batch->control, *ack->duel, now, arg);

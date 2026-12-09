@@ -227,6 +227,82 @@ std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
                      rules_.ready_seconds(slot, definition)};
 }
 
+DrillLoadout::Selection DrillLoadout::buy(const std::string& weapon, const WeaponState& live)
+{
+    slots_[active_].state = live;
+    const int slot = static_cast<int>(av::sim::buy_is_sidearm(weapon)
+        ? DrillWeaponSlot::secondary : DrillWeaponSlot::primary);
+    const auto& definition = weapons_->weapon(weapon);
+    if (slots_[slot].weapon != weapon) {
+        slots_[slot] = {weapon, equip_weapon(definition)};
+    }
+    active_ = slot;
+    return {slot, weapon, slots_[slot].state, rules_.ready_seconds(slot, definition)};
+}
+
+bool DrillSession::buy_allowed() const
+{
+    return drill_.doc.rules.extras.value("buyMenu", true)
+        && drill_.doc.rules.weapon != "melee";
+}
+
+av::sim::BuyOriginal DrillSession::buy_original() const
+{
+    const auto armor = drill_.doc.rules.extras.value("startArmor", std::string("heavy"));
+    return {drill_.doc.rules.weapon, armor == "none" ? std::string{} : armor};
+}
+
+bool DrillSession::buy_weapon(const std::string& weapon)
+{
+    if (!buy_allowed() || !av::sim::buy_is_gun(weapon) || result().complete
+        || result().playerDied) {
+        return false;
+    }
+    round_.cancel_ability_weapon();
+    const auto selection = loadout_.buy(weapon, round_.weapon_state());
+    round_.equip(selection.weapon, selection.state, selection.readySeconds);
+    previous_weapon_ = round_.weapon_state();
+    pending_slot_.reset();
+    equip_start_ = result().time;
+    equip_ready_ = equip_start_ + selection.readySeconds;
+    inspect_start_.reset();
+    return true;
+}
+
+bool DrillSession::buy_armor(const std::string& kind)
+{
+    if (!buy_allowed() || !av::sim::buy_is_armor(kind) || result().complete
+        || result().playerDied) {
+        return false;
+    }
+    round_.set_armor(kind);
+    armor_kind_ = kind;
+    return true;
+}
+
+bool DrillSession::apply_carry(const nlohmann::json& carried)
+{
+    if (!buy_allowed()) return false;
+    if (const auto armor = carried.value("armor", std::string{}); !armor.empty()) {
+        (void)buy_armor(armor);
+    }
+    bool changed = false;
+    for (const auto* key : {"other", "gun"}) {
+        const auto gun = carried.value(key, std::string{});
+        if (!gun.empty()) changed = buy_weapon(gun) || changed;
+    }
+    if (const auto hold = carried.value("hold", std::string{}); !hold.empty()) {
+        const int slot = static_cast<int>(hold == "secondary"
+            ? DrillWeaponSlot::secondary : DrillWeaponSlot::primary);
+        if (auto selection = loadout_.select(slot, round_.weapon_state())) {
+            round_.equip(selection->weapon, selection->state, selection->readySeconds);
+            previous_weapon_ = round_.weapon_state();
+            equip_ready_ = equip_start_ + selection->readySeconds;
+        }
+    }
+    return changed;
+}
+
 DrillShotEffects::DrillShotEffects() : clear_epoch_(next_effects_epoch.fetch_add(1)) {}
 
 void DrillShotEffects::configure(const nlohmann::json& headshot)
@@ -544,6 +620,7 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
             multikill_seconds_ = std::clamp(it->value("multikillSeconds", 3.), .1, 60.);
         }
     }
+    armor_kind_ = buy_original().armor;
     view_.yaw = previous_.view.yaw / radians;
     view_.pitch = previous_.view.pitch / radians;
     last_spring_yaw_ = view_.yaw;

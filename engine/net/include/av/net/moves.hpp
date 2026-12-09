@@ -49,7 +49,7 @@ struct MoveBatch {
     std::optional<SlotSkins> skins;
     // Only sent with changeMap. The id is one label byte plus up to maxDuelMapId bytes.
     std::string map;
-    // Only sent with buyWeapon. The id is one label byte plus up to maxDuelWeaponId bytes.
+    // Sent with buyWeapon and buyArmor. The id is one label byte plus up to maxDuelWeaponId bytes.
     std::string weapon;
 };
 

@@ -234,6 +234,18 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
     const auto data = av::executable_folder() / "data";
     settings_.profile_directory = default_settings_.profile_directory = path_.parent_path();
     const auto duel_rules = av::read_json(data / "rulesets/duels.json");
+    buy_data_["armor"] = av::read_json(data / "rulesets/upstream-drills.json")
+        .at("combat").at("armor");
+    // Named, so the range below does not walk a destroyed temporary.
+    const auto weapon_rules = av::read_json(data / "rulesets/upstream-weapons.json");
+    for (const auto& weapon : weapon_rules.at("weapons")) {
+        auto& stats = buy_data_["weapons"][weapon.at("id").get<std::string>()];
+        for (const auto* key : {"fireRatePerSecond", "magazineSize", "pelletsPerShot",
+                                "reloadSeconds", "baseRunSpeedMetersPerSecond",
+                                "damageByDistance"}) {
+            stats[key] = weapon.at(key);
+        }
+    }
     for (const auto& tier : duel_rules.at("loadouts")) {
         duel_weapon_tiers_.emplace_back(tier.at("name").get<std::string>(),
                                        tier.at("weapons").get<std::vector<std::string>>());
@@ -353,8 +365,7 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
         const bool is_buy = buy_menu_open_.load() && !match_overlay_visible_.load();
         if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
             if (!(lp & (1 << 30))) {
-                if (is_buy) close_buy_menu();
-                else request_match_overlay(MatchOverlayAction::resume);
+                if (!is_buy) request_match_overlay(MatchOverlayAction::resume);
             }
             return true;
         }
@@ -363,7 +374,6 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
                 it->is_array() && std::ranges::any_of(*it, [&](const auto& code) {
                     return code.is_number_integer() && code.template get<int>() == static_cast<int>(wp);
                 })) {
-                close_buy_menu();
                 return true;
             }
         }
@@ -707,7 +717,7 @@ void Menus::open_buy_menu()
 {
     {
         std::lock_guard lock(buy_mutex_);
-        buy_weapon_request_.clear();
+        buy_request_.clear();
     }
     buy_menu_open_ = true;
 }
@@ -717,63 +727,38 @@ void Menus::close_buy_menu()
     buy_menu_open_ = false;
 }
 
-void Menus::set_buy_weapon(std::string weapon)
+void Menus::set_buy_state(BuyState state)
 {
     std::lock_guard lock(buy_mutex_);
-    current_buy_weapon_ = std::move(weapon);
+    buy_state_ = std::move(state);
 }
 
-std::string Menus::buy_weapon() const
+BuyState Menus::buy_state() const
 {
     std::lock_guard lock(buy_mutex_);
-    return current_buy_weapon_;
+    return buy_state_;
 }
 
-void Menus::request_buy_weapon(std::string weapon)
+void Menus::request_buy(std::string item)
 {
-    if (weapon.empty()) return;
-    {
-        std::lock_guard lock(buy_mutex_);
-        buy_weapon_request_ = std::move(weapon);
-    }
-    buy_menu_open_ = false;
+    if (item.empty()) return;
+    std::lock_guard lock(buy_mutex_);
+    buy_request_ = std::move(item);
 }
 
-std::string Menus::poll_buy_weapon()
+std::string Menus::poll_buy()
 {
     std::lock_guard lock(buy_mutex_);
-    return std::exchange(buy_weapon_request_, {});
+    return std::exchange(buy_request_, {});
 }
 
-std::vector<std::pair<std::string, std::vector<std::string>>> Menus::duel_buy_groups() const
+void Menus::remember_drill_buy(const std::string& drill, std::string_view item,
+                               const av::sim::BuyOriginal& original)
 {
-    constexpr std::array<std::string_view, 6> group_names{
-        "Sidearms", "SMGs", "Shotguns", "Rifles", "Snipers", "Machine guns"};
-    auto category_for = [](std::string_view id) -> std::size_t {
-        if (id == "classic" || id == "shorty" || id == "frenzy" || id == "ghost" || id == "sheriff")
-            return 0;
-        if (id == "stinger" || id == "spectre") return 1;
-        if (id == "bucky" || id == "judge") return 2;
-        if (id == "bulldog" || id == "guardian" || id == "phantom" || id == "vandal") return 3;
-        if (id == "marshal" || id == "outlaw" || id == "operator") return 4;
-        if (id == "ares" || id == "odin") return 5;
-        return 3;
-    };
-    std::array<std::vector<std::string>, 6> buckets;
-    for (const auto& [tier, weapons] : duel_weapon_tiers_) {
-        (void)tier;
-        for (const auto& id : weapons) {
-            auto& bucket = buckets[category_for(id)];
-            if (std::ranges::find(bucket, id) == bucket.end()) bucket.push_back(id);
-        }
-    }
-    std::vector<std::pair<std::string, std::vector<std::string>>> out;
-    for (std::size_t i = 0; i < group_names.size(); ++i) {
-        if (!buckets[i].empty()) {
-            out.emplace_back(std::string(group_names[i]), std::move(buckets[i]));
-        }
-    }
-    return out;
+    const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    av::sim::remember_buy(settings_.drill_loadouts, drill, item, original, at);
+    save();
 }
 
 void Menus::draw_buy_menu(const av::D3D11Renderer& renderer, double fov, bool reflex_available)
@@ -814,19 +799,28 @@ void Menus::draw_buy_menu(const av::D3D11Renderer& renderer, double fov, bool re
     ImGui::SameLine();
     if (ImGui::Button("Close")) close_buy_menu();
     ImGui::Spacing();
-    const auto active = buy_weapon();
-    for (const auto& [group, weapons] : duel_buy_groups()) {
-        ImGui::TextUnformatted(group.c_str());
-        for (const auto& id : weapons) {
-            auto label = id;
-            if (!label.empty()) label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
-            if (id == active) label += " *";
-            if (ImGui::Button((label + "##" + id).c_str(), {180, 32})) {
-                request_buy_weapon(id);
+    const auto state = buy_state();
+    if (!state.notice.empty()) ImGui::TextUnformatted(state.notice.c_str());
+    int column = 0;
+    ImGui::BeginGroup();
+    for (const auto& group : av::sim::buy_groups()) {
+        if (group.column != column) {
+            column = group.column;
+            ImGui::EndGroup();
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+        }
+        ImGui::TextUnformatted(std::string(group.title).c_str());
+        for (const auto item : group.items) {
+            const std::string id(item);
+            auto label = av::sim::buy_name(id);
+            if (id == state.gun || id == state.armor) label += " *";
+            if (ImGui::Button((label + "##" + id).c_str(), {130, 28})) {
+                request_buy(id);
             }
         }
-        ImGui::Spacing();
     }
+    ImGui::EndGroup();
     ImGui::End();
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

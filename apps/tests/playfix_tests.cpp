@@ -235,6 +235,48 @@ TEST_CASE("Playfix drill loadout keeps both gun magazines across slot switches")
     CHECK(sidearm.active() == static_cast<int>(DrillWeaponSlot::secondary));
 }
 
+TEST_CASE("Buy menu drill purchases fill the slot and start the next run")
+{
+    const Drill drill{"aimval-arena", "", "", "", "vandal", "arena.json"};
+    DrillSession session(source, drill, 1);
+    REQUIRE(session.buy_allowed());
+    nlohmann::json store = nlohmann::json::object();
+    REQUIRE(session.buy_armor("light"));
+    av::sim::remember_buy(store, session.id(), "light", session.buy_original(), 1);
+    REQUIRE(session.buy_weapon("sheriff"));
+    av::sim::remember_buy(store, session.id(), "sheriff", session.buy_original(), 2);
+    REQUIRE(session.buy_weapon("phantom"));
+    av::sim::remember_buy(store, session.id(), "phantom", session.buy_original(), 3);
+    CHECK(session.active_weapon() == "phantom");
+    CHECK(session.slot_weapon(1) == "sheriff");
+    CHECK(session.weapon().id == "phantom");
+    CHECK(session.round().armor_max() == 25);
+    CHECK_FALSE(session.buy_weapon("light"));
+
+    DrillSession next(source, drill, 1);
+    CHECK(next.apply_carry(av::sim::carried_buy(store, next.id(), next.buy_original())));
+    CHECK(next.active_weapon() == "phantom");
+    CHECK(next.slot_weapon(1) == "sheriff");
+    CHECK(next.weapon().id == "phantom");
+    CHECK(next.armor_kind() == "light");
+}
+
+TEST_CASE("Buy menu drill loadout store keeps 200 entries and drops the oldest")
+{
+    nlohmann::json store = nlohmann::json::object();
+    const av::sim::BuyOriginal original{"vandal", "heavy"};
+    for (int i = 0; i <= static_cast<int>(av::sim::maxDrillLoadouts); ++i) {
+        av::sim::remember_buy(store, "drill" + std::to_string(i), "phantom", original,
+                              1000 + i);
+    }
+    CHECK(store.size() == av::sim::maxDrillLoadouts);
+    CHECK_FALSE(store.contains("drill0"));
+    CHECK(store.contains("drill200"));
+    // Picking the scene's own gun forgets the entry.
+    av::sim::remember_buy(store, "drill1", "vandal", original, 2000);
+    CHECK_FALSE(store.contains("drill1"));
+}
+
 TEST_CASE("Playfix drill sessions take the selected movement ruleset")
 {
     DrillSession valorant(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1,
