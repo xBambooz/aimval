@@ -981,7 +981,9 @@ TEST_CASE("D7 shot confirmation preserves the predicted tracer and corrects the 
     shot.shooter = 1;
     effects.add_authoritative(shot, .08, false);
     REQUIRE(effects.tracers().size() == 2);
-    CHECK(effects.tracers().back().id == 0);
+    // Enemy tracers carry their shooter so the draw can start them at the 3P muzzle.
+    CHECK(effects.tracers().back().id != 0);
+    CHECK(effects.tracers().back().shooter == remote_agent_id);
     effects.confirm_hit({0, 0, -4}, true, .08);
     REQUIRE(effects.bursts().size() == 1);
     CHECK(effects.bursts().front().headshot);

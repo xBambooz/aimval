@@ -9,6 +9,8 @@
 #include "drill_session.hpp"
 #include "impact_emitters.hpp"
 
+#include <map>
+
 #include <array>
 #include <optional>
 #include <unordered_map>
@@ -37,6 +39,7 @@ public:
         cloud_trail_.clear();
         clear_blood_emitters();
     }
+    // Tracers with a shooter agent start at that agent's third-person muzzle.
     void resolve_tracers(std::span<DrillTracer> tracers, const av::MapCamera& camera,
                          float viewmodel_fov_degrees,
                          const std::optional<std::array<float, 3>>& muzzle_view);
@@ -64,6 +67,11 @@ public:
                     unsigned height, const av::MapCamera&, av::sim::Vec3 source,
                     double amount);
     [[nodiscard]] std::size_t blood_live_count() const;
+    // Poses of the actors that can be hit this frame, so their blood follows them.
+    void set_blood_anchors(std::span<const BloodAnchorPose> poses)
+    {
+        blood_anchors_.assign(poses.begin(), poses.end());
+    }
 
 private:
     void draw_geometry(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
@@ -167,6 +175,12 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> emitter_indices_, emitter_constants_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> emitter_blend_;
     EmitterBatchSet blood_headshot_, blood_body_, blood_leg_;
+    struct BloodAnchorLast {
+        Vec3 origin;
+        double yaw;
+    };
+    std::vector<BloodAnchorPose> blood_anchors_;
+    std::map<std::uint64_t, BloodAnchorLast> blood_anchor_last_;
     std::vector<DrillHitBurst> fallback_bursts_, merged_bursts_;
     std::mt19937 fallback_random_{1};
     int fallback_previous_burst_{-1};

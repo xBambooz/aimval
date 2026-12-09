@@ -95,11 +95,16 @@ private:
     int active_ = 0;
 };
 
+// Instance id of the one remote player agent in an online match.
+inline constexpr std::uint32_t remote_agent_id = 1;
+
 struct DrillTracer {
     std::uint64_t id{};
     av::sim::Vec3 start, end;
     double seconds;
     std::optional<TracerLook> look;
+    // Agent whose third-person muzzle the tracer starts from, 0 for none.
+    std::uint32_t shooter{};
 };
 
 struct DrillDecal {
@@ -126,6 +131,8 @@ struct DrillBloodImpact {
     std::optional<av::sim::Vec3> direction;
     av::sim::HitZone zone{av::sim::HitZone::head};
     double seconds{};
+    // Actor the blood follows, 0 for a fixed impact.
+    std::uint32_t actor{};
 };
 
 enum class ImpactRoute {
@@ -194,7 +201,8 @@ public:
     void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0);
     void confirm_hit(av::sim::Vec3 point, bool headshot, double seconds);
     void confirm_hit(av::sim::Vec3 point, av::sim::HitZone zone,
-                     std::optional<av::sim::Vec3> direction, bool human, double seconds);
+                     std::optional<av::sim::Vec3> direction, bool human, double seconds,
+                     std::uint32_t actor = 0);
     void damage_from(av::sim::Vec3 origin, double seconds);
     [[nodiscard]] std::optional<float> damage_angle(const av::MapCamera&, double seconds) const;
     [[nodiscard]] std::span<const DrillTracer> tracers() const { return tracers_; }

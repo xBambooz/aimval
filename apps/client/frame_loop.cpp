@@ -81,6 +81,7 @@ struct Frame {
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
     std::vector<DrillBloodImpact> blood_impacts;
+    std::vector<BloodAnchorPose> blood_anchors;
     std::uint64_t effects_epoch{};
     std::vector<DrillKillEvent> kills;
     std::string kill_skin;
@@ -107,11 +108,13 @@ struct Frame {
     std::uint64_t buy_requested_at{};
 };
 
-void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes)
+void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes,
+                      const av::sim::DrillBodies& bodies)
 {
     unsigned head = 0;
-    for (const auto& shape : shapes) {
-        if (shape.zone == av::sim::HitZone::head && head < agent.head.size()) {
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+        const auto& shape = shapes[i];
+        if (shape.zone == av::sim::HitZone::head && bodies.is_skull(i) && head < agent.head.size()) {
             const auto axis = shape.orientation * av::sim::Vec3(0, 1, 0);
             agent.head[head++] = {glm::vec3(shape.center), glm::vec3(axis),
                                   float(shape.radius), float(shape.halfLength)};
@@ -777,6 +780,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (drill_draw) {
             agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
                 options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
+        }
+        if (drill_draw) {
+            drill_draw->set_blood_anchors(frame.blood_anchors);
         }
         std::optional<std::array<float, 3>> muzzle_view;
         if (frame.viewmodel && frame.hud.scope == 0) {
@@ -2423,6 +2429,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const auto pose = drill->bot_draw_pose(bot, alpha);
                     const auto shapes =
                         drill->bodies().place(*bot.body, pose, buffer);
+                    frame.blood_anchors.push_back(blood_anchor_pose(bot.id, pose.yaw, shapes));
                     if (bot.body->shape != av::sim::BodyShape::sphere && drill_draw->has_agents()) {
                         av::agents::Instance agent{bot.id, bot.bornTick,
                             glm::vec3(pose.position), float(pose.yaw),
@@ -2449,7 +2456,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             agent.outline = false;
                             agent.aim_pitch_enabled = false;
                         } else {
-                            place_agent_head(agent, shapes);
+                            place_agent_head(agent, shapes, drill->bodies());
                         }
                         frame.agents.push_back(agent);
                         continue;
@@ -2634,6 +2641,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (!drill_draw->has_agents()) {
                     frame.shapes.assign(shapes.begin(), shapes.end());
                 }
+                frame.blood_anchors.push_back(
+                    blood_anchor_pose(remote_agent_id, yaw, shapes));
                 {
                     // The agent rig uses the drill actor's +Z forward convention.
                     const auto agent_yaw = static_cast<float>(yaw + std::numbers::pi);
@@ -2680,7 +2689,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                 : menus->duel_opponent_color);
                         agent.tint_enabled = options.online.kayo_tint && menus->settings().kayo_tint;
                     }
-                    place_agent_head(agent, shapes);
+                    place_agent_head(agent, shapes, *online_bodies);
                     if (const auto death = online->opponent_death_age()) {
                         agent.dead = true;
                         agent.death_age = static_cast<float>(*death);
