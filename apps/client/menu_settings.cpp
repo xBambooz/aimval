@@ -234,6 +234,8 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim", &settings_.smooth_aim);
+            changed |= ImGui::Checkbox("Minimap rotate", &settings_.minimap_rotates);
+            changed |= slider("Minimap zoom", settings_.minimap_zoom, 1.f, 5.f, "%.2f");
             int performance_counter = std::clamp(settings_.performance_counter, 0, 2);
             ImGui::SetNextItemWidth(260);
             if (ImGui::Combo("Performance counter", &performance_counter,

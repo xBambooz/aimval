@@ -777,6 +777,12 @@ void PlayerScreens::update_settings()
             video_label("Pipeline", VideoChoice::pipeline),
             menus_.settings_.threaded ? "es-red-wash" : "", t("VALORANT"),
             !menus_.settings_.threaded ? "es-red-wash" : "", t("Lowest latency"));
+        body += toggle_row("minimap-rotate", "", "Minimap rotate", menus_.settings_.minimap_rotates);
+        body += std::format(
+            "<div class='st-row'><label for='minimap-zoom' class='st-row-label es-text'>{}</label>"
+            "<div class='st-ctrl'><input id='minimap-zoom' field='minimap-zoom' type='range' "
+            "class='st-map-density' min='1' max='5' step='0.25' value='{}'/></div></div>",
+            t("Minimap zoom"), menus_.settings_.minimap_zoom);
         body += toggle_row("vid-killbanner", "", "Kill banner",
                            menus_.settings_.killBanner);
         auto& tracers = menus_.settings_.tracers;
@@ -1279,6 +1285,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
+    if (action == "minimap-rotate") {
+        s.minimap_rotates = !s.minimap_rotates;
+        menus_.save();
+        return true;
+    }
     if (action == "vid-killbanner") {
         s.killBanner = !s.killBanner;
         menus_.save();
@@ -1416,6 +1427,14 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
                 label->SetInnerRML(tracer_value_label(*range, value));
         }
         menus_.save();
+        return;
+    }
+    if (field == "minimap-zoom") {
+        double value{};
+        if (parse_double(raw, value)) {
+            menus_.settings_.minimap_zoom = static_cast<float>(std::clamp(value, 1.0, 5.0));
+            menus_.save();
+        }
         return;
     }
     if (field == "vid-map-vfx-density") {

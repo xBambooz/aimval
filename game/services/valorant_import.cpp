@@ -305,9 +305,8 @@ void riot_settings(const std::string& text, ValorantImport& result)
             [](PlayerSettings& s, bool v) { s.invert_mouse_y = v; });
     boolean(ini.setting("DefaultToWalk"), "Default movement: walk", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.default_to_walk = v; });
-    if (const auto raw = ini.setting("MinimapRotates"); raw && parse_bool(*raw) == false) {
-        result.warnings.push_back("Rotate minimap: off is not supported; the minimap rotates.");
-    }
+    boolean(ini.setting("MinimapRotates"), "Minimap rotate", "On", "Off", result,
+            [](PlayerSettings& s, bool v) { s.minimap_rotates = v; });
     boolean(ini.setting("ShowBulletTracers"), "Bullet tracers", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.tracers.enabled = v; });
     if (const auto raw = ini.setting("ColorBlindMode")) {

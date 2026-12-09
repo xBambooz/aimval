@@ -14,6 +14,24 @@
 namespace fs = std::filesystem;
 using namespace aimval;
 
+TEST_CASE("Minimap settings default persist and reject invalid zoom")
+{
+    const auto path = fs::path(AV_TEST_SCRATCH) / "minimap/settings.json";
+    fs::create_directories(path.parent_path());
+    std::ofstream(path) << "{}";
+    auto settings = load_player_settings(path, {});
+    CHECK_FALSE(settings.minimap_rotates);
+    CHECK(settings.minimap_zoom == doctest::Approx(1.5));
+    settings.minimap_rotates = true;
+    settings.minimap_zoom = 3.25f;
+    save_player_settings(path, settings);
+    const auto saved = load_player_settings(path, {});
+    CHECK(saved.minimap_rotates);
+    CHECK(saved.minimap_zoom == doctest::Approx(3.25));
+    std::ofstream(path) << R"({"minimapZoom":99})";
+    CHECK(load_player_settings(path, {}).minimap_zoom == doctest::Approx(1.5));
+}
+
 TEST_CASE("Sky background migrates once and persists upstream choices")
 {
     const auto path = fs::path(AV_TEST_SCRATCH) / "sky-background/settings.json";

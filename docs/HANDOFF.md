@@ -1,11 +1,26 @@
 # Handoff
 
+## Parity round lead 2026-12-09 (Opus lead, Claude Ryan Sonnet workers)
+
+Ryan asked for six VALORANT parity subjects (openVaim first, then FModel 1:1), a killfeed matching the real game, and an in-client update notice. Research notes: `docs/PARITY_SPECS_2026-12-09.md`.
+
+- Done on dev: killfeed (18eb6bde, checked against an in-game screenshot at build/validation/killfeed/valorant-reference.png), minimap from openVaim (3af17732), update notice (5f834c7a). Each has an HQ post.
+- Running: Prelude inspect fix and ADS spray recoil parity (delegates of the lead thread), surface footsteps continuation (thread mcp:b8bd6a5d-eab2-4b52-a231-6ce3ba733cac, branch t3/e27a5641, runtime commit 3dcbf090 not yet compiled).
+- Not started: bullet impact sounds per surface (reuse the footstep surface map), hit slow research (movement.cpp:358 replaces one tag; repeat-hit rule unknown), victim camera research (only landing and ability shakes found so far).
+- Known fast-check failures that predate this round: the 3P packs test and the map PVS test (missing weapon-bandit.pack and aimrush1.pack).
+- Routing: implementers on Claude Ryan Sonnet (Ryan, 2026-12-09). Codex accounts were out of usage at 14:00.
+
 ## Branches and channels 2026-12-09
 
 - GitHub `dev` = Dev launcher channel, GitHub `main` = Live launcher channel. Agents push to `dev` only. Ryan runs `publish-live.bat` to raise the version by one and move `dev` to `main`.
 - The `AimVal Dev sync` task (every minute) publishes `main` to Live (`build/github-live`) and `dev` to Dev (`build/github-dev`). Docs-only pushes skip the build. Live versions are plain (`0.1.0`) and never repeat.
 - Live needs no access key or code (nginx gate removed for channels.json, the Live manifest, blobs and the lobby). The Dev manifest still needs the Dev access code. Setup no longer has an Access key field.
 - Release ctest runs 4 jobs; the installer tests run alone (RUN_SERIAL).
+
+## In-client update notification done 2026-12-09 (branch t3/in-client-update-notify)
+
+- Toast and Updates red dot follow `docs/UPDATE_NOTIFY_SPEC.md`. Toast margins are 27px right and bottom (the lobby panel gutter). Captures: `build/validation/update-notify/menu-toast.png` and `duel-lobby-toast.png` (RmlUi, `AIMVAL_TEST_UPDATE_AVAILABLE=9.9.9`, Duel lobby needs a loopback lobby fixture plus a health stub). Sandbox end to end passed (watcher saw B, test hook handed off to the launcher, `current.json` and `played.json` show B).
+- Fast check on 2026-12-09: only `all Duel weapons have 3P packs` and `map PVS never culls` fail (missing `content/agents/weapon-bandit.pack`), identical on a clean origin/dev build. Installer tests failed once under load and pass alone.
 
 ## Always-on arena done 2026-12-09 (AV17, branch t3/always-on-arena-pods-1)
 

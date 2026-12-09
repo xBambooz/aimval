@@ -118,6 +118,8 @@ struct PlayerSettings {
     bool scroll_cycle{false};
     bool left_handed{false};
     bool killBanner{true};
+    bool minimap_rotates{false};
+    float minimap_zoom{1.5f};
     TracerSettings tracers;
     HeadshotEffect headshot_effect{HeadshotEffect::flash};
     float volume{1};
