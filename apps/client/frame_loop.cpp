@@ -1105,6 +1105,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         return weapon_presentations.emplace(weapon, std::move(loaded)).first->second;
     };
+    // Which loaded slot viewmodels carry an inspect clip; every session needs this after it is
+    // created or its slots change, or its inspect press is dropped.
+    const auto inspect_clip_flags = [&] {
+        return std::array<bool, 3>{slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
+            slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
+            slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()};
+    };
     const auto set_slot_viewmodel = [&](int slot, std::string_view weapon,
                                         const WeaponPresentation& loaded) {
         loaded_slot_weapons[slot] = weapon;
@@ -1177,9 +1184,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             [&](int slot) { return drill->skin_key(slot); },
             [&](int slot) { return drill->viewmodel_weapon(slot); });
         drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
-        drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
-            slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
-            slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
+        drill->set_inspect_clips(inspect_clip_flags());
     };
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
         const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
@@ -1956,6 +1961,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     online->set_opponent_name(menus->room_request.opponent_name);
                     online->set_own_name(menus->duel_name);
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+                    online->set_inspect_clips(inspect_clip_flags());
                     attempted_online_load = 0;
                     staged_online_map.reset();
                     if (!ingame_hud) {
@@ -2645,9 +2651,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     [&](int slot) { return online->viewmodel_weapon(slot); });
                 loaded_online_weapon = online->start_weapon();
                 online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
-                online->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
-                    slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
-                    slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
+                online->set_inspect_clips(inspect_clip_flags());
             }
             if (staged_online_map && online->map() == staged_online_name) {
                 stop_render_thread();
