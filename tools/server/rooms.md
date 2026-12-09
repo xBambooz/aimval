@@ -32,7 +32,7 @@ On the lobby host, import `createRoom` and `issueRoomToken` from
   ports are 7000 for the game and 7410 for HTTP. Set `AIMVAL_ADMIN_HOST`
   and `AIMVAL_ADMIN_PORT` if using a separate admin endpoint.
 - Use the systemd unit and nested nginx location in `services/lobby/deploy/`.
-  The lobby listens only on IPv4 loopback. nginx checks `X-AimVal-Key` and
+  The lobby listens only on IPv4 loopback. nginx strips `X-AimVal-Key` and
   overwrites `X-Real-IP` before proxying.
 - Under `/aimval/lobby/`, send `POST rooms` with `{map, mode}` to receive
   `{code}`, then send `POST join` with `{code}` to receive
