@@ -3,6 +3,7 @@
 #include "client.hpp"
 #include "drill_session.hpp"
 #include "duel_announcer.hpp"
+#include "killfeed.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/duels.hpp"
@@ -84,6 +85,7 @@ public:
     [[nodiscard]] std::string_view remote_start_weapon() const { return remote_primary_weapon_; }
     [[nodiscard]] std::string_view remote_slot_weapon(int slot) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
+    void set_own_name(std::string name) { own_name_ = std::move(name); }
     struct ReplicatedAbilityState {
         av::sim::AbilityState state{};
         av::sim::AbilityView view{};
@@ -221,8 +223,21 @@ private:
     std::pair<std::uint32_t, std::uint32_t> pending_flag_scene_;
     std::string flag_notice_;
     av::net::Tick flag_notice_until_ = 0;
-    std::string opponent_name_;
+    std::string opponent_name_, own_name_;
     std::vector<DrillKillEvent> kills_;
+    // Duel killfeed: rows plus the wall holes and last hit per shot that decide the wallbang icon.
+    struct ShotHoles {
+        std::uint32_t shot{};
+        std::vector<killfeed::Point> points;
+    };
+    struct LastHit {
+        std::uint32_t shot{};
+        killfeed::Point origin{}, point{};
+    };
+    void note_kill(const av::net::KillEvent&, std::size_t seat);
+    std::vector<KillFeedEntry> killfeed_;
+    std::array<ShotHoles, 8> shot_holes_;
+    std::array<std::optional<LastHit>, 2> last_hit_;
     double confirmed_hit_until_{};
     double last_slot_change_seconds_{0.0};
     std::optional<double> inspect_start_;
