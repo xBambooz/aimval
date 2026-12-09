@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <stdexcept>
@@ -214,7 +215,15 @@ void PlayerScreens::update_duel_summary()
     set_text(document_, "summary-won", std::format("{}", summary->wins));
     set_text(document_, "summary-lost", std::format("{}", summary->losses));
     set_text(document_, "summary-skipped", std::format("{}", summary->skipped));
-    set_text(document_, "summary-reaction", ms(summary->reactionMs));
+    const auto& own = summary->ownReaction;
+    const auto& rival = summary->opponentReaction;
+    set_text(document_, "summary-reaction-median", ms(own.medianMs));
+    set_text(document_, "summary-reaction-opponent", ms(rival.medianMs));
+    set_text(document_, "summary-reaction-gap",
+             own.medianMs && rival.medianMs
+                 ? std::format("{:.0f} ms {}", std::abs(*own.medianMs - *rival.medianMs),
+                               *own.medianMs <= *rival.medianMs ? "faster" : "slower")
+                 : std::string("-"));
     set_text(document_, "summary-ttk", ms(summary->timeToKillMs));
     set_text(document_, "summary-first-shot", percent(summary->firstShotAccuracy));
     set_text(document_, "summary-counter-strafe", percent(summary->counterStrafeRate));

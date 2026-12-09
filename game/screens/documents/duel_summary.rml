@@ -22,7 +22,9 @@
             <div class="stat es-raised es-line"><strong id="summary-skipped"></strong><span class="es-muted">Skipped</span></div>
         </div>
         <div class="summary-grid">
-            <div class="summary-cell es-raised es-line"><span class="es-muted">Reaction</span><strong id="summary-reaction"></strong></div>
+            <div class="summary-cell es-raised es-line"><span class="es-muted">Reaction</span><strong id="summary-reaction-median"></strong></div>
+            <div class="summary-cell es-raised es-line"><span class="es-muted">Opponent reaction</span><strong id="summary-reaction-opponent"></strong></div>
+            <div class="summary-cell es-raised es-line"><span class="es-muted">Reaction difference</span><strong id="summary-reaction-gap"></strong></div>
             <div class="summary-cell es-raised es-line"><span class="es-muted">Time to kill</span><strong id="summary-ttk"></strong></div>
             <div class="summary-cell es-raised es-line"><span class="es-muted">First shot</span><strong id="summary-first-shot"></strong></div>
             <div class="summary-cell es-raised es-line"><span class="es-muted">Counter strafe</span><strong id="summary-counter-strafe"></strong></div>
