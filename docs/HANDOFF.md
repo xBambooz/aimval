@@ -16,6 +16,9 @@
 
 - Dev sync re-enabled by Ryan's go at 0a549c64. Shared worker rules: `build/tmp/round-2026-12-09b.md` (git-ignored); workers merge into main themselves and flag server or protocol changes.
 - Wave 1 running: combat (head hitbox 1:1, enemy tracer origin at 3P muzzle, blood FX follow the hit player), bugs (B buy switch freeze, Rogue Vandal movement, Switch map, missing reticles, duplicate openVaim Prelude Vandal, announcer voice), Duel spawns under the map on passing scenes (Haven, Sunset) plus z-fighting audit.
+- Done 2026-12-09: Dev published 32ef47b8 (combat 3954cc31, bugs a9b90377, mouse 32ef47b8, announcer clips shipped by 371e10e0). Game server redeployed for the head hitbox (sha256 2210c04d, still AV16); hosted Solo Duel on Ascent joined room CLJGEW (build/validation/av15-dev/hosted-solo.png). Head margin below the chin is 0.062 m from Ryan's report, not game data; tune if headshots feel too generous.
+- Open from wave 1: Gaia Vandal projected reticle and Guardian lens offset (resume worker), Duel spawn snap and z-fighting audit (resume worker, WIP was c6f775bb and 909c57ed).
+- Codex Ryan and Sysco were out of weekly usage until about 2026-12-11; all workers ran on Sonnet.
 - Queued wave 2: mouse input 1:1 research and fix (raw input buffering, sub-frame accumulation), further FPS work, Duel lobby chat and lobby SFX, 1:1 Valorant killfeed, player to player collision.
 - Queued wave 3: always-on 8 player arena server running several concurrent 1v1s on one map (players only see and hear their opponent, "waiting for opponent" when unpaired, random pairing like CS duel plugins), also reachable from the hosting menu.
 
