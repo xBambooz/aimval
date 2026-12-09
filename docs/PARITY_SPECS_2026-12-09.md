@@ -42,21 +42,52 @@ not committed. The game guard reported no game running before extraction.
 
 ## Surface audio
 
-- AimVal: `engine/audio/src/bank.cpp:76` and `:969` select from one footstep set;
-  `:81` and `:979` use one landing sample. `engine/sim/include/av/sim/collision.hpp:18`
-  defines triangles only as vertex arrays; the tree holds those arrays at `:100`.
-  `engine/net/include/av/net/events.hpp:71` carries foley cue without surface information.
-- openVaim: `app/site/next/js/OkAdunfX.js:72` calls `playFootstep` and `playLanding`
-  without surface arguments; line 948 selects between those cues. A complete impact audio
-  search remains necessary.
-- VALORANT: physical material assets `ShooterGame/Content/Environment/PhysicalMaterials/`
-  `M_Water`, `M_Glass`, `M_Metal`, and `M_Concrete` were extracted. Their mapping to Wwise
-  events, Lotus C water volume and bullet impact routing remain unknown.
-- Next: identify physical material switches and Wwise events, extract the actual map bindings,
-  preserve material identity through collision import and hit/ground queries, and pass it to
-  local and replicated foley and impact playback. Handle overlay water volumes if the source
-  confirms them. Test same-position water, stone, glass and metal, including landing and remote
-  playback. Compare decoded samples and gameplay in the matching game build.
+Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface ids and are not done.
+
+- AimVal before: `engine/audio/src/bank.cpp` played one footstep set and one landing sample,
+  collision triangles carried no material, and `FoleyCue` carried no surface.
+- openVaim: `app/site/next/js/OkAdunfX.js:72` calls `playFootstep` and `playLanding` without a
+  surface argument. There is nothing to copy. `jam.surfaces.json` holds only the eight penetration
+  codes (no water), so it cannot drive footsteps.
+- Wwise events (verified, dumped with `Extract.exe wwisetree`): each boot has
+  `Events_FS_Final_Test/<Boot>/Play_FS_<Boot>_{Run,Land,Jump}` (package
+  `ShooterGame/Content/WwiseAudio/Events/SFX/Core/Events_FS_Final_Test/<Boot>/`). The event is a
+  switch container tree: an outer value (state), the `Perspective` group (`FirstPerson` and two
+  third person values), then group `SurfaceType` (default `Snow`), then a random sequence of
+  wems. Per boot, every state and perspective branch holds the same wems for a surface, so one
+  pool per surface and boot is exact. Agents pick the boot (`RunFootstepEvents` on each agent PC
+  blueprint) and add a cloth layer `Play_FS_Mvt_<Agent>_*` that AimVal does not play.
+- Shipped boot: `QuietSneaker` (8 of 33 agents, the most common). Other boots have the same
+  structure with their own wems; a per agent boot table would be about 2600 wavs and is not done.
+  Run has 8 wems per surface (16 for ConcretePuddle and WoodPuddle, 9 for Ice), Land has 3 (4
+  for Water, 8 for the puddles). Jump is not played because AimVal has no jump footstep cue.
+- Surfaces with a named Wwise value and wems (23): Concrete, Dirt, Gravel, Water, Metal, Wood,
+  Grass, Snow, Linoleum, CarpetOnWood, ConcretePuddle, Mud, Sand, Ice, Cobblestone, CeramicTile,
+  CarpetOnConcrete, PlasticHollow, CrunchyLeaves, GlassFloor, MetalThin, MetalNonResonant,
+  WoodPuddle. Names come from hashing candidates with Wwise FNV (`footstep-surface-names.txt`).
+  Two values stay unnamed (hash 29017916 with one wem, 441661375 with 8 run and 4 land) and are
+  not shipped: no mapping is invented for them.
+- Physical material to Wwise value (verified by name): the `M_<Name>` physical material under
+  `ShooterGame/Content/Environment/PhysicalMaterials/` whose `AudioSurfaceType` (else
+  `SurfaceType`) is its own surface id owns that id, and the Wwise value has the same name
+  (`M_Water` is SurfaceType4 and Wwise `Water`, `M_Metal_Thin` is 11 and `MetalThin`). A
+  material with no named value (`M_Glass`, `M_Tree`, `M_Metal_Pipe`, `M_Impenetrable`,
+  `M_BrokenGlass`, `M_GoldenRipple`) has no footstep set, and `WoodPuddle` has no physical
+  material of that name, so it is unreachable.
+- Map binding (verified on Lotus): the map GLB materials are VALORANT material instances by name
+  (`Water_M0_Pond_MI`, `Puddle_2_M0_MI`). A material instance names a `PhysMaterial`; one
+  without it inherits the parent chain (`BaseEnv_MAT_V4` is `M_Concrete`). Lotus water is the
+  mesh material `Water_M0_Pond_MI` and the puddle and floor water materials, all
+  `M_Water`. No water volume is involved, so a water volume is not a surface in this port.
+  `data/footstep-materials.json` holds the result for every map GLB (2992 mapped materials; 3
+  conflicting names, left unmapped). The Wwise default when a switch has no value is `Snow`,
+  but AimVal plays `Concrete` for an unknown surface (an AimVal choice, not VALORANT data).
+- Not known: whether VALORANT's native `FootstepsComponent` traces the complex mesh per section
+  or the simple collision body material. This port reads the mesh material under the feet.
+- Regenerate: `tools/audio/extract-footstep-surfaces.ps1` writes `data/footstep-surfaces.json`
+  and `data/footstep-materials.json` and the wavs in `assets-local/media/footsteps/`.
+- Impacts: the same material table gives the physical material of a hit triangle. The impact
+  Wwise events and their switch are not looked up yet.
 
 ## ADS spray
 

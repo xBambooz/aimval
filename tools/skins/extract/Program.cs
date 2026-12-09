@@ -9,6 +9,7 @@
 //   export <regex> <outdir> [actorx|gltf|ue]   textures to png, meshes to psk, glb or uemodel,
 //                                              animations to psa (actorx) or ueanim
 //   sounds <regex> <outdir>                    Wwise events to wem or ogg files
+//   wwisetree <regex> <outdir> [vocabulary]    switch and container hierarchy of Wwise events (wwisetree.txt)
 //   index <outdir> [skin-regex]                asset index NDJSON for tools/asset_index (AssetIndex.cs)
 //
 // Inputs are resolved without FModel when possible:
@@ -166,6 +167,31 @@ if (args[0] is "json" or "kismet")
             Console.WriteLine($"FAIL {file.Path}: {error.Message}");
         }
     }
+    return GameStopped(force: true) ? 0 : 3;
+}
+
+if (args[0] == "wwisetree")
+{
+    // wwisetree <regex> <outfile> [vocabulary.txt]: hierarchy of each matched event (see WwiseTree.cs).
+    var wwiseTree = new WwiseProvider(provider, gameDir);
+    var vocabulary = WwiseTree.LoadVocabulary(args.Length > 3 ? args[3] : null);
+    var report = new System.Text.StringBuilder();
+    foreach (var file in hits)
+    {
+        if (!GameStopped()) return 3;
+        var package = await provider.LoadPackageAsync(file.Path);
+        foreach (var export in package.GetExports().OfType<UAkAudioEvent>())
+        {
+            wwiseTree.ExtractAudioEventSounds(export);
+            report.AppendLine($"== {export.GetPathName()}");
+            report.Append(WwiseTree.Dump(wwiseTree, WwiseFnv.GetHash(export.Name), vocabulary));
+        }
+    }
+    File.WriteAllText(Path.Combine(outDir, "wwisetree.txt"), report.ToString());
+    var wemIds = System.Text.RegularExpressions.Regex.Matches(report.ToString(), @"wem=(\d+)")
+        .Select(m => uint.Parse(m.Groups[1].Value));
+    Console.WriteLine($"Wrote {WwiseTree.WriteWems(wwiseTree, wemIds, Path.Combine(outDir, "wem"))} wems");
+    Console.WriteLine($"Wrote {Path.Combine(outDir, "wwisetree.txt")}");
     return GameStopped(force: true) ? 0 : 3;
 }
 
