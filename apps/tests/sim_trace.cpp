@@ -1,4 +1,5 @@
 #include "av/core/json.hpp"
+#include "av/render/static_map.hpp"
 #include "av/sim/movement.hpp"
 
 #include <algorithm>
@@ -14,6 +15,8 @@
 int aimval_doctest_main(int argc, char** argv);
 int check_duel_drafts_cli(std::string_view mapFilter);
 int fix_duel_drafts_cli(std::string_view mapFilter);
+int diagnose_scene_file_cli(std::string_view map, const std::filesystem::path& file,
+                            const std::filesystem::path& artCollision);
 int check_scene_file_cli(std::string_view map, const std::filesystem::path& file, bool strict,
                          const std::filesystem::path& outPath);
 
@@ -344,6 +347,13 @@ int main(int argc, char** argv)
                 else if (std::string_view(argv[i]) == "--out" && i + 1 < argc) out = argv[++i];
             }
             return check_scene_file_cli(argv[2], argv[3], strict, out);
+        }
+        if (argc == 5 && std::string_view(argv[1]) == "--diagnose-scenes") {
+            return diagnose_scene_file_cli(argv[2], argv[3], argv[4]);
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--audit-map-overlaps") {
+            std::cout << av::audit_map_overlaps(argv[2]);
+            return 0;
         }
         if (argc >= 2 && std::string_view(argv[1]) == "--fix-drafts") {
             return fix_duel_drafts_cli(argc >= 3 ? argv[2] : "");

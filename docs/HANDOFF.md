@@ -1,5 +1,6 @@
 # Handoff
 
+<<<<<<< HEAD
 ## Reticles, killfeed, lobby chat round (branch t3/reticle-killfeed-lobby-chat-1, worktree t3-21e5267f)
 
 - Item 1 reticles is on main (f9f9f59b): Gaia projected reticle, ScopeTarget aimed alignment (Guardian lens was 0.34 NDC low). The old branch t3/reticle-killfeed-lobby-chat and its worktree are removed. Remaining ctest failures (bandit 3P pack, missing-skin-blue registry, scenarios dir) fail the same on the old main build, so they predate this work.
@@ -10,6 +11,13 @@
   - Capture aid: `AIMVAL_TEST_KILLFEED=1` fills the feed with five sample rows (`OnlineSession::presentation`); run `build/tmp/kf-capture.ps1` (solo Duel, secondary monitor) after a Release build.
   - Guessed, not in the exports: hold time 6 s, row cap 5, feed position (right 25, top 60), the KillFeedGradient material (procedural, drawn as a team gradient) and the name colors.
 - Item 3 lobby chat and SFX not started: services/lobby chat op (rate limit, length cap, old clients ignore it), client panel in game/screens/documents/duel_lobby.rml, SFX from exports, publish.mjs ship list entry for any new media dir. Say on the first report line if the lobby service needs a redeploy.
+=======
+## Duel spawns under the map and map z-fighting 2026-12-09
+
+- Spawn cause (measured): the old snap accepted any floor within about 4.6 m of the authored height, moving 164 of 526 sides vertically (111 by more than 0.5 m, 24 by more than 2 m, mostly down to lower planes), and nothing checked the art mesh (`movement.projectiles`) overhead. Fix: `maxFloorSnap = 0.75`, `SpawnFault::headroom`, crowding check, same conditions in the runtime sampler (`duels.cpp`). Passing scenes: 311 total, 263 with the old snap, 156 now. The 155 rejected scenes need editor fixes (reasons per scene in `build/validation/duel-spawn-zfight/`). Check tools: `aimval_tests --check-scenes <map> <file> [--strict]`, `--diagnose-scenes`.
+- Z-fight cause (measured): materials on the same plane tied the depth test (decals, blend and cutout trim, `__VB` variants, duplicated kits). `engine/render/src/map_depth_layer.hpp` gives each material a layer (surface, trim, paint) and a hashed sub step; `static_map.cpp` applies it as depth bias. `fan_overlapping_layers` (map_data.cpp) lifts coplanar layers 2 mm each. Audit: `aimval_tests --audit-map-overlaps <pack>`; tied coplanar pairs 162,913 to 24,826 over 11 packs.
+- Server validation and spawn code changed, protocol AV16 unchanged: the live game server needs a redeploy after the client is published.
+>>>>>>> origin/main
 
 ## Fix round 2026-12-09b (Opus lead, Terra and Sonnet workers)
 
@@ -17,6 +25,7 @@
 - Wave 1 running: combat (head hitbox 1:1, enemy tracer origin at 3P muzzle, blood FX follow the hit player), bugs (B buy switch freeze, Rogue Vandal movement, Switch map, missing reticles, duplicate openVaim Prelude Vandal, announcer voice), Duel spawns under the map on passing scenes (Haven, Sunset) plus z-fighting audit.
 - Done 2026-12-09: Dev published 32ef47b8 (combat 3954cc31, bugs a9b90377, mouse 32ef47b8, announcer clips shipped by 371e10e0). Game server redeployed for the head hitbox (sha256 2210c04d, still AV16); hosted Solo Duel on Ascent joined room CLJGEW (build/validation/av15-dev/hosted-solo.png). Head margin below the chin is 0.062 m from Ryan's report, not game data; tune if headshots feel too generous.
 - Open from wave 1: Gaia Vandal projected reticle and Guardian lens offset (resume worker), Duel spawn snap and z-fighting audit (resume worker, WIP was c6f775bb and 909c57ed).
+- Reticles merged f9f9f59b: Gaia projected reticle verified in captures. Guardian is NOT fixed: build/validation/reticles/guardian-ads.png shows no reticle and the sight about 110 px below centre at 1080p after the ScopeTarget alignment; ADS framing of other sight guns also moved, check them. Killfeed (4987e64f, unmerged) and lobby chat/SFX continue in thread mcp:bbefaf62-ce7f-4b3e-9e5a-72c308130d00.
 - Codex Ryan and Sysco were out of weekly usage until about 2026-12-11; all workers ran on Sonnet.
 - Queued wave 2: mouse input 1:1 research and fix (raw input buffering, sub-frame accumulation), further FPS work, Duel lobby chat and lobby SFX, 1:1 Valorant killfeed, player to player collision.
 - Queued wave 3: always-on 8 player arena server running several concurrent 1v1s on one map (players only see and hear their opponent, "waiting for opponent" when unpaired, random pairing like CS duel plugins), also reachable from the hosting menu.
