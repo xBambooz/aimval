@@ -356,9 +356,13 @@ StepSurface ProjectileWorld::material_at(Vec3 point, Vec3 normal) const
     // Start a little in front of the surface so a point on or just behind it still hits, and
     // look a little past it. A hit point is on the triangle up to quantization of the event.
     constexpr double lead = 0.1, reach = 0.25;
+    // The reported normal may face either way, so look from both sides.
     const Vec3 facing = normal / length;
-    const auto hit = raycast_solid(point + facing * lead, facing * -1.0, reach);
-    return hit ? hit->material : unknown_step_surface;
+    for (const double side : {1.0, -1.0}) {
+        const auto hit = raycast_solid(point + facing * (lead * side), facing * -side, reach);
+        if (hit) return hit->material;
+    }
+    return unknown_step_surface;
 }
 
 // port: app/site/next/js/OkAdunfX.js:39 (Fs, offset 7732) at 91eb5be
