@@ -101,3 +101,6 @@ Shader constant buffers:
 - Upstream chroma variants may ship only a `.json` manifest and borrow the family `.bin` and
   `.equip.json`; map them in `engine/core/include/av/core/skin_family.hpp`, or no pack is
   built and the Collection entry silently falls back.
+- The openVaim stock muzzle manifest references optional textures that never shipped.
+  Skip each emitter with a missing material dependency. The fake-light mesh multiplies
+  the viewmodel through its stencil mask, and the flash composites in a separate pass.

@@ -3,6 +3,7 @@
 Reference is openVaim 1.5.1 at `e2f5531ba33e34bb390e385004837c1530881569`.
 Offsets below are zero-based JavaScript string offsets in the unmodified bundles under
 `app/site/next/js`. They can be reproduced with `String.indexOf` on UTF-8 decoded text.
+The [openVaim MIT notice](../data/ui/upstream-license.txt) covers the translated code.
 
 ## Muzzle flashes
 
