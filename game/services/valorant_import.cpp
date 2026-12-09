@@ -5,9 +5,13 @@
 #include <windows.h>
 #include "av/platform/valorant_running.hpp"
 
-#include <cmath>
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <format>
+#include <optional>
 #include <cwctype>
 #include <memory>
 #include <map>
@@ -114,20 +118,38 @@ void primary(const json& source, json& target)
     }
 }
 
-// Port: open-aim app/valorant-import.js:28-61,121-133 @f74986c.
-json crosshair(std::string_view raw)
+// Port: open-aim app/valorant-import-ui.js:140-155 @e2f5531. A partial bindings file
+// keeps the other slot, and a moved key leaves the action that held it.
+void bind_key(PlayerSettings& settings, const std::string& action, unsigned slot, unsigned code)
 {
-    auto doc = json::parse(raw);
-    if (doc.is_string()) {
-        doc = json::parse(doc.get<std::string>());
+    auto& pair = settings.binds[action];
+    if (!pair.is_array()) {
+        pair = json::array();
     }
-    const auto& profiles = doc.at("profiles");
-    const auto& index = doc.at("currentProfile");
-    if (!profiles.is_array() || !index.is_number_integer() || index < 0 ||
-        index >= profiles.size()) {
-        throw std::runtime_error("Invalid crosshair profile");
+    pair[slot] = code;
+    for (auto& value : pair) {
+        if (value.is_null()) {
+            value = 0;
+        }
     }
-    const auto& profile = profiles.at(index.get<std::size_t>());
+    if (!code) {
+        return;
+    }
+    for (auto& [other, keys] : settings.binds.items()) {
+        if (other == action || other == "exit" || !keys.is_array()) {
+            continue;
+        }
+        for (auto& value : keys) {
+            if (value == code) {
+                value = 0;
+            }
+        }
+    }
+}
+
+// Port: open-aim app/valorant-import.js:28-61 @e2f5531.
+nlohmann::json crosshair(const json& profile)
+{
     if (!profile.at("primary").is_object()) {
         throw std::runtime_error("Invalid primary crosshair");
     }
@@ -150,51 +172,214 @@ json crosshair(std::string_view raw)
     return value;
 }
 
-bool riot_settings(const std::string& text, PlayerSettings& settings)
+// Port: open-aim app/valorant-import.js:128-136 @e2f5531.
+void crosshair_profiles(const std::string& raw, ValorantImport& result)
 {
-    const auto values = read_ini(text);
-    const auto setting = [&](const char* key) {
-        for (const std::string type : {"Float", "Bool", "Int", "String"}) {
-            if (const auto it = values.find("Settings:EAres" + type + "SettingName::" + key);
-                it != values.end()) {
-                return it->second;
+    try {
+        auto doc = json::parse(raw);
+        if (doc.is_string()) {
+            doc = json::parse(doc.get<std::string>());
+        }
+        const auto& profiles = doc.at("profiles");
+        const auto& current = doc.at("currentProfile");
+        if (!profiles.is_array() || !current.is_number_integer() || current < 0 ||
+            current >= profiles.size()) {
+            throw std::runtime_error("Invalid crosshair profile");
+        }
+        for (std::size_t i = 0; i < std::min<std::size_t>(profiles.size(), 100); ++i) {
+            try {
+                auto name = profiles[i].value("profileName", std::string{});
+                if (name.empty()) {
+                    name = "Profile " + std::to_string(i + 1);
+                }
+                result.profiles.push_back({name.substr(0, 100), crosshair(profiles[i]),
+                                           current == i});
+            } catch (const std::exception&) {
+                result.warnings.push_back("Skipped an invalid crosshair profile.");
             }
         }
-        return std::string{};
-    };
-    bool changed = false;
-    const auto number = [&](const char* key, double& target, double min, bool round) {
-        const auto raw = setting(key);
-        char* end{};
-        const auto value = std::strtod(raw.c_str(), &end);
-        if (!raw.empty() && end == raw.c_str() + raw.size() && value >= min && value <= 10) {
-            target = round ? std::round(value * 1000) / 1000 : value;
-            changed = true;
-        }
-    };
-    number("MouseSensitivity", settings.sensitivity, .001, false);
-    number("MouseSensitivityADS", settings.ads, .01, true);
-    number("MouseSensitivityZoomed", settings.scope, .01, true);
-    if (const auto raw = setting("SavedCrosshairProfileData"); !raw.empty()) {
-        try {
-            settings.crosshair = crosshair(raw);
-            changed = true;
-        } catch (const std::exception&) {
-            // An invalid profile does not prevent sensitivity import.
-        }
+    } catch (const std::exception&) {
+        result.warnings.push_back("Crosshair profiles could not be read; kept your crosshair.");
     }
-    return changed;
 }
 
-// Port: open-aim app/valorant-import.js:62-89 @f74986c. AimVal stores Win32 key codes.
-bool bindings(const std::string& text, PlayerSettings& settings)
+class Ini {
+public:
+    explicit Ini(const std::string& text) : values_(read_ini(text)) {}
+
+    std::optional<std::string> read(const std::string& key)
+    {
+        const auto it = values_.find(key);
+        if (it == values_.end()) {
+            return std::nullopt;
+        }
+        used_.insert(key);
+        return it->second;
+    }
+
+    std::optional<std::string> setting(const std::string& key)
+    {
+        for (const std::string type : {"Float", "Bool", "Int", "String"}) {
+            if (auto value = read("Settings:EAres" + type + "SettingName::" + key)) {
+                return value;
+            }
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] int unused() const { return static_cast<int>(values_.size() - used_.size()); }
+
+private:
+    std::map<std::string, std::string> values_;
+    std::set<std::string> used_;
+};
+
+std::optional<bool> parse_bool(std::string value)
 {
-    static const std::map<std::string, std::string> actions{
-        {"Forward", "moveForward"}, {"Backward", "moveBack"}, {"Left", "moveLeft"},
-        {"Right", "moveRight"}, {"Jump", "jump"}, {"Crouch", "crouch"}, {"Walk", "walk"},
-        {"Use", "use"}, {"Fire", "fire"}, {"AltFire", "ads"}, {"Reload", "reload"},
-        {"EquipPrimary", "equipPrimary"}, {"EquipMelee", "equipMelee"},
-        {"Inspect", "inspect"}, {"ShowMap", "bigMap"}, {"BuyMenu", "buyMenu"},
+    std::ranges::transform(value, value.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (value == "true") return true;
+    if (value == "false") return false;
+    return std::nullopt;
+}
+
+std::optional<double> parse_number(const std::string& raw)
+{
+    char* end{};
+    const auto value = std::strtod(raw.c_str(), &end);
+    if (raw.empty() || end != raw.c_str() + raw.size() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+void number(const std::optional<std::string>& raw, const char* label, double min, double max,
+            ValorantImport& result, std::function<double(double)> round,
+            std::function<void(PlayerSettings&, double)> apply)
+{
+    if (!raw) {
+        return;
+    }
+    const auto value = parse_number(*raw);
+    if (!value || *value < min || *value > max) {
+        result.warnings.push_back(std::string(label) + ": unsupported value; kept your setting.");
+        return;
+    }
+    const double converted = round ? round(*value) : *value;
+    result.changes.push_back({label, std::format("{}", converted),
+                              [apply, converted](PlayerSettings& s) { apply(s, converted); }});
+}
+
+void boolean(const std::optional<std::string>& raw, const char* label, const char* on,
+             const char* off, ValorantImport& result,
+             std::function<void(PlayerSettings&, bool)> apply)
+{
+    if (!raw) {
+        return;
+    }
+    const auto value = parse_bool(*raw);
+    if (!value) {
+        result.warnings.push_back(std::string(label) + ": invalid boolean; kept your setting.");
+        return;
+    }
+    result.changes.push_back({label, *value ? on : off,
+                              [apply, flag = *value](PlayerSettings& s) { apply(s, flag); }});
+}
+
+// Port: open-aim app/valorant-import.js:111-139 @e2f5531.
+void riot_settings(const std::string& text, ValorantImport& result)
+{
+    Ini ini(text);
+    const auto thousandths = [](double v) { return std::round(v * 1000) / 1000; };
+    number(ini.setting("MouseSensitivity"), "Mouse sensitivity", .001, 10, result, {},
+           [](PlayerSettings& s, double v) { s.sensitivity = v; });
+    number(ini.setting("MouseSensitivityADS"), "ADS sensitivity", .01, 10, result, thousandths,
+           [](PlayerSettings& s, double v) { s.ads = v; });
+    number(ini.setting("MouseSensitivityZoomed"), "Scoped sensitivity", .01, 10, result,
+           thousandths, [](PlayerSettings& s, double v) { s.scope = v; });
+    number(ini.setting("OverallVolume"), "Master volume", 0, 1, result, {},
+           [](PlayerSettings& s, double v) { s.volume = static_cast<float>(v); });
+    boolean(ini.setting("LeftHanded"), "Weapon hand", "Left", "Right", result,
+            [](PlayerSettings& s, bool v) { s.left_handed = v; });
+    boolean(ini.setting("InvertMouse"), "Invert mouse Y", "On", "Off", result,
+            [](PlayerSettings& s, bool v) { s.invert_mouse_y = v; });
+    boolean(ini.setting("DefaultToWalk"), "Default movement: walk", "On", "Off", result,
+            [](PlayerSettings& s, bool v) { s.default_to_walk = v; });
+    if (const auto raw = ini.setting("MinimapRotates"); raw && parse_bool(*raw) == false) {
+        result.warnings.push_back("Rotate minimap: off is not supported; the minimap rotates.");
+    }
+    boolean(ini.setting("ShowBulletTracers"), "Bullet tracers", "On", "Off", result,
+            [](PlayerSettings& s, bool v) { s.tracers.enabled = v; });
+    if (const auto raw = ini.setting("ColorBlindMode")) {
+        static constexpr std::array names{"Red", "Purple", "Yellow (deuteranopia)",
+                                          "Yellow (protanopia)"};
+        const auto value = parse_number(*raw);
+        if (value && (*value == 0 || *value == 1 || *value == 2 || *value == 3)) {
+            const int mode = static_cast<int>(*value);
+            result.changes.push_back({"Enemy highlight color", names[mode],
+                                      [mode](PlayerSettings& s) { s.enemy_highlight = mode; }});
+        } else {
+            result.warnings.push_back("Enemy highlight color: unsupported value; kept yours.");
+        }
+    }
+    if (const auto raw = ini.setting("SavedCrosshairProfileData")) {
+        crosshair_profiles(*raw, result);
+    }
+    result.warnings.push_back(
+        "Only saved values are imported. Minimap scale, blood, corpses, agent abilities, "
+        "voice, chat, skins and graphics options are not imported.");
+    result.warnings.push_back(
+        "Focus mode, spectator-only and resolution scaling crosshair behavior is not "
+        "reproduced.");
+    result.unhandled += ini.unused();
+}
+
+// Port: open-aim app/valorant-import.js:140-152 @e2f5531.
+void display_settings(const std::string& text, ValorantImport& result)
+{
+    Ini ini(text);
+    const std::string section = "/Script/ShooterGame.ShooterGameUserSettings:";
+    boolean(ini.read(section + "bUseVSync"), "VSync (requires restart)", "On", "Off", result,
+            [](PlayerSettings& s, bool v) { s.vsync = v; });
+    if (const auto raw = ini.read(section + "bShouldLetterbox")) {
+        if (const auto value = parse_bool(*raw)) {
+            result.warnings.push_back(std::string("Aspect ratio method (") +
+                                      (*value ? "letterbox" : "fill") +
+                                      "): AimVal always renders at the display's shape.");
+        } else {
+            result.warnings.push_back("Aspect ratio method: invalid boolean.");
+        }
+    }
+    const auto x = ini.read(section + "ResolutionSizeX");
+    const auto y = ini.read(section + "ResolutionSizeY");
+    if (x && y) {
+        const auto w = parse_number(*x), h = parse_number(*y);
+        if (w && h && *w == std::floor(*w) && *h == std::floor(*h) && *w >= 640 && *w <= 7680 &&
+            *h >= 480 && *h <= 4320 && *w / *h >= 1 && *w / *h <= 4) {
+            result.warnings.push_back(std::format(
+                "Render resolution {}x{}: AimVal renders at the window size.", *w, *h));
+        } else {
+            result.warnings.push_back("Resolution is outside the supported range.");
+        }
+    }
+    result.warnings.push_back(
+        "Monitor, window mode, graphics quality and FPS caps stay as configured in AimVal.");
+    result.unhandled += ini.unused();
+}
+
+// Port: open-aim app/valorant-import.js:62-64 and 92-103 @e2f5531.
+// AimVal stores Win32 key codes.
+void bindings(const std::string& text, ValorantImport& result)
+{
+    static const std::map<std::string, std::pair<std::string, std::string>> actions{
+        {"Forward", {"moveForward", "forward"}}, {"Backward", {"moveBack", "backward"}},
+        {"Left", {"moveLeft", "left"}}, {"Right", {"moveRight", "right"}},
+        {"Jump", {"jump", "jump"}}, {"Crouch", {"crouch", "crouch"}},
+        {"Walk", {"walk", "walk"}}, {"Use", {"use", "use"}}, {"Fire", {"fire", "fire"}},
+        {"AltFire", {"ads", "aim down sights"}}, {"Reload", {"reload", "reload"}},
+        {"EquipPrimary", {"equipPrimary", "primary weapon"}},
+        {"EquipMelee", {"equipMelee", "melee"}}, {"Inspect", {"inspect", "inspect"}},
+        {"ShowMap", {"bigMap", "map"}}, {"BuyMenu", {"buyMenu", "buy menu"}},
     };
     static const std::map<std::string, unsigned> keys{
         {"None", 0}, {"LeftMouseButton", VK_LBUTTON}, {"MiddleMouseButton", VK_MBUTTON},
@@ -211,12 +396,11 @@ bool bindings(const std::string& text, PlayerSettings& settings)
         {"Zero", '0'}, {"One", '1'}, {"Two", '2'}, {"Three", '3'}, {"Four", '4'},
         {"Five", '5'}, {"Six", '6'}, {"Seven", '7'}, {"Eight", '8'}, {"Nine", '9'},
     };
-    const auto entries = json::parse(text).at("actionMappings");
-    if (!entries.is_array()) {
+    const auto doc = json::parse(text);
+    if (!doc.is_object() || !doc.contains("actionMappings") || !doc["actionMappings"].is_array()) {
         throw std::runtime_error("Invalid key bindings file.");
     }
-    bool changed = false;
-    for (const auto& entry : entries) {
+    for (const auto& entry : doc["actionMappings"]) {
         try {
             const auto action = actions.find(entry.value("name", ""));
             const auto name = entry.value("key", "");
@@ -229,26 +413,68 @@ bool bindings(const std::string& text, PlayerSettings& settings)
                 entry.value("tapHoldType", "None") != "None" || entry.value("shift", false) ||
                 entry.value("ctrl", false) || entry.value("alt", false) ||
                 entry.value("cmd", false)) {
+                ++result.unhandled;
                 continue;
             }
-            auto& overrides = settings.binds[action->second];
-            overrides[slot.get<unsigned>()] = letter ? static_cast<unsigned>(name[0]) : key->second;
-            for (auto& value : overrides) {
-                if (value.is_null()) {
-                    value = 0;
-                }
-            }
-            changed = true;
+            const auto index = slot.get<unsigned>();
+            const unsigned code = letter ? static_cast<unsigned>(name[0]) : key->second;
+            const auto id = action->second.first;
+            result.changes.push_back({
+                std::format("Key: {} ({})", action->second.second, index + 1),
+                format_keybind_code(code),
+                [id, index, code](PlayerSettings& s) { bind_key(s, id, index, code); }});
         } catch (const json::exception&) {
             // Unsupported overrides leave the current binding intact.
+            ++result.unhandled;
         }
     }
-    return changed;
+    if (const auto axes = doc.find("axisMappings"); axes != doc.end() && axes->is_array()) {
+        result.unhandled += static_cast<int>(axes->size());
+    }
+    result.warnings.push_back(
+        "Bindings files may hold only overrides. Agent bindings, modifier combinations and "
+        "unsupported actions are skipped.");
 }
 
 }
 
-// Port: open-aim app/valorant-import-ipc.js:13-30 @f74986c.
+std::string format_keybind_code(unsigned vk)
+{
+    switch (vk) {
+    case 0: return "Unbound";
+    case VK_LBUTTON: return "Mouse 1";
+    case VK_RBUTTON: return "Mouse 2";
+    case VK_MBUTTON: return "Mouse 3";
+    case VK_XBUTTON1: return "Mouse 4";
+    case VK_XBUTTON2: return "Mouse 5";
+    case 255: return "Wheel up";
+    case 256: return "Wheel down";
+    default: break;
+    }
+    const auto scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    char name[32]{};
+    const auto code = ((scan & 0xff) << 16) | ((scan & 0xff00) ? (1 << 24) : 0);
+    return GetKeyNameTextA(code, name, sizeof(name)) ? std::string(name) : std::to_string(vk);
+}
+
+std::size_t ValorantImport::active_profile() const
+{
+    const auto it = std::ranges::find_if(profiles, [](const auto& p) { return p.active; });
+    return it == profiles.end() ? 0 : static_cast<std::size_t>(it - profiles.begin());
+}
+
+PlayerSettings ValorantImport::apply(PlayerSettings settings, std::size_t profile) const
+{
+    for (const auto& change : changes) {
+        change.apply(settings);
+    }
+    if (profile < profiles.size()) {
+        settings.crosshair = profiles[profile].crosshair;
+    }
+    return settings;
+}
+
+// Port: open-aim app/valorant-import-ipc.js:13-30 @e2f5531.
 fs::path valorant_config_root()
 {
     const auto local = _wgetenv(L"LOCALAPPDATA");
@@ -277,20 +503,26 @@ HANDLE open_valorant_settings(const fs::path& file)
     return handle;
 }
 
-bool import_valorant(const std::vector<fs::path>& files, PlayerSettings& settings)
+ValorantImport read_valorant(const std::vector<fs::path>& files)
 {
     constexpr auto max_size = 2 * 1024 * 1024;
-    auto next = settings;
+    if (files.size() > 3) {
+        throw std::runtime_error("Select up to three settings files from one account.");
+    }
+    ValorantImport result;
     std::set<std::wstring> names;
     fs::path account;
-    bool changed = false;
     for (const auto& file : files) {
         if (valorant_running()) throw std::runtime_error("Close VALORANT to import settings.");
         auto name = file.filename().wstring();
         std::ranges::transform(name, name.begin(), [](wchar_t c) { return std::towlower(c); });
-        if ((name != L"riotusersettings.ini" && name != L"gameusersettings.ini" &&
-             name != L"backupkeybinds.json") || !names.insert(name).second) {
-            throw std::runtime_error("Choose one copy of each supported file.");
+        if (name != L"riotusersettings.ini" && name != L"gameusersettings.ini" &&
+            name != L"backupkeybinds.json") {
+            throw std::runtime_error(
+                "Select RiotUserSettings.ini, GameUserSettings.ini or BackupKeybinds.json.");
+        }
+        if (!names.insert(name).second) {
+            throw std::runtime_error("Choose only one copy of each file, from the same account.");
         }
         auto folder = fs::weakly_canonical(file.parent_path());
         if (_wcsicmp(folder.filename().c_str(), L"Windows") == 0 ||
@@ -317,14 +549,22 @@ bool import_valorant(const std::vector<fs::path>& files, PlayerSettings& setting
             text.erase(0, 3);
         }
         if (name == L"riotusersettings.ini") {
-            changed |= riot_settings(text, next);
-        } else if (name == L"backupkeybinds.json") {
-            changed |= bindings(text, next);
+            riot_settings(text, result);
+        } else if (name == L"gameusersettings.ini") {
+            display_settings(text, result);
+        } else {
+            bindings(text, result);
         }
     }
     if (valorant_running()) throw std::runtime_error("Close VALORANT to import settings.");
-    settings = std::move(next);
-    return changed;
+    return result;
+}
+
+bool import_valorant(const std::vector<fs::path>& files, PlayerSettings& settings)
+{
+    const auto result = read_valorant(files);
+    settings = result.apply(settings, result.active_profile());
+    return !result.changes.empty() || !result.profiles.empty();
 }
 
 }

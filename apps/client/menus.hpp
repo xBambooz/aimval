@@ -90,6 +90,9 @@ struct DrillResult {
 
 class PlayerScreens;
 
+// Whether the VALORANT import opens over the lobby on this run.
+enum class StartupImport { off, launch, capture, capture_preview };
+
 class Menus {
 public:
     static void configure_duel_panel(std::wstring lobby, bool capture,
@@ -98,6 +101,8 @@ public:
     static void configure_duel_summary_fixture(bool enabled);
     static void configure_lobby_capture(std::string view);
     static std::string_view lobby_capture_view();
+    static void configure_startup_import(StartupImport);
+    static StartupImport startup_import();
     Menus(const av::D3D11Renderer&, void* window, std::filesystem::path file,
           PlayerSettings, Screen initial, int initial_tab, bool use_rml,
           std::optional<std::string> movement_ruleset = {});

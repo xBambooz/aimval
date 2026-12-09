@@ -1,5 +1,6 @@
 #include "menus.hpp"
 #include "valorant_import.hpp"
+#include "valorant_preview.hpp"
 
 #include "av/platform/window.hpp"
 
@@ -316,27 +317,65 @@ void Menus::settings_page(double fov, bool reflex_available)
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Import", nullptr, tab(4))) {
+            // Same preview, backup and undo as the RmlUi wizard. One menu, one preview.
+            static std::optional<ImportPreview> preview;
             if (button("Import VALORANT settings", 244, true)) {
                 try {
-                    if (valorant_running()) {
-                        throw std::runtime_error("Close VALORANT before importing.");
-                    }
+                    preview.reset();
                     const auto files = choose_files(static_cast<HWND>(window_));
                     if (!files.empty()) {
-                        if (valorant_running()) {
-                            throw std::runtime_error("Close VALORANT before importing.");
-                        }
-                        if (!import_valorant(files, settings_)) {
-                            throw std::runtime_error("No supported settings found.");
-                        }
-                        changed = true;
+                        preview = preview_valorant_import(files, settings_, true);
                     }
                 } catch (const std::exception& error) {
                     error_ = error.what();
                 }
             }
-            ImGui::TextUnformatted("Mouse and crosshair: RiotUserSettings.ini");
-            ImGui::TextUnformatted("Keybinds: BackupKeybinds.json");
+            if (has_import_backup(path_) && button("Undo last import", 244, false)) {
+                try {
+                    settings_ = undo_valorant_import(path_, default_settings_);
+                    preview.reset();
+                } catch (const std::exception& error) {
+                    error_ = error.what();
+                }
+            }
+            if (preview) {
+                if (!preview->profiles.empty() &&
+                    ImGui::BeginCombo("Crosshair profile",
+                                      preview->profiles[preview->profile].name.c_str())) {
+                    for (std::size_t i = 0; i < preview->profiles.size(); ++i) {
+                        ImGui::PushID(static_cast<int>(i));
+                        if (ImGui::Selectable(preview->profiles[i].name.c_str(),
+                                              i == preview->profile)) {
+                            try {
+                                preview = preview_valorant_import(preview->files, settings_,
+                                                                  true, i);
+                            } catch (const std::exception& error) {
+                                error_ = error.what();
+                            }
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                for (const auto& diff : preview->diffs) {
+                    ImGui::BulletText("%s: %s", diff.label.c_str(), diff.after.c_str());
+                }
+                for (const auto& warning : preview->warnings) {
+                    ImGui::TextWrapped("%s", warning.c_str());
+                }
+                if (preview->next.vsync != startup_settings_.vsync) {
+                    ImGui::TextUnformatted("VSync applies after you restart AimVal.");
+                }
+                if (preview->changed && button("Apply import", 244, true)) {
+                    try {
+                        apply_valorant_import(path_, settings_, preview->next);
+                        settings_ = preview->next;
+                        preview.reset();
+                    } catch (const std::exception& error) {
+                        error_ = error.what();
+                    }
+                }
+            }
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

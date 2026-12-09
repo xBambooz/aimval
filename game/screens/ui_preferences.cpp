@@ -76,6 +76,9 @@ UiPreferences load_ui_preferences(const fs::path& path)
         if (const auto it = doc.find("agent"); it != doc.end() && it->is_string()) {
             prefs.agent = normalize_agent(it->get<std::string>());
         }
+        if (const auto it = doc.find("hideStartupImport"); it != doc.end() && it->is_boolean()) {
+            prefs.hide_startup_import = it->get<bool>();
+        }
         if (const auto it = doc.find("skins"); it != doc.end() && it->is_object()) {
             for (const auto& [weapon, skin] : it->items()) {
                 if (skin.is_string() && !skin.get<std::string>().empty()) {
@@ -99,7 +102,7 @@ void save_ui_preferences(const fs::path& path, const UiPreferences& prefs)
         skins[weapon] = skin;
     }
     const json doc{
-        {"language", normalize_locale(prefs.language)},
+        {"language", normalize_locale(prefs.language)}, {"hideStartupImport", prefs.hide_startup_import},
         {"sfxVolume", std::clamp(prefs.sfx_volume, 0.0f, 1.0f)},
         {"agent", normalize_agent(prefs.agent)},
         {"skins", std::move(skins)},
