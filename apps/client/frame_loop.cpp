@@ -1,5 +1,6 @@
 #include "client.hpp"
 #include "av/render/scene_target.hpp"
+#include "buy_menu_input.hpp"
 #include "combat_report.hpp"
 #include "death_camera.hpp"
 #include "drill_session.hpp"
@@ -36,6 +37,7 @@
 #include <future>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <numbers>
@@ -100,6 +102,7 @@ struct Frame {
     std::optional<av::net::ShotView> remote_view;
     // Dev aid (AIMVAL_FRAME_DUMP with --auto-walk): numbered PNG of this frame.
     std::optional<unsigned> dump_index;
+    std::uint64_t buy_requested_at{};
 };
 
 void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes)
@@ -343,7 +346,9 @@ private:
             stop();
             // Bounded wait so shutdown never hangs if the render worker is stalled.
             const auto pump = [this] {
-                return window_ ? window_->pump_messages() : true;
+                // WM_CLOSE ends gameplay, but DXGI still needs messages until the worker exits.
+                if (window_) (void)window_->pump_messages();
+                return true;
             };
             const auto result = av::wait_bounded_pumping(
                 worker_.native_handle(), 5000, 50, 2000, {},
@@ -580,6 +585,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::array<std::shared_ptr<av::Viewmodel>, 3> slot_viewmodels;
     std::array<DrillSkin, 3> slot_skins;
     std::array<SlotLoadStatus, 3> slot_load_status;
+    std::array<std::string, 3> loaded_slot_weapons;
+    struct WeaponPresentation {
+        DrillSkin skin;
+        SlotLoadStatus status;
+        std::shared_ptr<av::Viewmodel> model;
+    };
+    std::map<std::string, WeaponPresentation, std::less<>> weapon_presentations;
     DrillSkin drill_skin;
     SlotLoadStatus drill_skin_status;
     std::string active_skin;
@@ -639,7 +651,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     }
     if (options.crosshair || map || viewmodel) {
         crosshair.emplace(renderer.device(), av::executable_folder(),
-                          av::sniper_scope(options.viewmodel));
+                          menus || av::sniper_scope(options.viewmodel));
     }
 
     const auto marker = [&](Frame& frame, FrameStep step, LatencyMarker name) {
@@ -930,6 +942,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
             displayed = frame.remote_view;
         }
         if (visible) {
+            if (frame.buy_requested_at && frame.viewmodel) {
+                av::log(av::LogLevel::info, std::format("Buy viewmodel presented after {:.1f} ms",
+                    (av::monotonic_ns() - frame.buy_requested_at) / 1e6));
+            }
             peak_visible_bots = std::max(peak_visible_bots, frame.visible_bots);
             results.add(frame, options.threaded,
                         options.smoke || options.latency_report || options.play_test,
@@ -1000,72 +1016,81 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         return menus->ui_prefs();
     };
-    // port: app/collection.js (equipped skin per weapon) @f74986c
-    // port: app/site/aim-viewmodel/knife.equip.json (melee draw) @f74986c
-    const auto preload_slot_viewmodels = [&](auto&& slot_weapon_fn, auto&& skin_key_fn,
-                                             auto&& viewmodel_weapon_fn, int active_slot,
-                                             const UiPreferences& preferences) {
-        slot_viewmodels = {};
-        slot_skins = {};
-        slot_load_status = {};
-        for (int slot = 0; slot < 3; ++slot) {
-            if (slot_weapon_fn(slot).empty()) continue;
-            if (slot == active_slot && viewmodel) {
-                slot_skins[slot] = drill_skin;
-                slot_load_status[slot] = drill_skin_status;
-                slot_viewmodels[slot] = viewmodel;
-                viewmodel->prepare(renderer.target(), renderer.width(), renderer.height());
-                continue;
-            }
-            const auto preference = skin_key_fn(slot);
-            auto selected = preferences.equipped_skin(preference);
-            if (preference == "melee" && selected == "default") {
-                // The Collection Tactical Knife has no pack; the generic knife pack stands in.
-                selected.clear();
-            }
-            const auto weapon = viewmodel_weapon_fn(slot);
-            const auto skin = select_drill_skin(root, {weapon.begin(), weapon.end()},
-                                                {selected.begin(), selected.end()});
-            if (skin.pack.empty()) continue;
-            const auto load_slot_pack = [&](const DrillSkin& candidate) {
-                slot_skins[slot] = candidate;
-                slot_viewmodels[slot] = std::make_shared<av::Viewmodel>(
-                    renderer.device(), candidate.pack, root, candidate.id);
-                slot_viewmodels[slot]->prepare(renderer.target(), renderer.width(), renderer.height());
-            };
-            try {
-                load_slot_pack(skin);
-            } catch (const std::exception& error) {
-                if (options.play_test || !options.viewmodel.empty()) {
-                    throw;
+    // Warm one equipped skin per gun during loading, including guns outside the current loadout.
+    const auto load_weapon = [&](std::string_view weapon, std::string_view skin_key,
+                                 std::string_view model, const UiPreferences& preferences,
+                                 bool required) -> const WeaponPresentation& {
+        if (const auto found = weapon_presentations.find(weapon);
+            found != weapon_presentations.end()) return found->second;
+
+        WeaponPresentation loaded;
+        auto selected = preferences.equipped_skin(skin_key);
+        if (skin_key == "melee" && selected == "default") selected.clear();
+        const std::wstring model_id(model.begin(), model.end());
+        const auto skin = select_drill_skin(root, model_id, {selected.begin(), selected.end()});
+        const auto load = [&](const DrillSkin& candidate) {
+            if (candidate.pack.empty()) return;
+            loaded.model = std::make_shared<av::Viewmodel>(
+                renderer.device(), candidate.pack, root, candidate.id);
+            loaded.skin = candidate;
+        };
+        try {
+            load(skin);
+        } catch (const std::exception& error) {
+            if (required && (options.play_test || !options.viewmodel.empty())) throw;
+            av::log(av::LogLevel::warning, std::format("Viewmodel pack {} failed to load: {}",
+                                                       skin.pack.string(), error.what()));
+            loaded.status = {true, error.what()};
+            const auto fallback = select_drill_skin(root, model_id, L"");
+            if (fallback.pack != skin.pack) {
+                try {
+                    load(fallback);
+                } catch (const std::exception& fallback_error) {
+                    av::log(av::LogLevel::warning, std::format(
+                        "Default viewmodel pack {} failed to load: {}",
+                        fallback.pack.string(), fallback_error.what()));
                 }
-                av::log(av::LogLevel::warning,
-                        std::format("Viewmodel pack {} failed to load for slot {}: {}",
-                                    skin.pack.string(), slot, error.what()));
-                slot_load_status[slot] = {true, error.what()};
-                slot_skins[slot] = {};
-                slot_viewmodels[slot].reset();
-                const auto fallback = select_drill_skin(root, {weapon.begin(), weapon.end()}, L"");
-                if (!fallback.pack.empty() && fallback.pack != skin.pack) {
-                    try {
-                        load_slot_pack(fallback);
-                    } catch (const std::exception& fallback_error) {
-                        av::log(av::LogLevel::warning,
-                                std::format("Default viewmodel pack {} failed to load for slot {}: {}",
-                                            fallback.pack.string(), slot, fallback_error.what()));
-                        slot_skins[slot] = {};
-                        slot_viewmodels[slot].reset();
-                    }
+            }
+        }
+        return weapon_presentations.emplace(weapon, std::move(loaded)).first->second;
+    };
+    const auto set_slot_viewmodel = [&](int slot, std::string_view weapon,
+                                        const WeaponPresentation& loaded) {
+        loaded_slot_weapons[slot] = weapon;
+        slot_skins[slot] = loaded.skin;
+        slot_load_status[slot] = loaded.status;
+        slot_viewmodels[slot] = loaded.model;
+    };
+    const auto sync_slot_viewmodels = [&](auto&& slot_weapon, auto&& skin_key,
+                                          auto&& viewmodel_weapon) {
+        for (int slot = 0; slot < 3; ++slot) {
+            const std::string_view weapon = slot_weapon(slot);
+            if (weapon == loaded_slot_weapons[slot]) continue;
+            const auto found = weapon_presentations.find(weapon);
+            if (found != weapon_presentations.end()) {
+                set_slot_viewmodel(slot, weapon, found->second);
+            } else if (weapon.empty()) {
+                set_slot_viewmodel(slot, weapon, {});
+            } else {
+                set_slot_viewmodel(slot, weapon,
+                    load_weapon(weapon, skin_key(slot), viewmodel_weapon(slot),
+                                active_ui_prefs(), true));
+            }
+        }
+    };
+    const auto warm_buy_viewmodels = [&](const UiPreferences& preferences) {
+        for (const auto& group : av::sim::buy_groups()) {
+            for (const auto gun : group.items) {
+                if (!av::sim::buy_is_armor(gun)) {
+                    load_weapon(gun, gun, gun, preferences, false);
                 }
             }
         }
     };
-    const auto preload_viewmodels = [&](const DrillSession& session) {
-        preload_slot_viewmodels(
-            [&](int slot) -> std::string_view { return session.slot_weapon(slot); },
-            [&](int slot) { return session.skin_key(slot); },
-            [&](int slot) { return session.viewmodel_weapon(slot); },
-            session.active_slot(), active_ui_prefs());
+    const auto warm_weapon_audio = [&] {
+        for (const auto& [weapon, loaded] : weapon_presentations) {
+            audio->preload(weapon, loaded.skin.id);
+        }
     };
     int armor_points = 0;
     const auto buy_key_label = [&] {
@@ -1076,16 +1101,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (code >= '0' && code <= 'Z') return std::string(1, static_cast<char>(code));
         }
         return std::string("B");
-    };
-    const auto buy_pressed = [&](const av::InputSample& sample) {
-        const auto& binds = menus->settings().binds;
-        const auto it = binds.find("buyMenu");
-        return it != binds.end() && it->is_array() &&
-            std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
-                return edge.down && std::ranges::any_of(*it, [&](const auto& code) {
-                    return code.is_number_integer() && code.template get<int>() == edge.key;
-                });
-            });
     };
     const auto drill_buy_state = [&] {
         BuyState state;
@@ -1105,39 +1120,27 @@ nlohmann::json run(const Options& options, const Settings& settings,
         state.key = buy_key_label();
         return state;
     };
-    // Load packs for every slot after a purchase changed one of them.
-    const auto reload_drill_weapons = [&] {
-        preload_slot_viewmodels(
+    const auto sync_drill_weapons = [&] {
+        sync_slot_viewmodels(
             [&](int slot) -> std::string_view { return drill->slot_weapon(slot); },
             [&](int slot) { return drill->skin_key(slot); },
-            [&](int slot) { return drill->viewmodel_weapon(slot); },
-            -1, active_ui_prefs());
+            [&](int slot) { return drill->viewmodel_weapon(slot); });
         drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
         drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
             slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
             slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
-        auto tmp = av::monotonic_ns();
-        for (int slot = 0; audio && slot < 3; ++slot) {
-            if (!drill->slot_weapon(slot).empty()) {
-                audio->preload(drill->slot_weapon(slot), slot_skins[slot].id);
-                av::log(av::LogLevel::info, std::format("TMP buy audio {} {:.1f} ms",
-                    drill->slot_weapon(slot), (av::monotonic_ns() - tmp) / 1e6));
-                tmp = av::monotonic_ns();
-            }
-        }
-        const auto& held = drill->active_weapon();
-        crosshair.emplace(renderer.device(), root,
-                          av::sniper_scope(std::wstring(held.begin(), held.end())));
-        av::log(av::LogLevel::info, std::format("TMP buy crosshair {:.1f} ms",
-            (av::monotonic_ns() - tmp) / 1e6));
     };
-    const auto start_with_carry = [&] {
-        if (drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
-                drill->id(), drill->buy_original()))) {
-            reload_drill_weapons();
-            return;
+    const auto start_with_carry = [&](bool reuse_active_viewmodel) {
+        const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
+            drill->id(), drill->buy_original()));
+        if (reuse_active_viewmodel && !carried && viewmodel) {
+            const auto& weapon = drill->active_weapon();
+            const auto it = weapon_presentations.try_emplace(weapon,
+                WeaponPresentation{drill_skin, drill_skin_status, viewmodel}).first;
+            set_slot_viewmodel(drill->active_slot(), weapon, it->second);
         }
-        preload_viewmodels(*drill);
+        sync_drill_weapons();
+        if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
     };
     bool record_saved = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
@@ -1178,7 +1181,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (audio) audio->stop_ambience();
     };
     bool awaiting_escape_release = false;
-    bool buy_from_pause = false;
+    unsigned awaiting_buy_release = 0;
     bool buy_capture_opened = false;
     // --buy-menu opens the menu in live play of this Duel scene.
     const char* buy_scene_text = std::getenv("AIMVAL_TEST_BUY_SCENE");
@@ -1187,18 +1190,22 @@ nlohmann::json run(const Options& options, const Settings& settings,
     const auto refuse_buy = [&] { buy_notice_until = av::monotonic_ns() + 2'000'000'000; };
     bool awaiting_agent_release = false;
     unsigned menu_frames = 0;
-    // AIMVAL_TEST_BUY_SCRIPT runs buy menu steps without real input, one every 1.5 s of play:
+    // AIMVAL_TEST_BUY_SCRIPT runs buy menu steps without real input:
     // open (bind edge), escape and b (window messages), buy:<item> (the menu's click path).
     std::vector<std::string> buy_script;
     if (const char* steps = std::getenv("AIMVAL_TEST_BUY_SCRIPT")) {
         std::istringstream list(steps);
         for (std::string step; std::getline(list, step, ',');) buy_script.push_back(step);
     }
+    const char* phase_setting = std::getenv("AIMVAL_TEST_BUY_PHASE");
+    const std::string_view buy_script_phase = phase_setting ? phase_setting : "";
+    const auto buy_script_interval = buy_script_phase == "freeze" ? 150'000'000 : 1'500'000'000;
     std::size_t buy_script_step = 0;
     std::uint64_t buy_script_next = 0;
     // Click to equipped time of the last gun purchase.
     std::string buy_timed_item;
     std::uint64_t buy_timed_ns = 0, buy_timed_previous = 0;
+    std::uint64_t buy_timed_frames = 0;
     double buy_timed_gap = 0;
     std::string creator_ambience_map;
     unsigned flow_step = 0;
@@ -1302,18 +1309,30 @@ nlohmann::json run(const Options& options, const Settings& settings,
         controls.available_maps = local_available_maps(drill.has_value(), controls.map, all_maps);
         return controls;
     };
+    const auto dismiss_buy_menu = [&](unsigned key) {
+        menus->close_buy_menu();
+        if (drill) drill->resume();
+        previous_frame_time = av::monotonic_ns();
+        first_game_frame = true;
+        if (key == VK_ESCAPE) awaiting_escape_release = true;
+        else awaiting_buy_release = key;
+    };
     for (std::uint64_t id = 1; !options.frames || id <= options.frames;) {
         if (menus) {
             if (online_in_summary && menus->screen() != Screen::duel_summary) {
                 online.reset();
                 online_in_summary = false;
             }
+            if (const auto close = menus->poll_buy_close(); close && menus->buy_menu_open()) {
+                dismiss_buy_menu(*close);
+            }
             if (const auto item = menus->poll_buy(); !item.empty() && menus->buy_menu_open()) {
                 const bool armor = av::sim::buy_is_armor(item);
-                if (!armor) {
+                if (!armor && !buy_script.empty()) {
                     buy_timed_item = item;
                     buy_timed_ns = buy_timed_previous = av::monotonic_ns();
                     buy_timed_gap = 0;
+                    buy_timed_frames = 0;
                 }
                 if (online) {
                     if (!online->can_buy()) {
@@ -1335,23 +1354,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
                         }
                     } else if (item != drill->active_weapon()) {
-                        stop_render_thread();
                         bought = drill->buy_weapon(item);
                         if (bought) {
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
-                            load_off_window_thread(reload_drill_weapons);
-                            if (quit_during_load) break;
+                            sync_drill_weapons();
                         }
-                        if (options.threaded) start_render_thread(id - 1);
                     }
                     auto state = drill_buy_state();
                     if (!bought) state.notice = std::string(av::sim::buyRefusedNotice);
                     menus->set_buy_state(std::move(state));
                     if (bought && !armor) {
-                        menus->close_buy_menu();
-                        drill->resume();
-                        previous_frame_time = av::monotonic_ns();
-                        first_game_frame = true;
+                        dismiss_buy_menu(0);
                     }
                 }
             }
@@ -1431,7 +1444,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             load_off_window_thread([&] {
                                 drill.emplace(root, chosen, menus->settings().rank,
                                     menus->ui_prefs().agent, menus->movement_ruleset());
-                                start_with_carry();
+                                start_with_carry(false);
                                 if (!drill_draw) {
                                     drill_draw.emplace(renderer.device(), root);
                                 }
@@ -1447,6 +1460,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             view.pitch = next_pose.camera.pitch * degrees;
                         }
                         if (audio) {
+                            if (drill) warm_weapon_audio();
                             audio->stop_ambience();
                             (void)audio->start_ambience(target_map);
                         }
@@ -1774,7 +1788,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         free_camera.reset();
                         viewmodel.reset();
                         drill_skin_status = {};
+                        loaded_slot_weapons = {};
                         slot_viewmodels = {};
+                        slot_skins = {};
+                        slot_load_status = {};
+                        weapon_presentations.clear();
                         map_environment = pose.environment;
                         online_wait_camera = pose.camera;
                         loaded_online_weapon = (connection.weapon == "any" || connection.weapon.starts_with("random-"))
@@ -1807,11 +1825,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                 online_bodies.emplace(av::sim::DrillBodies::load(
                                     root / "data/rulesets/upstream-drills.json"));
                             }
-                            preload_slot_viewmodels(
+                            sync_slot_viewmodels(
                                 [&](int slot) -> std::string_view { return loadout.weapon(slot); },
                                 [&](int slot) { return loadout.skin_key(slot); },
-                                [&](int slot) { return loadout.viewmodel_weapon(slot); },
-                                -1, preferences);
+                                [&](int slot) { return loadout.viewmodel_weapon(slot); });
+                            warm_buy_viewmodels(preferences);
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
                         });
                         if (quit_during_load) break;
@@ -1824,11 +1842,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         active_skin = drill_skin.id;
                         audio.emplace(root, playback, drill_skin.id);
                         update_audio_volume();
-                        for (int slot = 0; slot < 3; ++slot) {
-                            if (!loadout.weapon(slot).empty()) {
-                                audio->preload(loadout.weapon(slot), slot_skins[slot].id);
-                            }
-                        }
+                        warm_weapon_audio();
                         (void)audio->start_ambience(connection.map);
                         // A cold map can outlast the short join token.
                         if (!connection.local) {
@@ -1904,6 +1918,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         free_camera.reset();
                         viewmodel.reset();
                         drill_skin_status = {};
+                        loaded_slot_weapons = {};
+                        slot_viewmodels = {};
+                        slot_skins = {};
+                        slot_load_status = {};
+                        weapon_presentations.clear();
                         // A play test can read an isolated Collection selection beside its report.
                         const auto equipped = active_ui_prefs().equipped_skin(effective_weapon_utf8);
                         const auto selected = options.viewmodel.empty()
@@ -1949,7 +1968,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                     }
                                 }
                             }
-                            crosshair.emplace(renderer.device(), root, av::sniper_scope(weapon));
+                            if (!crosshair) crosshair.emplace(renderer.device(), root, true);
                         });
                         if (quit_during_load) break;
                     } else if (!drill) {
@@ -1978,11 +1997,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
-                            start_with_carry();
-                            drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
-                            drill->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
-                                slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
-                                slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
+                            start_with_carry(true);
                             active_skin = drill_skin.id;
                             if (!drill_draw) {
                                 drill_draw.emplace(renderer.device(), root);
@@ -1995,11 +2010,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         audio.emplace(root, playback, drill_skin.id);
                         update_audio_volume();
                         if (!chosen.map.empty()) (void)audio->start_ambience(chosen.map);
-                        for (int slot = 0; slot < 3; ++slot) {
-                            if (!drill->slot_weapon(slot).empty()) {
-                                audio->preload(drill->slot_weapon(slot), slot_skins[slot].id);
-                            }
-                        }
+                        warm_weapon_audio();
                         if (!kill_banner) {
                             kill_banner.emplace(renderer.device(), root);
                         }
@@ -2103,22 +2114,25 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         av::InputSample buy_script_sample;
         bool buy_script_open = false;
+        const auto* script_duel = !buy_script.empty() && online && online->client().latest().duel
+            ? &*online->client().latest().duel : nullptr;
+        const bool script_phase_ready = buy_script_phase.empty() || (script_duel &&
+            ((buy_script_phase == "freeze" && script_duel->phase == av::net::DuelPhase::freeze) ||
+             (buy_script_phase == "fight" && script_duel->phase == av::net::DuelPhase::fight)));
         if (menus && buy_script_step <= buy_script.size() && !buy_script.empty() &&
-            (online ? online->can_buy() : drill && drill->result().time > 3)) {
+            script_phase_ready && (online ? online->can_buy() : drill && drill->result().time > 3)) {
             const auto now = av::monotonic_ns();
-            if (!buy_script_next) buy_script_next = now + 1'500'000'000;
+            if (!buy_script_next) buy_script_next = now + buy_script_interval;
             if (now >= buy_script_next) {
-                buy_script_next = now + 1'500'000'000;
+                buy_script_next = now + buy_script_interval;
                 const auto step = buy_script_step < buy_script.size()
                     ? buy_script[buy_script_step] : std::string("end");
                 ++buy_script_step;
-                const auto* duel = online && online->client().latest().duel
-                    ? &*online->client().latest().duel : nullptr;
                 av::log(av::LogLevel::info, std::format(
                     "Buy script {}: menu={} pause={} capture_wanted={} phase={}", step,
                     menus->buy_menu_open(), menus->match_overlay_open(),
                     !ui_overlay,
-                    duel ? static_cast<int>(duel->phase) : -1));
+                    script_duel ? static_cast<int>(script_duel->phase) : -1));
                 if (step == "open") {
                     const auto key = menus->settings().binds.at("buyMenu").at(0).get<unsigned>();
                     buy_script_sample.edges.push_back({key, true, 0});
@@ -2135,6 +2149,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
             : options.switch_test ? switch_sample
             : options.play_test ? scripted : raw;
         marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
+        const bool suppress_escape = awaiting_escape_release;
+        const bool pressed_buy_bind = menus && std::ranges::any_of(sample.edges,
+            [&](const av::KeyEdge& edge) {
+                return edge.down && edge.key != awaiting_buy_release &&
+                    matches_buy_bind(menus->settings().binds, edge.key);
+            });
+        if (awaiting_buy_release && !(GetAsyncKeyState(awaiting_buy_release) & 0x8000)) {
+            awaiting_buy_release = 0;
+        }
         if (awaiting_escape_release && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
             awaiting_escape_release = false;
         }
@@ -2144,7 +2167,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const bool flow_pause = options.menu_flow &&
             ((flow_step == 1 && id == 7) || (flow_step == 2 && id == 13));
         if (flow_pause || std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
-            return !awaiting_escape_release && edge.down &&
+            return !suppress_escape && edge.down &&
                 std::ranges::find(exit_keys, edge.key) != exit_keys.end();
         })) {
             if (!menus) {
@@ -2160,13 +2183,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 continue;
             }
             if (menus->buy_menu_open()) {
-                menus->close_buy_menu();
-                if (drill) {
-                    menus->set_match_controls(local_match_controls());
-                    menus->open_match_overlay();
-                }
-                first_game_frame = true;
-                awaiting_escape_release = true;
+                dismiss_buy_menu(VK_ESCAPE);
                 input.drain(false);
                 continue;
             }
@@ -2199,22 +2216,20 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (menus && online) {
             const auto& duel = online->client().latest().duel;
             const bool can_buy = online->can_buy();
-            const bool pressed = buy_pressed(sample);
             if (options.buy_menu && !buy_capture_opened && can_buy &&
                 duel->phase == av::net::DuelPhase::fight && duel->round >= buy_capture_scene) {
                 buy_capture_opened = true;
                 menus->set_buy_state(duel_buy_state());
                 menus->open_buy_menu();
             } else if (menus->buy_menu_open()) {
-                if (!can_buy || pressed) {
-                    menus->close_buy_menu();
-                    first_game_frame = true;
+                if (!can_buy || pressed_buy_bind) {
+                    dismiss_buy_menu(0);
                     input.drain(false);
                     continue;
                 }
                 // The snapshot can confirm armor or a gun after the menu opened.
                 menus->set_buy_state(duel_buy_state());
-            } else if (pressed && duel && !menus->match_overlay_open()) {
+            } else if (pressed_buy_bind && duel && !menus->match_overlay_open()) {
                 if (can_buy) {
                     menus->set_buy_state(duel_buy_state());
                     menus->open_buy_menu();
@@ -2223,26 +2238,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
                 refuse_buy();
             }
-        } else if (menus && drill && (buy_pressed(sample) ||
+        } else if (menus && drill && (pressed_buy_bind ||
                    (options.buy_menu && !buy_capture_opened && drill->result().time > 3))) {
             buy_capture_opened = true;
             if (menus->buy_menu_open()) {
-                menus->close_buy_menu();
-                if (buy_from_pause) {
-                    menus->set_match_controls(local_match_controls());
-                    menus->open_match_overlay();
-                } else {
-                    drill->resume();
-                    previous_frame_time = av::monotonic_ns();
-                }
-                first_game_frame = true;
+                dismiss_buy_menu(0);
                 input.drain(false);
                 continue;
             }
             if (!drill->result().complete && !drill->result().playerDied) {
                 if (drill->buy_allowed()) {
-                    buy_from_pause = menus->match_overlay_open();
-                    if (buy_from_pause) menus->close_match_overlay();
+                    if (menus->match_overlay_open()) menus->close_match_overlay();
                     menus->set_buy_state(drill_buy_state());
                     menus->open_buy_menu();
                     input.drain(false);
@@ -2462,30 +2468,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 continue;
             }
             if (online->start_weapon() != loaded_online_weapon) {
-                stop_render_thread();
-                const auto preferences = active_ui_prefs();
-                load_off_window_thread([&] {
-                    preload_slot_viewmodels(
-                        [&](int slot) { return online->slot_weapon(slot); },
-                        [&](int slot) { return online->skin_key(slot); },
-                        [&](int slot) { return online->viewmodel_weapon(slot); },
-                        -1, preferences);
-                });
-                if (quit_during_load) break;
+                sync_slot_viewmodels(
+                    [&](int slot) { return online->slot_weapon(slot); },
+                    [&](int slot) { return online->skin_key(slot); },
+                    [&](int slot) { return online->viewmodel_weapon(slot); });
                 loaded_online_weapon = online->start_weapon();
                 online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                 online->set_inspect_clips({slot_viewmodels[0] && slot_viewmodels[0]->has_inspect(),
                     slot_viewmodels[1] && slot_viewmodels[1]->has_inspect(),
                     slot_viewmodels[2] && slot_viewmodels[2]->has_inspect()});
-                for (int slot = 0; audio && slot < 3; ++slot) {
-                    if (!online->slot_weapon(slot).empty()) {
-                        audio->preload(online->slot_weapon(slot), slot_skins[slot].id);
-                    }
-                }
-                if (options.threaded) {
-                    start_render_thread(id - 1);
-                    if (!pace_online) render_thread->begin(id);
-                }
             }
             if (staged_online_map && online->map() == staged_online_name) {
                 stop_render_thread();
@@ -2691,14 +2682,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         if (buy_timed_ns) {
             const auto now = av::monotonic_ns();
+            ++buy_timed_frames;
             buy_timed_gap = std::max(buy_timed_gap, double(now - buy_timed_previous) / 1e6);
             buy_timed_previous = now;
             const bool equipped = drill ? drill->active_weapon() == buy_timed_item
                 : online && loaded_online_weapon == buy_timed_item;
             if (equipped && presentation && slot_viewmodels[presentation->slot]) {
+                frame.buy_requested_at = buy_timed_ns;
                 av::log(av::LogLevel::info, std::format(
-                    "Buy {}: equipped in {:.1f} ms, longest frame {:.1f} ms", buy_timed_item,
-                    double(now - buy_timed_ns) / 1e6, buy_timed_gap));
+                    "Buy {}: equipped in {:.1f} ms over {} frames, longest frame {:.1f} ms",
+                    buy_timed_item, double(now - buy_timed_ns) / 1e6, buy_timed_frames,
+                    buy_timed_gap));
                 buy_timed_ns = 0;
             }
         }

@@ -1,7 +1,26 @@
 #include "crosshair.hpp"
+#include "shader_bytecode.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
+
+#include <future>
+
+TEST_CASE("shader bytecode is shared across concurrent loads and keyed by entry and profile")
+{
+    constexpr auto source = R"(
+        float4 red() : SV_Target { return float4(1, 0, 0, 1); }
+        float4 blue() : SV_Target { return float4(0, 0, 1, 1); }
+    )";
+    av::ShaderBytecode cache(source, "buy shader cache test");
+    auto concurrent = std::async(std::launch::async, [&] { return cache.get("red", "ps_5_0"); });
+    const auto red = cache.get("red", "ps_5_0");
+    REQUIRE(red->GetBufferSize() > 0);
+    CHECK(concurrent.get().Get() == red.Get());
+    CHECK(cache.get("red", "ps_5_0").Get() == red.Get());
+    CHECK(cache.get("red", "ps_4_0").Get() != red.Get());
+    CHECK(cache.get("blue", "ps_5_0").Get() != red.Get());
+}
 
 TEST_CASE("rendered crosshair uses imported ADS and error settings")
 {
