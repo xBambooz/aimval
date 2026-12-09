@@ -312,6 +312,9 @@ public:
     [[nodiscard]] const av::sim::DrillBlind& blind() const { return round_.blind(); }
     [[nodiscard]] const av::sim::FlashRules& flash_rules() const { return round_.flash_rules(); }
     [[nodiscard]] std::span<const av::sim::Triangle> blocks() const { return blocks_; }
+    [[nodiscard]] std::span<const av::sim::Triangle> render_blocks() const {
+        return render_blocks_;
+    }
     [[nodiscard]] const av::sim::ProjectileWorld* camera_world() const { return &projectiles_; }
     [[nodiscard]] std::array<float, 3> local_feet() const
     {
@@ -366,7 +369,7 @@ private:
     av::sim::MovementRules movement_;
     av::sim::WeaponRules weapons_;
     std::filesystem::path collision_path_;
-    std::vector<av::sim::Triangle> blocks_, projectile_blocks_;
+    std::vector<av::sim::Triangle> blocks_, render_blocks_, projectile_blocks_;
     av::sim::CollisionWorld collision_;
     av::sim::ProjectileWorld projectiles_, ground_;
     AngleAidSettings active_angle_aids(const PlayerSettings&) const;
