@@ -126,6 +126,62 @@ Both ways, per Ryan:
 - Agent drafts: `tools/duels/draft-setups.mjs <map>` proposes setups from the map's minimap callouts, the spawner positions in that map's drills (pre-aim spots are real angles), and collision line-of-sight checks so both sides can actually meet. Drafts land in `data/duels/<map>.draft.json` with a reason per setup.
 - Ryan's pass: Creator > Duel setups opens bundled drafts and local edits. Select a setup and side, click the map to move its spawn area, then use the height and yaw fields. Test against bot runs that setup in-process at the selected drill rank. Approve setup writes the map's approved set to `%APPDATA%/AimVal/duels/<map>.json`. Copy that file to `data/duels/` in the server's working directory and reload the cached map to publish it. Live rooms read approved setups only.
 
+### Player collision
+
+Duelists block each other like Valorant capsules (radius 0.42 each, so contact at 0.84 m, height
+1.96 m minus the crouch drop). `sim::MovementBlocker` carries an explicit radius and height; the
+drill bot clip keeps its scale rule. `DuelRoom::move_player` and the movement room build the other
+seat's blocker from the positions at the start of the tick (so both seats see the same obstacle and
+a dead player never blocks), and `OnlineSession::predict` builds it from the latest snapshot. A
+blocked player loses only the velocity into the other capsule and is pushed out at up to 12 m/s,
+so a diagonal approach slides around instead of sticking. Tests: `apps/tests/net_duel.cpp`
+("Duelists block each other..."): head on, walking into a standing player and a diagonal slide at
+0 and 60 ms, gap never below contact minus 6 cm, no per tick step above 8 cm, and no extra
+correction over the walk away baseline at 40 ms. Drill bots already block through the same path.
+
+### Always-on arena (design, not implemented)
+
+Goal: one persistent room on the game server for up to 8 players running several independent
+1v1 Duels at once on the same map, like a CS2 duel or arena plugin. Players only see, hear and hit
+their current opponent. Private Duel rooms stay as they are.
+
+Shape: an arena is a Rooms level container of pods. A pod is today's two seat `Room` with its own
+`DuelRoom` simulation, hitbox history, event stream and snapshot history, so everything that is
+per opponent (snapshots, Foley and shot events, hits, tracers, projectiles, rewind) is filtered by
+construction and the wire format of a pod stays what the client already decodes. The container owns
+the peer table (up to 8 sessions, one UDP session each) and moves a session between pods on the
+server. A session in no pairing sits in a solo pod: a `DuelRoom` in free play mode with one seat,
+so the player runs around the map and no opponent exists to see.
+
+Rules:
+
+- Pairing runs once per server tick, only when 2 or more sessions are unpaired and every one has
+  been in its solo pod for at least 1 second. Pick a random pair from the unpaired set but avoid
+  each session's last opponent when another choice exists. With exactly 3 unpaired players the
+  oldest waiter is always included, so the three rotate.
+- A new pod loads a scene through the existing `MapCache` and `maxLoadedMaps` rules. A pod
+  that cannot get the map (`MapBusy`) leaves both players unpaired and retries next second.
+- A pod ends when its session completes, a member leaves, or a member times out. The survivor goes
+  back to the unpaired set with the leaver recorded as last opponent. A session that disconnects
+  mid duel frees its seat in the container immediately; reconnect inside `peerTimeout` returns it
+  to its pod.
+- The arena never ends on its own: it has no `emptyRoomTimeout` and no `noHumanTimeout`.
+- Moving a session to a pod bumps the snapshot `generation` and the client resets prediction, as
+  on a new scene. The client finds its seat by session id, so it needs no seat in the welcome.
+
+Wire and client: `Snapshot` gets `arenaWaiting` (true in a solo pod) and the version becomes AV17,
+since an AV16 client would not decode it. The HUD shows "Waiting for opponent" while it is set.
+Joining: the lobby lists the arena as an always-on room (a fixed entry in the lobby config, with
+the player count) and issues a normal room token for it on join; the hosting menu shows it above
+the private room controls. The arena is created from the server config at startup (map, weapon
+tier, `arenaCapacity`), so a server restart keeps it without lobby help.
+
+Tests to write: pairing (random pair, no immediate rematch with a spare choice, 3 player
+rotation, 8 players make 4 pods), visibility filtering (a player in pod A never receives a
+snapshot, event or hit from pod B), join and leave mid duel (survivor re-queues, a late joiner
+pairs with them), `MapBusy` retry, and a smoke run with the server and 3 clients through
+`apps/netbot` and the existing smoke-net tools.
+
 ## Loadouts
 
 The host chooses a weapon from the Early, Mid or End tier. Both players use the selected weapon and the tier's armor. The room data is in `data/rulesets/duels.json`. The current catalog has Classic, Ghost and Sheriff in Early, Stinger, Spectre, Bulldog and Guardian in Mid, and Vandal, Phantom and Operator in End. Bandit and the KAY/O emissive variants need content support.
