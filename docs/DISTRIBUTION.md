@@ -15,7 +15,7 @@ Both small exes share one library (`apps/installer_common`: HTTP download with r
 
 ## Install flow (`AimValSetup.exe`)
 
-1. One window: install folder (default `%LOCALAPPDATA%\Programs\AimVal`, per user, no admin prompt), channel combo box (Live default, Dev), access key field while AimVal is friends only, desktop shortcut checkbox, Install.
+1. One window: install folder (default `%LOCALAPPDATA%\Programs\AimVal`, per user, no admin prompt), channel combo box (Live default, Dev), desktop shortcut checkbox, Install. Live needs no code; picking Dev asks for the Dev access code.
 2. Fetch and verify `channels.json` and the chosen channel's `manifest.json` (signature checked before anything else is read).
 3. Download the launcher and the game build files listed in the manifest, verifying each SHA-256.
 4. Download upstream content: for each file in the manifest's content list, fetch `https://raw.githubusercontent.com/unkwsr/open-aim/<commit>/<path>` and verify its Git blob hash (SHA-1 of `blob <size>\0<bytes>`, the same hash `git ls-tree` reports). Resume partial files. AimVal's servers never host Riot-derived files this way.
@@ -89,7 +89,7 @@ https://bambooz.dev/aimval/
 ```
 
 - Manifests are signed with an Ed25519 key that lives only on Ryan's PC; the public key is compiled into setup and launcher, so a compromised server cannot push code.
-- Friends-only gate: the access key from setup is sent as a header; the server checks it against a key list before serving manifests and blobs. Going public later means dropping the check.
+- Access: Live (GitHub `main`) is open to everyone. Only the Dev manifest (GitHub `dev`) needs the `X-AimVal-Access` code. Older installs still send their `X-AimVal-Key`, which the server ignores.
 - Upload order: blobs first, manifest last, so a client never sees a manifest whose files are missing.
 
 ## Publishing
