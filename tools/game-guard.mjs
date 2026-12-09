@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const names = new Set(["valorant-win64-shipping.exe", "valorant.exe", "cs2.exe", "javaw.exe"]);
-const libraries = ["\steamapps\common\\", "\riot games\valorant\\", "\epic games\\"];
+const libraries = ["\\steamapps\\common\\", "\\riot games\\valorant\\", "\\epic games\\"];
 const ps = 'Get-Process | ForEach-Object { $p = if ($_.Path) { $_.Path } else { $_.ProcessName + ".exe" }; "$($_.Id)`t$p`t$($_.MainWindowTitle)" }';
 let out = "";
 try {
