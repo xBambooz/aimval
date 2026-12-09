@@ -107,11 +107,13 @@ struct Frame {
     std::uint64_t buy_requested_at{};
 };
 
-void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes)
+void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes,
+                      const av::sim::DrillBodies& bodies)
 {
     unsigned head = 0;
-    for (const auto& shape : shapes) {
-        if (shape.zone == av::sim::HitZone::head && head < agent.head.size()) {
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+        const auto& shape = shapes[i];
+        if (shape.zone == av::sim::HitZone::head && bodies.is_skull(i) && head < agent.head.size()) {
             const auto axis = shape.orientation * av::sim::Vec3(0, 1, 0);
             agent.head[head++] = {glm::vec3(shape.center), glm::vec3(axis),
                                   float(shape.radius), float(shape.halfLength)};
@@ -2428,7 +2430,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             agent.outline = false;
                             agent.aim_pitch_enabled = false;
                         } else {
-                            place_agent_head(agent, shapes);
+                            place_agent_head(agent, shapes, drill->bodies());
                         }
                         frame.agents.push_back(agent);
                         continue;
@@ -2659,7 +2661,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                 : menus->duel_opponent_color);
                         agent.tint_enabled = options.online.kayo_tint && menus->settings().kayo_tint;
                     }
-                    place_agent_head(agent, shapes);
+                    place_agent_head(agent, shapes, *online_bodies);
                     if (const auto death = online->opponent_death_age()) {
                         agent.dead = true;
                         agent.death_age = static_cast<float>(*death);
