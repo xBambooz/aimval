@@ -95,7 +95,11 @@ struct DrillTracer {
 struct DrillDecal {
     av::sim::WallImpact impact;
     double seconds;
-    bool predicted = false;
+    double size;
+    std::optional<std::uint32_t> prediction;
+
+    static constexpr double lifetime = 2.;
+    [[nodiscard]] float opacity(double now) const;
 };
 
 // Upstream app/site/next/js/OkAdunfX.js:412-425 @ f74986c (headshot sprite).
@@ -163,8 +167,6 @@ class DrillShotEffects {
 public:
     DrillShotEffects();
     static constexpr double tracer_lifetime = .10;
-    static constexpr double impact_flash_lifetime = .075;
-    static constexpr std::size_t max_decals = 64;
 
     // The headshot atlas settings come from data/render/hit-fx.json.
     void configure(const nlohmann::json& headshot);
@@ -175,7 +177,8 @@ public:
     void expire(double seconds);
     void add(std::span<const av::sim::PelletResult>, av::sim::ViewAngles, double seconds,
              bool predicted = false, std::span<const av::sim::DrillBot> bots = {},
-             std::string_view weapon = {}, std::string_view skin = {});
+             std::string_view weapon = {}, std::string_view skin = {},
+             std::uint32_t shot_id = 0);
     void add_authoritative(const av::net::ShotEvent&, double seconds, bool own_prediction,
                            bool enemy = true);
     void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0);
@@ -193,6 +196,8 @@ public:
 private:
     bool tracer_selected(bool enemy, std::string key, std::optional<std::uint32_t> seed = {});
     void add_tracer(DrillTracer);
+    void add_decal(const av::sim::WallImpact&, const av::sim::Vec3& origin, double seconds,
+                   std::optional<std::uint32_t> prediction = {});
     TracerSettings tracer_settings_;
     std::unordered_map<std::string, std::uint32_t> tracer_counts_;
     std::vector<DrillTracer> tracers_;
