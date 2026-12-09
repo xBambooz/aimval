@@ -146,6 +146,7 @@ function devAssets(add, stage) {
         'aim-ui/collection': /^(vandal--prelude-chaos-vandal-.*|melee--champions-2024-jade-sword)\.png$/,
         'media/prelude-chaos-vandal': /\.(wav|ogg|mp3|json)$/,
         'media/kuronami-vandal': /\.(wav|ogg|mp3|json)$/,
+        'media/announcer': /\.wav$/, // Duel announcer lines
         'ui/ads/demonstone': /\.png$/,
         'ui/ads/kuronami-vandal': /\.png$/,
         'ui/hud': /\.png$/,
