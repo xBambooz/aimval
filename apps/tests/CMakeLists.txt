@@ -2,6 +2,7 @@ find_package(doctest CONFIG REQUIRED)
 
 add_executable(aimval_tests
     core_tests.cpp
+    minimap_tests.cpp
     sim_collision.cpp
     sim_movement.cpp
     sim_trace.cpp
