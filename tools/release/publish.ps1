@@ -106,10 +106,12 @@ try {
         }
     }
     if ($GitHubRemote) {
-        $expected = Invoke-Checked git @('ls-remote', '--exit-code', $GitHubRemote, 'refs/heads/main')
-        $head = Invoke-Checked git @('rev-parse', 'HEAD')
-        if (($expected -split '\s+')[0] -ne $head) {
-            throw 'GitHub main advanced during the build. Run the Dev publisher again.'
+        # Main may advance while the build runs; the built commit only has to stay on GitHub main.
+        # The next sync publishes the newer tip.
+        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote, 'refs/heads/main')
+        & git merge-base --is-ancestor HEAD FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) {
+            throw 'The built commit is no longer on GitHub main. Run the Dev publisher again.'
         }
     }
     $arguments = @($publish, $Channel, $promotion)
