@@ -386,6 +386,66 @@ void drop_legacy_duplicates(const assets::Scene& scene,
     instances = std::move(kept);
 }
 
+// openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), bF: meshes whose tops sit at the same
+// height (rounded to 1 mm) and whose footprints overlap are coplanar layers, such as paint,
+// trim and blend overlays on a floor. Biggest footprint first, each overlapping layer is lifted
+// 2 mm per layer index so the depth test has a gap to resolve instead of a tie.
+constexpr float layer_lift = .002f;
+constexpr float layer_key_step = .001f;
+
+void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned, int, bool>,
+                                                  Instance>>& instances)
+{
+    struct Entry {
+        std::size_t index;
+        BoundingBox box;
+        float area;
+    };
+    std::map<long long, std::vector<Entry>> by_height;
+    for (std::size_t i = 0; i < instances.size(); ++i) {
+        const auto box = instance_bounds(instances[i].second);
+        const float top = box.Center.y + box.Extents.y;
+        if (!std::isfinite(top)) {
+            continue;
+        }
+        by_height[std::llround(top / layer_key_step)].push_back(
+            {i, box, 4 * box.Extents.x * box.Extents.z});
+    }
+    for (auto& [height, family] : by_height) {
+        if (family.size() < 2) {
+            continue;
+        }
+        std::ranges::sort(family, [&](const Entry& a, const Entry& b) {
+            if (a.area != b.area) {
+                return a.area > b.area;
+            }
+            return instances[a.index].second.name < instances[b.index].second.name;
+        });
+        std::vector<unsigned> layer(family.size(), 0);
+        for (std::size_t a = 1; a < family.size(); ++a) {
+            std::set<unsigned> taken;
+            for (std::size_t l = 0; l < a; ++l) {
+                const auto& u = family[a].box;
+                const auto& v = family[l].box;
+                if (u.Center.x - u.Extents.x <= v.Center.x + v.Extents.x &&
+                    u.Center.x + u.Extents.x >= v.Center.x - v.Extents.x &&
+                    u.Center.z - u.Extents.z <= v.Center.z + v.Extents.z &&
+                    u.Center.z + u.Extents.z >= v.Center.z - v.Extents.z) {
+                    taken.insert(layer[l]);
+                }
+            }
+            unsigned next = 0;
+            while (taken.contains(next)) {
+                ++next;
+            }
+            layer[a] = next;
+            if (next != 0) {
+                instances[family[a].index].second.world._42 += static_cast<float>(next) * layer_lift;
+            }
+        }
+    }
+}
+
 Geometry build_geometry(const assets::Scene& scene, const json& metadata, const json& pvs,
                         bool remove_details)
 {
@@ -436,6 +496,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
     }
     drop_legacy_duplicates(scene, instances);
+    fan_overlapping_layers(instances);
     for (auto& [key, instance] : instances) {
         source_batches[key].push_back(std::move(instance));
     }
