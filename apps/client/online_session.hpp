@@ -9,6 +9,7 @@
 #include "av/net/udp_socket.hpp"
 #include "viewmodel/procedural.hpp"
 
+#include <algorithm>
 #include <bitset>
 #include <future>
 #include <map>
@@ -66,6 +67,11 @@ public:
     [[nodiscard]] SessionPresentation presentation(
         const av::MapCamera&, const std::optional<av::net::RemoteView>&) const;
     [[nodiscard]] double seconds() const { return tick_ * av::sim::tick_seconds; }
+    // Session time at render `alpha`, matching the camera interpolation (seconds() steps per tick).
+    [[nodiscard]] double render_seconds(double alpha) const
+    {
+        return (static_cast<double>(tick_) - 1 + std::clamp(alpha, 0.0, 1.0)) * av::sim::tick_seconds;
+    }
     [[nodiscard]] std::string status() const;
     [[nodiscard]] const av::net::Client& client() const { return client_; }
     [[nodiscard]] const av::sim::MovementRules& rules() const { return rules_; }

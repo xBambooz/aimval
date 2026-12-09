@@ -3,7 +3,8 @@
 ## Fix round 2026-12-09
 
 - Done and on main, no server change needed: Fast Reflex lighting matches openVaim and border walls are render-skipped with collision kept (6bf8acc5); buy stall 3461 ms to about 50 ms, B and Esc close the menu (a11e7217); openVaim muzzle flash and wall decals ported (58e08008, docs/MUZZLE_DECAL_PORT.md). Evidence: build/validation/fastreflex, buy-fix, muzzle-decals.
-- Next: blur on moving targets while the camera moves (Fast Reflex, noclip forward and back, tracking bots). Measure sharpness and rule out temporal history, motion blur, camera vs bot interpolation time base at high fps, MSAA or mips, depth prepass and cascade reuse from 5b4a9baf, bot skinning at tick rate. Then wait for Dev to publish main, redeploy the server if apps/server or net changed, run build/tmp/hosted-solo-check.ps1 and inspect the PNG, and post one HQ entry per item.
+- Done, no server change: moving target blur. Cause: drill bots were drawn at tick pose and tick clock (128 Hz) against the render time camera, so they stair-stepped on screen while tracked. Bots now draw at render time (`DrillSession::bot_draw_pose`, `render_seconds`, `OnlineSession::render_seconds` for agent animation). Single frame sharpness is the same static and moving, no TAA or motion blur exists. Evidence: build/validation/motion-blur/results.md. Dev aids: AIMVAL_FRAME_DUMP_FPS, AIMVAL_FRAME_DUMP_IDLE, AIMVAL_BOT_TICK_POSE.
+- Next: wait for Dev to publish main, run build/tmp/hosted-solo-check.ps1 and inspect the PNG, and post one HQ entry per item.
 - Ryan rule: redeploy the game server with every Dev publish that changes server code, without asking.
 
 ## openVaim 1:1 menu pass 2026-12-08
