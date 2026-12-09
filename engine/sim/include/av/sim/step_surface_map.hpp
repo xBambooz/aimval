@@ -20,10 +20,10 @@ namespace av::sim {
 class StepSurfaceMap {
 public:
     StepSurfaceMap() = default;
-    // surfaces[i] and ignorePawn[i] describe triangles[i]. Triangles the pawn ignores, steep
-    // triangles and triangles without a surface are left out. Empty spans mean none carry one.
-    StepSurfaceMap(std::span<const Triangle> triangles, std::span<const StepSurface> surfaces,
-                   std::span<const std::uint8_t> ignorePawn = {});
+    // surfaces[i] describes triangles[i]. Steep triangles and triangles without a surface are
+    // left out. Triangles the pawn collision ignores (water sheets, shells) stay in: they are the
+    // art the player stands on, and the pawn set under them has no material.
+    StepSurfaceMap(std::span<const Triangle> triangles, std::span<const StepSurface> surfaces);
 
     // Surface of the highest triangle under feet within [feet.y - below, feet.y + above], or
     // unknown_step_surface. The window above lets a shallow water sheet win over the floor.

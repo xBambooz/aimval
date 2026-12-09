@@ -1,5 +1,11 @@
 #include "av/core/step_surface.hpp"
+#include "av/sim/collision.hpp"
 #include "av/sim/step_surface_map.hpp"
+
+#include <cstdio>
+#include <format>
+#include <filesystem>
+#include <string>
 
 #include <doctest/doctest.h>
 
@@ -62,24 +68,24 @@ TEST_CASE("Step surface map returns the surface under the feet and unknown elsew
     CHECK(StepSurfaceMap{}.at({0, 0, 0}) == unknown_step_surface);
 }
 
-TEST_CASE("Step surface map skips walls, ignored triangles and unknown surfaces")
+TEST_CASE("Step surface map skips walls and unknown surfaces but keeps pawn ignored art")
 {
     const auto grass = step_surface_from_name("Grass");
     std::vector<Triangle> triangles = floor_quad(0, 2, 0, 2, 0);
     std::vector<StepSurface> surfaces{unknown_step_surface, unknown_step_surface};
-    // A wall facing x, a floor the pawn ignores, and a floor with an unknown surface.
+    // A wall facing x, a floor the pawn collision ignores (still art to stand on), and floors
+    // with an unknown surface.
     triangles.push_back({{{1, 0, 0}, {1, 3, 0}, {1, 0, 2}}});
     surfaces.push_back(grass);
     const auto ignored = floor_quad(10, 12, 0, 2, 0);
     triangles.insert(triangles.end(), ignored.begin(), ignored.end());
     surfaces.insert(surfaces.end(), 2, grass);
-    std::vector<std::uint8_t> ignore(triangles.size(), 0);
-    ignore[3] = ignore[4] = 1;
-    const StepSurfaceMap map(triangles, surfaces, ignore);
+    const StepSurfaceMap map(triangles, surfaces);
 
-    CHECK(map.empty());
+    CHECK(map.size() == 2);
     CHECK(map.at({0.5, 0, 0.5}) == unknown_step_surface);
-    CHECK(map.at({11, 0, 1}) == unknown_step_surface);
+    CHECK(map.at({1, 1, 1}) == unknown_step_surface);
+    CHECK(map.at({11, 0, 1}) == grass);
     // Mismatched surface spans carry no data rather than guessing.
     CHECK(StepSurfaceMap(triangles, std::span<const StepSurface>(surfaces).first(2)).empty());
 }
@@ -93,4 +99,43 @@ TEST_CASE("Step surface map handles triangles that span grid cells and negative 
     CHECK(map.at({-25.5, 1.5, 17.25}) == sand);
     CHECK(map.at({29.9, 1.4, -29.9}) == sand);
     CHECK(map.at({30.5, 1.5, 0}) == unknown_step_surface);
+}
+
+
+TEST_CASE("Lotus C site water steps as Water and the stone beside it as Concrete")
+{
+    // Real upstream Lotus collision and art, the same files the client loads at runtime.
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT)
+        / ".upstream/open-aim/app/site/aim-maps/jam.collision.json";
+    if (!std::filesystem::exists(path)) return;
+    const auto world = CollisionWorld::load_map(path);
+    const auto water = step_surface_from_name("Water");
+    const auto concrete = step_surface_from_name("Concrete");
+    REQUIRE(water != unknown_step_surface);
+
+    // The C site pool (Jam_Water_CSite_FloorBlendMoss_MI sheet, floor at y 1.0) and the paved
+    // floor east of it. The Duel spawn at -37, 1.0, -52.26 stands in the water.
+    CHECK(world.step_surface({-45, 1.0, -52}) == water);
+    CHECK(world.step_surface({-52, 1.0, -48}) == water);
+    CHECK(world.step_surface({-33, 1.0, -52}) == concrete);
+    CHECK(world.step_surface({-30, 1.0, -48}) == concrete);
+
+    // A walk east along z -52: water, one crossing, then stone and never water again.
+    std::string path_log;
+    bool left_water = false;
+    int crossings = 0;
+    for (double x = -48; x <= -28; x += 1) {
+        const auto surface = world.step_surface({x, 1.0, -52});
+        path_log += std::format(" {:.0f}={}", x, step_surface_name(surface));
+        if (surface == water) {
+            CHECK_FALSE(left_water);
+        } else if (!left_water) {
+            left_water = true;
+            ++crossings;
+        }
+    }
+    std::printf("Lotus walk east along z -52:%s\n", path_log.c_str());
+    CHECK(crossings == 1);
+    // Far above or below the floor nothing matches.
+    CHECK(world.step_surface({-45, 40.0, -52}) == unknown_step_surface);
 }

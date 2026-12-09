@@ -86,8 +86,36 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
   or the simple collision body material. This port reads the mesh material under the feet.
 - Regenerate: `tools/audio/extract-footstep-surfaces.ps1` writes `data/audio/footstep-surfaces.json`
   and `data/footstep-materials.json` and the wavs in `assets-local/media/footsteps/`.
-- Impacts: the same material table gives the physical material of a hit triangle. The impact
-  Wwise events and their switch are not looked up yet.
+- Shipped runtime design. No map pack format change was needed: collision is not in an AimVal
+  pack, it comes from the upstream `aim-maps/<id>.collision.json` and `<id>.glb` at runtime, so
+  there is no pack version bump or rebuild and old content simply has unknown surfaces (which
+  play Concrete).
+  - Table: CMake embeds `data/footstep-materials.json` (`engine/sim/step_material_data.hpp.in`).
+    `terrain_load.cpp` `expand_art` gives every art triangle a `StepSurface` from its GLB
+    material name (`TerrainArt::stepSurfaces`, `engine/core/include/av/core/step_surface.hpp`).
+  - Lookup: `CollisionWorld::load` builds a `StepSurfaceMap` (`engine/sim/src/step_surface_map.cpp`:
+    upward facing triangles in a 4 m horizontal grid, the highest triangle within 0.6 m below and
+    0.5 m above the feet wins) and exposes `CollisionWorld::step_surface(feet)`. NoCollision decor
+    (puddle decals) is stripped before it, so it never decides a step. Triangles the pawn
+    collision ignores stay in the map: the Lotus C site water sheet is one of them, the pawn
+    walks on a collision floor under it that has no material, and leaving them out made every
+    Lotus step read Concrete.
+  - Playback: `Bank::step_clips(cue, surface)` falls back to Concrete and then to the old upstream
+    clips. `DrillAudio::step(round, alt, lookup)` and `positioned_step(cue, weapon, source,
+    surface)` take the surface; `drill_session.cpp` and `online_session.cpp` pass
+    `collision.step_surface`. Remote players use the same lookup on the foley position, which
+    is the pawn feet, so no `FoleyCue` or network change was needed.
+  - Trace: `AIMVAL_AUDIO_TRACE=1` prints `surface=<name> clip=<path>` for each step and landing
+    (`unknown` when the map has no surface there).
+- Evidence (2026-12-09): tests are `apps/tests/sim_step_surface_tests.cpp` (including real Lotus
+  collision: Water in the C site pool, Concrete on the stone east of it) and three cases at the end
+  of `apps/tests/audio_tests.cpp`. A scripted Release client walk on Lotus (volume 0, secondary
+  monitor, `--play-test` with `--auto-walk`, spawn moved into the pool) logged `surface=Water` with
+  `media/footsteps/water/run_*.wav` clips, then `surface=Concrete` after x -34
+  (`build/validation/surface-audio/lotus-steps.log` in the main checkout).
+- Impacts, not done: `StepSurfaceMap::at(hit point)` already answers the physical material under
+  a hit point, so impact audio can reuse it. The impact Wwise events and their switch are not
+  looked up yet.
 
 ## ADS spray
 
