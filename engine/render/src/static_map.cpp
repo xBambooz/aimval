@@ -650,6 +650,7 @@ struct StaticMap::Impl {
     std::vector<unsigned> visible_opaque;
     unsigned pvs_names{};
     unsigned pvs_missing{};
+    std::pair<std::vector<std::string>, std::vector<std::string>> pvs_dump;
     ComPtr<ID3D11InputLayout> layout;
     std::array<std::array<ComPtr<ID3D11RasterizerState>, 2>, 3> raster;
     std::array<ComPtr<ID3D11BlendState>, 3> blend;
@@ -721,6 +722,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     batches = geometry.batches;
     pvs_names = geometry.pvs_total;
     pvs_missing = geometry.pvs_unmatched;
+    pvs_dump = {geometry.pvs_baked_only, geometry.pvs_group_only};
     transparent.reserve(batches.size());
     create_shadow();
     const SmallDecoder decoder(dev, screen_vs.Get(), decode_ps.Get());
@@ -1258,6 +1260,11 @@ unsigned StaticMap::pvs_batch_names() const { return impl_->pvs_names; }
 
 unsigned StaticMap::pvs_unmatched_names() const { return impl_->pvs_missing; }
 
+std::pair<std::vector<std::string>, std::vector<std::string>> StaticMap::pvs_name_dump() const
+{
+    return impl_->pvs_dump;
+}
+
 std::vector<unsigned> StaticMap::pvs_hidden_batches(const std::array<float, 3>& eye) const
 {
     std::vector<unsigned> result;
@@ -1683,7 +1690,8 @@ const char* map_pass_name(MapPass pass)
 }
 
 struct MapGpuProfiler::Impl {
-    explicit Impl(ID3D11Device* device, unsigned history) : slots(std::max(1u, history))
+    explicit Impl(ID3D11Device* device, unsigned history, unsigned limit)
+        : slots(std::max(1u, history)), sample_limit(limit)
     {
         for (auto& slot : slots) {
             slot.disjoint = make_query(device, D3D11_QUERY_TIMESTAMP_DISJOINT);
@@ -1775,11 +1783,19 @@ struct MapGpuProfiler::Impl {
         }
         sample.span_ms = static_cast<float>((last - first) * scale);
         samples.push_back(sample);
+        ++samples_recorded;
+        if (sample_limit) {
+            std::erase_if(samples, [&](const MapPassSample& value) {
+                return frame - value.frame > sample_limit;
+            });
+        }
         return true;
     }
 
     std::vector<Slot> slots;
     std::vector<MapPassSample> samples;
+    unsigned sample_limit{};
+    unsigned samples_recorded{};
     unsigned next_slot{};
     unsigned frame{};
     int recording{-1};
@@ -1791,8 +1807,8 @@ struct MapGpuProfiler::Impl {
     unsigned wait_failures{};
 };
 
-MapGpuProfiler::MapGpuProfiler(ID3D11Device* device, unsigned history)
-    : impl_(std::make_unique<Impl>(device, history))
+MapGpuProfiler::MapGpuProfiler(ID3D11Device* device, unsigned history, unsigned sample_limit)
+    : impl_(std::make_unique<Impl>(device, history, sample_limit))
 {
 }
 
@@ -1804,6 +1820,7 @@ void MapGpuProfiler::begin_frame(ID3D11DeviceContext* context)
     if (m.recording >= 0) {
         return;
     }
+    const auto frame = m.frame++;
     auto& slot = m.slots[m.next_slot];
     if (slot.pending && !m.collect_slot(context, slot, false)) {
         ++m.skipped_frames;
@@ -1811,7 +1828,7 @@ void MapGpuProfiler::begin_frame(ID3D11DeviceContext* context)
     }
     m.recording = static_cast<int>(m.next_slot);
     slot.marks.fill(0);
-    slot.frame = m.frame++;
+    slot.frame = frame;
     slot.pending = true;
     ++m.begun_frames;
     context->Begin(slot.disjoint.Get());
@@ -1873,9 +1890,9 @@ unsigned MapGpuProfiler::collect(ID3D11DeviceContext* context, bool wait)
         if (!slot.pending) {
             continue;
         }
-        const auto before = m.samples.size();
+        const auto before = m.samples_recorded;
         if (m.collect_slot(context, slot, wait)) {
-            added += static_cast<unsigned>(m.samples.size() - before);
+            added += m.samples_recorded - before;
         }
     }
     return added;
@@ -1896,6 +1913,7 @@ void MapGpuProfiler::reset(ID3D11DeviceContext* context)
             [](const Impl::Slot& slot) { return slot.pending; }), true);
     }
     m.samples.clear();
+    m.samples_recorded = 0;
     m.skipped_frames = 0;
     m.disjoint_frames = 0;
     m.begun_frames = 0;

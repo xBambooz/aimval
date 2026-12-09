@@ -368,9 +368,6 @@ void PlayerScreens::apply_translations()
         translate_id("nav-collection", "Collection");
         translate_id("nav-settings", "Settings");
         translate_id("nav-quit", "Quit");
-    } else if (screen_ == Screen::loading) {
-        translate_id("loading-status", "Loading map and drill");
-        translate_id("loading-phase", "Preparing");
     } else if (screen_ == Screen::pause) {
         translate_id("pause-title", "Paused");
         translate_id("btn-resume", "Resume");
@@ -455,6 +452,65 @@ bool PlayerScreens::has_asset(std::string_view virtual_path) const
         return false;
     }
     return ui_.has_asset(virtual_path);
+}
+
+// openVaim split loading screen: title, minimap and stages left, map art right.
+void PlayerScreens::update_loading()
+{
+    const bool room = screen_ == Screen::connecting;
+    const bool changing = !room && !menus_.connecting_map.empty();
+    const auto map = !menus_.connecting_map.empty() ? menus_.connecting_map
+        : room ? menus_.room_request.map : menus_.selected().map;
+    const auto map_label = map.empty() ? std::string{} : t(menus_.map_name(map));
+    set_text(document_, "drill-name", room || changing
+        ? (map_label.empty() ? t("Duel") : map_label) : markup(menus_.selected().name));
+
+    // port: app/site/next/js/ChJ6FlD4.js loading-art-v1 @91eb5be.
+    const std::string special = room ? "duel"
+        : map.starts_with("aimrush") ? "aimrush" : map == "fastreflex" ? "fastaim" : "";
+    std::string image;
+    if (!special.empty()) {
+        const auto key = "local/loading/maps/" + special + ".cover.webp";
+        if (has_asset(key)) image = "/" + key;
+    }
+    if (image.empty()) image = cover(map);
+    const auto show = [&](const char* id, bool visible) {
+        if (auto* element = document_->GetElementById(id)) {
+            element->SetProperty("display", visible ? "block" : "none");
+        }
+    };
+    if (auto* art = document_->GetElementById("cover"); art && !image.empty()) {
+        art->SetAttribute("src", image);
+    }
+    show("cover", !image.empty());
+    show("cover-fallback", image.empty());
+    if (image.empty() && !map_label.empty()) set_text(document_, "cover-fallback", map_label);
+    const auto plan = "aim-maps/" + map + ".minimap.png";
+    const bool has_plan = !map.empty() && has_asset(plan);
+    if (auto* minimap = document_->GetElementById("minimap"); minimap && has_plan) {
+        minimap->SetAttribute("src", "/" + plan);
+    }
+    show("minimap", has_plan);
+
+    const std::vector<std::string_view> steps = room
+        ? std::vector<std::string_view>{"Connecting to room", "Loading map", "Waiting for players"}
+        : changing ? std::vector<std::string_view>{"Loading map", "Entering"}
+        : std::vector<std::string_view>{"Loading map", "Preparing drill", "Entering"};
+    const int count = static_cast<int>(steps.size());
+    const int step = std::clamp(menus_.loading_step, 0, count - 1);
+    set_text(document_, "loading-status", t(steps[step]));
+    std::string list;
+    for (int i = 0; i < count; ++i) {
+        list += std::format("<div class='loading-step {}'><span>{}</span>{}</div>",
+                            i == step ? "es-text" : i < step ? "es-soft" : "es-muted",
+                            i + 1, t(steps[i]));
+    }
+    set_text(document_, "loading-steps", list);
+    if (auto* fill = document_->GetElementById("loading-fill")) {
+        const float value = menus_.loading_fill >= 0 ? menus_.loading_fill
+                                                     : (step + .5f) / count;
+        fill->SetProperty("width", std::format("{:.0f}%", std::clamp(value, 0.f, 1.f) * 100));
+    }
 }
 
 void PlayerScreens::update_duel_lobby()
@@ -860,61 +916,15 @@ void PlayerScreens::update_content()
         return;
     }
 
-    if (screen_ == Screen::connecting) {
-        set_text(document_, "drill-name", t("Connecting to room..."));
-        const auto map = menus_.connecting_map.empty() ? menus_.room_request.map
-                                                        : menus_.connecting_map;
-        const auto image = cover(map);
-        auto* art = document_->GetElementById("cover");
-        auto* fallback = document_->GetElementById("cover-fallback");
-        if (art) {
-            if (!image.empty()) {
-                art->SetAttribute("src", image);
-                art->SetProperty("display", "block");
-            } else {
-                art->SetProperty("display", "none");
-            }
-        }
-        if (fallback) {
-            fallback->SetProperty("display", "none");
-        }
-        for (const char* id : {"loading-map", "loading-row", "loading-track"}) {
-            if (auto* element = document_->GetElementById(id)) {
-                element->SetProperty("display", "none");
-            }
-        }
+    if (screen_ == Screen::loading || screen_ == Screen::connecting) {
+        update_loading();
         return;
     }
 
     const auto& drill = menus_.selected();
     set_text(document_, "drill-name", markup(drill.name));
 
-    if (screen_ == Screen::loading) {
-        const int rank = std::clamp(menus_.settings_.rank, 0, int(ranks.size()) - 1);
-        set_text(document_, "loading-map",
-                 std::format("{} | {} | {}", t(menus_.map_name(drill.map)),
-                             t(title_case(drill.weapon)), t(ranks[rank])));
-        const auto image = cover(drill.map);
-        auto* art = document_->GetElementById("cover");
-        auto* fallback = document_->GetElementById("cover-fallback");
-        if (!image.empty()) {
-            if (art) {
-                art->SetAttribute("src", image);
-                art->SetProperty("display", "block");
-            }
-            if (fallback) {
-                fallback->SetProperty("display", "none");
-            }
-        } else {
-            if (art) {
-                art->SetProperty("display", "none");
-            }
-            if (fallback) {
-                fallback->SetInnerRML(t(menus_.map_name(drill.map)));
-                fallback->SetProperty("display", "block");
-            }
-        }
-    } else if (screen_ == Screen::results) {
+    if (screen_ == Screen::results) {
         const auto& result = menus_.result_;
         set_text(document_, "verdict", t(verdict_label(result.end_reason)));
         set_text(document_, "time", std::format("{:.1f} s", result.seconds));

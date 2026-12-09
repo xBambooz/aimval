@@ -334,6 +334,7 @@ TEST_CASE("1.5.0 video split settings keep upstream defaults and migrate Potato"
     CHECK_FALSE(defaults.few_map_lamps);
     CHECK_FALSE(defaults.flat_map_textures);
     CHECK(defaults.map_culling);
+    CHECK_FALSE(defaults.profile_passes);
     CHECK(defaults.bot_ragdoll);
     CHECK(defaults.sun_shadows);
     const auto normal = video_split_effect(video_split_settings(defaults));
@@ -349,6 +350,7 @@ TEST_CASE("1.5.0 video split settings keep upstream defaults and migrate Potato"
         settings.few_map_lamps = value;
         settings.flat_map_textures = value;
         settings.map_culling = value;
+        settings.profile_passes = value;
         settings.bot_ragdoll = value;
         settings.sun_shadows = value;
         save_player_settings(path, settings);
@@ -356,6 +358,7 @@ TEST_CASE("1.5.0 video split settings keep upstream defaults and migrate Potato"
         CHECK(loaded.few_map_lamps == value);
         CHECK(loaded.flat_map_textures == value);
         CHECK(loaded.map_culling == value);
+        CHECK(loaded.profile_passes == value);
         CHECK(loaded.bot_ragdoll == value);
         CHECK(loaded.sun_shadows == value);
     }

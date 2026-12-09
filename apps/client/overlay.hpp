@@ -8,6 +8,7 @@
 #include <vector>
 #include <cmath>
 #include <optional>
+#include <nlohmann/json_fwd.hpp>
 
 struct ImGuiContext;
 struct ImFont;
@@ -176,7 +177,8 @@ public:
     void draw(const av::D3D11Renderer& renderer, const av::Latency& latency,
               double frame_ms, std::int64_t dx, std::int64_t dy,
               const OverlayNetworkStats& network, std::optional<float> damage_angle = {},
-              int frame_meter = 1, bool minimap = false);
+              int frame_meter = 1, bool minimap = false,
+              const nlohmann::json* pass_timings = nullptr);
 
 private:
     ImGuiContext* context_{};

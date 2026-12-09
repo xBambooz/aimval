@@ -93,3 +93,10 @@ All batches touch shared render code, so drills and Duels get the same gain. Ver
 
 1. Where exactly does Ryan see 380 fps (map, spot, drill or Duel, resolution)? **Recommended**: ship B1 first and ask him for one overlay screenshot.
 2. The live harness's scripted input costs 1 to 1.6 ms on the sim thread. Should the perf play test use a no-input mode? **Recommended**: yes, add `--perf-idle` that holds the pose without the autopilot.
+
+## Results, 2026-12-08
+
+- B1 shipped: `--profile-passes`, the "Pass timings" setting, `passTimings` in `--out`, and `--perf-idle` (no autopilot, no frame cap).
+- B2 not done. 151 of the 193 unmatched Ascent names are `al-cluster:` names from upstream's texture-array merge (`BiMsX6Xn.js`, `fF`, `AF`, `__aimSplitMapBatch`). Matching them means porting that batcher, including shared geometry identity (instance counts differ today).
+- B3 tried and reverted. Forcing only blend and bias batches passed the 106 default probes on 9 maps, but 2410 Ascent probes showed changed pixels in 19 views against 5 with the old rules, and frame time did not move (median p50 1.302 to 1.294 ms).
+- B4 and B5 not started. `--verify-pvs <map> --dump` lists both sides of the name mismatch.

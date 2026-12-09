@@ -23,6 +23,9 @@ struct Options {
     bool stretched{};
     bool vsync{};
     bool smoke{};
+    bool perf_idle{};
+    bool pvs_dump{};
+    bool profile_passes{};
     bool latency_report{};
     MapMode map_mode{};
     bool hold_bench_poses{};

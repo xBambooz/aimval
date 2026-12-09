@@ -5,6 +5,7 @@
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -52,7 +53,7 @@ Overlay::~Overlay()
 void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency,
                    double frame_ms, std::int64_t dx, std::int64_t dy,
                    const OverlayNetworkStats& network, std::optional<float> damage_angle,
-                   int frame_meter, bool minimap)
+                   int frame_meter, bool minimap, const nlohmann::json* pass_timings)
 {
     auto* previous = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(context_);
@@ -174,6 +175,21 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
             draw->AddText(small_font, small_size, {x + pad, y + pad + headline_h + line},
                           meter_text, worst.c_str());
         }
+    }
+    if (pass_timings && pass_timings->is_object()) {
+        ImGui::SetNextWindowPos(ImVec2(8.f * scale, 420.f * scale));
+        constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav;
+        ImGui::Begin("Pass timings", nullptr, flags);
+        ImGui::TextUnformatted("Pass                     p50 ms   p99 ms");
+        for (const auto& [name, timing] : pass_timings->items()) {
+            if (timing.contains("p50_ms")) {
+                ImGui::Text("%-24s %7.3f  %7.3f", name.c_str(),
+                            timing.at("p50_ms").get<double>(), timing.at("p99_ms").get<double>());
+            }
+        }
+        ImGui::End();
     }
 #ifdef AV_DEV_OVERLAY
     ImGui::SetNextWindowPos(ImVec2(304.f * scale, 40.f * scale));
