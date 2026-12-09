@@ -198,8 +198,8 @@ private:
     };
     struct MinimapConstants {
         std::array<float, 4> rect{};      // center x, center y, half w, half h (NDC)
-        std::array<float, 4> player_uv{}; // u0, v0, cos(yaw), sin(yaw)
-        std::array<float, 4> scale_uv{};  // radius_m * scaleU, radius_m * scaleV, 0, 0
+        std::array<float, 4> player_uv{}; // u0, v0, cos(rotation), sin(rotation)
+        std::array<float, 4> scale_uv{};  // UV radius, facing x/y, cone radius
     };
 
     void load_sprites();
@@ -235,7 +235,6 @@ private:
 
     Sprite ammo_icon_;
     Sprite player_arrow_;
-    Sprite minimap_backing_;
     Sprite bottom_outline_;
     Sprite bottom_separator_;
     Sprite charge_ornament_;

@@ -181,8 +181,8 @@ constexpr char sprite_shader[] = R"(
 constexpr char minimap_shader[] = R"(
     cbuffer Minimap : register(b0) {
         float4 rect;      // xy center NDC, zw half-size NDC
-        float4 player_uv; // xy player uv, z cos(yaw), w sin(yaw)
-        float4 scale_uv;  // xy radius_m * scaleU / scaleV
+        float4 player_uv; // xy player uv, zw cos/sin of map rotation
+        float4 scale_uv;  // x UV radius, yz facing, w cone radius
     };
     Texture2D map_tex : register(t0);
     SamplerState map_samp : register(s0);
@@ -206,7 +206,7 @@ constexpr char minimap_shader[] = R"(
         const float edge_aa = smoothstep(1.0, 0.985, r);
         float4 out_col = float4(0.095, 0.110, 0.105, 0.985);
 
-        // Rotate screen offset (sy < 0 is forward) into world XZ then map UV.
+        // Invert the canvas rotation into the unrotated map image UV.
         const float cos_y = player_uv.z;
         const float sin_y = player_uv.w;
         const float wx = vertex.local.x * cos_y + vertex.local.y * sin_y;
@@ -478,7 +478,6 @@ void IngameHud::load_sprites()
 {
     (void)load_sprite("ui/hud/ammo_icon.png", ammo_icon_);
     (void)load_sprite("ui/hud/minimap_player.png", player_arrow_);
-    (void)load_sprite("ui/hud/minimap_backing.png", minimap_backing_);
     (void)load_sprite("ui/hud/frames/bottom_outline.png", bottom_outline_);
     (void)load_sprite("ui/hud/frames/bottom_separator.png", bottom_separator_);
     (void)load_sprite("ui/hud/frames/charge_ornament.png", charge_ornament_);
@@ -808,12 +807,10 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
 
-
-
     const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
     const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
     const float rotation = minimap_rotation(data.player_yaw, data.minimap_rotates,
-                                              minimap_quarter_turns(data.map_id));
+                                             minimap_quarter_turns(data.map_id));
     const double pixels_per_uv = 1.5 * data.minimap_zoom * scale / scale_u_;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
