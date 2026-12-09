@@ -124,6 +124,7 @@ struct PlayerSettings {
     std::string duel_weapon{"vandal"};
     int duel_bot_rank{};
     int duel_color{};
+    std::string duel_name{"Player"};
     // "valorant" applies data/rulesets/valorant.json over upstream movement.
     std::string movement_ruleset{"valorant"};
     bool kayo_tint{true};
