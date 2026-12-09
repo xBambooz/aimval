@@ -29,14 +29,20 @@ if(AIMVAL_TEST_PUBLIC_KEY)
         AIMVAL_TEST_INSTALL_ROOT=L"${PROJECT_SOURCE_DIR}/build/tmp/install-test")
 endif()
 
-add_library(av_installer_common STATIC
+set(installer_common_sources
     download.cpp
     files.cpp
     manifest.cpp
     protocol.cpp
+    dev_access.cpp
     "${monocypher_SOURCE_DIR}/src/monocypher.c"
     "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c"
 )
+add_library(av_installer_common STATIC ${installer_common_sources})
+add_library(av_installer_common_client STATIC ${installer_common_sources})
+target_include_directories(av_installer_common_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+    PRIVATE "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
+target_link_libraries(av_installer_common_client PRIVATE bcrypt winhttp nlohmann_json::nlohmann_json)
 set_property(TARGET av_installer_common PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_include_directories(av_installer_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -44,5 +50,7 @@ target_include_directories(av_installer_common PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(av_installer_common PRIVATE bcrypt winhttp nlohmann_json::nlohmann_json)
 if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(av_installer_common PRIVATE
+        AIMVAL_TEST_PUBLIC_KEY="${AIMVAL_TEST_PUBLIC_KEY}")
+    target_compile_definitions(av_installer_common_client PRIVATE
         AIMVAL_TEST_PUBLIC_KEY="${AIMVAL_TEST_PUBLIC_KEY}")
 endif()
