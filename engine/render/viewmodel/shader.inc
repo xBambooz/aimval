@@ -351,7 +351,9 @@ float4 ps_emissive(Pixel i) : SV_Target {
         float m = glowMask.x < 1.5 ? glow.g : color.a;
         emitMask = m.xxx;
     }
-    return float4(emissive.rgb * emitTint * emitMask, 0);
+    // Arm panels share the main pass normalization: the raw HDR gain would bloom a picked
+    // team color to white on skins that run the effects pass.
+    return float4(display_emission(emitTint, emitMask), 0);
 }
 
 // Skin ADS ring: white core and tinted glow from a soft mask. emissive is hue and visibility.
