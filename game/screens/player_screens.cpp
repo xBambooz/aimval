@@ -365,12 +365,14 @@ void PlayerScreens::apply_translations()
     const auto translate_id = [&](const char* id, std::string_view fallback) {
         set_text(document_, id, t(fallback));
     };
+    for (const auto& [id, label] : {std::pair{"nav-lobby-l", "VALORANT Training"},
+             std::pair{"nav-creator-l", "Creator"}, std::pair{"nav-online-l", "Online"},
+             std::pair{"nav-collection-l", "Collection"},
+             std::pair{"nav-settings-l", "Settings"}}) {
+        translate_id(id, label);
+    }
     if (screen_ == Screen::drills) {
-        translate_id("brand-title", "VALORANT Training");
         translate_id("quick-start", "Quick start");
-        translate_id("nav-creator", "Creator");
-        translate_id("nav-collection", "Collection");
-        translate_id("nav-settings", "Settings");
         translate_id("nav-quit", "Quit");
     } else if (screen_ == Screen::pause) {
         translate_id("pause-title", "Paused");
@@ -397,12 +399,7 @@ void PlayerScreens::apply_translations()
     } else if (screen_ == Screen::settings) {
         translate_id("settings-title", "Settings");
         translate_id("nav-back", "Back");
-        translate_id("nav-lobby", "Drills");
-        translate_id("nav-collection", "Collection");
     } else if (screen_ == Screen::collection) {
-        translate_id("col-title", "Collection");
-        translate_id("nav-lobby", "Drills");
-        translate_id("nav-settings", "Settings");
         translate_id("nav-quit", "Quit");
     } else if (screen_ == Screen::agent_picker) {
         translate_id("ap-title", "Pick your agent");
@@ -850,6 +847,7 @@ void PlayerScreens::update_content()
         }
     }
     apply_translations();
+    set_text(document_, "tb-sens-val", std::format("{:.3f}", menus_.settings_.sensitivity));
     if (screen_ == Screen::match_overlay) {
         return;
     }
@@ -1539,6 +1537,11 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         if (!open_updates_notes(running_build_version(av::executable_folder()))) {
             menus_.error("Could not open the AimVal launcher.");
         }
+    } else if (action == "bar-sens") {
+        const double step = element->GetAttribute<double>("step", 0.0);
+        menus_.settings_.sensitivity =
+            std::clamp(menus_.settings_.sensitivity + step, 0.001, 10.0);
+        menus_.save();
     } else if (action == "settings-back") {
         menus_.return_from_settings();
     } else if (action == "overlay-resume") {

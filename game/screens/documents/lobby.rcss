@@ -31,7 +31,7 @@
 .ml-side {
     position: relative;
     z-index: 2;
-    width: 390px;
+    width: 400px;
     flex-shrink: 0;
     height: 100%;
     display: flex;
@@ -45,7 +45,7 @@
     position: relative;
     flex-shrink: 0;
     width: 100%;
-    height: 136px;
+    height: 144px;
     padding: 0;
     margin: 0;
     border-width: 0;
@@ -66,7 +66,7 @@
     position: absolute;
     top: 10px;
     right: 16px;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: normal;
     padding-bottom: 2px;
     border-bottom-width: 1px;
@@ -83,13 +83,13 @@
 }
 
 .ml-banner-icon {
-    width: 48px;
-    height: 48px;
+    width: 58px;
+    height: 58px;
     flex-shrink: 0;
 }
 
 .ml-banner-name {
-    font-size: 28px;
+    font-size: 36px;
     font-weight: bold;
     line-height: 1.05;
     white-space: nowrap;
@@ -98,7 +98,7 @@
 }
 
 .ml-banner-count {
-    font-size: 13px;
+    font-size: 15px;
     font-weight: normal;
     margin-left: auto;
     white-space: nowrap;
@@ -109,8 +109,8 @@
     flex-shrink: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 8px;
-    padding: 8px 16px 6px;
+    gap: 4px 20px;
+    padding: 10px 27px 8px;
 }
 
 .ml-tab {
@@ -118,7 +118,7 @@
     margin: 0;
     border-width: 0;
     border-bottom-width: 2px;
-    font-size: 12px;
+    font-size: 15px;
     font-weight: normal;
     background-color: transparent;
     white-space: nowrap;
@@ -137,8 +137,8 @@
 
 .ml-row {
     width: 100%;
-    min-height: 58px;
-    padding: 10px 22px;
+    min-height: 67px;
+    padding: 10px 27px;
     margin: 0;
     border-width: 0;
     display: flex;
@@ -159,7 +159,7 @@
 }
 
 .ml-row-title {
-    font-size: 16px;
+    font-size: 19px;
     font-weight: bold;
     line-height: 1.15;
     white-space: nowrap;
@@ -170,7 +170,7 @@
 .ml-row-sub {
     display: flex;
     gap: 10px;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: normal;
     line-height: 1.25;
 }
@@ -196,8 +196,8 @@
 
 .ml-under {
     flex-shrink: 0;
-    height: 48px;
-    padding: 0 22px;
+    height: 52px;
+    padding: 0 27px;
     border-top-width: 1px;
     display: flex;
     align-items: center;
@@ -491,8 +491,8 @@
     position: relative;
     z-index: 2;
     flex-shrink: 0;
-    min-height: 124px;
-    padding: 16px 32px;
+    min-height: 188px;
+    padding: 18px 38px;
     border-top-width: 1px;
     display: flex;
     align-items: center;
