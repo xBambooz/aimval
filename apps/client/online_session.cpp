@@ -740,6 +740,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     kills_.clear();
     aim_spring_.step(static_cast<float>(elapsed));
     land_shake_.advance(static_cast<float>(elapsed));
+    hit_roll_.advance(static_cast<float>(elapsed));
     slot_keys_ = {
         hud_keybind_label(player.binds, "equipPrimary", "1"),
         hud_keybind_label(player.binds, "equipSecondary", "2"),
@@ -942,6 +943,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             previous_movement_ = self->movement;
             aim_spring_.reset();
             land_shake_.reset();
+            hit_roll_.reset();
             last_spring_yaw_ = view_.yaw;
             last_spring_pitch_ = view_.pitch;
             // A new scene unscopes, but not an aim pressed on this frame or still held down.
@@ -1051,6 +1053,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         }
         if (!previous_movement_.grounded && client_.predicted().movement.grounded) {
             land_shake_.trigger(static_cast<float>(std::max(0.0, -previous_movement_.velocity.y)));
+            if (av::sim::tag_scale(client_.predicted().movement) < 1.0) {
+                hit_roll_.on_land_tagged(static_cast<float>(std::max(0.0, -previous_movement_.velocity.y)),
+                                         hit_roll_.next_phase());
+            }
         }
         if (predicted_shot_) {
             fired = true;
@@ -1278,6 +1284,10 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
             if (hit->victim < last_hit_.size()) last_hit_[hit->victim] = LastHit{hit->shot, hit->origin, hit->point};
             if (hit->victim == seat) {
                 shot_effects_.damage_from(vector(hit->origin), seconds());
+                const auto shooter_slot = hit->shooter < snapshot.players.size() ? snapshot.players[hit->shooter].weapon.slot : 0;
+                const auto shooter_weapon = shooter_slot ? remote_slot_weapon(int(shooter_slot) - 1) : remote_start_weapon();
+                hit_roll_.on_hit(shooter_weapon, hit->zone == static_cast<std::uint8_t>(av::sim::HitZone::head),
+                                 hit_roll_.next_phase());
             } else if (hit->shooter == seat) {
                 const auto zone = hit->zone <= static_cast<std::uint8_t>(av::sim::HitZone::legs)
                     ? static_cast<av::sim::HitZone>(hit->zone)
@@ -1394,9 +1404,10 @@ av::MapCamera OnlineSession::camera(double fov, double a) const
     const double zoom_mag = std::lerp(previous_gun_.zoomMagnification, gun_.zoomMagnification, interp);
     const auto zoom_fov = 2 * std::atan(std::tan(fov * radians / 2) / zoom_mag) / radians;
     const auto shake = land_shake_.sample();
+    const auto roll = hit_roll_.sample();
     return {{float(eye.x), float(eye.y) + shake.eye_y_m, float(eye.z)},
-            float(view_.yaw * radians + cam_yaw),
-            float(view_.pitch * radians + cam_pitch), float(zoom_fov), shake.roll_rad};
+            float(view_.yaw * radians + cam_yaw) + roll.yaw_rad,
+            float(view_.pitch * radians + cam_pitch) + roll.pitch_rad, float(zoom_fov), shake.roll_rad + roll.roll_rad};
 }
 
 av::ViewmodelInput OnlineSession::weapon_view() const

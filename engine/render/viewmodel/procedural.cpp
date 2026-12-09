@@ -23,6 +23,16 @@ constexpr float kLandShakeRollDeg = 0.5f;
 
 constexpr float kMeleeAirTau = 0.045f;
 
+// Blueprints/Weapons/*HitRollEffect (LegacyCameraShake): duration, blend in, blend out, pitch, yaw, roll (deg).
+constexpr std::array<HitRollParams, 6> kHitRolls{{
+    {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {0.2f, 0.05f, 0.15f, 4.5f, 0.35f, 5.0f},
+    {0.225f, 0.0375f, 0.2625f, 3.25f, 0.225f, 4.0f},
+    {0.15f, 0.0375f, 0.2625f, 2.75f, 0.225f, 1.75f},
+    {0.175f, 0.025f, 0.15f, 3.0f, 0.35f, 2.0f},
+    {0.4f, 0.025f, 0.375f, -3.0f, 0.5f, 12.0f},
+}};
+
 float landing_curve_scale(float speed_mps)
 {
     const float cm_s = std::max(0.0f, speed_mps) * 100.0f;
@@ -493,6 +503,121 @@ LandingCameraShake::Sample LandingCameraShake::sample() const
         : std::max(0.0f, 1.0f - (elapsed_ - kLandShakeIn) / kLandShakeOut);
     constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0f;
     return {kLandShakeZm * env * scale_, kLandShakeRollDeg * deg_to_rad * env * scale_};
+}
+
+const HitRollParams& hit_roll_params(HitRollKind kind)
+{
+    return kHitRolls[static_cast<std::size_t>(kind)];
+}
+
+HitRollKind hit_roll_kind(std::string_view weapon, bool headshot)
+{
+    // DmgType_*::OnHitHeadshotCameraMod, inheritance resolved per weapon.
+    if (weapon == "odin") {
+        return HitRollKind::machine_gun;
+    }
+    if (!headshot) {
+        return HitRollKind::none;
+    }
+    for (const auto id : {"vandal", "phantom", "bulldog", "warden", "guardian", "sheriff", "operator", "marshal",
+                          "outlaw", "ares"}) {
+        if (weapon == id) {
+            return HitRollKind::rifle;
+        }
+    }
+    for (const auto id : {"classic", "ghost", "frenzy", "spectre", "stinger"}) {
+        if (weapon == id) {
+            return HitRollKind::pistol;
+        }
+    }
+    for (const auto id : {"bucky", "judge", "shorty"}) {
+        if (weapon == id) {
+            return HitRollKind::shotgun;
+        }
+    }
+    return HitRollKind::none;
+}
+
+void HitRollShake::reset()
+{
+    hit_ = {};
+    land_ = {};
+    since_hit_roll_ = kMinSecondsBetweenHitRolls;
+}
+
+void HitRollShake::start(Slot& slot, HitRollKind kind, float scale, float phase)
+{
+    slot = {kind, 0.0f, scale, phase, true};
+}
+
+bool HitRollShake::on_hit(std::string_view weapon, bool headshot, float phase)
+{
+    const auto kind = hit_roll_kind(weapon, headshot);
+    if (kind == HitRollKind::none || since_hit_roll_ < kMinSecondsBetweenHitRolls) {
+        return false;
+    }
+    since_hit_roll_ = 0.0f;
+    start(hit_, kind, 1.0f, phase);
+    return true;
+}
+
+void HitRollShake::on_land_tagged(float land_speed_mps, float phase)
+{
+    const float s = landing_curve_scale(land_speed_mps);
+    if (s > 0.0f) {
+        start(land_, HitRollKind::land_tagged, s, phase);
+    }
+}
+
+void HitRollShake::step(Slot& slot, float dt)
+{
+    if (!slot.active) {
+        return;
+    }
+    slot.elapsed += dt;
+    if (slot.elapsed >= hit_roll_params(slot.kind).duration) {
+        slot = {};
+    }
+}
+
+void HitRollShake::advance(float dt)
+{
+    dt = std::max(0.0f, dt);
+    since_hit_roll_ += dt;
+    step(hit_, dt);
+    step(land_, dt);
+}
+
+void HitRollShake::add(const Slot& slot, Sample& out)
+{
+    if (!slot.active) {
+        return;
+    }
+    const auto& p = hit_roll_params(slot.kind);
+    // Blend in and out multiply; a blend out longer than the duration starts fading at once.
+    const float in = p.blend_in > 0.0f ? std::clamp(slot.elapsed / p.blend_in, 0.0f, 1.0f) : 1.0f;
+    const float out_w = p.blend_out > 0.0f ? std::clamp((p.duration - slot.elapsed) / p.blend_out, 0.0f, 1.0f) : 1.0f;
+    const float w = in * out_w * slot.scale;
+    constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0f;
+    out.pitch_rad += p.pitch_deg * deg_to_rad * w;
+    out.yaw_rad += p.yaw_deg * deg_to_rad * w;
+    out.roll_rad += p.roll_deg * deg_to_rad * w * std::sin(2.0f * std::numbers::pi_v<float> * slot.phase);
+}
+
+HitRollShake::Sample HitRollShake::sample() const
+{
+    Sample out;
+    add(hit_, out);
+    add(land_, out);
+    return out;
+}
+
+float HitRollShake::next_phase()
+{
+    rng_ ^= rng_ << 13;
+    rng_ ^= rng_ >> 17;
+    rng_ ^= rng_ << 5;
+    return static_cast<float>(rng_ >> 8) / 16777216.0f;
 }
 
 void MeleeAirborneState::reset()

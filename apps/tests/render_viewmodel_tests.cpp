@@ -325,6 +325,153 @@ TEST_CASE("viewmodel landing camera shake envelope and melee airborne dip")
     CHECK(melee.pitch() == doctest::Approx(0.0f).epsilon(0.001));
 }
 
+TEST_CASE("victim hit roll classes follow the damage type camera mods")
+{
+    using av::vm::HitRollKind;
+    using av::vm::hit_roll_kind;
+    for (const auto* id : {"vandal", "phantom", "bulldog", "warden", "guardian", "sheriff", "operator", "marshal",
+                           "outlaw", "ares"}) {
+        CAPTURE(id);
+        CHECK(hit_roll_kind(id, true) == HitRollKind::rifle);
+        CHECK(hit_roll_kind(id, false) == HitRollKind::none);
+    }
+    for (const auto* id : {"classic", "ghost", "frenzy", "spectre", "stinger"}) {
+        CAPTURE(id);
+        CHECK(hit_roll_kind(id, true) == HitRollKind::pistol);
+        CHECK(hit_roll_kind(id, false) == HitRollKind::none);
+    }
+    for (const auto* id : {"bucky", "judge", "shorty"}) {
+        CAPTURE(id);
+        CHECK(hit_roll_kind(id, true) == HitRollKind::shotgun);
+        CHECK(hit_roll_kind(id, false) == HitRollKind::none);
+    }
+    // BasePawn.ShouldAimPunch returns the machine gun roll for Odin on every hit.
+    CHECK(hit_roll_kind("odin", false) == HitRollKind::machine_gun);
+    CHECK(hit_roll_kind("odin", true) == HitRollKind::machine_gun);
+    CHECK(hit_roll_kind("knife", true) == HitRollKind::none);
+    CHECK(hit_roll_kind("", true) == HitRollKind::none);
+}
+
+TEST_CASE("victim hit roll parameters match the HitRollEffect assets")
+{
+    using av::vm::HitRollKind;
+    const auto& rifle = av::vm::hit_roll_params(HitRollKind::rifle);
+    CHECK(rifle.duration == doctest::Approx(0.2f));
+    CHECK(rifle.blend_in == doctest::Approx(0.05f));
+    CHECK(rifle.blend_out == doctest::Approx(0.15f));
+    CHECK(rifle.pitch_deg == doctest::Approx(4.5f));
+    CHECK(rifle.roll_deg == doctest::Approx(5.0f));
+    const auto& tagged = av::vm::hit_roll_params(HitRollKind::land_tagged);
+    CHECK(tagged.pitch_deg == doctest::Approx(-3.0f));
+    CHECK(tagged.roll_deg == doctest::Approx(12.0f));
+    CHECK(av::vm::hit_roll_params(HitRollKind::pistol).roll_deg == doctest::Approx(4.0f));
+    CHECK(av::vm::hit_roll_params(HitRollKind::shotgun).roll_deg == doctest::Approx(1.75f));
+    CHECK(av::vm::hit_roll_params(HitRollKind::machine_gun).pitch_deg == doctest::Approx(3.0f));
+}
+
+TEST_CASE("victim hit roll envelope and roll direction")
+{
+    constexpr float deg = std::numbers::pi_v<float> / 180.0f;
+    av::vm::HitRollShake shake;
+    CHECK_FALSE(shake.on_hit("vandal", false, 0.25f));
+    CHECK_FALSE(shake.active());
+
+    REQUIRE(shake.on_hit("vandal", true, 0.25f));
+    CHECK(shake.sample().pitch_rad == doctest::Approx(0.0f));
+    shake.advance(0.05f);
+    const auto peak = shake.sample();
+    CHECK(peak.pitch_rad == doctest::Approx(4.5f * deg));
+    CHECK(peak.yaw_rad == doctest::Approx(0.35f * deg));
+    CHECK(peak.roll_rad == doctest::Approx(5.0f * deg));
+    shake.advance(0.075f);
+    CHECK(shake.sample().pitch_rad == doctest::Approx(2.25f * deg));
+    shake.advance(0.08f);
+    CHECK_FALSE(shake.active());
+    CHECK(shake.sample().pitch_rad == 0.0f);
+    CHECK(shake.sample().roll_rad == 0.0f);
+
+    // A phase of 0.75 rolls the other way, and 0 or 0.5 gives no roll.
+    av::vm::HitRollShake other;
+    REQUIRE(other.on_hit("vandal", true, 0.75f));
+    other.advance(0.05f);
+    CHECK(other.sample().roll_rad == doctest::Approx(-5.0f * deg));
+    CHECK(other.sample().pitch_rad == doctest::Approx(4.5f * deg));
+    av::vm::HitRollShake none;
+    REQUIRE(none.on_hit("vandal", true, 0.5f));
+    none.advance(0.05f);
+    CHECK(none.sample().roll_rad == doctest::Approx(0.0f).epsilon(1e-5));
+
+    // The pistol roll blends out for longer than its duration, so it peaks below the full amplitude.
+    av::vm::HitRollShake pistol;
+    REQUIRE(pistol.on_hit("classic", true, 0.25f));
+    pistol.advance(0.0375f);
+    CHECK(pistol.sample().pitch_rad == doctest::Approx(3.25f * deg * (0.225f - 0.0375f) / 0.2625f));
+}
+
+TEST_CASE("victim hit rolls wait 0.75 s between rolls and Odin rolls on body hits")
+{
+    av::vm::HitRollShake shake;
+    REQUIRE(shake.on_hit("vandal", true, 0.25f));
+    shake.advance(0.5f);
+    CHECK_FALSE(shake.on_hit("vandal", true, 0.25f));
+    // A hit that plays no roll does not restart the window.
+    CHECK_FALSE(shake.on_hit("vandal", false, 0.25f));
+    shake.advance(0.24f);
+    CHECK_FALSE(shake.on_hit("vandal", true, 0.25f));
+    shake.advance(0.02f);
+    CHECK(shake.on_hit("vandal", true, 0.25f));
+
+    av::vm::HitRollShake odin;
+    REQUIRE(odin.on_hit("odin", false, 0.25f));
+    odin.advance(0.025f);
+    CHECK(odin.sample().pitch_rad == doctest::Approx(3.0f * std::numbers::pi_v<float> / 180.0f));
+    odin.advance(0.1f);
+    CHECK_FALSE(odin.on_hit("odin", false, 0.25f));
+
+    shake.reset();
+    CHECK(shake.on_hit("classic", true, 0.25f));
+}
+
+TEST_CASE("landing while tagged adds the larger roll scaled by the landing curve")
+{
+    constexpr float deg = std::numbers::pi_v<float> / 180.0f;
+    av::vm::HitRollShake shake;
+    shake.on_land_tagged(0.20f, 0.25f);
+    CHECK_FALSE(shake.active());
+
+    shake.on_land_tagged(2.0f, 0.25f);
+    REQUIRE(shake.active());
+    shake.advance(0.025f);
+    const auto s = shake.sample();
+    CHECK(s.roll_rad == doctest::Approx(12.0f * deg * (0.4f - 0.025f) / 0.375f));
+    CHECK(s.pitch_rad == doctest::Approx(-3.0f * deg));
+    shake.advance(0.4f);
+    CHECK_FALSE(shake.active());
+
+    // Both rolls add, and the hit roll cooldown does not gate the landing roll.
+    av::vm::HitRollShake both;
+    REQUIRE(both.on_hit("vandal", true, 0.25f));
+    both.on_land_tagged(2.0f, 0.25f);
+    both.advance(0.05f);
+    CHECK(both.sample().pitch_rad == doctest::Approx((4.5f - 3.0f * 2.0f) * deg).epsilon(0.02));
+}
+
+TEST_CASE("victim hit roll phase generator stays in range")
+{
+    av::vm::HitRollShake shake;
+    float lo = 1.0f;
+    float hi = 0.0f;
+    for (int i = 0; i < 1000; ++i) {
+        const float p = shake.next_phase();
+        REQUIRE(p >= 0.0f);
+        REQUIRE(p < 1.0f);
+        lo = std::min(lo, p);
+        hi = std::max(hi, p);
+    }
+    CHECK(lo < 0.1f);
+    CHECK(hi > 0.9f);
+}
+
 TEST_CASE("viewmodel landing camera dip stays within four centimetres for jumps and high falls")
 {
     for (const float speed : {5.0f, 30.0f}) {
