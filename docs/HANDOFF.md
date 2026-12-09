@@ -7,7 +7,7 @@
 - Left from 1.5.1 and weapon coverage: Frenzy model (VALORANT import), 1.5.1 module review (fast equip, melee timings, Oni, Gaia, Prime Kunai, playlist round length), Mystbloom kill icons, per-weapon equip/fire/reload/inspect checks.
 - Merged into main as `941403d4` and published to Dev (`0.1.0-dev.941403d4923b`): buy menu (`f62555c6`, AV16 `buyWeapon` and `buyArmor`), FPS culling tooling plus loading screen (`16bdda4e`), GameUserSettings wizard plus partial UI migration (`5f1411fb`). Worktrees and branches removed.
 - AV16 live: game server deployed through `tools/server/deploy.ps1 -ServerId 38`, lobby health reports AV16. Hosted Solo Duel with the Dev client joined room `KG6DSZ` (`build/validation/av16-dev/hosted-solo.png`).
-- Known gaps: Duel B buy works only in the scene 1 freeze. Culling B3 gave no gain (p50 1.302 vs 1.294 ms), B2, B4, B5 not done, present wait about 0.8 ms p50 is the next lead; ask Ryan for a Pass timings screenshot at his 380 fps spot. UI migration not 1:1 yet; borderline Hard ban items: combat report "Killed by" above the name, status lines under Collection and Language card names.
+- Known gaps: Culling B3 gave no gain (p50 1.302 vs 1.294 ms), B2, B4, B5 not done, present wait about 0.8 ms p50 is the next lead; ask Ryan for a Pass timings screenshot at his 380 fps spot. UI migration not 1:1 yet; borderline Hard ban items: combat report "Killed by" above the name, status lines under Collection and Language card names.
 - HQ: timeline posted and portfolio committed (`313cc02`), deploy skipped because Ryan was in a game. Run `deploy/deploy.ps1` in HQ Dashboard when the guard is clear.
 - Worker environment: `build/tmp/cxf-common.md` (git-ignored) holds the shared brief, including the Dev sync test env (AIMVAL_UPSTREAM, AIMVAL_TOOLS, AIMVAL_RELEASE_ASSETS, no AIMVAL_PACK_ROOT). Workers still hit missing `maps/ascent.pack` in worktrees; the Dev sync ctest is the real gate.
 
@@ -24,8 +24,8 @@
 
 - `docs/DUEL_BUY_MENU_SPEC.md` is implemented on `t3/duel-buy-menu`, not deployed. Game UDP is AV16 (`buyWeapon` in every room, new `buyArmor`), so the game server and lobby must ship with the client.
 - Drills: B pauses and opens the menu unless the drill has `buyMenu` off or is melee only; picks are stored as `drillLoadouts` in player settings (200 entries) and applied at the next run. Catalog and store: `engine/sim/src/buy_menu.cpp`.
-- Duels: B opens in freeze only. The server gives a freeze window to the first scene only, so later scenes cannot be bought in; picks persist per seat across scenes. Tier rooms still limit guns to the tier.
-- Capture: `--menu-screen buy_menu`, or `--buy-menu` with `--solo-duel` and `--out`.
+- Duels: B opens in every scene for a living player (freeze, fight, death, result, paused); picks persist per seat across scenes. A live gun buy keeps the current armor; a live armor buy equips it fresh. Tier rooms still limit guns to the tier. Same AV16; the game server needs a deploy.
+- Capture: `--menu-screen buy_menu`, or `--buy-menu` with `--solo-duel` and `--out` (opens in fight; `AIMVAL_TEST_BUY_SCENE=2` waits for scene 2) or with `--play-test` (drill).
 
 ## HUD loadout, armor icon and kill banner tier
 

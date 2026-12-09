@@ -490,7 +490,8 @@ public:
         const bool allowed = tier == rules_->loadoutTiers.end()
             || std::ranges::find(tier->second, map) != tier->second.end();
         const bool sameOwner = boughtWeaponOwners_[seat] == moves_[seat].id;
-        if (command == DuelControl::buyArmor && phase == freeze
+        const bool canBuy = duel_buy_phase(phase) && health_[seat] > 0;
+        if (command == DuelControl::buyArmor && canBuy
             && rules_->armorKinds.contains(map)
             && !(sameOwner && boughtArmor_[seat] == map)) {
             claim_seat(seat);
@@ -498,14 +499,18 @@ public:
             equip_armor(seat, seatWeapons_[seat]);
             foley(seat, FoleyCue::equip);
         }
-        if (command == DuelControl::buyWeapon && phase == freeze && allowed
+        if (command == DuelControl::buyWeapon && canBuy && allowed
             && std::ranges::find(guns, map) != guns.end()) {
             claim_seat(seat);
-            seatWeapons_[seat] = std::string(map);
-            boughtWeapons_[seat] = seatWeapons_[seat];
-            loadouts_[seat].reset(seatWeapons_[seat]);
-            equip_armor(seat, seatWeapons_[seat]);
-            foley(seat, FoleyCue::equip);
+            boughtWeapons_[seat] = std::string(map);
+            // The client repeats a buy until confirmed, which must not refill the gun in hand.
+            if (seatWeapons_[seat] != map) {
+                seatWeapons_[seat] = std::string(map);
+                loadouts_[seat].reset(seatWeapons_[seat]);
+                // Default armor follows the gun in the freeze only, so a live buy cannot refill it.
+                if (phase == freeze) equip_armor(seat, seatWeapons_[seat]);
+                foley(seat, FoleyCue::equip);
+            }
         }
     }
     [[nodiscard]] std::vector<DuelFlag> take_flags() override

@@ -139,6 +139,13 @@ public:
     void end_session() { client_.duel_control(av::net::DuelControl::endSession); }
     void skip_scene() { client_.duel_control(av::net::DuelControl::skip); }
     void flag_scene(av::net::DuelFlagReason reason);
+    // A Duel is loaded and the local player is alive.
+    [[nodiscard]] bool can_buy() const
+    {
+        const auto& duel = client_.latest().duel;
+        const auto& held = client_.predicted().weapon;
+        return duel && av::net::duel_buy_phase(duel->phase) && !(held.slot && !held.health);
+    }
     void buy_weapon(std::string_view weapon) { client_.buy_weapon(weapon); }
     void buy_armor(std::string_view kind)
     {
