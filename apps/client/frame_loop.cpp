@@ -81,6 +81,7 @@ struct Frame {
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
     std::vector<DrillBloodImpact> blood_impacts;
+    std::vector<BloodAnchorPose> blood_anchors;
     std::uint64_t effects_epoch{};
     std::vector<DrillKillEvent> kills;
     std::string kill_skin;
@@ -779,6 +780,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (drill_draw) {
             agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
                 options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
+        }
+        if (drill_draw) {
+            drill_draw->set_blood_anchors(frame.blood_anchors);
         }
         std::optional<std::array<float, 3>> muzzle_view;
         if (frame.viewmodel && frame.hud.scope == 0) {
@@ -2404,6 +2408,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const auto pose = drill->bot_draw_pose(bot, alpha);
                     const auto shapes =
                         drill->bodies().place(*bot.body, pose, buffer);
+                    frame.blood_anchors.push_back(blood_anchor_pose(bot.id, pose.yaw, shapes));
                     if (bot.body->shape != av::sim::BodyShape::sphere && drill_draw->has_agents()) {
                         av::agents::Instance agent{bot.id, bot.bornTick,
                             glm::vec3(pose.position), float(pose.yaw),
@@ -2615,6 +2620,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (!drill_draw->has_agents()) {
                     frame.shapes.assign(shapes.begin(), shapes.end());
                 }
+                frame.blood_anchors.push_back(
+                    blood_anchor_pose(remote_agent_id, yaw, shapes));
                 {
                     // The agent rig uses the drill actor's +Z forward convention.
                     const auto agent_yaw = static_cast<float>(yaw + std::numbers::pi);
