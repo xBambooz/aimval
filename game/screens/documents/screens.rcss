@@ -65,33 +65,54 @@ input.text {
 .error-banner:empty { display: none; }
 
 /* Settings shell */
+/* RmlUi has no calc(); the page is a column and the content takes the rest. */
+body.tb-page { display: flex; flex-direction: column; }
 .st-shell {
     display: flex;
     flex-direction: row;
     width: 100%;
-    height: calc(100% - 60px);
+    flex: 1 1 0;
+    min-height: 0;
     overflow: hidden;
 }
+/* port: app/theme-esports.css settings rail and page @ e2f5531 */
 .st-rail {
     display: flex;
     flex-direction: column;
-    width: 230px;
+    width: 240px;
     flex-shrink: 0;
     box-sizing: border-box;
-    padding: 14px 10px;
     border-right-width: 1px;
-    gap: 4px;
 }
-.st-tab {
-    display: block;
+.st-title { padding: 18px 18px 16px; font-size: 22px; }
+button.st-tab {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     width: 100%;
+    height: 60px;
+    padding: 0 14px;
+    border-width: 0;
+    border-bottom-width: 1px;
+    border-left-width: 3px;
+    border-left-color: transparent;
+    text-align: left;
+    font-size: 15px;
+}
+button.st-tab.es-red-left { border-left-color: #ff4655; }
+.st-tab-ic { width: 32px; height: 32px; padding: 6px; box-sizing: border-box; }
+.st-tab-name { flex: 1; }
+.st-tab-num { font-size: 12px; }
+button.st-import {
+    display: block;
     height: 40px;
     line-height: 38px;
-    padding: 0 14px;
-    text-align: left;
-    font-size: 14px;
+    margin: 14px 12px 0;
+    width: 216px;
+    padding: 0 12px;
+    border-width: 1px;
+    font-size: 13px;
 }
-.st-import { margin-top: 12px; }
 .st-main {
     display: flex;
     flex-direction: column;
@@ -101,9 +122,13 @@ input.text {
 }
 .st-scroll {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     scrollbar-margin: 0px;
-    padding: 20px 22px 24px 30px;
+    box-sizing: border-box;
+    margin: 20px;
+    border-width: 1px;
+    padding: 18px 20px 22px;
 }
 .st-columns {
     display: flex;
@@ -120,11 +145,14 @@ input.text {
     flex-shrink: 0;
 }
 .st-section-title {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
+    padding-left: 8px;
+    border-left-width: 4px;
     font-size: 16px;
+    line-height: 1.1;
 }
 .st-section-gap {
-    margin-top: 18px;
+    margin-top: 22px;
 }
 .st-row {
     display: flex;
@@ -132,12 +160,11 @@ input.text {
     justify-content: space-between;
     gap: 14px;
     box-sizing: border-box;
-    padding: 10px 14px;
-    margin-bottom: 6px;
-    border-width: 1px;
+    min-height: 52px;
+    padding: 8px 2px;
 }
 .st-row-label {
-    font-size: 13px;
+    font-size: 14px;
     font-weight: bold;
     min-width: 130px;
     flex-shrink: 0;
@@ -393,8 +420,9 @@ input.text {
 }
 .lang-card-main {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
 }
 .lang-native {
     font-size: 18px;
@@ -433,14 +461,23 @@ input.text {
 /* Import tab */
 
 /* Collection */
+/* port: app/collection.js stage and strip @ e2f5531 */
 .col-stage {
+    position: relative;
     display: flex;
     flex-direction: row;
     width: 100%;
-    height: calc(100% - 260px);
+    flex: 1 1 0;
+    min-height: 0;
     gap: 24px;
-    padding: 20px 30px;
+    padding: 20px 24px;
     box-sizing: border-box;
+}
+.col-title {
+    position: absolute;
+    top: 22px;
+    left: 24px;
+    font-size: 34px;
 }
 .col-preview {
     display: flex;
@@ -448,14 +485,11 @@ input.text {
     align-items: center;
     justify-content: center;
     flex: 1;
-    border-width: 1px;
-    padding: 20px;
-    box-sizing: border-box;
     overflow: hidden;
 }
 .col-hero {
-    width: 520px;
-    height: 260px;
+    width: 720px;
+    height: 360px;
 }
 .col-hero-face {
     width: 180px;
@@ -480,21 +514,23 @@ input.text {
 .col-info {
     display: flex;
     flex-direction: column;
-    width: 340px;
+    width: 300px;
     flex-shrink: 0;
-    padding: 20px;
-    border-width: 1px;
     box-sizing: border-box;
-    gap: 12px;
+    gap: 14px;
     align-self: center;
+    align-items: flex-end;
+    text-align: right;
 }
 .col-info h2 {
-    font-size: 22px;
+    font-size: 28px;
+    line-height: 1.1;
 }
 .col-variants {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    justify-content: flex-end;
+    gap: 6px;
 }
 .col-variant-btn {
     min-width: 34px;
@@ -510,19 +546,19 @@ input.text {
     border-width: 2px;
 }
 .col-equip {
-    width: 100%;
-    height: 42px;
-    line-height: 40px;
+    width: 300px;
+    height: 44px;
+    line-height: 42px;
     text-align: center;
-    margin-top: 6px;
 }
 .col-strip {
     display: block;
     width: 100%;
-    height: 200px;
+    height: 190px;
+    flex-shrink: 0;
     box-sizing: border-box;
     border-top-width: 1px;
-    padding: 12px 30px 14px;
+    padding: 12px 24px 8px;
 }
 .col-tabs {
     display: flex;
@@ -531,14 +567,14 @@ input.text {
     margin-bottom: 10px;
 }
 .col-tabs button {
-    height: 34px;
-    line-height: 32px;
-    padding: 0 14px;
+    height: 30px;
+    line-height: 28px;
+    padding: 0 16px;
 }
 .col-tiles {
     display: flex;
     flex-direction: row;
-    gap: 10px;
+    gap: 7px;
     overflow-x: auto;
     padding-bottom: 8px;
 }
@@ -548,8 +584,8 @@ input.text {
     justify-content: space-between;
     position: relative;
     flex-shrink: 0;
-    width: 186px;
-    height: 112px;
+    width: 196px;
+    height: 122px;
     padding: 10px;
     box-sizing: border-box;
     border-width: 1px;
@@ -574,11 +610,16 @@ input.text {
 .col-tile-tag {
     position: absolute;
     top: 6px;
-    right: 6px;
-    padding: 2px 6px;
-    font-size: 10px;
+    right: 8px;
+    font-size: 11px;
     font-weight: bold;
-    border-width: 1px;
+}
+.col-tile-count {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    font-size: 11px;
+    font-weight: bold;
 }
 
 /* Agent Picker */
