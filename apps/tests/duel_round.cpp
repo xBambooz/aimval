@@ -1121,7 +1121,7 @@ TEST_CASE("Duel scene validation skips invalid capsules and awards environmental
                                {"defender", area(defender, defender)}}}};
     };
     const Json authored{{"map", "test"}, {"setups", {
-        sceneWith("raised", area({3, 0.9, 5}, {3, 0.9, 5}), {3, 0, -5}),
+        sceneWith("raised", area({3, 0.6, 5}, {3, 0.6, 5}), {3, 0, -5}),
         sceneWith("wide", area({0, 0, 5}, {4, 0, 5}), {3, 0, -5}),
         sceneWith("floating", area({4, 6, 5}, {4, 6, 5}), {4, 0, -5})}}};
     std::vector<std::string> strictSkipped;
@@ -1170,6 +1170,30 @@ TEST_CASE("Duel scene validation skips invalid capsules and awards environmental
     CHECK(f.state().phase == result);
     f.at(next);
     CHECK(f.state().phase == complete);
+}
+
+TEST_CASE("Duel scene validation rejects distant floors and low ceilings")
+{
+    Scenes f;
+    const std::array<sim::Triangle, 4> geometry{{
+        f.floor[0], f.floor[1],
+        {{{-5, 1, 2}, {-5, 1, 8}, {5, 1, 2}}},
+        {{{-5, 1, 8}, {5, 1, 8}, {5, 1, 2}}}
+    }};
+    f.map->collision = sim::CollisionWorld(geometry);
+    using Json = nlohmann::json;
+    const auto side = [](std::array<double, 3> p) {
+        return Json{{"spawn", {{"area", {p, p}}, {"yaw", {0, 0}}}}};
+    };
+    const auto scene = [&](const char* id, std::array<double, 3> p) {
+        return Json{{"id", id}, {"freezeSeconds", 0}, {"timeLimit", 3},
+                    {"sides", {{"attacker", side(p)}, {"defender", side({10, 0, -5})}}}};
+    };
+    const Json doc{{"map", "test"}, {"setups", {
+        scene("distant", {10, 3, 5}), scene("ceiling", {0, 0, 5})}}};
+    const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
+        [](std::string_view, std::string_view) {});
+    CHECK(list.scenes.empty());
 }
 
 TEST_CASE("Duel scene list disk fallback uses cache when primary is absent or corrupt")

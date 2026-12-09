@@ -133,6 +133,11 @@ SpawnCheck check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
                     ok = landed.grounded && !landed.hitWall
                         && std::abs(stand.y - feet.y) <= 0.50;
                 }
+                if (ok && collision.overlaps_capsule(landed.center + sim::Vec3(0, 0.01, 0),
+                        capsule.radius - 0.01, capsule.halfHeight - capsule.radius)) {
+                    ok = false;
+                    landed.hitWall = true;
+                }
                 if (!ok || collision.in_kill_volume(feet) || collision.in_kill_volume(stand)) {
                     if (result.fault == SpawnFault::none) {
                         result.error = stand.y - feet.y;
@@ -196,6 +201,7 @@ SpawnCheck settle_spawn(DuelSide& side, const sim::CollisionWorld& collision,
             for (const double z : {shrunk.low.z, shrunk.high.z}) add(x, z, 0.6);
         }
         for (const double y : floors) {
+            if (std::abs(y - center.y) > 0.75) continue;
             DuelSide trial = shrunk;
             trial.low.y = trial.high.y = y;
             trial.peek = (trial.low + trial.high) * 0.5;
