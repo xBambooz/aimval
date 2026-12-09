@@ -37,10 +37,11 @@ try {
 
     $work = Join-Path $root 'build/tmp/killfeed-export'
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
-    $env:AIMVAL_FMODEL = Join-Path $root 'FModel'
+    if (-not $env:AIMVAL_FMODEL) { $env:AIMVAL_FMODEL = Join-Path $root 'FModel' }
     $feed = 'UI/InGame/HUD/KillCallout/KillFeed_Assists/Textures'
     $pattern = "$feed/KillfeedIcons/|$feed/CharacterPortraits/|$feed/TX_Killfeed_Point|" +
-        'UI/Shared/Icons/Character/Kilfeed/TX_Killfeed_|UI/Screens/OutOfGame/Pregame/CharacterSelectV2/Assets/tx_LtoR_Gradient'
+        'UI/Shared/Icons/Character/Kilfeed/TX_Killfeed_|UI/Screens/OutOfGame/Pregame/CharacterSelectV2/Assets/tx_LtoR_Gradient|' +
+        'UI/InGame/HUD/KillCallout/Assets/(TX_Hud_.+|tx_hud_dmr)\.uasset$'
     Push-Location -LiteralPath $bin
     try {
         & $exe export $pattern $work ue
@@ -69,6 +70,22 @@ try {
     & $copy "$feed/KillfeedIcons/TX_Kilfeed_WallPen.png" (Join-Path $dst 'wallpen.png')
     & $copy "$feed/KillfeedIcons/TX_Killfeed_MeBorder.png" (Join-Path $dst 'me_border.png')
     & $copy 'UI/Screens/OutOfGame/Pregame/CharacterSelectV2/Assets/tx_LtoR_Gradient.png' (Join-Path $dst 'gradient.png')
+
+    # KillStreamIcon references from the base weapon UIData assets.
+    $weapons = [ordered]@{
+        vandal = 'TX_Hud_Volcano'; phantom = 'TX_Hud_Assault_AR10A2_S'; bulldog = 'TX_Hud_Burst'
+        guardian = 'tx_hud_dmr'; warden = 'TX_Hud_BattleRifle_S'; classic = 'TX_Hud_Pistol_Glock_S'
+        shorty = 'TX_Hud_Pistol_SawedOff_S'; frenzy = 'TX_Hud_AutoPistol'; ghost = 'TX_Hud_Pistol_Luger_S'
+        bandit = 'TX_Hud_Pistol_Compact_S'; sheriff = 'TX_Hud_Pistol_Revolver_S'; stinger = 'TX_Hud_SMG_KrissVector_S'
+        spectre = 'TX_Hud_SMG_MP5_S'; bucky = 'TX_Hud_Pump'; judge = 'TX_Hud_Shotguns_Spas12_S'
+        marshal = 'TX_Hud_Sniper_BoltAction_S'; outlaw = 'TX_Hud_DoubleSniper'; operator = 'TX_Hud_Operator'
+        ares = 'TX_Hud_LMG'; odin = 'TX_Hud_HMG'; melee = 'TX_Hud_Knife_Standard_S'
+    }
+    $weaponDir = Join-Path $dst 'weapons'
+    [void](New-Item -ItemType Directory -Path $weaponDir -Force)
+    foreach ($weapon in $weapons.GetEnumerator()) {
+        & $copy "UI/InGame/HUD/KillCallout/Assets/$($weapon.Value).png" (Join-Path $weaponDir "$($weapon.Key).png")
+    }
 
     # Portrait id (the file name under portraits/) to the exported texture name.
     $shared = 'UI/Shared/Icons/Character/Kilfeed'

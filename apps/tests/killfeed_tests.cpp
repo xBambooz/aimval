@@ -40,6 +40,9 @@ TEST_CASE("Killfeed participant colors and local border")
     CHECK(killfeed_me_border(KillFeedSide::self));
     CHECK_FALSE(killfeed_me_border(KillFeedSide::ally));
     CHECK_FALSE(killfeed_me_border(KillFeedSide::enemy));
+    const KillFeedEntry teammate{.killer_side = KillFeedSide::ally, .victim_side = KillFeedSide::enemy};
+    CHECK_FALSE(killfeed_me_border(teammate.killer_side));
+    CHECK_FALSE(killfeed_me_border(teammate.victim_side));
 }
 
 TEST_CASE("Killfeed row flashes on entry, holds, then fades and rises")
