@@ -178,6 +178,18 @@ TEST_CASE("Switch map loads the new map with the same drill config and fails cle
     CHECK(static_cast<bool>(current_map));
 }
 
+TEST_CASE("Playfix remote player slots come from the remote start weapon, not the local loadout")
+{
+    const auto rules = DrillLoadoutRules::load(source / "data/rulesets/player-loadout.json");
+    CHECK(rules.weapon_in_slot("vandal", 0) == "vandal");
+    CHECK(rules.weapon_in_slot("vandal", 1) == "classic");
+    CHECK(rules.weapon_in_slot("vandal", 2) == "melee");
+    // A remote player who started with a pistol holds it in the sidearm slot.
+    CHECK(rules.weapon_in_slot("ghost", 1) == "ghost");
+    CHECK(rules.weapon_in_slot("ghost", 2) == "melee");
+    CHECK(rules.weapon_in_slot("ghost", 0).empty());
+}
+
 TEST_CASE("Playfix drill loadout keeps both gun magazines across slot switches")
 {
     const auto rules_dir = source / "data/rulesets";

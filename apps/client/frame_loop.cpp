@@ -1695,7 +1695,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         for (const auto& player : response.at("players")) {
                             const int seat_color = std::clamp(player.value("color", 0), 0, 7);
                             if (player.at("you") == true) {
-                                menus->duel_name = player.at("name").get<std::string>();
+                                menus->adopt_duel_name(player.at("name").get<std::string>());
                                 menus->duel_own_color = seat_color;
                             } else {
                                 menus->duel_opponent_color = seat_color;
