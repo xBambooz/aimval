@@ -43,7 +43,6 @@
             font-size: 14pt;
             font-weight: bold;
             color: #ECE8E1;
-            letter-spacing: 1px;
             margin-top: 1px;
         }
         #cr-column-header {
@@ -210,7 +209,7 @@
     <div id="combat-report-panel">
         <div id="killed-by-header">
             <div id="killed-by-sub">
-                <span>KILLED BY</span>
+                <span>Killed by</span>
                 <span id="cr-killer-agent"></span>
             </div>
             <div id="cr-killer-name"></div>
@@ -222,9 +221,9 @@
                 <img id="cr-decal-right" class="cr-decal-corner cr-decal-right" src="/ui/hud/combat_report/decal_corner.png"/>
             </div>
             <div id="cr-column-texts">
-                <span class="cr-col-side cr-col-left">OUTGOING</span>
-                <span class="cr-col-center">COMBAT REPORT</span>
-                <span class="cr-col-side cr-col-right">INCOMING</span>
+                <span class="cr-col-side cr-col-left">Outgoing</span>
+                <span class="cr-col-center">Combat report</span>
+                <span class="cr-col-side cr-col-right">Incoming</span>
             </div>
         </div>
         <div id="cr-body"></div>

@@ -19,7 +19,6 @@
     <div class="st-shell">
         <div id="st-rail" class="st-rail es-panel es-line">
             <div id="st-tabs"></div>
-            <div id="st-rail-note" class="st-rail-foot es-muted">Saved automatically</div>
         </div>
         <div class="st-main">
             <div id="error" class="error-banner es-red-2"></div>

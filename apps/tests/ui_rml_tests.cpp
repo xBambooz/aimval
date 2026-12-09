@@ -298,9 +298,9 @@ TEST_CASE("RmlUi playlist edit rows and between-round card lay out without clipp
         "<div id='test-pl-card' class='pl-card'>"
         "<div class='pl-card-seg'><div class='pl-seg pl-seg-cur'><div class='pl-seg-fill' style='width: 50.0%;'></div></div></div>"
         "<div class='pl-card-in'>"
-        "<div class='pl-card-left'><div class='pl-card-kicker'>Finished</div><h2 class='pl-card-title'>A Main</h2><div class='pl-card-sc'>1,850</div></div>"
+        "<div class='pl-card-left'><h2 class='pl-card-title'>A Main</h2><div class='pl-card-sc'>1,850</div></div>"
         "<div class='playlist-ring-wrap'><button class='playlist-ring'><span>3</span></button></div>"
-        "<div class='pl-card-nx'><div class='pl-card-kicker'>Next</div><h2 class='pl-card-title'>B Main</h2><div class='pl-card-th-box'></div></div>"
+        "<div class='pl-card-nx'><h2 class='pl-card-title'>B Main</h2><div class='pl-card-th-box'></div></div>"
         "</div>"
         "<div class='pl-card-ft'><button class='pl-card-ft-btn'><span class='pl-kbd'>Space</span><span>go now</span></button></div>"
         "</div>");
