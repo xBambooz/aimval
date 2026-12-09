@@ -99,8 +99,15 @@ const Json& scene_entries(const Json& doc, std::string_view map)
     return entries;
 }
 
-bool check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
-                  const sim::Capsule& capsule)
+enum class SpawnFault { none, noFloor, floorHeight, wall, killVolume };
+
+struct SpawnCheck {
+    SpawnFault fault = SpawnFault::none;
+    double error = 0;
+};
+
+SpawnCheck check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
+                        const sim::Capsule& capsule)
 {
     const sim::Vec3 lift(0, capsule.halfHeight, 0);
     const sim::Vec3 nudge(0, 0.45, 0);
@@ -108,11 +115,14 @@ bool check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
     const auto positions = [&](int axis) {
         return std::array{side.low[axis], center[axis], side.high[axis]};
     };
+    SpawnCheck result;
+    side.checkedSpawns.clear();
     for (const auto x : positions(0)) {
         for (const auto y : positions(1)) {
             for (const auto z : positions(2)) {
                 const sim::Vec3 feet{x, y, z};
                 auto landed = collision.move(feet + lift, {}, capsule, true);
+                const auto natural = landed;
                 auto stand = landed.center - lift;
                 bool ok = landed.grounded && !landed.hitWall
                     && std::abs(stand.y - feet.y) <= 0.16;
@@ -124,19 +134,100 @@ bool check_spawns(DuelSide& side, const sim::CollisionWorld& collision,
                         && std::abs(stand.y - feet.y) <= 0.50;
                 }
                 if (!ok || collision.in_kill_volume(feet) || collision.in_kill_volume(stand)) {
-                    return false;
+                    if (result.fault == SpawnFault::none) {
+                        result.error = stand.y - feet.y;
+                        if (collision.in_kill_volume(feet) || collision.in_kill_volume(stand))
+                            result.fault = SpawnFault::killVolume;
+                        else if (!natural.grounded) result.fault = SpawnFault::noFloor;
+                        else if (natural.hitWall || landed.hitWall) result.fault = SpawnFault::wall;
+                        else result.fault = SpawnFault::floorHeight;
+                    }
+                    side.checkedSpawns.clear();
+                    return result;
                 }
                 if (std::ranges::find(side.checkedSpawns, stand) == side.checkedSpawns.end())
                     side.checkedSpawns.push_back(stand);
             }
         }
     }
-    return true;
+    return result;
+}
+
+// Walkable floor height under a spawn column, probed down from a little above its top.
+std::optional<double> floor_under(const sim::CollisionWorld& collision,
+                                  const sim::Capsule& capsule, double x, double top, double z,
+                                  double above)
+{
+    constexpr double reach = 4.6;
+    const double originY = top + above;
+    const double hit = collision.floor_distance({x, originY, z}, reach, capsule.walkableNormal);
+    if (hit >= reach) return std::nullopt;
+    return originY - hit;
+}
+
+// Keeps the authored spawn centre and yaw. Heights are resolved to the real floor, and the
+// area shrinks toward its centre only as far as the floor, walls and kill volumes demand.
+SpawnCheck settle_spawn(DuelSide& side, const sim::CollisionWorld& collision,
+                        const sim::Capsule& capsule)
+{
+    const auto first = check_spawns(side, collision, capsule);
+    if (first.fault == SpawnFault::none) return first;
+    const DuelSide authored = side;
+    const auto center = (authored.low + authored.high) * 0.5;
+    for (const double scale : {1.0, 0.75, 0.5, 0.25, 0.0}) {
+        DuelSide shrunk = authored;
+        for (const int axis : {0, 2}) {
+            shrunk.low[axis] = center[axis] + (authored.low[axis] - center[axis]) * scale;
+            shrunk.high[axis] = center[axis] + (authored.high[axis] - center[axis]) * scale;
+        }
+        std::vector<double> floors;
+        const auto add = [&](double x, double z, double above) {
+            if (const auto floor = floor_under(collision, capsule, x, authored.high.y, z, above)) {
+                if (std::ranges::none_of(floors, [&](double known) {
+                        return std::abs(known - *floor) < 0.01;
+                    })) {
+                    floors.push_back(*floor);
+                }
+            }
+        };
+        add(center.x, center.z, 0.6);
+        add(center.x, center.z, 1.6);
+        for (const double x : {shrunk.low.x, shrunk.high.x}) {
+            for (const double z : {shrunk.low.z, shrunk.high.z}) add(x, z, 0.6);
+        }
+        for (const double y : floors) {
+            DuelSide trial = shrunk;
+            trial.low.y = trial.high.y = y;
+            trial.peek = (trial.low + trial.high) * 0.5;
+            if (check_spawns(trial, collision, capsule).fault == SpawnFault::none) {
+                side = std::move(trial);
+                return {};
+            }
+        }
+    }
+    side = authored;
+    check_spawns(side, collision, capsule);
+    return first;
+}
+
+std::string describe_fault(const SpawnCheck& check)
+{
+    switch (check.fault) {
+    case SpawnFault::noFloor: return "has no floor within reach";
+    case SpawnFault::floorHeight:
+        return "floor height is off by " + std::to_string(std::abs(check.error)).substr(0, 4)
+            + " m";
+    case SpawnFault::wall: return "touches a wall";
+    case SpawnFault::killVolume: return "is inside a kill volume";
+    case SpawnFault::none: break;
+    }
+    return "is valid";
 }
 
 DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view map,
     const sim::CollisionWorld& collision, const sim::MovementRules& rules,
-    const std::function<void(std::string_view, std::string_view)>& invalid)
+    const std::function<void(std::string_view, std::string_view)>& invalid,
+    bool snapToFloor = true)
 {
     DuelSceneList list;
     if (doc.contains("revision")) {
@@ -153,8 +244,19 @@ DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view 
                 id = entry.at("id").get<std::string>();
             auto setup = read_setup(entry);
             auto& [a, b] = setup.sides;
-            if (!check_spawns(a, collision, capsule) || !check_spawns(b, collision, capsule))
-                throw std::runtime_error("Spawn fails collision or kill-volume validation");
+            const auto faultA = snapToFloor ? settle_spawn(a, collision, capsule)
+                                            : check_spawns(a, collision, capsule);
+            const auto faultB = snapToFloor ? settle_spawn(b, collision, capsule)
+                                            : check_spawns(b, collision, capsule);
+            if (faultA.fault != SpawnFault::none || faultB.fault != SpawnFault::none) {
+                std::string reason = "Spawn rejected:";
+                if (faultA.fault != SpawnFault::none)
+                    reason += " attacker " + describe_fault(faultA) + ";";
+                if (faultB.fault != SpawnFault::none)
+                    reason += " defender " + describe_fault(faultB) + ";";
+                reason.pop_back();
+                throw std::runtime_error(reason);
+            }
             for (const auto& first : a.checkedSpawns) {
                 for (const auto& second : b.checkedSpawns) {
                     const auto delta = first - second;
@@ -257,9 +359,9 @@ std::vector<DuelSetup> parse_duel_setups(const nlohmann::json& doc, std::string_
 
 DuelSceneList validate_duel_list(const nlohmann::json& doc, std::string_view map,
     const MovementMap& movement, const sim::MovementRules& rules,
-    const std::function<void(std::string_view, std::string_view)>& invalid)
+    const std::function<void(std::string_view, std::string_view)>& invalid, bool snapToFloor)
 {
-    auto list = validate_duel_entries(doc, map, movement.collision, rules, invalid);
+    auto list = validate_duel_entries(doc, map, movement.collision, rules, invalid, snapToFloor);
     find_duel_peeks(list.scenes, movement, rules);
     return list;
 }

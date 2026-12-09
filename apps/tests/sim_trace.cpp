@@ -14,6 +14,8 @@
 int aimval_doctest_main(int argc, char** argv);
 int check_duel_drafts_cli(std::string_view mapFilter);
 int fix_duel_drafts_cli(std::string_view mapFilter);
+int check_scene_file_cli(std::string_view map, const std::filesystem::path& file, bool strict,
+                         const std::filesystem::path& outPath);
 
 namespace {
 
@@ -333,6 +335,15 @@ int main(int argc, char** argv)
         }
         if (argc >= 2 && std::string_view(argv[1]) == "--check-drafts") {
             return check_duel_drafts_cli(argc >= 3 ? argv[2] : "");
+        }
+        if (argc >= 4 && std::string_view(argv[1]) == "--check-scenes") {
+            bool strict = false;
+            std::filesystem::path out;
+            for (int i = 4; i < argc; ++i) {
+                if (std::string_view(argv[i]) == "--strict") strict = true;
+                else if (std::string_view(argv[i]) == "--out" && i + 1 < argc) out = argv[++i];
+            }
+            return check_scene_file_cli(argv[2], argv[3], strict, out);
         }
         if (argc >= 2 && std::string_view(argv[1]) == "--fix-drafts") {
             return fix_duel_drafts_cli(argc >= 3 ? argv[2] : "");
