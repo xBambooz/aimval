@@ -2,7 +2,8 @@ param(
     [int]$ServerId,
     [guid]$Uuid = [guid]::Empty,
     [ValidateRange(7000, 7999)][int]$Port = 7000,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$WhenIdle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,6 +72,11 @@ Invoke-Remote noodleserver "mkdir -p /home/ubuntu/aimval && mkdir -m 700 $stage"
 try {
     Copy-Remote @($binary, "$PSScriptRoot/pelican/deploy-volume.sh", "$root/data/rulesets") (
         "noodleserver:$stage/")
+    if ($WhenIdle) {
+        # Stage first, then wait for a quiet gap so no running room is cut off.
+        & node "$PSScriptRoot/wait-idle.mjs" noodleserver $Uuid $Port 20 60
+        if ($LASTEXITCODE -ne 0) { throw 'The game server never went idle; nothing was stopped.' }
+    }
     Invoke-Remote minecraft-server "$power stop --servers=$ServerId --no-interaction"
 
     $running = 'sudo -n docker container ls --format {{.ID}}'

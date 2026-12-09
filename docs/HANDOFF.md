@@ -1,5 +1,15 @@
 # Handoff
 
+## Website Duel scenes live 2026-12-09
+
+- Cause: the live server had no `duelSceneUrl` and ran `--dev-duel-drafts`, so it played the 143 repo drafts and never the 311 website scenes.
+- Server: `validate_duel_entries` (`engine/net/src/duel_setup.cpp`) snaps a failing spawn to the walkable floor under its centre (probe from 0.6 m above down to 4 m below) and shrinks the area toward its centre only as far as walls and kill volumes demand. Passing scenes are untouched. Rejects name the side and the fault (floor height, no floor within reach, wall, kill volume). Game protocol unchanged (AV16).
+- Checker: `aimval_tests --check-scenes <map> <file> [--strict] [--out <file>]` prints every rejected scene with its reason and, with `--out`, writes the snapped passing scenes.
+- Feed: HQ Dashboard serves `https://bambooz.dev/aimval/duel-scenes/<map>.json` (public GET, AimVal format only, `revision` is the save time in ms, ETag and 304). The volume's `aimval-server.json` has `"duelSceneUrl": "https://bambooz.dev/aimval/duel-scenes"`; the server polls each loaded map every 60 s and publishes a higher revision for the next room. Running rooms keep their scenes.
+- Counts for the 311 website scenes: authored heights pass 99, snapped pass 263; the 48 left are listed by the checker (no floor within reach 37, wall 11). 20 sides were snapped 2.5 to 4 m vertically, review those scenes in the editor.
+- Live: game server redeployed with `tools/server/deploy.ps1 ... -WhenIdle` (waits for 20 s without rooms before the stop), commit `1ae1cbe2`, sha256 `3ac61a10`, still AV16. Backups of `aimval-server.json`: `aimval-server.json.bak-20261209-feed` on the volume and `/home/ubuntu/backups/aimval/20261209-website-scenes/`. The volume also holds snapped `<map>.json` files; remove them to fall back to the drafts. The log shows `deck=37/37` for Juliett with website-only scene IDs, and `data/duels/<map>.cache.json` follows the feed revision.
+- Restart the game server only with `-WhenIdle`: players rematch within seconds, so a single zero-room reading is not enough.
+
 ## Fix round 2026-12-09
 
 - Done and on main, no server change needed: Fast Reflex lighting matches openVaim and border walls are render-skipped with collision kept (6bf8acc5); buy stall 3461 ms to about 50 ms, B and Esc close the menu (a11e7217); openVaim muzzle flash and wall decals ported (58e08008, docs/MUZZLE_DECAL_PORT.md). Evidence: build/validation/fastreflex, buy-fix, muzzle-decals.
