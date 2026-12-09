@@ -500,6 +500,8 @@ void PlayerScreens::update_settings()
         body += "</div></div>";
     } else if (active_tab == 2) {
         body += toggle_row("ctl-invert-y", "", "Invert mouse Y", menus_.settings_.invert_mouse_y);
+        body += toggle_row("ctl-raw-input-buffer", "", "Raw input buffer",
+                           menus_.settings_.raw_input_buffer);
         body += toggle_row("ctl-default-walk", "", "Default movement: walk",
                            menus_.settings_.default_to_walk);
         body += std::format(
@@ -1299,6 +1301,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "ctl-invert-y") {
         s.invert_mouse_y = !s.invert_mouse_y;
+        menus_.save();
+        return true;
+    }
+    if (action == "ctl-raw-input-buffer") {
+        s.raw_input_buffer = !s.raw_input_buffer;
         menus_.save();
         return true;
     }
