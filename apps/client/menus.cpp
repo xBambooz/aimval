@@ -227,7 +227,7 @@ av::sim::DuelSessionSummary duel_summary_fixture()
 Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::path file,
              PlayerSettings settings, Screen initial, int initial_tab, bool use_rml,
              std::optional<std::string> movement_ruleset)
-    : window_(window), path_(std::move(file)), settings_(std::move(settings)),
+    : update_watcher(av::executable_folder()), window_(window), path_(std::move(file)), settings_(std::move(settings)),
       default_settings_(settings_), startup_settings_(settings_),
       session_movement_ruleset_(std::move(movement_ruleset)),
       ui_prefs_path_(ui_preferences_path(path_)),
@@ -1425,6 +1425,15 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
     }
     const bool esc = std::exchange(escape_, false);
     MenuAction action{};
+    const auto available_update = update_watcher.available();
+    if (toast_visible(screen_ == Screen::drills || screen_ == Screen::duel_lobby,
+                      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId),
+                      dismissed_update, available_update)) {
+        ImGui::Text("AimVal %s is available.", available_update->c_str());
+        if (button("Update and restart", 180, true)) action = MenuAction::update_restart;
+        ImGui::SameLine();
+        if (button("Later")) dismissed_update = *available_update;
+    }
     switch (screen_) {
     case Screen::drills:
         poll_duel_panel();
@@ -1445,9 +1454,18 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         }
         ImGui::SameLine();
         if (button("Updates")) {
+            dismissed_update.clear();
             if (!open_updates_notes(running_build_version(av::executable_folder()))) {
                 error("Could not open the AimVal launcher.");
             }
+        }
+        if (available_update) {
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("AimVal %s is available", available_update->c_str());
+            ImGui::SameLine();
+            const auto position = ImGui::GetCursorScreenPos();
+            ImGui::Dummy({8, 8});
+            ImGui::GetWindowDrawList()->AddCircleFilled({position.x + 4, position.y + 4}, 3,
+                                                       ImGui::GetColorU32(ink(theme::accent)));
         }
         ImGui::SameLine();
         if (button("Quit")) {

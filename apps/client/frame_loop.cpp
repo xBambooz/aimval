@@ -628,6 +628,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::future<nlohmann::json> party_request;
     std::future<nlohmann::json> party_heartbeat;
     std::string party_operation;
+    bool update_restart_pending = false;
     auto next_party_refresh = std::chrono::steady_clock::now();
     auto next_party_heartbeat = next_party_refresh;
     bool duel_smoke_begin = duel_smoke;
@@ -1697,6 +1698,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
             }
             if (!background_cap) Sleep(12);
+#ifdef AIMVAL_DISTRIBUTION_TEST
+            if (const char* enabled = std::getenv("AIMVAL_TEST_UPDATE_RESTART"); enabled && *enabled &&
+                menus->update_watcher.available()) {
+                action = MenuAction::update_restart;
+            }
+#endif
+            if (action == MenuAction::update_restart) {
+                update_restart_pending = true;
+                if (!menus->party_state.is_null()) menus->duel_lobby_action("leave");
+            }
             if (action == MenuAction::quit ||
                 (options.menu_capture && ++menu_frames >= options.frames)) {
                 break;
@@ -1745,7 +1756,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         menus->party_command = nullptr;
                         menus->set_screen(Screen::online);
                         menus->error(party_operation == "leave" ? "" : "Duel lobby closed");
-                    } else if (response.value("legacy", false) || response.value("started", false)) {
+                    } else if (!update_restart_pending && (response.value("legacy", false) || response.value("started", false))) {
                         if (menus->party_command.is_null() || menus->party_command.at("op") != "leave") {
                             std::string opponent_name;
                             if (response.contains("players") && response["players"].is_array()) {
@@ -1802,6 +1813,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 } catch (const std::exception& error) {
                     if (options.smoke || duel_smoke) throw;
                     if (party_operation == "leave") {
+                        update_restart_pending = false;
                         menus->party_state = nullptr;
                         menus->set_screen(Screen::online);
                     }
@@ -1810,6 +1822,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 next_party_refresh = std::chrono::steady_clock::now() +
                     (menus->screen() == Screen::duel_lobby ? std::chrono::milliseconds(500)
                                                          : std::chrono::milliseconds(3000));
+            }
+            if (update_restart_pending && menus->party_state.is_null() && !party_request.valid()) {
+                menus->save_for_update();
+                const auto root = av::executable_folder().parent_path().parent_path();
+                if (update_and_restart(root)) break;
+                menus->error("Could not open the AimVal launcher.");
+                update_restart_pending = false;
             }
             const auto party_now = std::chrono::steady_clock::now();
             if (party_heartbeat.valid() && party_heartbeat.wait_for(std::chrono::seconds(0)) ==
@@ -1826,6 +1845,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 next_party_heartbeat = party_now + std::chrono::seconds(1);
             }
             if (!party_request.valid() && !menus->connecting && action != MenuAction::connect) {
+                if (update_restart_pending && !menus->party_state.is_null() && menus->party_command.is_null())
+                    menus->duel_lobby_action("leave");
                 auto command = std::exchange(menus->party_command, nullptr);
                 if (command.is_null() && std::chrono::steady_clock::now() >= next_party_refresh) {
                     if ((menus->screen() == Screen::duel_lobby || menus->screen() == Screen::duel_summary)

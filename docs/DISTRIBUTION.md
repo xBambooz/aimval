@@ -43,6 +43,7 @@ Both small exes share one library (`apps/installer_common`: HTTP download with r
 - Download only files whose hash changed into `versions\<new>\` (unchanged files are copied from the current version), verify everything, then switch `current.json` in one atomic rename. Keep the previous version for rollback; delete older ones.
 - Content: if the manifest pins a new upstream commit, download only changed upstream files (Git blob hashes differ) and re-run the importer for what changed.
 - Launcher self-update: download the new launcher next to itself, rename the running exe to `.old` (allowed on Windows), move the new one in place, restart, delete `.old` on the next start.
+- In-client notice: an installed client (not a dev checkout) checks the signed channel feed 30 seconds after start and every 10 minutes on a worker thread, with the same `installer_common` verification as the launcher. A different channel version stores a pending version under `%APPDATA%\AimVal\` (red dot on Updates) and shows a toast on menu screens only: "Update and restart" starts `<install root>\AimValLauncher.exe --play` and quits the client, "Later" hides it until a newer version or a restart. The client never downloads or installs anything itself. `AIMVAL_TEST_UPDATE_AVAILABLE=<version>` fakes the channel version for captures. Spec: `docs/UPDATE_NOTIFY_SPEC.md`.
 - Switching Live to Dev or back is the same flow; both channels can stay installed side by side so switching back is instant.
 
 ## Local skin packs
