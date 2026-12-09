@@ -17,11 +17,11 @@ Ryan asked for six VALORANT parity subjects (openVaim first, then FModel 1:1), a
 - Live needs no access key or code (nginx gate removed for channels.json, the Live manifest, blobs and the lobby). The Dev manifest still needs the Dev access code. Setup no longer has an Access key field.
 - Release ctest runs 4 jobs; the installer tests run alone (RUN_SERIAL).
 
-## ADS spray parity in progress 2026-12-09 (branch t3/ads-spray-valorant-parity)
+## ADS spray parity done 2026-12-09 (merged into dev, b07cd1b6)
 
 - Done and committed: evidence test `apps/tests/sim_ads_spray.cpp`, findings in `docs/PARITY_SPECS_2026-12-09.md` (ADS spray), fix `ads_placement` in `engine/render/viewmodel/procedural.cpp` (pop rotation plus kick back, numbers cited in `docs/WEAPONS.md` under ADS viewmodel placement). Bullet recoil and spread already matched VALORANT and openVaim, so no sim number changed. Debug and Release build clean; the sim and viewmodel doctests (180 cases) pass.
 - Capture: `tools/ui/capture-ads-spray.ps1 -Mode ads|hip` (client hook `AIMVAL_TEST_SPRAY`, signals `spray8` and `spray`). Images in `build/validation/ads-spray/`: `vandal-ads.png`, `vandal-hip.png`, `vandal-ads-shot8.png`, `vandal-hip-shot8.png`. ADS: gun centred with the iron sights up, holes in a tight vertical column above the crosshair that drifts right. Hip: gun at the right, holes scattered wider, tracers climbing from the muzzle.
-- Left: step 5 `tools/check.ps1 -Fast` logged to `build/validation/ads-spray/check-fast.log` (two known missing pack failures only); step 6 merge origin/dev, rebuild and retest, merge into `dev` in the main checkout, push `origin dev`, then remove the worktree (`cmd /c rmdir` its junctions first), delete the branch, `git worktree prune`.
+- Checks: `tools/check.ps1 -Fast` (log `build/validation/ads-spray/check-fast.log`) fails only the two missing pack cases (`weapon-bandit.pack`, `aimrush1.pack`) that also fail on dev. After merging origin/dev, Debug and Release rebuilt and the sim and viewmodel doctests pass (186 cases). Redirecting check.ps1 with PowerShell `*>` aborts it on build stderr (ErrorActionPreference Stop); redirect at cmd level instead.
 
 ## In-client update notification done 2026-12-09 (branch t3/in-client-update-notify)
 
