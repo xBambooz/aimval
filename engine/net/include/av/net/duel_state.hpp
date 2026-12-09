@@ -14,6 +14,12 @@ enum class DuelControl : std::uint8_t {
     mapFailed, changeMap, endSession, buyWeapon, buyArmor
 };
 enum class DuelFlagReason : std::uint8_t { stuckSpawn, seenAtSpawn, unfairAngle, other };
+// A living player may buy in any phase of a loaded scene.
+inline bool duel_buy_phase(DuelPhase phase)
+{
+    return phase == DuelPhase::freeze || phase == DuelPhase::fight || phase == DuelPhase::death
+        || phase == DuelPhase::result || phase == DuelPhase::paused;
+}
 inline bool is_flag_control(DuelControl control)
 {
     return control == DuelControl::flag || control == DuelControl::flagStuck

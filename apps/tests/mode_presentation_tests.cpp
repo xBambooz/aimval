@@ -2258,7 +2258,8 @@ TEST_CASE("A later Duel scene keeps the gun in hand, so aim opens at once")
     CHECK_FALSE(av::sight::ads_open(duel.weapon_view(1).ads));
     duel.buy_weapon("operator");
     for (int i = 0; i < 128; ++i) tick();
-    CHECK(snapshot.duel->weapon != "operator");
+    CHECK(snapshot.duel->weapon == "operator"); // Bought in live play.
+    CHECK(duel.start_weapon() == "operator");
 }
 
 TEST_CASE("D8 Duel presenter driven past the swap time holds death age and minimap pulse")
