@@ -491,6 +491,10 @@ void IngameHud::load_sprites()
             portraits_[i]);
     }
     (void)load_sprite("ui/hud/frames/weapon_ornament.png", weapon_ornament_);
+    (void)load_sprite("ui/hud/killfeed/point.png", killfeed_point_);
+    (void)load_sprite("ui/hud/killfeed/headshot.png", killfeed_headshot_);
+    (void)load_sprite("ui/hud/killfeed/wallpen.png", killfeed_wallpen_);
+    (void)load_sprite("ui/hud/killfeed/me_border.png", killfeed_me_border_);
     static constexpr std::array<const char*, 21> weapon_ids{
         "vandal", "phantom", "bulldog", "guardian", "warden", "classic", "shorty", "frenzy",
         "ghost", "bandit", "sheriff", "stinger", "spectre", "bucky", "judge", "marshal",
@@ -516,6 +520,174 @@ void IngameHud::load_sprites()
             (void)load_sprite(
                 std::format("ui/hud/abilities/{}_{}.png", agents[a], slots[s]),
                 ability_icons_[a][s]);
+        }
+    }
+}
+
+const IngameHud::Sprite* IngameHud::killfeed_portrait(const std::string& agent)
+{
+    if (agent.empty()) return nullptr;
+    auto it = killfeed_portraits_.find(agent);
+    if (it == killfeed_portraits_.end()) {
+        Sprite sprite;
+        (void)load_sprite(std::format("ui/hud/killfeed/portraits/{}.png", agent), sprite);
+        it = killfeed_portraits_.emplace(agent, std::move(sprite)).first;
+    }
+    return it->second.view ? &it->second : nullptr;
+}
+
+// Layout in 1080p pixels from KillFeedRow, KillFeed_Participant and WBP_KillFeedRow_Base: rows are
+// 34 high with 5 between them, portraits 68x34, weapon icons fit a 130x24 box, headshot and
+// wallbang icons 24x24, names at most 160 wide. The killer sits on the left with the weapon and
+// kill icons after the name, the victim mirrored on the right.
+void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData& data,
+                              unsigned width, unsigned height, float scale)
+{
+    if (data.killfeed.empty() || !font || width == 0 || height == 0) return;
+    constexpr float row_h = 34.f, row_gap = 5.f, right_margin = 25.f, top_margin = 60.f;
+    constexpr float portrait_w = 68.f, name_max = 160.f, text_px = 16.f, name_gap = 8.f;
+    constexpr float arrow_w = 8.f, icon_px = 24.f, icon_pad = 5.f, weapon_max_w = 130.f;
+    const auto tex = [](const Sprite& sprite) {
+        return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite.view.Get()));
+    };
+    const auto color = [](const std::array<float, 3>& c, float alpha) {
+        return IM_COL32(static_cast<int>(c[0] * 255.f + .5f), static_cast<int>(c[1] * 255.f + .5f),
+                        static_cast<int>(c[2] * 255.f + .5f),
+                        static_cast<int>(std::clamp(alpha, 0.f, 1.f) * 255.f + .5f));
+    };
+    const auto text_width = [&](const std::string& text) {
+        return font->CalcTextSizeA(text_px * scale, FLT_MAX, 0.f, text.c_str()).x;
+    };
+    const auto fit_name = [&](std::string text) {
+        const float limit = name_max * scale;
+        if (text_width(text) <= limit) return text;
+        const auto drop_last = [](std::string& s) {
+            if (s.empty()) return;
+            do { s.pop_back(); } while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80);
+        };
+        while (!text.empty() && text_width(text + "...") > limit) drop_last(text);
+        return text + "...";
+    };
+    const auto weapon_icon = [&](const std::string& id) -> const Sprite* {
+        const auto it = weapon_icons_.find(id);
+        return it != weapon_icons_.end() && it->second.view ? &it->second : nullptr;
+    };
+    const float right_edge = static_cast<float>(width) - right_margin * scale;
+    float row_top = top_margin * scale;
+    for (const auto& row : data.killfeed) {
+        const float a = row.alpha;
+        const float top = row_top + row.rise * scale;
+        const float bottom = top + row_h * scale;
+        row_top += (row_h + row_gap) * scale;
+
+        const auto killer_colors = killfeed_colors(row.killer_side);
+        const auto victim_colors = killfeed_colors(row.victim_side);
+        const auto killer_name = fit_name(row.killer_name);
+        const auto victim_name = fit_name(row.victim_name);
+        const auto* weapon = weapon_icon(row.weapon);
+        float weapon_w = 0.f, weapon_h = 0.f;
+        if (weapon) {
+            const float aspect = weapon->height ? static_cast<float>(weapon->width) / weapon->height : 5.33f;
+            weapon_h = std::min(icon_px, weapon_max_w / aspect) * scale;
+            weapon_w = weapon_h * aspect;
+        }
+        const float icons_w = (weapon ? weapon_w + 2.f * icon_pad * scale : 0.f) +
+            (row.wallbang ? (icon_px + 2.f * icon_pad) * scale : 0.f) +
+            (row.headshot ? (icon_px + 2.f * icon_pad) * scale : 0.f);
+        const float killer_w = (portrait_w + name_gap) * scale + text_width(killer_name) +
+            icon_pad * scale + icons_w + name_gap * scale;
+        const float victim_w = name_gap * scale + text_width(victim_name) + (name_gap + portrait_w) * scale;
+        const float arrow = arrow_w * scale;
+        const float left = right_edge - (killer_w + arrow + victim_w);
+        const float arrow_x = left + killer_w;
+        const float victim_x = arrow_x + arrow;
+
+        // Backing, then a team gradient on each half, strongest at the outer edge.
+        dl->AddRectFilled({left, top}, {right_edge, bottom}, IM_COL32(8, 12, 16, static_cast<int>(120.f * a)));
+        const float band_top = top + scale, band_bottom = bottom - scale;
+        const ImU32 k_strong = color(killer_colors.primary, .62f * a), k_none = color(killer_colors.primary, 0.f);
+        const ImU32 v_strong = color(victim_colors.primary, .62f * a), v_none = color(victim_colors.primary, 0.f);
+        dl->AddRectFilledMultiColor({left, band_top}, {arrow_x, band_bottom}, k_strong, k_none, k_none, k_strong);
+        dl->AddRectFilledMultiColor({victim_x, band_top}, {right_edge, band_bottom}, v_none, v_strong, v_strong, v_none);
+
+        // Self marker: accent bar at the outer edge, top and bottom lines fading inward, diamond.
+        const auto marker = [&](bool on_left, float x0, float x1) {
+            const auto& c = on_left ? killer_colors : victim_colors;
+            const ImU32 on = color(c.tertiary, a), off = color(c.tertiary, 0.f);
+            const float line = 2.f * scale;
+            if (on_left) {
+                dl->AddRectFilled({x0, band_top}, {x0 + line, band_bottom}, on);
+                dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, on, off, off, on);
+                dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, on, off, off, on);
+            } else {
+                dl->AddRectFilled({x1 - line, band_top}, {x1, band_bottom}, on);
+                dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, off, on, on, off);
+                dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, off, on, on, off);
+            }
+            if (killfeed_me_border_.view) {
+                const float d = 24.f * scale, cy = (top + bottom) * .5f;
+                const float dx = on_left ? x0 - d * .5f : x1 - d * .5f;
+                dl->AddImage(tex(killfeed_me_border_), {dx, cy - d * .5f}, {dx + d, cy + d * .5f},
+                             on_left ? ImVec2(0.f, 0.f) : ImVec2(1.f, 0.f),
+                             on_left ? ImVec2(1.f, 1.f) : ImVec2(0.f, 1.f), color(c.tertiary, a));
+            }
+        };
+        if (row.killer_side == KillFeedSide::self) marker(true, left, arrow_x);
+        if (row.victim_side == KillFeedSide::self) marker(false, victim_x, right_edge);
+
+        // Killer half: portrait, name, weapon, wallbang, headshot.
+        float x = left;
+        if (const auto* portrait = killfeed_portrait(row.killer_agent)) {
+            dl->AddImage(tex(*portrait), {x, top}, {x + portrait_w * scale, bottom}, {0.f, 0.f}, {1.f, 1.f},
+                         IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
+        }
+        x += (portrait_w + name_gap) * scale;
+        const float text_top = (top + bottom) * .5f - text_px * scale * .5f;
+        const auto name_pos = [&](float px, const std::string& text, const KillFeedColors& c) {
+            dl->AddText(font, text_px * scale, {px + scale, text_top + scale}, IM_COL32(0, 0, 0, static_cast<int>(110.f * a)), text.c_str());
+            dl->AddText(font, text_px * scale, {px, text_top}, color(c.tertiary, a), text.c_str());
+        };
+        name_pos(x, killer_name, killer_colors);
+        x += text_width(killer_name) + icon_pad * scale;
+        const auto white = IM_COL32(255, 255, 255, static_cast<int>(255.f * a));
+        const float mid = (top + bottom) * .5f;
+        if (weapon) {
+            x += icon_pad * scale;
+            // The icon art faces left, the row mirrors it (WeaponImage RenderTransform Scale X -1).
+            dl->AddImage(tex(*weapon), {x, mid - weapon_h * .5f}, {x + weapon_w, mid + weapon_h * .5f},
+                         {1.f, 0.f}, {0.f, 1.f}, white);
+            x += weapon_w + icon_pad * scale;
+        }
+        const auto kill_icon = [&](const Sprite& sprite, bool mirror) {
+            x += icon_pad * scale;
+            if (sprite.view) {
+                const float d = icon_px * scale;
+                dl->AddImage(tex(sprite), {x, mid - d * .5f}, {x + d, mid + d * .5f},
+                             mirror ? ImVec2(1.f, 0.f) : ImVec2(0.f, 0.f),
+                             mirror ? ImVec2(0.f, 1.f) : ImVec2(1.f, 1.f), white);
+            }
+            x += (icon_px + icon_pad) * scale;
+        };
+        if (row.wallbang) kill_icon(killfeed_wallpen_, false);
+        if (row.headshot) kill_icon(killfeed_headshot_, true);
+
+        // Arrow in the killer's color, pointing at the victim.
+        if (killfeed_point_.view) {
+            dl->AddImage(tex(killfeed_point_), {arrow_x, top}, {arrow_x + arrow, bottom}, {0.f, 0.f}, {1.f, 1.f},
+                         color(killer_colors.primary, a));
+        }
+
+        // Victim half, mirrored: name then portrait at the outer edge.
+        const float victim_name_x = victim_x + name_gap * scale;
+        name_pos(victim_name_x, victim_name, victim_colors);
+        if (const auto* portrait = killfeed_portrait(row.victim_agent)) {
+            dl->AddImage(tex(*portrait), {right_edge - portrait_w * scale, top}, {right_edge, bottom},
+                         {1.f, 0.f}, {0.f, 1.f}, IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
+        }
+
+        // InAnim: a white overlay that holds for 50 ms, then fades out.
+        if (row.flash > 0.f) {
+            dl->AddRectFilled({left, top}, {right_edge, bottom}, IM_COL32(255, 255, 255, static_cast<int>(255.f * row.flash * a)));
         }
     }
 }
@@ -971,6 +1143,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     auto* f_small = font_small_ ? font_small_ : ImGui::GetFont();
     draw_shot_error(*dl, f_small, data, static_cast<float>(width), scale);
     draw_angle_aids(*dl, data, {width * .5f, height * .5f}, scale);
+    draw_killfeed(dl, f_small, data, width, height, scale);
 
     // Minimap enemy dots.
     if (has_map_) {

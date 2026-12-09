@@ -1868,6 +1868,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                     online.emplace(std::move(connection), root);
                     online->set_opponent_name(menus->room_request.opponent_name);
+                    online->set_own_name(menus->duel_name);
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                     attempted_online_load = 0;
                     staged_online_map.reset();

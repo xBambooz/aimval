@@ -1138,6 +1138,8 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
         paused_death_tick_.reset();
         scene_fade_hold_ = false;
         kill_streak_ = 0;
+        killfeed_.clear();
+        last_hit_ = {};
         last_slot_change_seconds_ = seconds();
         inspect_start_.reset();
         melee_inspect_start_ = -1;
@@ -1217,6 +1219,11 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
             const bool predicted = shot->shooter == seat &&
                 predicted_ids_[shot->shot % predicted_ids_.size()] == shot->shot;
             shot_effects_.add_authoritative(*shot, seconds(), predicted, shot->shooter != seat);
+            if (shot->contactOnly) {
+                auto& holes = shot_holes_[shot->shot % shot_holes_.size()];
+                if (holes.shot != shot->shot) holes = {shot->shot, {}};
+                holes.points.push_back(shot->impact);
+            }
             if (audio && shot->shooter != seat && !shot->contactOnly) {
                 auto& heard = enemy_audio_ids_[shot->shot % enemy_audio_ids_.size()];
                 if (heard != shot->shot) {
@@ -1243,6 +1250,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
                    event.tick > combat_life_ended_) {
             combat_participant_.record(hit->shooter == seat, static_cast<av::sim::HitZone>(hit->zone),
                                        hit->damage / 100.0);
+            if (hit->victim < last_hit_.size()) last_hit_[hit->victim] = LastHit{hit->shot, hit->origin, hit->point};
             if (hit->victim == seat) {
                 shot_effects_.damage_from(vector(hit->origin), seconds());
             } else if (hit->shooter == seat) {
@@ -1272,6 +1280,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
                 kills_.push_back({seconds(), kill->headshot, kill_streak_, kill->skin});
                 if (audio) audio->confirm_kill(kill->weapon, kill->skin, kill_streak_);
             }
+            note_kill(*kill, seat);
         }
     }
     if (audio) {
@@ -1447,6 +1456,33 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
     return model;
 }
 
+void OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t seat)
+{
+    if (kill.weapon.empty() || kill.killer > 1 || kill.victim > 1 || kill.killer == kill.victim) return;
+    const auto name = [&](std::size_t who) -> std::string {
+        if (who == seat) return own_name_.empty() ? "Player" : own_name_;
+        if (!opponent_name_.empty()) return opponent_name_;
+        return connection_.bot || connection_.local ? "Bot" : "Opponent";
+    };
+    KillFeedEntry entry;
+    entry.killer_name = name(kill.killer);
+    entry.victim_name = name(kill.victim);
+    entry.killer_agent = entry.victim_agent = std::string(duel_agent_id);
+    entry.killer_side = kill.killer == seat ? KillFeedSide::self : KillFeedSide::enemy;
+    entry.victim_side = kill.victim == seat ? KillFeedSide::self : KillFeedSide::enemy;
+    entry.weapon = kill.weapon;
+    entry.headshot = kill.headshot;
+    if (const auto& hit = last_hit_[kill.victim]) {
+        const auto& holes = shot_holes_[hit->shot % shot_holes_.size()];
+        if (holes.shot == hit->shot) {
+            entry.wallbang = killfeed::through_wall(hit->origin, hit->point, holes.points);
+        }
+    }
+    entry.start = seconds();
+    killfeed_.push_back(std::move(entry));
+    if (killfeed_.size() > 16) killfeed_.erase(killfeed_.begin());
+}
+
 SessionPresentation OnlineSession::presentation(
     const av::MapCamera& camera, const std::optional<av::net::RemoteView>& remote) const
 {
@@ -1454,6 +1490,7 @@ SessionPresentation OnlineSession::presentation(
     out.effects = &shot_effects_;
     out.crosshair.hit = seconds() < confirmed_hit_until_;
     out.kills = kills_;
+    out.hud.killfeed = killfeed::rows(killfeed_, seconds());
     out.damage_angle = shot_effects_.damage_angle(camera, seconds());
     auto& h = out.hud;
     h.shot_errors = shot_errors_;

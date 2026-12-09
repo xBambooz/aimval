@@ -1,5 +1,17 @@
 # Handoff
 
+## Reticles, killfeed, lobby chat round (branch t3/reticle-killfeed-lobby-chat-1, worktree t3-21e5267f)
+
+- Item 1 reticles is on main (f9f9f59b): Gaia projected reticle, ScopeTarget aimed alignment (Guardian lens was 0.34 NDC low). The old branch t3/reticle-killfeed-lobby-chat and its worktree are removed. Remaining ctest failures (bandit 3P pack, missing-skin-blue registry, scenarios dir) fail the same on the old main build, so they predate this work.
+- Item 2 killfeed, in progress and built (Release build 0, 5 killfeed and mode_presentation tests pass), not yet seen on screen and not merged:
+  - Model `apps/client/killfeed.hpp` (palettes from WBP_KillFeedRow_Base, InAnim and OutAnim timing from KillFeedRow, wallbang line test), `apps/tests/killfeed_tests.cpp`.
+  - `OnlineSession::note_kill` builds rows from KillEvent; wallbang is inferred client side from contactOnly ShotEvents on the line before the lethal hit (no protocol change). `set_own_name` takes `menus->duel_name`. Rows clear on a new generation.
+  - Drawing: `IngameHud::draw_killfeed` (ImGui pass), textures in assets-local/ui/hud/killfeed (point, headshot, wallpen, me_border, portraits/<agent>), shipped by the existing `ui/hud` rule in tools/release/publish.mjs.
+  - Texture source paths: UI/InGame/HUD/KillCallout/KillFeed_Assists/Textures and UI/Shared/Icons/Character/Kilfeed/TX_Killfeed_*. UMG JSON exports are in build/tmp/kf-json.
+  - Not in the exports and therefore guessed: hold time 6 s and row cap 5, killfeed position (right 25, top 60), the KillFeedGradient material (procedural, nodes not exported) and name colors.
+  - Still to do: a 1080p capture of the feed (no HUD capture mode exists, add one or draw rows from a test), tools/skins extract script for the textures, check-slop, commit, merge.
+- Item 3 lobby chat and SFX not started: services/lobby chat op (rate limit, length cap, old clients ignore it), client panel in game/screens/documents/duel_lobby.rml, SFX from exports, publish.mjs ship list entry for any new media dir. Say on the first report line if the lobby service needs a redeploy.
+
 ## Fix round 2026-12-09b (Opus lead, Terra and Sonnet workers)
 
 - Dev sync re-enabled by Ryan's go at 0a549c64. Shared worker rules: `build/tmp/round-2026-12-09b.md` (git-ignored); workers merge into main themselves and flag server or protocol changes.
