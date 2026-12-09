@@ -773,8 +773,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
             scene_size = {w, h};
             static const av::sim::FlashRules empty_flash;
             drill_draw->draw(renderer.context(), target, depth, w, h, frame.map_camera,
-                             map_environment, drill ? std::span<const av::sim::Triangle>(drill->blocks())
-                                                    : std::span<const av::sim::Triangle>{}, frame.shapes,
+                             map_environment,
+                             drill ? drill->render_blocks() : std::span<const av::sim::Triangle>{},
+                             frame.shapes,
                              frame.drill_seconds, frame.agents, frame.tracers, frame.decals,
                              frame.flash_throws,
                              frame.flash_rules ? *frame.flash_rules : empty_flash, frame.blind,
