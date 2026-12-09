@@ -3,6 +3,7 @@
 #include "player_settings.hpp"
 #include "shot_error_graph.hpp"
 #include "angle_aids.hpp"
+#include "killfeed.hpp"
 
 #include "av/core/file_layers.hpp"
 #include "av/sim/abilities.hpp"
@@ -22,6 +23,7 @@
 
 struct ImGuiContext;
 struct ImFont;
+struct ImDrawList;
 
 namespace aimval {
 
@@ -126,6 +128,7 @@ struct AbilityBarLayout {
 
 struct IngameHudData {
     bool active{};
+    std::vector<KillFeedRow> killfeed;
     bool dead{};
     ShotGraphMode shot_graph_mode{};
     ShotErrorGraph shot_errors;
@@ -204,6 +207,9 @@ private:
                      float angle_rad = 0.f, bool flip_x = false);
     void draw_minimap(ID3D11DeviceContext*, unsigned width, unsigned height,
                       const IngameHudData&, float scale);
+    void draw_killfeed(ImDrawList*, ImFont*, const IngameHudData&, unsigned width, unsigned height,
+                       float scale);
+    const Sprite* killfeed_portrait(const std::string& agent);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::filesystem::path root_;
@@ -242,6 +248,8 @@ private:
     // Indexed by HudPortraitKind: 0=jett, 1=neon, 2=chamber, 3=kayo, 4=bot.
     std::array<Sprite, 5> portraits_;
     Sprite weapon_ornament_;
+    Sprite killfeed_point_, killfeed_headshot_, killfeed_wallpen_, killfeed_me_border_;
+    std::unordered_map<std::string, Sprite> killfeed_portraits_;
     std::unordered_map<std::string, Sprite> weapon_icons_;
     // charge_segs_[count - 1][idx] for count in 1..4.
     std::array<std::array<Sprite, 4>, 4> charge_segs_;

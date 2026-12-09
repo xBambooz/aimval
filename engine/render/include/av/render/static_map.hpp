@@ -112,6 +112,10 @@ using MapOpaquePass = std::function<void(ID3D11RenderTargetView*, ID3D11DepthSte
 [[nodiscard]] std::vector<std::array<float, 3>> sample_pvs_eyes(
     const std::filesystem::path& pack, unsigned count);
 
+// Dev audit: counts triangles from different draw batches that share a plane and overlap, which
+// is what z-fights. Returns one text report. Loads the pack on its own.
+[[nodiscard]] std::string audit_map_overlaps(const std::filesystem::path& pack);
+
 class StaticMap {
 public:
     StaticMap(ID3D11Device* device, const std::filesystem::path& pack,

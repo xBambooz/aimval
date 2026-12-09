@@ -1,0 +1,148 @@
+#pragma once
+
+// Duel killfeed model: rows, palette, timing and wallbang detection. Layout facts come from the
+// VALORANT UMG exports under UI/InGame/HUD/KillCallout/KillFeed_Assists (KillFeedRow,
+// KillFeed_Participant, WBP_KillFeedRow_Base defaults).
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace aimval {
+
+enum class KillFeedSide : std::uint8_t { self, ally, enemy };
+
+struct KillFeedColors {
+    std::array<float, 3> primary{}, secondary{}, tertiary{};
+};
+
+// WBP_KillFeedRow_Base defaults: SelfDefaultColorPalette, AllyDefaultColorPalette,
+// EnemyDefaultColorPalette (linear colors from the export, shown as sRGB bytes).
+[[nodiscard]] inline KillFeedColors killfeed_colors(KillFeedSide side)
+{
+    const auto rgb = [](int r, int g, int b) {
+        return std::array<float, 3>{r / 255.f, g / 255.f, b / 255.f};
+    };
+    switch (side) {
+    case KillFeedSide::self:
+        return {rgb(0xEE, 0xED, 0x89), rgb(0xCA, 0xCD, 0x99), rgb(0xF9, 0xFF, 0x61)};
+    case KillFeedSide::ally:
+        return {rgb(0x66, 0xC3, 0xA9), rgb(0xA3, 0xE3, 0xCF), rgb(0xD1, 0xFF, 0xF0)};
+    case KillFeedSide::enemy:
+        break;
+    }
+    return {rgb(0xF1, 0x5B, 0x56), rgb(0xE2, 0x97, 0x96), rgb(0xFF, 0xCF, 0xCE)};
+}
+
+struct KillFeedEntry {
+    std::string killer_name, victim_name;
+    std::string killer_agent, victim_agent; // portrait ids under ui/hud/killfeed/portraits
+    std::string weapon;                     // weapon id, icon under ui/hud/weapons
+    KillFeedSide killer_side{KillFeedSide::self};
+    KillFeedSide victim_side{KillFeedSide::enemy};
+    bool headshot{};
+    bool wallbang{};
+    double start{}; // session seconds when the row appeared
+};
+
+struct KillFeedRow : KillFeedEntry {
+    float alpha{1.f};  // RenderOpacity of the whole row
+    float flash{};     // AnimateIn white overlay opacity
+    float rise{};      // OutAnim RenderTransform translation, in 1080p pixels (negative is up)
+};
+
+namespace killfeed {
+
+// KillFeedRow InAnim: the AnimateIn overlay holds at 1 until tick 3028 and reaches 0 at 4591
+// (60000 ticks per second). OutAnim: opacity 1 to 0 and a 10 px rise over 5874 ticks, then the
+// animation ends at tick 29703 and the row is removed.
+inline constexpr double tick_seconds = 1.0 / 60000.0;
+inline constexpr double flash_hold = 3028 * tick_seconds;
+inline constexpr double flash_end = 4591 * tick_seconds;
+inline constexpr double fade_seconds = 5874 * tick_seconds;
+inline constexpr double out_seconds = 29703 * tick_seconds;
+inline constexpr float rise_pixels = -10.f;
+// Not in the exports: the time a row stays before OutAnim starts, and the row cap.
+inline constexpr double hold_seconds = 6.0;
+inline constexpr std::size_t max_rows = 5;
+
+// Curves in the export use cubic interpolation with zero tangents.
+[[nodiscard]] inline double smooth(double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+[[nodiscard]] inline double lifetime() { return hold_seconds + out_seconds; }
+
+[[nodiscard]] inline bool shown(const KillFeedEntry& entry, double now)
+{
+    return now >= entry.start && now < entry.start + lifetime();
+}
+
+[[nodiscard]] inline KillFeedRow row_at(const KillFeedEntry& entry, double now)
+{
+    KillFeedRow row{entry};
+    const double age = now - entry.start;
+    if (age < flash_hold) {
+        row.flash = 1.f;
+    } else if (age < flash_end) {
+        row.flash = static_cast<float>(1.0 - smooth((age - flash_hold) / (flash_end - flash_hold)));
+    } else {
+        row.flash = 0.f;
+    }
+    const double out = age - hold_seconds;
+    if (out > 0) {
+        const double t = smooth(out / fade_seconds);
+        row.alpha = static_cast<float>(1.0 - t);
+        row.rise = static_cast<float>(rise_pixels * t);
+    }
+    return row;
+}
+
+// Rows still on screen, oldest first, at most max_rows (the newest ones).
+[[nodiscard]] inline std::vector<KillFeedRow> rows(std::span<const KillFeedEntry> entries, double now)
+{
+    std::vector<KillFeedRow> out;
+    for (const auto& entry : entries) {
+        if (shown(entry, now)) out.push_back(row_at(entry, now));
+    }
+    if (out.size() > max_rows) out.erase(out.begin(), out.end() - static_cast<std::ptrdiff_t>(max_rows));
+    return out;
+}
+
+using Point = std::array<float, 3>;
+
+// A kill counts as a wallbang when a wall hole lies on the shot line before the victim. Holes
+// behind the victim and holes from other pellets off the line do not count.
+[[nodiscard]] inline bool through_wall(const Point& origin, const Point& target,
+                                       std::span<const Point> holes)
+{
+    const std::array<double, 3> line{target[0] - double(origin[0]), target[1] - double(origin[1]),
+                                     target[2] - double(origin[2])};
+    const double length_sq = line[0] * line[0] + line[1] * line[1] + line[2] * line[2];
+    if (length_sq < 1e-9) return false;
+    const double length = std::sqrt(length_sq);
+    constexpr double line_tolerance = 0.25;
+    constexpr double target_margin = 0.05;
+    for (const auto& hole : holes) {
+        const std::array<double, 3> to{hole[0] - double(origin[0]), hole[1] - double(origin[1]),
+                                       hole[2] - double(origin[2])};
+        const double along = (to[0] * line[0] + to[1] * line[1] + to[2] * line[2]) / length_sq;
+        if (along <= 0.0 || along * length >= length - target_margin) continue;
+        const std::array<double, 3> off{to[0] - line[0] * along, to[1] - line[1] * along,
+                                        to[2] - line[2] * along};
+        if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2] <= line_tolerance * line_tolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace killfeed
+} // namespace aimval

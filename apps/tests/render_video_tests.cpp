@@ -5,6 +5,7 @@
 #include "av/core/file_layers.hpp"
 #include "agents/ground_shadows.hpp"
 #include "../client/drill_draw.hpp"
+#include "../../engine/render/src/map_depth_layer.hpp"
 #include "../../engine/render/src/map_vfx.hpp"
 #include "../../engine/render/src/shadow_cascades.hpp"
 
@@ -720,4 +721,28 @@ TEST_CASE("D3D11Renderer recreates its swap chain and recovers cleanly")
     const float bg[]{0.1f, 0.2f, 0.3f, 1.0f};
     renderer.clear(bg);
     (void)renderer.present(false);
+}
+
+TEST_CASE("Map materials get a stable depth state that puts paint over trim over surface")
+{
+    using av::assets::AlphaMode;
+    using namespace av::map_detail;
+    const auto layer = [](const char* name, AlphaMode mode) { return depth_layer(name, mode); };
+    CHECK(layer("wall_concrete", AlphaMode::opaque) == 0);
+    CHECK(layer("fence_trim", AlphaMode::blend) == 1);
+    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == 2);
+    CHECK(layer("floor_Paint__VB", AlphaMode::opaque) == 4);
+    CHECK(layer("floor_Paint__VB", AlphaMode::opaque) > layer("floor_decal_dirt", AlphaMode::opaque));
+    CHECK(layer("wall_concrete__VB", AlphaMode::opaque) == 2);
+    CHECK(layer("wall_concrete__VA", AlphaMode::opaque) == 1);
+    for (const char* name : {"a", "wall_concrete", "floor_Paint__VB", "trim_x__MIX"}) {
+        for (const auto mode : {AlphaMode::opaque, AlphaMode::blend, AlphaMode::mask}) {
+            for (unsigned salt = 0; salt < 3; ++salt) {
+                const auto state = depth_state(name, mode, salt);
+                CHECK(state < depth_state_count);
+                CHECK(state == depth_state(name, mode, salt));
+                CHECK(state / depth_sub_count == depth_layer(name, mode));
+            }
+        }
+    }
 }
