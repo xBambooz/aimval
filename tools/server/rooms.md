@@ -135,6 +135,17 @@ directory. Each `<map>.json` contains `map`, an increasing positive integer
 `timeLimit`. The server uses the room weapon for both sides. Approval and
 source fields do not affect play.
 
+A scene may add `smokes`: up to 6 objects `{agent, x, y, z, delay}`. `agent`
+is `omen`, `clove`, `brimstone` or `jett` (timings and radius per agent are in
+`data/rulesets/smokes.json`, from the game data). `x`, `y`, `z` is the smoke
+centre in meters. `delay` is seconds from round start, default 0, and 0 means
+the smoke is already formed when the round starts. A smoke holds for its agent's
+duration and then disperses; while it holds it blocks the sight check used for
+reaction timing, the Duel bot and the minimap. A smoke with an unknown agent,
+a bad number, a delay over 120 or a centre without walkable ground within 6 m
+below it (or inside a kill volume) invalidates its scene. The game UDP version
+is AV19 because the snapshot carries the smokes.
+
 The server fetches the feed when it loads a map and checks loaded maps for
 updates in the background. The save handler can call
 `refreshDuelScenes({ host, port, secret, map })` to trigger a refresh for
