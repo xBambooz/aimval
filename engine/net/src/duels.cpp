@@ -155,6 +155,10 @@ public:
             if (state_.nextFreeze) state_.nextFreeze += suspended;
             if (fightStart_) fightStart_ += suspended;
             for (auto& sight : firstSight_) if (sight) *sight += suspended;
+            for (std::size_t i = 0; i < smokes_.size(); ++i) {
+                smokes_[i].form += suspended;
+                state_.smokes[i].form = static_cast<std::uint32_t>(smokes_[i].form);
+            }
             transition(pausedPhase_);
             state_.paused = false;
         }
@@ -189,7 +193,8 @@ public:
         if (state_.phase == DuelPhase::fight) {
             for (std::size_t i = 0; i < roomCapacity; ++i) {
                 const bool visible = duel_can_see(&map_.movement->projectiles, movement_,
-                                                  players_[i].movement, players_[1 - i].movement);
+                                                  players_[i].movement, players_[1 - i].movement,
+                                                  defaultSightConfig, smoke_spheres(now));
                 visible_[i] = visible;
                 if (visible && !firstSight_[i]) firstSight_[i] = now;
             }
@@ -662,6 +667,33 @@ private:
         pool_[seat] -= restored;
     }
 
+    // Smokes of the scene, formed relative to this round's start. Delay 0 is already formed.
+    void arm_smokes()
+    {
+        smokes_.clear();
+        state_.smokes.clear();
+        for (const auto& smoke : scene_.smokes) {
+            const auto* kind = rules_->smokes.find(smoke.agent);
+            if (!kind) continue;
+            const Tick expand = smoke_ticks(kind->expand);
+            const Tick delay = smoke_ticks(smoke.delay);
+            const Tick form = delay ? now_ + delay : (now_ > expand ? now_ - expand : 0);
+            smokes_.push_back({smoke.agent, smoke.position, form});
+            DuelSmokeState wire;
+            wire.agent = smoke.agent;
+            for (int axis = 0; axis < 3; ++axis) {
+                wire.position[axis] = static_cast<std::int32_t>(std::lround(smoke.position[axis] * 1000));
+            }
+            wire.form = static_cast<std::uint32_t>(form);
+            state_.smokes.push_back(wire);
+        }
+    }
+
+    std::vector<SmokeSphere> smoke_spheres(Tick now) const
+    {
+        return active_smokes(smokes_, rules_->smokes, now);
+    }
+
     void begin_round()
     {
         refresh_deck();
@@ -683,6 +715,7 @@ private:
         state_.deathRegion = {1, 1};
         state_.deathDamage = {};
         state_.deathFrom = {};
+        arm_smokes();
         state_.votes = state_.flags = state_.flagFailures = 0;
         fightStart_ = 0;
         firstSight_ = {};
@@ -963,6 +996,7 @@ private:
     std::vector<EventPayload> events_;
     std::vector<DuelFlag> pendingFlags_;
     std::array<bool, roomCapacity> visible_{}, fired_{};
+    std::vector<SmokeInstance> smokes_;
     std::array<std::array<std::int32_t, 2>, roomCapacity> enemyPulse_{};
     std::array<std::optional<Tick>, roomCapacity> firstSight_;
     std::array<std::optional<std::uint32_t>, roomCapacity> reaction_;
