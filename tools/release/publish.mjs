@@ -126,7 +126,10 @@ function devAssets(add, stage) {
     const readData = path => JSON.parse(readFileSync(join(repo, 'data', path), 'utf8'));
     const kayoArms = readData('render/viewmodel-graphs.json').kayo_arms + '.pack';
     const kayoPack = `viewmodels/${kayoArms}`;
-    required.push('content/' + kayoPack, 'content/agents/kayo.pack', 'agent-effects/kayo-face.json');
+    // tung.pack is the Tung Tung Tung Sahur player model (tools/agents/build-tung-sahur.cjs). Every
+    // client that can meet a player using it needs the pack, so Live ships it too.
+    required.push('content/' + kayoPack, 'content/agents/kayo.pack', 'content/agents/tung.pack',
+        'agent-effects/kayo-face.json');
     const skies = Object.values(readData('map-skyboxes.json').maps).map(map => map.texture);
     const ambience = new Set(Object.values(readData('map-ambience.json').maps)
         .flatMap(map => map.clips.map(clip => clip.path)));
@@ -165,6 +168,7 @@ function devAssets(add, stage) {
     files.push(ship('content-src/packs/' + kayoPack, join(root, 'content', kayoPack)));
     // The agent renderer resolves the local KAY/O bot through the data/overrides layer.
     files.push(ship('data/overrides/content/agents/kayo.pack', join(root, 'content/agents/kayo.pack')));
+    files.push(ship('data/overrides/content/agents/tung.pack', join(root, 'content/agents/tung.pack')));
     // Every other local asset must be listed here, so a new one cannot silently miss the release.
     const localOnly = [
         /^_work\//, // extraction scratch

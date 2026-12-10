@@ -114,7 +114,8 @@ impl WireEvent {
 }
 
 pub type EventPoint = [f32; 3];
-pub type SlotSkins = [Vec<u8>; 3];
+// Three weapon slot skins and the player model id (empty for the default agent).
+pub type SlotSkins = [Vec<u8>; 4];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShotEvent {
@@ -207,7 +208,7 @@ pub fn read_identity(rest: &mut &[u8], limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub fn write_slot_skins(buf: &mut BytesMut, skins: &[&[u8]; 3]) {
+pub fn write_slot_skins(buf: &mut BytesMut, skins: &[&[u8]; 4]) {
     for skin in skins {
         write_identity(buf, skin, MAX_SKIN_IDENTITY);
     }
@@ -217,7 +218,8 @@ pub fn read_slot_skins(rest: &mut &[u8]) -> Option<SlotSkins> {
     let s0 = read_identity(rest, MAX_SKIN_IDENTITY)?;
     let s1 = read_identity(rest, MAX_SKIN_IDENTITY)?;
     let s2 = read_identity(rest, MAX_SKIN_IDENTITY)?;
-    Some([s0, s1, s2])
+    let model = read_identity(rest, MAX_SKIN_IDENTITY)?;
+    Some([s0, s1, s2, model])
 }
 
 fn write_point(buf: &mut BytesMut, p: &EventPoint) {
@@ -320,7 +322,7 @@ fn write_payload(buf: &mut BytesMut, payload: &EventPayload) {
         EventPayload::Skins { seat, skins } => {
             buf.put_u8(WireEvent::Skins as u8);
             buf.put_u8(*seat);
-            let refs = [skins[0].as_slice(), skins[1].as_slice(), skins[2].as_slice()];
+            let refs = [skins[0].as_slice(), skins[1].as_slice(), skins[2].as_slice(), skins[3].as_slice()];
             write_slot_skins(buf, &refs);
         }
     }
