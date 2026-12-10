@@ -1866,7 +1866,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         const bool forced = static_cast<int>(i) == extra_batch;
         if (!Pvs::visible(mask, batch.pvs_bits) && !forced && !near_eye(batch.box)) {
             ++stats.pvs_hidden;
-        } else if (!frustum.Intersects(batch.box)) {            ++stats.frustum_hidden;
+        } else if (!frustum.Intersects(batch.box)) {
+            ++stats.frustum_hidden;
         } else if (m.materials[m.material_index(i)].blend) {
             const auto distance = XMVector3Dot(XMLoadFloat3(&batch.box.Center) - eye, forward);
             m.transparent.emplace_back(XMVectorGetX(distance), i);
