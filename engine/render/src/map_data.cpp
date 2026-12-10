@@ -540,12 +540,16 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
 
     // Keep material draws local enough that frustum culling can reject offscreen geometry.
     constexpr float batch_cell = 18;
-    // The last element identifies the group's baked index list. It is a dense id per group that
-    // has bits, not the first baked index: two groups can start at the same index while carrying
-    // different sets, and sharing one list would apply another group's bits and hide this one.
+    // Object-backed groups can share a local draw if it carries the union of their bits.
+    // Keep fallback and untracked groups separate so they cannot widen that union.
     using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned>;
-    std::map<DrawKey, std::vector<const Instance*>> draws;
+    struct Draw {
+        std::vector<const Instance*> instances;
+        std::vector<unsigned> object_bits;
+    };
+    std::map<DrawKey, Draw> draws;
     constexpr unsigned untracked = assets::no_index;
+    constexpr unsigned object_tracked = untracked - 1;
     std::vector<const std::vector<unsigned>*> index_lists;
     std::map<std::vector<unsigned>, std::size_t> list_ids;
 
@@ -624,7 +628,9 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         auto& stored = group_indices[&group] = std::move(indices);
         unsigned bit = untracked;
-        if (!stored.empty()) {
+        if (object_complete) {
+            bit = object_tracked;
+        } else if (!stored.empty()) {
             // Groups with the same set share one id so they still merge into one draw; groups
             // with different sets never share an id even when their first index is equal.
             const auto [entry, inserted] = list_ids.try_emplace(stored, index_lists.size());
@@ -635,24 +641,36 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         const auto& primitive = *group.first->primitive;
         const auto material = primitive.material;
+        Draw* previous_draw = nullptr;
         for (const auto& instance : instances) {
             const auto& world = instance.world;
             const auto cell = [](float value) { return static_cast<int>(std::floor(value /
                                                                                    batch_cell)); };
             const DrawKey draw{material, instance.lightmap.atlas, cell(world._41),
                                cell(world._42), cell(world._43), bit};
-            draws[draw].push_back(&instance);
+            auto& entry = draws[draw];
+            entry.instances.push_back(&instance);
+            if (object_complete && previous_draw != &entry) {
+                entry.object_bits.insert(entry.object_bits.end(), stored.begin(), stored.end());
+            }
+            previous_draw = &entry;
         }
     }
 
     Geometry result;
-    for (const auto& [key, instances] : draws) {
+    for (auto& [key, draw] : draws) {
         const auto [material, atlas, x, y, z, bits] = key;
+        const auto& instances = draw.instances;
         Batch batch;
         batch.material = material;
         batch.atlas = atlas;
         batch.start = static_cast<unsigned>(result.indices.size());
-        if (bits != untracked) {
+        if (bits == object_tracked) {
+            auto& indices = draw.object_bits;
+            std::ranges::sort(indices);
+            indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+            batch.pvs_bits = std::move(indices);
+        } else if (bits != untracked) {
             batch.pvs_bits = *index_lists.at(bits);
         }
         {
