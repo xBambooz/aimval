@@ -703,6 +703,10 @@ TEST_CASE("Gun inspect obeys equip and action cancellation in a drill")
     session.advance(.1, nullptr);
     press("inspect");
     CHECK(session.weapon_view(1).inspect_seconds >= 0);
+    // The Esc menu pauses the drill and resumes it; the inspect keeps its clock.
+    const auto before_menu = session.weapon_view(1).inspect_seconds;
+    session.resume();
+    CHECK(session.weapon_view(1).inspect_seconds == doctest::Approx(before_menu));
     press("ads");
     CHECK(session.weapon_view(1).inspect_seconds < 0);
     press("equipMelee");
