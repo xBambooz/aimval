@@ -1807,8 +1807,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
 
     m.transparent.clear();
     m.visible_opaque.clear();
-    // Dev aid for the A1b culling acceptance: AIMVAL_BATCH_DUMP writes the drawn opaque batches
-    // (label, bounds centre, triangles) of the last frame to that path.
+    // Capture aid (AIMVAL_BATCH_DUMP): the last frame's drawn opaque batches with labels,
+    // bounds centres and triangle counts. The environment variable supplies the output path.
     const char* batch_dump = std::getenv("AIMVAL_BATCH_DUMP");
     std::vector<unsigned> recorded;
     std::vector<bool> recorded_seen = batch_dump && *batch_dump

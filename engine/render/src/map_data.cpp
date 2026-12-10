@@ -641,7 +641,6 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         const auto& primitive = *group.first->primitive;
         const auto material = primitive.material;
-        Draw* previous_draw = nullptr;
         for (const auto& instance : instances) {
             const auto& world = instance.world;
             const auto cell = [](float value) { return static_cast<int>(std::floor(value /
@@ -650,10 +649,9 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                                cell(world._42), cell(world._43), bit};
             auto& entry = draws[draw];
             entry.instances.push_back(&instance);
-            if (object_complete && previous_draw != &entry) {
-                entry.object_bits.insert(entry.object_bits.end(), stored.begin(), stored.end());
+            if (object_complete) {
+                entry.object_bits.push_back(pvs_object_bits.at(instance.name));
             }
-            previous_draw = &entry;
         }
     }
 

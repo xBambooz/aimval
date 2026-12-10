@@ -546,6 +546,9 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                         dilate_y = dilation.at("radiusY").get<int>();
                     }
                 }
+                // The 384 px ID bake misses thin floor and roof edges that survive in the
+                // client at full resolution. Keep two extra horizontal rings for those views.
+                dilate += 2;
                 const auto or_into = [](std::map<std::string, std::vector<unsigned char>>& out,
                                         const std::string& key,
                                         const std::vector<unsigned char>& bits) {
