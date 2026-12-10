@@ -190,6 +190,8 @@ function devAssets(add, stage) {
         /^media\/ambience\/[a-z]+\/_wem\//, // raw Wwise extracts behind the decoded clips
         /^media\/audio\/match-flow\//, // not loaded by the client yet
         /^aim-viewmodel\/gaia-vandal-blue\./, // not in the skin registry
+        /^agents-extracted\/tung\//, // build inputs of content/agents/tung.pack, which ships through data/overrides
+        /^custom\/tung-sahur\//, // source FBX and textures for tools/agents/build-tung-sahur.cjs, never shipped
     ];
     const unaccounted = readdirSync(root, { recursive: true, withFileTypes: true })
         .filter(entry => entry.isFile())
