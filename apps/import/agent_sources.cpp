@@ -229,9 +229,19 @@ std::set<std::string> build_weapon_from_viewmodel(
             {"idx", idx_off},
         });
     }
+    std::array<double, 4> attach_q{0.5, -0.5, 0.5, 0.5};
+    if (weapon_id == "melee") {
+        // The knife mesh has no Trigger bone and its blade runs along the mesh Z axis, not the
+        // barrel axis (X) of a gun. In the 3P melee hold R_WeaponPoint sits in the fist, Z forward
+        // and Y up, so the gun attach would hang the blade straight down. Map mesh Z (tip) to
+        // bone Z, mesh X (blade width, edge on the -X side) to bone Y and put the handle's centre
+        // (mesh 1, 0, -6) on the weapon point.
+        attach_q = {0, 0, 0.7071067811865476, 0.7071067811865476};
+        attach_t = {0.0, -1.0, 6.0};
+    }
     mesh_json = {
         {"source", weapon_id},
-        {"attach", {{"t", attach_t}, {"q", {0.5, -0.5, 0.5, 0.5}}}},
+        {"attach", {{"t", attach_t}, {"q", attach_q}}},
         {"posScale", pos_scale},
         {"uvMax", uv_max},
         {"parts", std::move(parts)},
@@ -296,10 +306,39 @@ Inputs Sources::agent(const std::string& id) const
     script.name.insert(0, "agents-v1/");
     inputs.dependencies.push_back(std::move(script));
     if (id == "rig") {
-        const json rig = {{"animated", table(source, ",PD=")}, {"tracks", tracks(source)},
-                          {"bases", table(source, ",MC=")}, {"clips", table(source, ",TQ=")},
-                          {"bind", table(source, ",vw=")}, {"names", table(source, ",Zw=")},
-                          {"phoenix", table(source, ",Lg=")}, {"bot", table(source, ",Ng=")}};
+        json rig = {{"animated", table(source, ",PD=")}, {"tracks", tracks(source)},
+                    {"bases", table(source, ",MC=")}, {"clips", table(source, ",TQ=")},
+                    {"bind", table(source, ",vw=")}, {"names", table(source, ",Zw=")},
+                    {"phoenix", table(source, ",Lg=")}, {"bot", table(source, ",Ng=")}};
+        // Pistol and melee upper body holds from the game's 3P animations
+        // (tools/agents/import-hold-poses.cjs). Each hold adds `<motion>:<hold>` bases and a
+        // `<clip>:<hold>` copy of every `<clip>:vandal` clip that points at them.
+        if (auto holds = resolve("agents/holds.json")) {
+            const auto data = read_json(holds->path);
+            auto& bases = rig.at("bases");
+            auto& clips = rig.at("clips");
+            const auto vandal_clips = clips;
+            for (const auto& [hold, motions] : data.at("holds").items()) {
+                for (const auto& [motion, base] : motions.items()) {
+                    bases[motion + ":" + hold] = base;
+                }
+                for (const auto& [name, clip] : vandal_clips.items()) {
+                    constexpr std::string_view suffix = ":vandal";
+                    if (!name.ends_with(suffix)) {
+                        continue;
+                    }
+                    auto copy = clip;
+                    const auto base = clip.at("base").get<std::string>();
+                    const auto motion = base.substr(0, base.size() - suffix.size());
+                    if (!base.ends_with(suffix) || !motions.contains(motion)) {
+                        continue;
+                    }
+                    copy["base"] = motion + ":" + hold;
+                    clips[name.substr(0, name.size() - suffix.size()) + ":" + hold] = std::move(copy);
+                }
+            }
+            inputs.dependencies.push_back(std::move(*holds));
+        }
         inputs.files.push_back({require(models), "models.bin"});
         inputs.generated.push_back(packed_json("rig.json", rig));
         return inputs;
