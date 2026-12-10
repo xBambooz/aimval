@@ -8,6 +8,13 @@
 - A4 done: zstd blobs. publish.mjs writes blobs/<sha>.zst next to the raw blob (encoding zstd, packedSize), deploy.mjs verifies them, the launcher decodes with a pinned zstd 1.5.7 and falls back to raw. Skip-content install 32.2 to 12.6 MB (61 percent), 2.50 to 1.10 s, numbers in build/validation/launcher-speed/. VPS nginx needs the blob regex change in tools/release/server/aimval-nginx.conf (lead applies it) before the saving shows; until then the launcher falls back to raw.
 - Not done: no old launcher binary was run against the new manifest (code reading only), and no clean install from the real Dev server (test launchers only reach loopback).
 
+## Fix round 2026-12-09c lead (Opus lead, Claude Ryan Sonnet 5.5 medium workers)
+
+- Specs: `build/specs/2026-12-09/` (git-ignored, main checkout). Wave 1 started 2026-12-10: A (menus, launcher), C (render stability), D (devtools, private repo first). Wave 2 when slots free: B (HUD), E (smokes, 3P anims, audio).
+- Ryan was in Fortnite at the start; workers build and test, and hold live launches until `game-guard.mjs` clears.
+- The lead deploys protocol bumps, game server and lobby after the client change is on Dev.
+- Routing update (Ryan, 2026-12-10): Terra for C and E, Sonnet medium for A, B, D. C had already started on Sonnet and keeps running. E goes to Terra medium on Codex Jimmy (Ryan and Sysco at 100% weekly). B started on Sonnet. C failed twice (Sonnet hit its turn limit, then Terra on Jimmy quit with no frame loop change); WIP on `t3/render-stability-c` c724512f, notes in its `docs/SPEC_C_WIP.md`. Lead read the code: on devtools `frame_loop.cpp` (about line 3520) the 3P self model takes `local->position` (latest predicted tick) and `camera.yaw`, while the camera eye comes from `render_pose(interp).eye` (`online_session.cpp:1427`, `drill_session.cpp:1073`). The fix is to place the self model from the same `render_pose(interp)`; `AIMVAL_CAMERA_TRACE` (frame_loop.cpp:717) logs eye and the first agent, so it can show the tick sawtooth before and after. Queue for free slots: C continuation, E, then F (openVaim gap research, Sonnet, read-only, output `build/specs/2026-12-09/F-openvaim-gap-research.md`).
+
 ## Parity round lead 2026-12-09 (Opus lead, Claude Ryan Sonnet workers)
 
 Ryan asked for six VALORANT parity subjects (openVaim first, then FModel 1:1), a killfeed matching the real game, and an in-client update notice. Research notes: `docs/PARITY_SPECS_2026-12-09.md`.
