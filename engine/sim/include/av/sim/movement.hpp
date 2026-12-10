@@ -72,6 +72,7 @@ struct MovementPose {
     Vec3 feet{};
     Vec3 eye{};
     ViewAngles view{};
+    double crouch = 0;
 };
 
 // port: app/site/local/jett-glide.mjs (glide-bp-v1) @f74986c
