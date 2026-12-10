@@ -17,6 +17,9 @@ struct File {
     std::string path;
     std::uint64_t size;
     std::string hash;
+    // Nonzero when the server also hosts blobs/<hash>.zst of this many bytes. The hash and size
+    // always describe the decompressed file, and the raw blob stays available for old launchers.
+    std::uint64_t packed_size{};
 };
 
 struct Manifest {
@@ -33,6 +36,10 @@ std::string_view public_key();
 Manifest read_manifest(std::string_view signed_bytes, std::string_view key = public_key());
 std::map<std::string, std::string> read_channels(
     std::string_view signed_bytes, std::string_view key = public_key());
+
+// Decompresses a zstd frame stream to target and requires exactly expected_size output bytes.
+void unpack_zstd(const std::filesystem::path& packed, const std::filesystem::path& target,
+                 std::uint64_t expected_size);
 
 std::string sha256(const std::filesystem::path& path);
 std::string git_blob_sha1(const std::filesystem::path& path);

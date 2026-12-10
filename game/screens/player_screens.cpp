@@ -1115,6 +1115,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
+    if (screen == Screen::drills) fit_lobby_scene();
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
     if (!import_startup_done_ && screen == Screen::drills &&
@@ -1276,6 +1277,12 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
             change_duel_panel_control(*target);
             return;
         }
+        if (screen_ == Screen::duel_lobby && target && target->GetId() == "duel-chat-input") {
+            // RmlUi reports Enter as a change with linebreak. Send here and keep the focus in
+            // the field like VALORANT; the generic path below would commit and blur it.
+            if (linebreak) send_lobby_chat();
+            return;
+        }
         if (handle_lobby_input(target, linebreak)) {
             if (linebreak && target && target->GetTagName() == "input") {
                 suppress_blur_commit_ = true;
@@ -1376,7 +1383,7 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     if (target && target->GetTagName() == "input") {
         if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) {
             if (screen_ == Screen::duel_lobby && target->GetId() == "duel-chat-input") {
-                send_lobby_chat();
+                // The change event RmlUi raises for Enter sends the message and keeps the focus.
             } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
                 menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
