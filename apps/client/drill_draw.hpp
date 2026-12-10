@@ -21,6 +21,8 @@ struct CloudburstVisual {
     av::sim::Vec3 position{};
     double radius = 0, age = 0, telegraph = 0;
     bool ball = false;
+    // 0 is the Jett cloud; 1 to 4 tint a scene smoke by agent (omen, clove, brimstone, jett).
+    float tint = 0;
 };
 
 [[nodiscard]] av::sim::Vec3 tracer_world_start(

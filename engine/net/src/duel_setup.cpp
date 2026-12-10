@@ -73,6 +73,30 @@ DuelSide read_side(const Json& value)
     return side;
 }
 
+std::vector<DuelSmoke> read_smokes(const Json& entry)
+{
+    std::vector<DuelSmoke> smokes;
+    if (!entry.contains("smokes")) return smokes;
+    const auto& list = entry.at("smokes");
+    if (!list.is_array() || list.size() > maxSceneSmokes) {
+        throw std::runtime_error("A scene holds at most " + std::to_string(maxSceneSmokes)
+                                 + " smokes");
+    }
+    for (const auto& item : list) {
+        if (!item.is_object() || !item.contains("agent") || !item.at("agent").is_string()) {
+            throw std::runtime_error("Invalid smoke");
+        }
+        const auto& agent = item.at("agent").get_ref<const std::string&>();
+        const auto index = smoke_agent_index(agent);
+        if (!index) throw std::runtime_error("Unknown smoke agent " + agent.substr(0, 24));
+        smokes.push_back({*index,
+            {number(item.at("x"), -10000, 10000), number(item.at("y"), -10000, 10000),
+             number(item.at("z"), -10000, 10000)},
+            number(item.value("delay", Json(0)), 0, maxSmokeDelay)});
+    }
+    return smokes;
+}
+
 DuelSetup read_setup(const Json& entry)
 {
     auto id = entry.at("id").get<std::string>();
@@ -88,7 +112,8 @@ DuelSetup read_setup(const Json& entry)
     return {std::move(id), {read_side(sides.at("attacker")), read_side(sides.at("defender"))},
             time_ticks(entry.at("freezeSeconds"), 0),
             time_ticks(entry.at("timeLimit"), 1.0 / tickRate),
-            number(entry.value("weight", Json(1)), 0.000001, 1e6), player_attacker};
+            number(entry.value("weight", Json(1)), 0.000001, 1e6), player_attacker,
+            read_smokes(entry)};
 }
 
 const Json& scene_entries(const Json& doc, std::string_view map)
@@ -328,6 +353,16 @@ DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view 
                         throw std::runtime_error("Spawn capsules can overlap");
                 }
             }
+            for (const auto& smoke : setup.smokes) {
+                // A smoke centre must sit over walkable ground within the map and outside kill volumes.
+                constexpr double reach = 6;
+                const bool floor = collision.floor_distance(smoke.position, reach,
+                                                            capsule.walkableNormal) < reach;
+                if (!floor || collision.in_kill_volume(smoke.position)) {
+                    throw std::runtime_error(std::string("Smoke ") + std::string(
+                        smokeAgents[smoke.agent]) + " is outside the map");
+                }
+            }
             if (!ids.insert(setup.id).second) throw std::runtime_error("Duplicate scene ID");
             list.scenes.push_back(std::move(setup));
         } catch (const std::exception& error) {
@@ -383,6 +418,7 @@ DuelRules::DuelRules(const std::filesystem::path& root)
     }
     loadoutArmor.try_emplace("vandal", armor);
     resultTicks = time_ticks(duel.at("resultSeconds"), 1.0 / tickRate);
+    smokes = SmokeTable::load(root / "smokes.json");
     if (duel.contains("sceneLimit")) {
         const auto& limit = duel.at("sceneLimit");
         if (!limit.is_number_integer()) throw std::runtime_error("Duel sceneLimit must be an integer");
@@ -470,11 +506,30 @@ bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b)
         });
 }
 
+std::vector<SmokeInstance> smoke_instances(std::span<const DuelSmokeState> wire)
+{
+    std::vector<SmokeInstance> result;
+    for (const auto& smoke : wire) {
+        result.push_back({smoke.agent,
+            {smoke.position[0] / 1000.0, smoke.position[1] / 1000.0, smoke.position[2] / 1000.0},
+            smoke.form});
+    }
+    return result;
+}
+
+std::vector<SmokeSphere> snapshot_smokes(const std::optional<DuelState>& duel,
+                                         const SmokeTable& table, Tick now)
+{
+    if (!duel || duel->smokes.empty()) return {};
+    return active_smokes(smoke_instances(duel->smokes), table, now);
+}
+
 bool duel_can_see(const sim::ProjectileWorld* world,
                   const sim::MovementRules& rules,
                   const sim::PlayerState& viewer,
                   const sim::PlayerState& target,
-                  const SightConfig& config)
+                  const SightConfig& config,
+                  std::span<const SmokeSphere> smokes)
 {
     const auto viewerEye = rules.interpolate(viewer, viewer, 1).eye;
     const auto targetHead = rules.interpolate(target, target, 1).eye;
@@ -492,6 +547,7 @@ bool duel_can_see(const sim::ProjectileWorld* world,
         if (distance == 0) return true;
         if (distance > config.maxRangeMeters) continue;
         if (glm::dot(delta / distance, forward) < cosHalfAngle) continue;
+        if (!smokes.empty() && smoke_occludes(smokes, viewerEye, point)) continue;
         if (!world || duel_visible(*world, viewerEye, point)) return true;
     }
     return false;

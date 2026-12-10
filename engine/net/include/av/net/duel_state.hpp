@@ -4,6 +4,8 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <vector>
+
 namespace av::net {
 
 enum class DuelPhase : std::uint8_t { waiting, loading, freeze, fight, death, result, paused, complete };
@@ -75,6 +77,14 @@ struct DuelResult {
 void to_json(nlohmann::json&, const DuelResult&);
 void from_json(const nlohmann::json&, DuelResult&);
 
+// A scene smoke on the wire: smokeAgents index, centre in millimeters, tick it finishes forming.
+struct DuelSmokeState {
+    std::uint8_t agent = 0;
+    std::array<std::int32_t, 3> position{};
+    std::uint32_t form = 0;
+    bool operator==(const DuelSmokeState&) const = default;
+};
+
 struct DuelState {
     DuelPhase phase = DuelPhase::waiting;
     std::uint32_t round = 0;
@@ -97,6 +107,7 @@ struct DuelState {
     std::string otherWeapon;
     std::array<std::uint8_t, 2> deathRegion{1, 1}, deathDamage{};
     std::array<std::int8_t, 2> deathFrom{};
+    std::vector<DuelSmokeState> smokes;
     bool operator==(const DuelState&) const = default;
 };
 

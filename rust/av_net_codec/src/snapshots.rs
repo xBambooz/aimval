@@ -110,6 +110,16 @@ impl Default for DuelResult {
     }
 }
 
+pub const MAX_DUEL_SMOKES: usize = 6;
+
+/// A scene smoke: agent index, centre in millimeters and the tick it forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DuelSmoke {
+    pub agent: u8,
+    pub position: [i32; 3],
+    pub form: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuelState {
     pub phase: DuelPhase,
@@ -138,6 +148,7 @@ pub struct DuelState {
     pub death_region: [u8; 2],
     pub death_damage: [u8; 2],
     pub death_from: [i8; 2],
+    pub smokes: Vec<DuelSmoke>,
 }
 
 impl Default for DuelState {
@@ -169,6 +180,7 @@ impl Default for DuelState {
             death_region: [1; 2],
             death_damage: [0; 2],
             death_from: [0; 2],
+            smokes: Vec::new(),
         }
     }
 }
@@ -546,6 +558,15 @@ pub fn encode_snapshot(
             body.put_u8(d.death_damage[seat]);
             body.put_i8(d.death_from[seat]);
         }
+        let smoke_count = d.smokes.len().min(MAX_DUEL_SMOKES);
+        body.put_u8(smoke_count as u8);
+        for s in &d.smokes[..smoke_count] {
+            body.put_u8(s.agent);
+            for v in s.position {
+                body.put_i32_le(v);
+            }
+            body.put_u32_le(s.form);
+        }
     }
 
     const PREFIX_SIZE: usize = 8 + 8 + 4 + 1;
@@ -697,6 +718,20 @@ where
             death_damage[seat] = rest.get_u8();
             death_from[seat] = rest.get_i8();
         }
+        if rest.is_empty() {
+            return None;
+        }
+        let smoke_count = rest.get_u8() as usize;
+        if smoke_count > MAX_DUEL_SMOKES || rest.len() < smoke_count * 17 {
+            return None;
+        }
+        let mut smokes = Vec::with_capacity(smoke_count);
+        for _ in 0..smoke_count {
+            let agent = rest.get_u8();
+            let position = [rest.get_i32_le(), rest.get_i32_le(), rest.get_i32_le()];
+            let form = rest.get_u32_le();
+            smokes.push(DuelSmoke { agent, position, form });
+        }
 
         Some(DuelState {
             phase,
@@ -737,6 +772,7 @@ where
             death_region,
             death_damage,
             death_from,
+            smokes,
         })
     } else {
         None
