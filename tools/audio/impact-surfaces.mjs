@@ -11,7 +11,7 @@
 // and then on SurfaceType. A surface value holds one or two random sequences that Wwise plays
 // together, so each sequence is a layer and a hit plays one wem of every layer. The three relations
 // hold the same wems per surface (asserted below), so the manifest keeps one set.
-import { execFileSync } from 'node:child_process';
+import { convertWem } from './wem-to-wav.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -82,7 +82,7 @@ for (const surface of ordered) {
       const relative = `media/impacts/${surface.toLowerCase()}/${wem}.wav`;
       const target = path.join(assets, relative);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      execFileSync(vgm, ['-o', target, path.join(treeDir, 'wem', `${wem}.wem`)], { stdio: 'ignore' });
+      convertWem(vgm, path.join(treeDir, 'wem', `${wem}.wem`), target);
       return { path: relative };
     })),
   };

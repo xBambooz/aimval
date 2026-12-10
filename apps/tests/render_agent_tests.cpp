@@ -762,12 +762,24 @@ TEST_CASE("melee follows the visible 3P weapon pack into the armed gait clip")
     GaitState armed;
     CHECK(advance_gait(armed, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
         "stand", drawn, false, true, 1, 1, 1.0, rig) == "stand:vandal");
-    // A real melee pack keeps the unarmed clip.
+    // A real melee pack uses the knife hold (the game's melee idle), not the unarmed pose.
     const std::set<std::string, std::less<>> knife_available{"vandal", "melee"};
     REQUIRE(resolve_weapon_pack(knife_available, "melee", {}) == "melee");
     GaitState unarmed;
     CHECK(advance_gait(unarmed, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
-        "stand", "melee", false, true, 1, 1, 1.0, rig) == "stand");
+        "stand", "melee", false, true, 1, 1, 1.0, rig) == "stand:melee");
+    GaitState sidearm;
+    CHECK(advance_gait(sidearm, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "classic", false, true, 1, 1, 1.0, rig) == "stand:pistol");
+    GaitState revolver;
+    CHECK(advance_gait(revolver, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "walk", "sheriff", false, true, 1, 1, 1.0, rig) == "walk:revolver");
+    // The crouched gait keeps the hold.
+    CHECK(rig.has_hold("pistol"));
+    CHECK(rig.has_hold("melee"));
+    CHECK_NOTHROW((void)rig.pose("walk:pistol", .3, 1.f));
+    CHECK(weapon_hold("prelude-chaos-vandal-blue") == "vandal");
+    CHECK(weapon_hold("phantom").empty());
 }
 
 TEST_CASE("local KAY/O pack loads on the runtime rig and carries a team mask")

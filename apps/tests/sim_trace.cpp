@@ -321,11 +321,112 @@ int check_maps()
     return 0;
 }
 
+// Dev aid: aimval_tests --walk-spot <collision.json> <x> <y> <z> <yaw degrees> <ticks> [unfiltered]
+// walks a pawn forward from a spot with the real movement rules and prints the feet height per
+// tick plus the largest rise over the start height (decor collision checks).
+int walk_spot(int argc, char** argv)
+{
+    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json");
+    const bool filtered = !(argc >= 9 && std::string_view(argv[8]) == "unfiltered");
+    const auto world = CollisionWorld::load_map(argv[2], {}, filtered);
+    PlayerState player;
+    player.position = {std::stod(argv[3]), std::stod(argv[4]), std::stod(argv[5])};
+    player.view.yaw = std::stod(argv[6]) / radiansToDegrees;
+    const int ticks = std::stoi(argv[7]);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    const MovementInput input{1, 0, player.view, false, false, false};
+    double top = player.position.y;
+    double low = player.position.y;
+    for (int tick = 0; tick < ticks; ++tick) {
+        rules.step(player, input, world, modifiers);
+        top = std::max(top, player.position.y);
+        low = std::min(low, player.position.y);
+        std::cout << tick << ' ' << player.position.x << ' ' << player.position.y << ' '
+                  << player.position.z << '\n';
+    }
+    std::cout << "rise " << top - player.position.y << " maxAboveStart "
+              << top - std::stod(argv[4]) << " minBelowStart " << std::stod(argv[4]) - low << '\n';
+    return 0;
+}
+
+
+// Dev aid: aimval_tests --scan-floor <collision.json> <x0> <z0> <x1> <z1> <step> prints standing
+// spots "x y z" (every floor level 1.5 m or more apart) of the filtered pawn world.
+int scan_floor(char** argv)
+{
+    const auto world = CollisionWorld::load_map(argv[2], {}, true);
+    double low = 1e9;
+    double high = -1e9;
+    for (const auto& triangle : world.terrain_triangles()) {
+        for (const auto& vertex : triangle) {
+            low = std::min<double>(low, vertex.y);
+            high = std::max<double>(high, vertex.y);
+        }
+    }
+    const double x0 = std::stod(argv[3]);
+    const double z0 = std::stod(argv[4]);
+    const double x1 = std::stod(argv[5]);
+    const double z1 = std::stod(argv[6]);
+    const double step = std::stod(argv[7]);
+    for (double x = x0; x <= x1; x += step) {
+        for (double z = z0; z <= z1; z += step) {
+            double lastFloor = -1e9;
+            for (double y = low; y <= high + 1; y += 0.3) {
+                const double distance = world.floor_distance({x, y, z}, 0.3, 0.5);
+                if (distance >= 0.3) continue;
+                const double floorY = y - distance;
+                if (floorY - lastFloor < 1.5) continue;
+                if (world.overlaps_capsule({x, floorY + 1.0, z}, 0.3, 0.6)) continue;
+                lastFloor = floorY;
+                std::cout << x << ' ' << floorY + 0.01 << ' ' << z << '\n';
+            }
+        }
+    }
+    return 0;
+}
+
+// Dev aid: aimval_tests --walk-points <collision.json> <points file> <ticks> [unfiltered] walks a
+// pawn forward from every "x y z" point along 4 headings and prints the largest rise and drop.
+int walk_points(int argc, char** argv)
+{
+    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json");
+    const bool filtered = !(argc >= 6 && std::string_view(argv[5]) == "unfiltered");
+    const auto world = CollisionWorld::load_map(argv[2], {}, filtered);
+    const int ticks = std::stoi(argv[4]);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    std::ifstream points(argv[3]);
+    double x = 0;
+    double y = 0;
+    double z = 0;
+    while (points >> x >> y >> z) {
+        for (const double heading : {0.0, 90.0, 180.0, 270.0}) {
+            PlayerState player;
+            player.position = {x, y, z};
+            player.view.yaw = heading / radiansToDegrees;
+            const MovementInput input{1, 0, player.view, false, false, false};
+            double top = y;
+            double low = y;
+            for (int tick = 0; tick < ticks; ++tick) {
+                rules.step(player, input, world, modifiers);
+                top = std::max(top, player.position.y);
+                low = std::min(low, player.position.y);
+            }
+            std::cout << x << ' ' << y << ' ' << z << ' ' << heading << ' ' << top - y << ' '
+                      << y - low << '\n';
+        }
+    }
+    return 0;
+}
 }
 
 int main(int argc, char** argv)
 {
     try {
+        if (argc >= 8 && std::string_view(argv[1]) == "--scan-floor") return scan_floor(argv);
+        if (argc >= 5 && std::string_view(argv[1]) == "--walk-points") return walk_points(argc, argv);
+        if (argc >= 8 && std::string_view(argv[1]) == "--walk-spot") {
+            return walk_spot(argc, argv);
+        }
         if (argc >= 2 && std::string_view(argv[1]) == "--trace") {
             if (argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--benchmark")) {
                 return replay_trace(argv[2], argc == 4);
