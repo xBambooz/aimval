@@ -104,6 +104,66 @@ TEST_CASE("Player hit slow scales max ground speed, recovers while grounded, and
     CHECK(std::hypot(player.velocity.x, player.velocity.z) == doctest::Approx(fullSpeed).epsilon(0.02));
 }
 
+TEST_CASE("Repeat hits reset the player hit slow to its start and never stack")
+{
+    const test::DrillResources resources;
+    const auto& movement = resources.movement;
+    const std::array floor{
+        Triangle{{{-20, 0, -20}, {20, 0, 20}, {20, 0, -20}}},
+        Triangle{{{-20, 0, -20}, {-20, 0, 20}, {20, 0, 20}}}};
+    const CollisionWorld world(floor);
+    PlayerState player;
+    PlayerInput idle;
+    const auto stepTicks = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) movement.step(player, idle, world, {5.0, 1.0});
+    };
+    stepTicks(8);
+    REQUIRE(player.grounded);
+
+    // One hit: heavy starts at 0.275 and recovers.
+    apply_hit_tag(player, 0);
+    CHECK(tag_scale(player) == doctest::Approx(0.275));
+    stepTicks(32);
+    const double midCurve = tag_scale(player);
+    CHECK(midCurve > 0.275);
+    CHECK(midCurve < 1.0);
+
+    // Repeat hit inside the curve: back to the start value (not 0.275 * midCurve), elapsed restarts.
+    apply_hit_tag(player, 0);
+    CHECK(player.hitTagType == 0);
+    CHECK(player.hitTagElapsed == 0);
+    CHECK(tag_scale(player) == doctest::Approx(0.275));
+
+    // A weaker light tag does not replace a stronger heavy tag that is still slower.
+    stepTicks(8);
+    const double heavyNow = tag_scale(player);
+    REQUIRE(heavyNow < 0.7);
+    apply_hit_tag(player, 1);
+    CHECK(player.hitTagType == 0);
+    CHECK(tag_scale(player) == doctest::Approx(heavyNow));
+
+    // Once the heavy tag has recovered above the light start, the light tag takes over at 0.7.
+    stepTicks(72);
+    REQUIRE(tag_scale(player) > 0.7);
+    apply_hit_tag(player, 1);
+    CHECK(player.hitTagType == 1);
+    CHECK(tag_scale(player) == doctest::Approx(0.7));
+
+    // A heavy hit always replaces the light tag.
+    apply_hit_tag(player, 0);
+    CHECK(player.hitTagType == 0);
+    CHECK(tag_scale(player) == doctest::Approx(0.275));
+
+    // After the tag ends a new hit starts from scratch.
+    stepTicks(120);
+    REQUIRE(player.hitTagType == -1);
+    CHECK(tag_scale(player) == doctest::Approx(1.0));
+    apply_hit_tag(player, 0);
+    CHECK(player.hitTagType == 0);
+    CHECK(player.hitTagElapsed == 0);
+    CHECK(tag_scale(player) == doctest::Approx(0.275));
+}
+
 TEST_CASE("Drill bodies expose upstream sphere and humanoid hit zones")
 {
     const auto bodies = DrillBodies::load(

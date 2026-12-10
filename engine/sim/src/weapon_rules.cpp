@@ -156,6 +156,8 @@ WeaponDefinition read_weapon(const json& source, const json& shared, const json&
     }
     auto model = std::make_shared<WeaponDefinition::Model>();
     model->hip = read_fire(source.at("hipFire"));
+    weapon.camFollowPitch = model->hip.pitchFollow;
+    weapon.camFollowYaw = model->hip.yawFollow;
     if (const auto& zoom = source.at("zoomedFire"); !zoom.is_null()) {
         model->zoom = read_fire(zoom);
     }
