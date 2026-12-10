@@ -704,6 +704,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
     int buy_menu_frames = 0;
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
+    // Diagnostic: AIMVAL_SMOKE_LOG=1 writes smoke-log.txt next to the executable (scene smoke age and phase).
+    std::FILE* smoke_log = std::getenv("AIMVAL_SMOKE_LOG")
+        ? std::fopen((av::executable_folder() / "smoke-log.txt").string().c_str(), "w") : nullptr;
+    std::string smoke_now;
     std::optional<std::filesystem::path> arena_shot_dir;
     if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
         arena_shot_dir = std::filesystem::path(folder);
@@ -949,6 +953,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 save_render_target_png(temporary, renderer.device(), renderer.context(), renderer.target());
                 std::filesystem::rename(temporary, *options.output);
                 captured = true;
+                if (smoke_log) {
+                    std::fprintf(smoke_log, "CAPTURE\n%s", smoke_now.c_str());
+                    std::fflush(smoke_log);
+                }
             }
         }
         if (frame.dump_index && frame_dump) {
@@ -2832,11 +2840,26 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (snapshot.duel) {
                 // Scene smokes (AV19). Stand-in sphere with the real radius and timing.
                 const double smoke_tick = static_cast<double>(snapshot.tick) + alpha;
+                smoke_now.clear();
                 for (const auto& smoke : snapshot.duel->smokes) {
                     const auto* kind = online->smoke_table().find(smoke.agent);
                     if (!kind) continue;
                     const double age = (smoke_tick - smoke.form) * av::sim::tick_seconds;
                     if (age < 0 || age >= kind->duration + kind->contract) continue;
+                    if (smoke_log) {
+                        const char* phase = age < kind->expand ? "forming"
+                            : age <= kind->duration ? "holding" : "dispersing";
+                        char line[160];
+                        std::snprintf(line, sizeof line, "tick %u smoke %zu at %.1f %.1f %.1f age %.2f %s\n",
+                                      static_cast<unsigned>(snapshot.tick), size_t(smoke.agent),
+                                      smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                                      smoke.position[2] / 1000.0, age, phase);
+                        smoke_now += line;
+                        if (snapshot.tick % 32 == 0) {
+                            std::fputs(line, smoke_log);
+                            std::fflush(smoke_log);
+                        }
+                    }
                     double scale = 1;
                     if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);
                     else if (age > kind->duration) scale = 1 - (age - kind->duration) / kind->contract;
