@@ -86,3 +86,17 @@ TEST_CASE("Kill banner shows each kill once even though the session lists every 
     CHECK(first_unseen_kill(seen, 0) == 0);
     CHECK(first_unseen_kill(seen, 1) == 0);
 }
+
+TEST_CASE("Fixed minimap layout puts the map centre at the circle centre")
+{
+    using namespace aimval;
+    const auto c = project_minimap_fixed(.5, .5);
+    CHECK(c.x == doctest::Approx(0));
+    CHECK(c.y == doctest::Approx(0));
+    const auto e = project_minimap_fixed(1.0, .5, 1.f, 0, false);
+    CHECK(e.x == doctest::Approx(190 * minimap_fixed_fraction * .5f));
+    CHECK(e.y == doctest::Approx(0).epsilon(.001));
+    const auto far = project_minimap_fixed(5, .5);
+    CHECK(far.clamped);
+    CHECK(far.x == doctest::Approx(190 / 2.f - 13.f));
+}

@@ -235,7 +235,10 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim", &settings_.smooth_aim);
             changed |= ImGui::Checkbox("Minimap rotate", &settings_.minimap_rotates);
-            changed |= slider("Minimap zoom", settings_.minimap_zoom, 1.f, 5.f, "%.2f");
+            changed |= slider("Minimap zoom", settings_.minimap_zoom, .75f, 5.f, "%.2f");
+            changed |= ImGui::Checkbox("Minimap centered", &settings_.minimap_centered);
+            changed |= slider("Minimap size", settings_.minimap_size, .8f, 1.2f, "%.1f");
+            changed |= ImGui::Checkbox("Minimap vision cones", &settings_.minimap_vision_cones);
             int performance_counter = std::clamp(settings_.performance_counter, 0, 2);
             ImGui::SetNextItemWidth(260);
             if (ImGui::Combo("Performance counter", &performance_counter,

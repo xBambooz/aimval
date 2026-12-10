@@ -2954,6 +2954,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
             frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom;
+            frame.ingame_hud.minimap_centered = menus->settings().minimap_centered;
+            frame.ingame_hud.minimap_size = menus->settings().minimap_size;
+            frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
             {
                 const auto& binds = menus->settings().binds;
                 const auto slot_for = [&](std::string_view wid) -> int {

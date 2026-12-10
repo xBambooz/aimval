@@ -129,6 +129,9 @@ struct AbilityBarLayout {
 struct IngameHudData {
     bool active{};
     bool minimap_rotates{false};
+    bool minimap_centered{true};
+    float minimap_size{1.1f};
+    bool minimap_cones{true};
     float minimap_zoom{1.5f};
     std::vector<KillFeedRow> killfeed;
     bool dead{};
@@ -200,6 +203,7 @@ private:
         std::array<float, 4> rect{};      // center x, center y, half w, half h (NDC)
         std::array<float, 4> player_uv{}; // u0, v0, cos(rotation), sin(rotation)
         std::array<float, 4> scale_uv{};  // UV radius, facing x/y, cone radius
+        std::array<float, 4> mode{};      // fixed layout, cone origin x/y (local), cones on
     };
 
     void load_sprites();
