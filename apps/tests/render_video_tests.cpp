@@ -14,6 +14,8 @@
 #include <cmath>
 #include <d3dcompiler.h>
 #include <d3d11sdklayers.h>
+#include <DirectXCollision.h>
+#include <DirectXMath.h>
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 #include <ostream>
@@ -32,6 +34,69 @@ TEST_CASE("map PVS leaves all batches visible outside baked cells")
     CHECK_FALSE(av::map_detail::Pvs::visible(pvs.mask({0.5f, 0.5f, 0.5f}), hidden));
     CHECK(av::map_detail::Pvs::visible(pvs.mask({1.5f, 0.5f, 0.5f}), hidden));
     CHECK(av::map_detail::Pvs::visible(pvs.mask({1.5f, 0.5f, 0.5f}), hidden));
+}
+
+TEST_CASE("map frustum contains every point the projection shows")
+{
+    using namespace DirectX;
+    constexpr float near_plane = 0.02f;
+    constexpr float far_plane = 200;
+    constexpr float fov = 1.2f;
+    constexpr float aspect = 16.f / 9.f;
+    const auto projection = XMMatrixPerspectiveFovRH(fov, aspect, near_plane, far_plane);
+    const float headings[]{0.f, .7f, 1.5707964f, 2.4f, 3.1415927f, 4.2f, 4.712389f, 5.6f};
+    const float pitches[]{1.45f, .9f, .3f, 0.f, -.3f, -.9f, -1.45f};
+    unsigned shown_total = 0;
+    unsigned missed = 0;
+    XMFLOAT3 first_missed{};
+    float first_yaw{}, first_pitch{};
+    for (const float yaw : headings) {
+        for (const float pitch : pitches) {
+            const auto eye = XMVectorSet(5, 3, -7, 1);
+            const auto forward = XMVectorSet(-std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                                             -std::cos(yaw) * std::cos(pitch), 0);
+            const auto view = XMMatrixLookToRH(eye, forward, XMVectorSet(0, 1, 0, 0));
+            BoundingFrustum local;
+            BoundingFrustum world;
+            BoundingFrustum::CreateFromMatrix(local, projection, true);
+            local.Transform(world, XMMatrixInverse(nullptr, view));
+            for (int x = -40; x <= 40; ++x) {
+                for (int y = -20; y <= 20; ++y) {
+                    for (int z = -40; z <= 40; ++z) {
+                        const auto point = XMVectorSet(5 + x * 2.5f, 3 + y * 2.5f, -7 + z * 2.5f, 1);
+                        const auto clip = XMVector4Transform(point, view * projection);
+                        const float w = XMVectorGetW(clip);
+                        const float nx = XMVectorGetX(clip);
+                        const float ny = XMVectorGetY(clip);
+                        const float nz = XMVectorGetZ(clip);
+                        // Clearly inside, so no boundary epsilon decides the answer.
+                        const bool shown = w > 0 && std::abs(nx) < w * .999f &&
+                                           std::abs(ny) < w * .999f && nz > w * .001f &&
+                                           nz < w * .999f;
+                        if (!shown) {
+                            continue;
+                        }
+                        ++shown_total;
+                        if (world.Contains(point) == DISJOINT) {
+                            ++missed;
+                            if (missed == 1) {
+                                XMStoreFloat3(&first_missed, point);
+                                first_yaw = yaw;
+                                first_pitch = pitch;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CHECK(shown_total > 1000);
+    CHECK(missed == 0);
+    if (missed) {
+        MESSAGE("first missed point " << first_missed.x << ' ' << first_missed.y << ' '
+                                      << first_missed.z << " at yaw " << first_yaw << " pitch "
+                                      << first_pitch);
+    }
 }
 
 TEST_CASE("Map, arena and agent shadow shaders compile")
@@ -114,6 +179,51 @@ assets::Pack map_fixture(std::string_view id)
     fixture_blob(pack, id, "lights.json", R"({"lights":[],"fogs":[]})");
     return pack;
 }
+}
+
+TEST_CASE("map culling keeps a batch within one PVS cell of the eye")
+{
+    // The baked mask says the camera panel is not visible from its cell. The bake stores one
+    // mask per x,z column and repeats it on every y layer, so a cell whose column was sampled
+    // on a lower floor misses what stands at the eye. It must stay drawn there.
+    auto pack = map_fixture("cull-fixture");
+    const std::string pvs = R"({"cell":4,"layer":4,"batches":["panel||1|2"],
+                                 "cells":{"0,0,-1":"AA==","0,0,5":"AA=="}})";
+    for (auto& blob : pack.blobs) {
+        if (blob.name == "aim-maps/cull-fixture.pvs.json") {
+            blob.bytes.assign(reinterpret_cast<const std::byte*>(pvs.data()),
+                              reinterpret_cast<const std::byte*>(pvs.data() + pvs.size()));
+        }
+    }
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "cull-fixture.pack";
+    std::filesystem::create_directories(path.parent_path());
+    assets::write_pack(path, pack);
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    av::StaticMap map(device.Get(), path);
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    av::MapVideo video;
+    video.shadows = video.ssao = false;
+    av::MapCamera camera;
+    camera.eye = {0, 0, -2};
+    const auto close_view = map.draw(context.Get(), target.Get(), size, size, camera, {}, video,
+                                     true);
+    CHECK(close_view.drawn == 1);
+    CHECK(close_view.pvs_hidden == 0);
+    camera.eye = {0, 0, 20};
+    const auto far_view = map.draw(context.Get(), target.Get(), size, size, camera, {}, video,
+                                   true);
+    CHECK(far_view.pvs_hidden == 1);
+    CHECK(far_view.drawn == 0);
 }
 
 TEST_CASE("Sky background leaves map lighting inputs unchanged")

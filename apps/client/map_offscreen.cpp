@@ -357,9 +357,8 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
 
 // The authored poses plus standing eyes sampled from baked PVS cells, four headings each.
 std::vector<MapPose> pvs_probes(const std::filesystem::path& path,
-                                const std::vector<MapPose>& poses)
+                                const std::vector<MapPose>& poses, unsigned eyes)
 {
-    constexpr unsigned eyes = 24;
     constexpr float quarter = 1.5707964f;
     auto probes = poses;
     for (const auto& eye : av::sample_pvs_eyes(path, eyes)) {
@@ -401,7 +400,15 @@ json verify_pvs(const Offscreen& output, av::StaticMap& map, const std::vector<M
                                static_cast<int>(index));
                 const auto forced = output.pixels();
                 if (forced != visible) {
-                    culprits.push_back(map.batch_label(index));
+                    const auto box = map.batch_bounds(index);
+                    const auto gap_axis = [](float center, float extent, float eye) {
+                        return std::max(0.f, std::abs(center - eye) - extent);
+                    };
+                    const float gx = gap_axis(box[0], box[3], pose.camera.eye[0]);
+                    const float gy = gap_axis(box[1], box[4], pose.camera.eye[1]);
+                    const float gz = gap_axis(box[2], box[5], pose.camera.eye[2]);
+                    const auto gap = std::sqrt(gx * gx + gy * gy + gz * gz);
+                    culprits.push_back({{"label", map.batch_label(index)}, {"gap", gap}});
                 }
             }
         }
@@ -544,7 +551,8 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
         output.check_debug();
         write_json(options.output.value_or(fs::path(label + "-bench.json")), report);
     } else if (options.map_mode == MapMode::verify_pvs) {
-        auto probes = verify_pvs(output, map, pvs_probes(path, poses), options.map_video);
+        auto probes = verify_pvs(output, map, pvs_probes(path, poses, options.pvs_eyes),
+                                 options.map_video);
         output.check_debug();
         const bool changed = std::ranges::any_of(probes, [](const auto& probe) {
             return probe.at("changed_pixels") != 0;
