@@ -1,5 +1,13 @@
 # Handoff
 
+## A2 2026-12-10 map textures (t3/map-textures-source-size, merged into dev)
+
+- Maps now build packs from source-size base color and normal textures. `tools/map/import-map-textures.py` resolves each GLB material to its VALORANT material instance, exports Diffuse and Normal at authored size (Ascent HerringBone 256 to 1024), flips the DirectX normal green channel and writes UASTC KTX2 into `assets-local/aim-maps-hires`; `aimval_import` applies the manifest and compacts replaced GLB textures (`apps/import/sources.cpp`).
+- All 11 packs rebuilt: total 2.1 to 4.0 GB (1.9x). Ascent 179 to 409 MB (2.3x), Corrode 226 to 383 MB (1.7x); the per pack range is 1.5x (Pitt) to 2.4x (Bind). No pack came near the 4x stop point. Import takes 2 to 9 s per map; a first install adds a few minutes.
+- Ascent VRAM with `--bench ascent`: 484 to 715 MB (+231 MB), measured from nvidia-smi memory used minus the idle baseline.
+- Captures `build/validation/map-textures/*-before.png` and `*-after.png` for the Ascent herringbone floor, the Corrode courtyard wall and the Haven stone wall plus pebble floor. Haven shows the clearest gain; the Ascent plaster wall gains fine mortar and cracks.
+- `assets-local/aim-maps-hires` (959 MB, 4248 KTX2) is listed in `tools/release/publish.mjs` and ships as `data/overrides`; a Dev publish is needed. No game server change, the server reads collision only.
+
 ## Spec D README, site, GitHub release 2026-12-10 (t3/aimval-release-readme-site, merged into dev)
 
 - D3 done: GitHub release `v0.1.0` on xBambooz/aimval with AimValSetup.exe as its only asset (the Live bootstrapper, sha256 52c18bb0..., byte-identical to the file bambooz.dev serves). `https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe` downloads it. `release-live.ps1` now creates or updates the release on every Live publish, with this version's `PATCH_NOTES.md` section as the notes; the update path ran on v0.1.0, the create path is untested end to end. Installer evidence: `aimval_installer_tests` and `aimval_installer_coexistence` pass. The full `tools/release/test-install.ps1` cannot start because `publish.ps1` stops on `aimval_tests`, which fails the melee 3P fallback assertion (the built `weapon-melee.pack` is in the shared content) and the missing `aimrush1.pack`, the two known cases. The same gate will block the next Live publish until those are dealt with. Log `build/test-install.log`.

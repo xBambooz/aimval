@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -278,7 +279,7 @@ def process_map(root, map_id, options):
         stem = package.rsplit("/", 1)[-1]
         name = stem
         if name in used and used[name] != package:
-            digest = format(abs(hash(package)) % (1 << 32), "08x")
+            digest = hashlib.sha1(package.encode("utf-8")).hexdigest()[:8]
             name = stem + "__" + digest
         used.setdefault(name, package)
         output_names[package] = name
@@ -380,6 +381,18 @@ def main():
     for map_id, manifest in options.manifests.items():
         target = options.out / (map_id + ".textures.json")
         target.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+
+    referenced = set()
+    for manifest in options.manifests.values():
+        for entry in manifest["materials"].values():
+            referenced.update(entry.values())
+    options.pending = [item for item in options.pending
+                       if "aim-maps-hires/" + item[1].relative_to(options.out).as_posix()
+                       in referenced]
+    for path in options.out.rglob("*.ktx2"):
+        relative = "aim-maps-hires/" + path.relative_to(options.out).as_posix()
+        if relative not in referenced:
+            path.unlink()
 
     def work(item):
         png, target, normal = item
