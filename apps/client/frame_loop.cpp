@@ -639,8 +639,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::mutex displayed_mutex;
     std::optional<av::net::ShotView> displayed;
     std::optional<DrillAudio> audio;
-    const bool playback = options.capture && !options.smoke && !options.play_test &&
-                          !options.menu_capture && !options.menu_flow && !options.latency_report;
+    const bool playback = std::getenv("AIMVAL_AUDIO_BUS") ||
+        (options.capture && !options.smoke && !options.play_test &&
+         !options.menu_capture && !options.menu_flow && !options.latency_report);
     std::optional<DrillDraw> drill_draw;
     std::optional<KillBanner> kill_banner;
     const CollectionCatalog catalog = CollectionCatalog::load(av::executable_folder() / "data");
