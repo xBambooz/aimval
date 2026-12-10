@@ -181,6 +181,51 @@ assets::Pack map_fixture(std::string_view id)
 }
 }
 
+TEST_CASE("map culling keeps a batch within one PVS cell of the eye")
+{
+    // The baked mask says the camera panel is not visible from its cell. The bake stores one
+    // mask per x,z column and repeats it on every y layer, so a cell whose column was sampled
+    // on a lower floor misses what stands at the eye. It must stay drawn there.
+    auto pack = map_fixture("cull-fixture");
+    const std::string pvs = R"({"cell":4,"layer":4,"batches":["panel||1|2"],
+                                 "cells":{"0,0,-1":"AA==","0,0,5":"AA=="}})";
+    for (auto& blob : pack.blobs) {
+        if (blob.name == "aim-maps/cull-fixture.pvs.json") {
+            blob.bytes.assign(reinterpret_cast<const std::byte*>(pvs.data()),
+                              reinterpret_cast<const std::byte*>(pvs.data() + pvs.size()));
+        }
+    }
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "cull-fixture.pack";
+    std::filesystem::create_directories(path.parent_path());
+    assets::write_pack(path, pack);
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    av::StaticMap map(device.Get(), path);
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    av::MapVideo video;
+    video.shadows = video.ssao = false;
+    av::MapCamera camera;
+    camera.eye = {0, 0, -2};
+    const auto close_view = map.draw(context.Get(), target.Get(), size, size, camera, {}, video,
+                                     true);
+    CHECK(close_view.drawn == 1);
+    CHECK(close_view.pvs_hidden == 0);
+    camera.eye = {0, 0, 20};
+    const auto far_view = map.draw(context.Get(), target.Get(), size, size, camera, {}, video,
+                                   true);
+    CHECK(far_view.pvs_hidden == 1);
+    CHECK(far_view.drawn == 0);
+}
+
 TEST_CASE("Sky background leaves map lighting inputs unchanged")
 {
     const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "sky-lighting.pack";

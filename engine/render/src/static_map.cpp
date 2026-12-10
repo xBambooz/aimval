@@ -1397,19 +1397,45 @@ std::pair<std::vector<std::string>, std::vector<std::string>> StaticMap::pvs_nam
     return impl_->pvs_dump;
 }
 
+namespace {
+// Squared distance from the eye to a batch box, zero inside it. The map draw keeps a batch
+// within two PVS cells of the eye: the baked mask is per x,z column, so it can describe the
+// floor below the eye instead of what stands at it.
+float box_gap_squared(const BoundingBox& box, FXMVECTOR eye)
+{
+    const auto gap = XMVectorMax(
+        XMVectorAbs(XMLoadFloat3(&box.Center) - eye) - XMLoadFloat3(&box.Extents),
+        XMVectorZero());
+    return XMVectorGetX(XMVector3LengthSq(gap));
+}
+}
+
 std::vector<unsigned> StaticMap::pvs_hidden_batches(const std::array<float, 3>& eye) const
 {
     std::vector<unsigned> result;
     const auto mask = impl_->pvs->mask(eye);
+    const auto point = XMVectorSet(eye[0], eye[1], eye[2], 0);
+    const float near_radius = impl_->pvs->cell() * 2;
     for (unsigned i = 0; i < impl_->batches.size(); ++i) {
-        if (!Pvs::visible(mask, impl_->batches[i].pvs_bits)) {
-            result.push_back(i);
+        if (Pvs::visible(mask, impl_->batches[i].pvs_bits)) {
+            continue;
         }
+        if (box_gap_squared(impl_->batches[i].box, point) <= near_radius * near_radius) {
+            continue;
+        }
+        result.push_back(i);
     }
     return result;
 }
 
 std::string StaticMap::batch_label(unsigned batch) const { return impl_->batches.at(batch).label; }
+
+std::array<float, 6> StaticMap::batch_bounds(unsigned batch) const
+{
+    const auto& box = impl_->batches.at(batch).box;
+    return {box.Center.x, box.Center.y, box.Center.z,
+            box.Extents.x, box.Extents.y, box.Extents.z};
+}
 
 MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* output,
                             unsigned width, unsigned height, const MapCamera& camera,
@@ -1780,6 +1806,14 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     m.transparent.clear();
     m.visible_opaque.clear();
     const auto mask = use_pvs ? m.pvs->mask(camera.eye) : std::span<const unsigned char>{};
+    // The bake stores one mask per x,z column and repeats it on every y layer, and only the
+    // reachable floor of a column was sampled, so the mask cannot describe a surface the eye
+    // stands on or looks across at its own height (an A site scaffold deck, a canopy, a
+    // hologram shell). Draw anything within two cells of the eye.
+    const float near_radius = m.pvs ? m.pvs->cell() * 2 : 0.f;
+    const auto near_eye = [&](const BoundingBox& box) {
+        return box_gap_squared(box, eye) <= near_radius * near_radius;
+    };
     unsigned previous = UINT_MAX;
     const auto draw_batch = [&](unsigned i, bool depth_only) {
         const auto material = m.material_index(i);
@@ -1829,10 +1863,10 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     };
     for (unsigned i = 0; i < m.batches.size(); ++i) {
         const auto& batch = m.batches[i];
-        if (!Pvs::visible(mask, batch.pvs_bits) && static_cast<int>(i) != extra_batch) {
+        const bool forced = static_cast<int>(i) == extra_batch;
+        if (!Pvs::visible(mask, batch.pvs_bits) && !forced && !near_eye(batch.box)) {
             ++stats.pvs_hidden;
-        } else if (!frustum.Intersects(batch.box)) {
-            ++stats.frustum_hidden;
+        } else if (!frustum.Intersects(batch.box)) {            ++stats.frustum_hidden;
         } else if (m.materials[m.material_index(i)].blend) {
             const auto distance = XMVector3Dot(XMLoadFloat3(&batch.box.Center) - eye, forward);
             m.transparent.emplace_back(XMVectorGetX(distance), i);
