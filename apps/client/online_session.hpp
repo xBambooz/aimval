@@ -59,6 +59,8 @@ public:
               DrillAudio* audio = nullptr);
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
+    // Capture aid: held buttons applied while --auto-walk moves.
+    void set_auto_buttons(std::uint32_t buttons) { auto_buttons_ = buttons; }
     void set_view_angles(double yaw, double pitch);
     [[nodiscard]] double alpha() const { return std::clamp(ticks_.alpha(), 0.0, 1.0); }
     [[nodiscard]] av::MapCamera camera(double fov) const;
@@ -225,6 +227,7 @@ private:
     av::vm::HitRollShake hit_roll_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
     std::array<int, 2> auto_move_{};
+    std::uint32_t auto_buttons_{};
     DrillShotEffects shot_effects_;
     ShotErrorGraph shot_errors_;
     av::net::SlotSkins tracer_skins_;

@@ -1,5 +1,13 @@
 # Handoff
 
+## A8 Hit shapes follow 3P animations 2026-12-10 (t3/hit-shapes-follow-3p-anim)
+
+- Player hit shapes now follow the 3P clip: `DrillBodies::player_pose(PlayerMotion)` derives walk, run, crouch and air state from velocity, grounded and crouch, and samples the clip at the server tick on both sides. The Duel hit test builds the same body with the held weapon and ADS; the client 3P model uses the same gait clock (`Instance::gait_time`).
+- Largest shape to bone gap, static to animated: head 11.4 to 0 cm, torso 12.7 to 0 cm, limbs 76.1 to 0.0005 cm. Doctests `Animated walk head shape stays on the head bone` (2.2 cm travel, 0 drift) and `Animated player shapes stay on their bones` in `apps/tests/sim_player_shapes_tests.cpp`.
+- Captures: `build/validation/hit-shapes-anim/<state>/crop/*-shapes[-before].png` for walk, strafe, crouch and jump (same-frame after and before pairs). Tools: `tools/render/capture-hit-shapes.mjs` and `tools/render/overlay-hit-shapes.mjs`.
+- Checks: Debug and Release build clean, touched doctests pass, Duel hit tests and loopback net smoke pass, `tools/check.ps1 -Fast` fails only the two known cases (3P packs, map PVS).
+- No wire format change, AV19 stays. A game server redeploy enables the server side; the client part ships on Dev. Local Release verification needed `SCCACHE_RECACHE=1` after the header change because the shared sccache served stale objects.
+
 ## Spec D README, site, GitHub release 2026-12-10 (t3/aimval-release-readme-site, merged into dev)
 
 - D3 done: GitHub release `v0.1.0` on xBambooz/aimval with AimValSetup.exe as its only asset (the Live bootstrapper, sha256 52c18bb0..., byte-identical to the file bambooz.dev serves). `https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe` downloads it. `release-live.ps1` now creates or updates the release on every Live publish, with this version's `PATCH_NOTES.md` section as the notes; the update path ran on v0.1.0, the create path is untested end to end. Installer evidence: `aimval_installer_tests` and `aimval_installer_coexistence` pass. The full `tools/release/test-install.ps1` cannot start because `publish.ps1` stops on `aimval_tests`, which fails the melee 3P fallback assertion (the built `weapon-melee.pack` is in the shared content) and the missing `aimrush1.pack`, the two known cases. The same gate will block the next Live publish until those are dealt with. Log `build/test-install.log`.

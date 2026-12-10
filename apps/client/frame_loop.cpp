@@ -72,6 +72,10 @@ struct Frame {
     std::shared_ptr<av::Viewmodel> viewmodel;
     av::CrosshairInput hud;
     std::vector<av::sim::HitShape> shapes;
+    // Test aid (AIMVAL_TEST_SHAPE_DUMP): the opponent's shapes for the dumped frame, and the
+    // static shapes the old player_pose call produced, for the before overlay.
+    std::vector<av::sim::HitShape> test_shapes;
+    std::vector<av::sim::HitShape> test_static_shapes;
     std::vector<av::agents::Instance> agents;
     // Owns the opponent's skin ids while agents holds views into them.
     av::net::SlotSkins remote_skins;
@@ -733,6 +737,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
         frame_dump = std::filesystem::path(dir);
         std::filesystem::create_directories(*frame_dump);
     }
+    // Dev aid for the hit shape fix: write the opponent's shapes beside each dumped frame, so an
+    // offline overlay can draw them over the 3P model without the dev tools build.
+    std::optional<std::filesystem::path> shape_dump_dir;
+    if (const char* dir = std::getenv("AIMVAL_TEST_SHAPE_DUMP"); dir && *dir && frame_dump) {
+        shape_dump_dir = std::filesystem::path(dir);
+        std::filesystem::create_directories(*shape_dump_dir);
+    }
+    const std::string shape_label = [] {
+        const char* value = std::getenv("AIMVAL_TEST_SHAPE_LABEL");
+        return value ? std::string(value) : std::string{};
+    }();
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> camera_trace(nullptr, &std::fclose);
     if (const char* trace = std::getenv("AIMVAL_CAMERA_TRACE"); trace && *trace) {
         const auto file = std::string_view(trace) == "1"
@@ -977,6 +992,41 @@ nlohmann::json run(const Options& options, const Settings& settings,
             std::snprintf(name, sizeof name, "frame_%05u.png", *frame.dump_index);
             save_render_target_png(*frame_dump / name, renderer.device(), renderer.context(),
                                    renderer.target());
+            if (shape_dump_dir && !frame.test_shapes.empty()) {
+                nlohmann::json doc;
+                doc["label"] = shape_label;
+                doc["width"] = renderer.width();
+                doc["height"] = renderer.height();
+                doc["eye"] = {frame.map_camera.eye[0], frame.map_camera.eye[1],
+                              frame.map_camera.eye[2]};
+                doc["yaw"] = frame.map_camera.yaw;
+                doc["pitch"] = frame.map_camera.pitch;
+                doc["fov"] = frame.map_camera.fov_16_9;
+                const auto shape_json = [](std::span<const av::sim::HitShape> shapes) {
+                    nlohmann::json list = nlohmann::json::array();
+                    for (const auto& shape : shapes) {
+                        const auto& c = shape.center;
+                        const auto& q = shape.orientation;
+                        list.push_back({
+                            {"kind", int(shape.kind)},
+                            {"zone", int(shape.zone)},
+                            {"center", {c.x, c.y, c.z}},
+                            {"rotation", {q.w, q.x, q.y, q.z}},
+                            {"radius", shape.radius},
+                            {"halfLength", shape.halfLength},
+                            {"half", {shape.halfExtents.x, shape.halfExtents.y,
+                                      shape.halfExtents.z}},
+                        });
+                    }
+                    return list;
+                };
+                doc["shapes"] = shape_json(frame.test_shapes);
+                doc["static"] = shape_json(frame.test_static_shapes);
+                char jsonName[32];
+                std::snprintf(jsonName, sizeof jsonName, "frame_%05u.json", *frame.dump_index);
+                std::ofstream json(*shape_dump_dir / jsonName);
+                json << doc;
+            }
         }
         if (frame.duel_smoke_tick && duel_smoke_image.is_null()) {
             const auto output = av::executable_folder() / "duel-smoke.png";
@@ -2520,11 +2570,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
             static const bool dump_idle = std::getenv("AIMVAL_FRAME_DUMP_IDLE") != nullptr;
             const int forward = walking && !dump_idle ? options.auto_walk->forward : 0;
             const int strafe = walking && !dump_idle ? options.auto_walk->strafe : 0;
+            static const bool auto_crouch = std::getenv("AIMVAL_TEST_CROUCH") != nullptr;
+            static const bool auto_jump = std::getenv("AIMVAL_TEST_JUMP") != nullptr;
             if (drill) {
                 drill->set_auto_move(forward, strafe);
                 drill->set_auto_fire(options.auto_fire && walking);
             } else {
                 online->set_auto_move(forward, strafe);
+                std::uint32_t buttons = 0;
+                if (auto_crouch) buttons |= static_cast<std::uint32_t>(av::sim::MoveButton::crouch);
+                if (auto_jump) buttons |= static_cast<std::uint32_t>(av::sim::MoveButton::jump);
+                online->set_auto_buttons(walking ? buttons : 0);
             }
             if (walking && !buy_script.empty()) {
                 // Buy and movement check: log the local position twice a second.
@@ -2961,6 +3017,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 const auto shapes = online_bodies->place(remote_body, pose, storage);
                 if (!drill_draw->has_agents()) {
                     frame.shapes.assign(shapes.begin(), shapes.end());
+                }
+                if (shape_dump_dir) {
+                    frame.test_shapes.assign(shapes.begin(), shapes.end());
+                    av::sim::DrillBodies::Shapes staticStorage;
+                    const auto staticPose = av::sim::DrillBodies::player_pose(
+                        {p.x, p.y, p.z}, yaw, remote->crouch);
+                    const auto statics = online_bodies->place(
+                        av::sim::ActorBody{}, staticPose, staticStorage);
+                    frame.test_static_shapes.assign(statics.begin(), statics.end());
                 }
                 frame.blood_anchors.push_back(
                     blood_anchor_pose(remote_agent_id, pose.yaw, shapes));
