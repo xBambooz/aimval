@@ -1,5 +1,15 @@
 # Handoff
 
+## Spec C UI, devtools, Discord 2026-12-10 (t3/spec-c-dev, merged into dev)
+
+- C1 done (devtools 7e2da920). C2 done on devtools 630a4992 (not in dev): `OnlineSession::dev_crosshair_point()` falls back to 12 m ahead plus a floor drop when the crosshair hits the sky. Two-human Duels still reject bot commands on purpose (spawnBot would teleport the other human, every bot DevOp is `botRoom` gated). Live proof: `build/validation/spec-c2/baseline.png` and `server.log` (spawn request, sent and server lines agree). The sky fallback is build and unit test verified only. Server redeploy from devtools needed (lead).
+- C3 not done. KAY/O is codename Grenadier. The glitched gamemode sheet (squares and X's) is not identified: only character select face sheets found (`ps_CS_faceExpression_01`, `tex_CSfaceExpression_*`, `m_HudGlitch`, `m_glitch_01/02`). Current face data: `data/render/agents/kayo-face.json`, `engine/render/agents/kayo_face.cpp`.
+- C4 done: lobby color buttons show a baked KAY/O head and shoulders per color (`game/screens/player_screens.cpp`, `duel_lobby.rcss`), falling back to the old swatch when `ui/kayo_colors/kayo_0.png` is absent. Images come from `python tools/ui/bake-kayo-colors.py <aimval.exe> <assets-local>` (offscreen `--agent-shot`, team_tint 0 to 7) into `assets-local/ui/kayo_colors/`; they are not committed, a Dev publish must include them. Capture `build/validation/spec-c4/lobby-picker.png`.
+- C5 done: team objective symbols (defenders left, attackers right, 20x20 per `TeamParticipantsWidget_v2`) drawn at the bar endcaps. Textures extracted by `tools/skins/extract-hud.ps1` (changed) into `assets-local/ui/hud/frames/symbol_*.png`. White tint and which side gets which symbol are provisional (Duels have no sides; widget export has no tint). Capture `build/validation/spec-c5/topbar.png`.
+- C6 done: shield icon 38 px and number size 14 at the widget padding (`ArmorHUDElement_CharacterHUD`). The game font is DIN Next, not extractable, so Bahnschrift stays with a double draw for the Medium weight. Capture `build/validation/spec-c6/shield.png`. No VALORANT reference frame is on disk, the reference is the widget export.
+- C7 done: `game/services/discord_presence.cpp` (pipe IPC, worker thread, retry every 5 s), toggle "Discord activity" at the end of the General settings tab (`discordPresence`). Live proof `build/validation/spec-c7/ipc.log` (READY, SET_ACTIVITY Main menu, cleared on exit). The reply carries no `large_image`: the `logo` art asset is not uploaded in the Discord application 1580635420859826340 (Developer Portal, Rich Presence, Art Assets). Needs Ryan.
+- Checks: Debug and Release build clean after merging dev, doctest Discord 3 of 3, settings and lobby 30 of 30, `tools/check.ps1 -Fast` only the known 3P packs and map PVS cases. No AV bump and no protocol change; the Dev publish ships C3 to C7 (client and assets).
+
 ## Fix round 2026-12-10 lead (Opus lead, Codex Jimmy GPT-6.1 Terra medium workers)
 
 - Specs: `build/specs/2026-12-10/` (git-ignored, main checkout). Baseline dev 0e1fcd45, devtools 95ce2209, Dev 0.1.0-dev.402d36d3b220, server AV19.
