@@ -1,5 +1,6 @@
 #include "agent_data.hpp"
 #include "av/core/file_layers.hpp"
+#include "av/core/log.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <limits>
 #include <numbers>
+#include <set>
 #include <stdexcept>
 
 namespace av::agents {
@@ -482,13 +484,30 @@ std::string Rig::clip(std::string_view base, bool armed, bool ads) const
     if (!clips_.contains(name)) {
         name = "stand";
     }
-    if (armed && ads && clips_.contains(name + ":vandal:ads")) {
-        return name + ":vandal:ads";
+    return armed ? clip_for_hold(base, "vandal", ads) : name;
+}
+
+std::string Rig::clip_for_hold(std::string_view base, std::string_view hold, bool ads) const
+{
+    std::string name(base);
+    if (!clips_.contains(name)) {
+        name = "stand";
     }
-    if (armed && clips_.contains(name + ":vandal")) {
-        return name + ":vandal";
+    if (hold.empty()) {
+        return name;
+    }
+    if (ads && clips_.contains(name + ":" + std::string(hold) + ":ads")) {
+        return name + ":" + std::string(hold) + ":ads";
+    }
+    if (clips_.contains(name + ":" + std::string(hold))) {
+        return name + ":" + std::string(hold);
     }
     return name;
+}
+
+bool Rig::has_hold(std::string_view hold) const
+{
+    return clips_.contains("stand:" + std::string(hold));
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 48529-48543) @f74986c
@@ -518,7 +537,16 @@ Pose Rig::pose(std::string_view name, double seconds, float crouch) const
             crouching += motion.back();
         }
     }
-    const auto key = clip(crouching, end != name.npos, name.ends_with(":ads"));
+    // The crouched clip keeps the hold of the standing one (`walk:pistol` crouches to
+    // `crouchWalk:pistol`).
+    std::string_view hold;
+    if (end != name.npos) {
+        hold = name.substr(end + 1);
+        if (hold.ends_with(":ads")) {
+            hold.remove_suffix(4);
+        }
+    }
+    const auto key = clip_for_hold(crouching, hold, name.ends_with(":ads"));
     auto low = sample(clips_.at(key), seconds);
     return crouch >= 1 ? low : blend(sample(standing, seconds), low, crouch);
 }
@@ -655,6 +683,42 @@ std::string_view direction(glm::vec2 velocity, float yaw, std::string_view prior
     return closest.first;
 }
 
+// 3P hold sets by weapon, from the game's per class 3P animations: Classic uses BasePistol,
+// Frenzy AutoPistol, Ghost Luger, Sheriff Revolver, Shorty Slim, the knife its own idle. Only the
+// Vandal (AK) rifle hold ships, so every other class falls back to it with a log line.
+std::string_view weapon_hold(std::string_view weapon)
+{
+    constexpr std::pair<std::string_view, std::string_view> holds[] = {
+        {"melee", "melee"}, {"knife", "melee"}, {"classic", "pistol"}, {"frenzy", "autopistol"},
+        {"ghost", "luger"}, {"sheriff", "revolver"}, {"shorty", "slim"}, {"vandal", "vandal"}};
+    for (const auto& [needle, hold] : holds) {
+        if (weapon.find(needle) != weapon.npos) {
+            return hold;
+        }
+    }
+    return {};
+}
+
+std::string_view resolve_hold(const Rig& rig, std::string_view weapon)
+{
+    if (weapon.empty()) {
+        return {};
+    }
+    const auto wanted = weapon_hold(weapon);
+    if (!wanted.empty() && rig.has_hold(wanted)) {
+        return wanted;
+    }
+    static std::set<std::string, std::less<>> reported;
+    const auto fallback = wanted == "melee" || !rig.has_hold("vandal") ? std::string_view{} : "vandal";
+    if (reported.emplace(std::string(weapon)).second) {
+        av::log(av::LogLevel::info, "3P hold for " + std::string(weapon) + " (" +
+            (wanted.empty() ? std::string("no clip set for its class") : std::string(wanted) +
+            " missing from rig.pack") + "), using " +
+            (fallback.empty() ? std::string("the unarmed pose") : std::string(fallback) + " rifle hold"));
+    }
+    return fallback;
+}
+
 std::string advance_gait(GaitState& state, glm::vec3 position, glm::vec3 velocity,
     bool has_velocity, bool grounded, float yaw, float crouch,
     std::string_view base_motion, std::string_view weapon, bool ads,
@@ -734,7 +798,7 @@ std::string advance_gait(GaitState& state, glm::vec3 position, glm::vec3 velocit
     } else {
         base = motion(base_motion, state.moving, state.running, state.move_direction);
     }
-    return rig.clip(base, !weapon.empty() && weapon != "melee", ads);
+    return rig.clip_for_hold(base, resolve_hold(rig, weapon), ads);
 }
 
 namespace {
