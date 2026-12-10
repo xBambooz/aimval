@@ -37,3 +37,13 @@ FModel/
 *.sqlite
 services/workshop/*.db
 /CLAUDE.md
+
+# Local workflow, scripts, skills, docs and captures
+.agents/
+.mcp.json
+AGENTS.md
+docs/
+tools/
+publish-dev.bat
+publish-live.bat
+captures/
