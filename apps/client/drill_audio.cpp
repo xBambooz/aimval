@@ -83,6 +83,21 @@ void DrillAudio::positioned_step(av::audio::Cue cue, std::string_view weapon,
          surface);
 }
 
+void DrillAudio::impact(av::sim::Vec3 source, av::StepSurface surface, bool occluded)
+{
+    const auto point = position(source);
+    play(av::audio::Cue::impact, {}, {}, 1, point,
+         bank_.spatial_mix(av::audio::Cue::impact, listener_, point, occluded), surface);
+    if (trace_enabled_) {
+        for (const auto& clip : bank_.last_impact_clips()) {
+            trace(std::format("impact surface={} clip={}",
+                              surface == av::unknown_step_surface ? "unknown"
+                                                                  : av::step_surface_name(surface),
+                              clip));
+        }
+    }
+}
+
 void DrillAudio::enemy_fire(std::string_view weapon, av::sim::Vec3 source,
                             av::sim::Vec3 direction, bool occluded)
 {

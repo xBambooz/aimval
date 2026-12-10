@@ -172,6 +172,20 @@ enum class ImpactRoute {
     return ImpactRoute::native_burst;
 }
 
+// The wall a pellet hit before anything else, as the Duel server reports it in the shot event
+// (a wall behind a player and the exit holes of a wallbang are not first impacts). Null when the
+// pellet hit an actor first or no wall.
+[[nodiscard]] inline const av::sim::WallImpact* first_wall_impact(const av::sim::PelletResult& pellet)
+{
+    if (pellet.holes.empty()) return nullptr;
+    const auto& hole = pellet.holes.front();
+    if (pellet.first && (pellet.first->actor ||
+        glm::length(hole.point - pellet.origin) > pellet.first->distance + 1e-6)) {
+        return nullptr;
+    }
+    return &hole;
+}
+
 // One entry per kill the round recorded, for the bottom center kill banner.
 struct DrillKillEvent {
     double seconds;
@@ -282,6 +296,7 @@ public:
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
+    void set_auto_fire(bool fire) { auto_fire_ = fire; }
     void set_view_angles(double yaw, double pitch);
     [[nodiscard]] double alpha() const;
     [[nodiscard]] av::MapCamera camera(double fov) const;
@@ -444,6 +459,7 @@ private:
     av::vm::HitRollShake hit_roll_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
     std::array<int, 2> auto_move_{};
+    bool auto_fire_{};
     bool jump_{}, reload_{}, alternate_{}, inspect_{}, click_{}, release_fire_{}, ads_held_{}, zoom2_held_{};
     double scope_opened_at_{-1e9};
     bool crouch_last_pressed_{}, crouch_toggled_{};

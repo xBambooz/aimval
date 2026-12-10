@@ -824,7 +824,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         : int(pressed("moveRight")) - int(pressed("moveLeft"));
     intent_.movement.walk = pressed("walk") != player.default_to_walk;
     intent_.movement.crouch = pressed("crouch");
-    intent_.fire = pressed("fire");
+    intent_.fire = auto_fire_ || pressed("fire");
     intent_.inspectHeld = pressed("inspect");
     intent_.glide = pressed("jump");
     intent_.ability1Held = pressed("ability1");
@@ -922,6 +922,15 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             shot_effects_.add(pellets, round_.player().view, result().time, false, round_.bots(),
                               weapon().id, weapon().id == loadout_.active_weapon()
                                   ? std::string_view{tracer_skins_[loadout_.active()]} : std::string_view{});
+            if (audio) {
+                // Each pellet that hits a wall first makes its own impact, up to four per shot.
+                unsigned impacts = 0;
+                for (const auto& pellet : pellets) {
+                    const auto* wall = first_wall_impact(pellet);
+                    if (!wall || impacts++ >= 4) continue;
+                    audio->impact(wall->point, projectiles_.material_at(wall->point, wall->normal));
+                }
+            }
         }
         const auto participant = [&](std::uint32_t id) -> CombatParticipantReport& {
             auto [entry, inserted] = combat_participants_.try_emplace(id);

@@ -1467,3 +1467,102 @@ TEST_CASE("The shipped footstep surface manifest names only known surfaces and t
         CHECK(manifest.at("surfaces").contains(id));
     }
 }
+
+TEST_CASE("Bullet impacts play one clip of every layer of the surface and fall back to the default")
+{
+    using av::audio::Cue;
+    const auto root = fs::temp_directory_path() / ("aimval-impact-surfaces-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root / "data/audio");
+    const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 20, .2f);
+    // Concrete has two layers, Water one, Glass lists clips that are not staged.
+    const std::map<std::string, std::vector<std::vector<std::string>>> layout{
+        {"Concrete", {{"c1", "c2"}, {"c3"}}}, {"Water", {{"w1", "w2", "w3"}}}};
+    nlohmann::json surfaces = nlohmann::json::object();
+    for (const auto& [name, layers] : layout) {
+        auto folder = name;
+        std::ranges::transform(folder, folder.begin(), [](unsigned char c) { return std::tolower(c); });
+        nlohmann::json out = nlohmann::json::array();
+        for (const auto& layer : layers) {
+            nlohmann::json clips = nlohmann::json::array();
+            for (const auto& clip : layer) {
+                const auto relative = "media/impacts/" + folder + "/" + clip + ".wav";
+                fs::create_directories((root / "assets-local" / relative).parent_path());
+                REQUIRE(av::audio::write_wave(root / "assets-local" / relative, tone));
+                clips.push_back({{"path", relative}});
+            }
+            out.push_back(std::move(clips));
+        }
+        surfaces[name] = {{"layers", std::move(out)}};
+    }
+    surfaces["Glass"] = {{"layers", {{{{"path", "media/impacts/glass/missing.wav"}}}}}};
+    surfaces["NotASurface"] = {{"layers", {{{{"path", "media/impacts/concrete/c1.wav"}}}}}};
+    std::ofstream(root / "data/audio/impact-surfaces.json")
+        << nlohmann::json{{"version", 1}, {"gain", .5}, {"surfaces", surfaces}}.dump() << '\n';
+
+    {
+        AssetsOverride override_assets(root / "assets-local");
+        av::audio::Bank bank(root);
+        Mixer mixer;
+        const auto water = av::step_surface_from_name("Water");
+        const auto glass = av::step_surface_from_name("Glass");
+
+        REQUIRE(bank.impact_layers(water).size() == 1);
+        CHECK(bank.impact_layers(water)[0].size() == 3);
+        // Unknown, out of range and unstaged surfaces all play the default surface.
+        CHECK(bank.impact_layers(av::unknown_step_surface).size() == 2);
+        CHECK(bank.impact_layers(250).size() == 2);
+        CHECK(bank.impact_layers(glass).size() == 2);
+        CHECK(bank.impact_layers(glass)[0][0] == "media/impacts/concrete/c1.wav");
+
+        for (int i = 0; i < 40; ++i) {
+            REQUIRE(bank.play(mixer, Cue::impact, {}, {}, 1, glm::vec3{1, 0, 2}, {1, 1}, false, false, water));
+            REQUIRE(bank.last_impact_clips().size() == 1);
+            CHECK(bank.last_impact_clips()[0].find("/water/w") != std::string::npos);
+        }
+        for (int i = 0; i < 40; ++i) {
+            REQUIRE(bank.play(mixer, Cue::impact, {}, {}, 1, glm::vec3{1, 0, 2}, {1, 1}, false, false,
+                              av::unknown_step_surface));
+            const auto& clips = bank.last_impact_clips();
+            REQUIRE(clips.size() == 2);
+            CHECK((clips[0].ends_with("c1.wav") || clips[0].ends_with("c2.wav")));
+            CHECK(clips[1].ends_with("c3.wav"));
+        }
+        // The manifest gain scales every layer, and a muted mix plays nothing.
+        CHECK(bank.last_clip().gain == doctest::Approx(.5f));
+        CHECK_FALSE(bank.play(mixer, Cue::impact, {}, {}, 1, glm::vec3{1, 0, 2}, {0, 1}, false, false, water));
+    }
+    fs::remove_all(root);
+}
+
+TEST_CASE("The shipped impact manifest names known surfaces, layers every clip path and reaches the bank")
+{
+    const auto manifest_path = test::root / "data/audio/impact-surfaces.json";
+    REQUIRE(fs::is_regular_file(manifest_path));
+    const auto manifest = av::read_json(manifest_path);
+    CHECK(manifest.at("defaultSurface") == std::string(av::default_step_surface_name));
+    CHECK(manifest.at("gain").get<float>() > 0);
+    for (const auto& [name, entry] : manifest.at("surfaces").items()) {
+        CHECK_MESSAGE(av::step_surface_from_name(name) != av::unknown_step_surface, name);
+        CHECK_FALSE(entry.at("layers").empty());
+        for (const auto& layer : entry.at("layers")) {
+            CHECK_FALSE(layer.empty());
+            for (const auto& clip : layer) {
+                const auto path = clip.at("path").get<std::string>();
+                CHECK_MESSAGE(path.starts_with("media/impacts/"), path);
+            }
+        }
+    }
+    CHECK(manifest.at("surfaces").at(std::string(av::default_step_surface_name)).at("layers").size() == 2);
+    for (const auto id : {"Water", "Glass", "Metal", "Wood", "Gravel", "Dirt", "Tree", "Impenetrable"}) {
+        CHECK_MESSAGE(manifest.at("surfaces").contains(id), id);
+    }
+
+    // The cue exists and carries a range, so an impact beside the listener is heard and a far one is not.
+    CHECK(av::audio::cue_names.back() == "impact");
+    av::audio::Bank bank(test::root);
+    const auto near_mix = bank.spatial_mix(av::audio::Cue::impact, {0, 0, 0}, {5, 0, 0}, false);
+    const auto far_mix = bank.spatial_mix(av::audio::Cue::impact, {0, 0, 0}, {200, 0, 0}, false);
+    CHECK(near_mix.gain > 0.5f);
+    CHECK(far_mix.gain == 0);
+}
