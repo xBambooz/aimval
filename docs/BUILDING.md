@@ -18,7 +18,7 @@ git checkout dev
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/bootstrap.ps1
 ```
 
-`tools/bootstrap.ps1` downloads CMake, Ninja and vcpkg into `.tools`, which is ignored by Git. `tools/devshell.ps1` puts them on `PATH` for one shell, so run the build and test commands from a PowerShell window after dot-sourcing it.
+`tools/bootstrap.ps1` downloads CMake, Ninja, sccache and vcpkg into `.tools`, which is ignored by Git. `tools/devshell.ps1` puts them on `PATH` for one shell and points sccache at a shared cache in `%LOCALAPPDATA%\aimval-sccache`, so a new worktree reuses compiled objects instead of rebuilding them. Run the build and test commands from a PowerShell window after dot-sourcing it.
 
 ## Build and test
 
