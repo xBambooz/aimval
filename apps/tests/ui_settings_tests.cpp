@@ -32,6 +32,44 @@ TEST_CASE("Minimap settings default persist and reject invalid zoom")
     CHECK(load_player_settings(path, {}).minimap_zoom == doctest::Approx(1.5));
 }
 
+TEST_CASE("Minimap import reads Ryan's two lines and defaults the rest")
+{
+    const auto root = fs::path(AV_TEST_SCRATCH) / "minimap-import";
+    fs::create_directories(root);
+    const auto ini = root / "RiotUserSettings.ini";
+    std::ofstream(ini, std::ios::binary)
+        << "[Settings]\n"
+           "EAresBoolSettingName::MinimapTranslates=False\n"
+           "EAresFloatSettingName::MinimapSize=1.20000005\n";
+    const auto next = read_valorant({ini}).apply(PlayerSettings{}, 0);
+    CHECK_FALSE(next.minimap_centered);
+    CHECK(next.minimap_size == doctest::Approx(1.2));
+    CHECK(next.minimap_rotates);
+    CHECK(next.minimap_zoom == doctest::Approx(1.5));
+    CHECK(next.minimap_vision_cones);
+
+    std::ofstream(ini, std::ios::binary)
+        << "[Settings]\n"
+           "EAresBoolSettingName::MinimapRotates=False\n"
+           "EAresBoolSettingName::MinimapTranslates=True\n"
+           "EAresFloatSettingName::MinimapSize=0.8\n"
+           "EAresFloatSettingName::MinimapZoom=0.6\n"
+           "EAresBoolSettingName::EnableMinimapVisionCones=False\n";
+    const auto all = read_valorant({ini}).apply(PlayerSettings{}, 0);
+    CHECK_FALSE(all.minimap_rotates);
+    CHECK(all.minimap_centered);
+    CHECK(all.minimap_size == doctest::Approx(.8));
+    CHECK(all.minimap_zoom == doctest::Approx(1.0));
+    CHECK_FALSE(all.minimap_vision_cones);
+
+    const auto path = root / "settings.json";
+    save_player_settings(path, all);
+    const auto saved = load_player_settings(path, {});
+    CHECK(saved.minimap_centered);
+    CHECK(saved.minimap_size == doctest::Approx(.8));
+    CHECK_FALSE(saved.minimap_vision_cones);
+}
+
 TEST_CASE("Sky background migrates once and persists upstream choices")
 {
     const auto path = fs::path(AV_TEST_SCRATCH) / "sky-background/settings.json";

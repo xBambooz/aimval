@@ -261,7 +261,8 @@ void number(const std::optional<std::string>& raw, const char* label, double min
         return;
     }
     const auto value = parse_number(*raw);
-    if (!value || *value < min || *value > max) {
+    // The game stores 32-bit floats (1.20000005 for 1.2), so allow that rounding noise.
+    if (!value || *value < min - 1e-4 || *value > max + 1e-4) {
         result.warnings.push_back(std::string(label) + ": unsupported value; kept your setting.");
         return;
     }
@@ -305,8 +306,25 @@ void riot_settings(const std::string& text, ValorantImport& result)
             [](PlayerSettings& s, bool v) { s.invert_mouse_y = v; });
     boolean(ini.setting("DefaultToWalk"), "Default movement: walk", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.default_to_walk = v; });
-    boolean(ini.setting("MinimapRotates"), "Minimap rotate", "On", "Off", result,
+    // VALORANT writes only values that differ from the game default, so a missing minimap key
+    // means the default (bDefaultValue and DefaultValue of SDA_Bool_Minimap* and SDA_Float_Minimap*
+    // in VALORANT_13.09). Zoom is VALORANT's 0.5 to 2 (default 0.9) scaled so the default lands on
+    // AimVal's 1.5; the pixels per meter behind VALORANT's own numbers are not in the game files.
+    const auto or_default = [&](const char* key, const char* fallback) {
+        auto raw = ini.setting(key);
+        return raw ? raw : std::optional<std::string>(fallback);
+    };
+    boolean(or_default("MinimapRotates", "True"), "Minimap rotate", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.minimap_rotates = v; });
+    boolean(or_default("MinimapTranslates", "True"), "Minimap keeps player centered", "On",
+            "Off", result, [](PlayerSettings& s, bool v) { s.minimap_centered = v; });
+    number(or_default("MinimapSize", "1.1"), "Minimap size", .8, 1.2, result, thousandths,
+           [](PlayerSettings& s, double v) { s.minimap_size = static_cast<float>(v); });
+    number(or_default("MinimapZoom", "0.9"), "Minimap zoom", .5, 2, result,
+           [](double v) { return std::round(v * 1.5 / .9 * 100) / 100; },
+           [](PlayerSettings& s, double v) { s.minimap_zoom = static_cast<float>(v); });
+    boolean(or_default("EnableMinimapVisionCones", "True"), "Minimap vision cones", "On",
+            "Off", result, [](PlayerSettings& s, bool v) { s.minimap_vision_cones = v; });
     boolean(ini.setting("ShowBulletTracers"), "Bullet tracers", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.tracers.enabled = v; });
     if (const auto raw = ini.setting("ColorBlindMode")) {
@@ -325,7 +343,7 @@ void riot_settings(const std::string& text, ValorantImport& result)
         crosshair_profiles(*raw, result);
     }
     result.warnings.push_back(
-        "Only saved values are imported. Minimap scale, blood, corpses, agent abilities, "
+        "Only saved values are imported. Blood, corpses, agent abilities, "
         "voice, chat, skins and graphics options are not imported.");
     result.warnings.push_back(
         "Focus mode, spectator-only and resolution scaling crosshair behavior is not "

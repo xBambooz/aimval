@@ -5,6 +5,7 @@ param(
     [string] $Drill = 'ascent-a-main-attack-pre-aim-easy.json',
     [string] $Upstream = $env:AIMVAL_UPSTREAM,
     [string] $PackRoot = $env:AIMVAL_PACK_ROOT,
+    [string] $SettingsJson = '',
     [string] $OutputDir = 'build/validation/kill-banner'
 )
 
@@ -85,6 +86,11 @@ $start.EnvironmentVariables['AIMVAL_UPSTREAM'] = $Upstream
 $start.EnvironmentVariables['AIMVAL_PACK_ROOT'] = $PackRoot
 $start.EnvironmentVariables['AIMVAL_TEST_KILLBANNER'] = "$Kills"
 $start.EnvironmentVariables['APPDATA'] = $appdata
+if ($SettingsJson) {
+    $settingsFile = Join-Path $appdata 'capture-settings.json'
+    [IO.File]::WriteAllText($settingsFile, $SettingsJson, [Text.UTF8Encoding]::new($false))
+    $start.EnvironmentVariables['AIMVAL_PLAYER_SETTINGS'] = $settingsFile
+}
 $process = [Diagnostics.Process]::Start($start)
 Write-Host "kill banner capture PID $($process.Id)"
 try {

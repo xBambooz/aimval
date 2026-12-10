@@ -119,6 +119,11 @@ struct PlayerSettings {
     bool left_handed{false};
     bool killBanner{true};
     bool minimap_rotates{false};
+    // VALORANT: Keep Player Centered (MinimapTranslates), off shows the whole map.
+    bool minimap_centered{true};
+    // VALORANT MinimapSize, 0.8 to 1.2. 1.1 is the game default and the 190 px circle.
+    float minimap_size{1.1f};
+    bool minimap_vision_cones{true};
     float minimap_zoom{1.5f};
     TracerSettings tracers;
     HeadshotEffect headshot_effect{HeadshotEffect::flash};
