@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,16 +34,27 @@ public:
         double airTime = 0;
     };
 
+    // Movement state the server and a client snapshot both carry, in metres and metres per second.
+    // seconds is the animation clock, the server tick in seconds on both sides, so hits stay server
+    // authoritative.
+    struct PlayerMotion {
+        Vec3 feet{};
+        Vec3 velocity{};
+        double viewYaw = 0;
+        double crouch = 0;
+        bool grounded = true;
+        double seconds = 0;
+    };
+
     // Pose of a player body. The rig faces (sin yaw, cos yaw), while a player's view yaw looks
     // along (-sin yaw, -cos yaw), so the rig turns half a circle from the view yaw. Drill bots
     // already carry a rig yaw and use Pose directly.
+    [[nodiscard]] static Pose player_pose(const PlayerMotion& motion);
+
+    // Static pose at the feet, for callers without movement state (dev tool overlays).
     [[nodiscard]] static Pose player_pose(const Vec3& feet, double viewYaw, double crouch)
     {
-        Pose pose;
-        pose.position = feet;
-        pose.yaw = viewYaw + 3.14159265358979323846;
-        pose.crouch = crouch;
-        return pose;
+        return player_pose(PlayerMotion{feet, {}, viewYaw, crouch, true, 0.0});
     }
 
     static constexpr std::size_t shapeCount = 22;
@@ -54,10 +66,25 @@ public:
     [[nodiscard]] std::span<const HitShape> place(const ActorBody& body, const Pose& pose,
                                                   Shapes& output) const;
 
+    // World centre of a named rig bone for a pose, in metres above the pose feet. Tests and dev
+    // overlays use it to check that a shape stays attached to its bone through a clip.
+    [[nodiscard]] std::optional<Vec3> bone_center(const ActorBody& body, const Pose& pose,
+                                                  std::string_view bone) const;
+    // The rig bone a shape rides on, for tests and dev overlays.
+    [[nodiscard]] std::string_view shape_bone(std::size_t shape) const
+    {
+        return names_[attachments_[shape].bone];
+    }
+
 private:
     struct Joint {
         Vec3 translation{};
         glm::dquat orientation{1, 0, 0, 0};
+    };
+    struct Skeleton {
+        std::vector<glm::dmat4> bones;
+        double scale = 1;
+        glm::dquat yaw{1, 0, 0, 0};
     };
     struct Track {
         bool loopSeam = false;
@@ -80,9 +107,12 @@ private:
         double weight = 0;
     };
 
+    [[nodiscard]] Skeleton skeleton(const ActorBody& body, const Pose& pose) const;
+
     Shapes shapes_{};
     std::array<Attachment, shapeCount> attachments_{};
     std::array<bool, shapeCount> skull_{};
+    std::vector<std::string> names_;
     std::vector<int> parents_;
     std::vector<std::uint16_t> animated_;
     std::vector<Joint> bind_;

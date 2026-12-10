@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <numbers>
@@ -61,4 +62,129 @@ TEST_CASE("Player hit shapes face where the player looks")
         CHECK((ahead > 0) == (base_ahead > 0));
         CHECK(std::abs(ahead) == doctest::Approx(std::abs(base_ahead)).epsilon(0.05).scale(0.05));
     }
+}
+
+namespace {
+
+double distance(const Vec3& a, const Vec3& b)
+{
+    const double dx = a.x - b.x;
+    const double dy = a.y - b.y;
+    const double dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+}  // namespace
+
+TEST_CASE("Animated player shapes stay on their bones") {
+    const ActorBody body{.weapon = std::string("vandal")};
+    const auto stand = DrillBodies::player_pose(DrillBodies::PlayerMotion{});
+    DrillBodies::Shapes standBuffer;
+    const auto standShapes = bodies().place(body, stand, standBuffer);
+    std::array<double, DrillBodies::shapeCount> attached{};
+    for (std::size_t i = 0; i < standShapes.size(); ++i) {
+        const auto bone = bodies().bone_center(body, stand, bodies().shape_bone(i));
+        REQUIRE(bone.has_value());
+        attached[i] = distance(standShapes[i].center, *bone);
+    }
+
+    struct State {
+        const char* name;
+        DrillBodies::PlayerMotion motion;
+    };
+    const std::array states{
+        State{"walk", {Vec3{}, Vec3{0, 0, 2.97}, 0.0, 0.0, true, 0.0}},
+        State{"strafe", {Vec3{}, Vec3{2.97, 0, 0}, 0.0, 0.0, true, 0.0}},
+        State{"run", {Vec3{}, Vec3{0, 0, 5.4}, 0.0, 0.0, true, 0.0}},
+        State{"crouchWalk", {Vec3{}, Vec3{0, 0, 1.62}, 0.0, 1.0, true, 0.0}},
+        State{"jump", {Vec3{}, Vec3{0.5, 3.5, 1.0}, 0.0, 0.0, false, 0.0}},
+        State{"fall", {Vec3{}, Vec3{0.5, -3.5, 1.0}, 0.0, 0.0, false, 0.0}},
+    };
+    // Head, torso, limbs.
+    std::array<double, 3> oldMax{}, newMax{};
+    for (const auto& state : states) {
+        for (const double seconds : {0.1, 0.3, 0.5, 0.7}) {
+            auto motion = state.motion;
+            motion.seconds = seconds;
+            const auto animatedPose = DrillBodies::player_pose(motion);
+            const auto staticPose =
+                DrillBodies::player_pose(motion.feet, motion.viewYaw, motion.crouch);
+            DrillBodies::Shapes animatedBuffer;
+            DrillBodies::Shapes staticBuffer;
+            const auto animated = bodies().place(body, animatedPose, animatedBuffer);
+            const auto statics = bodies().place(body, staticPose, staticBuffer);
+            for (std::size_t i = 0; i < animated.size(); ++i) {
+                const auto bone = bodies().bone_center(body, animatedPose, bodies().shape_bone(i));
+                REQUIRE(bone.has_value());
+                const auto gap = [&](const HitShape& shape) {
+                    return std::max(0.0, distance(shape.center, *bone) - attached[i]);
+                };
+                const double oldGap = gap(statics[i]);
+                const double newGap = gap(animated[i]);
+                int group = 1;
+                const auto name = bodies().shape_bone(i);
+                if (animated[i].zone == HitZone::head) {
+                    group = 0;
+                } else if (name.starts_with("L_") || name.starts_with("R_")) {
+                    for (const std::string_view part : {"Hip", "Knee", "Foot", "Toe", "Shoulder",
+                                                        "Elbow", "Hand", "Thumb", "Index",
+                                                        "Middle", "Pinky", "Ring"}) {
+                        if (name.find(part) != name.npos) {
+                            group = 2;
+                            break;
+                        }
+                    }
+                }
+                oldMax[group] = std::max(oldMax[group], oldGap);
+                newMax[group] = std::max(newMax[group], newGap);
+            }
+        }
+    }
+    MESSAGE("largest shape to bone gap (m), static -> animated: head "
+        << oldMax[0] << " -> " << newMax[0] << ", torso " << oldMax[1] << " -> "
+        << newMax[1] << ", limbs " << oldMax[2] << " -> " << newMax[2]);
+    for (const std::size_t group : {0u, 1u, 2u}) {
+        CHECK(newMax[group] < 0.02);
+    }
+}
+
+TEST_CASE("Animated walk head shape stays on the head bone")
+{
+    const DrillBodies::PlayerMotion walk{Vec3{}, Vec3{0, 0, 3.0}, 0.0, 0.0, true, 0.0};
+    const auto sample = [walk](double seconds, Vec3& skull, Vec3& head) {
+        auto motion = walk;
+        motion.seconds = seconds;
+        const auto pose = DrillBodies::player_pose(motion);
+        DrillBodies::Shapes buffer;
+        const auto shapes = bodies().place(ActorBody{}, pose, buffer);
+        const auto bone = bodies().bone_center(ActorBody{}, pose, "Head");
+        REQUIRE(bone.has_value());
+        head = *bone;
+        skull = {};
+        bool found = false;
+        for (std::size_t i = 0; i < shapes.size(); ++i) {
+            if (bodies().is_skull(i)) {
+                skull = shapes[i].center;
+                found = true;
+                break;
+            }
+        }
+        REQUIRE(found);
+    };
+
+    Vec3 skull, head;
+    sample(0.05, skull, head);
+    const Vec3 start = skull;
+    const double attached = distance(skull, head);
+    double moved = 0;
+    double drift = 0;
+    for (const double seconds : {0.2, 0.4, 0.6, 0.8}) {
+        CAPTURE(seconds);
+        sample(seconds, skull, head);
+        moved = std::max(moved, distance(skull, start));
+        drift = std::max(drift, std::abs(distance(skull, head) - attached));
+    }
+    MESSAGE("walk head travel " << moved << " m, offset drift " << drift << " m");
+    CHECK(moved > 0.01);  // The head shape follows the walk clip, not a static pose.
+    CHECK(drift < 0.02);  // And stays on the head bone within 2 cm.
 }

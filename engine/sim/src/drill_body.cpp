@@ -169,6 +169,7 @@ DrillBodies DrillBodies::load(const std::filesystem::path& file)
 
     const auto& rig = data.at("rig");
     const auto names = rig.at("names").get<std::vector<std::string>>();
+    result.names_ = names;
     result.parents_ = rig.at("parents").get<std::vector<int>>();
     result.animated_ = rig.at("animated").get<std::vector<std::uint16_t>>();
     const auto& bind = rig.at("bind");
@@ -262,17 +263,35 @@ DrillBodies DrillBodies::load(const std::filesystem::path& file)
     return result;
 }
 
+DrillBodies::Pose DrillBodies::player_pose(const PlayerMotion& motion)
+{
+    constexpr double pi = std::numbers::pi;
+    constexpr double movingSpeed = 0.2; // Metres per second.
+    constexpr double runningSpeed = 4.4;
+    constexpr double risingSpeed = 0.25;
+    Pose pose;
+    pose.position = motion.feet;
+    pose.yaw = motion.viewYaw + pi;
+    pose.crouch = motion.crouch;
+    pose.velocity = motion.velocity;
+    pose.hasVelocity = true;
+    const double speed = std::hypot(motion.velocity.x, motion.velocity.z);
+    pose.moving = speed > movingSpeed;
+    pose.running = motion.grounded && speed >= runningSpeed;
+    pose.walkTime = motion.seconds;
+    if (!motion.grounded) {
+        // The clip phase is not on the wire, so a rising and a falling body use a fixed early
+        // frame of its clip, the same on the server and the client.
+        pose.airPhase = motion.velocity.y > risingSpeed ? 1 : 2;
+        pose.airTime = pose.airPhase == 1 ? 0.15 : 0.35;
+    }
+    return pose;
+}
+
 // port: app/site/next/js/CnrSARj_.js (122-145, 732-746, 1029-1076, 1120-1154) @91eb5be
 // port: app/site/next/js/BiMsX6Xn.js (4276-4304, _S / aimActorPose) @91eb5be
-std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& pose,
-                                             Shapes& output) const
+DrillBodies::Skeleton DrillBodies::skeleton(const ActorBody& body, const Pose& pose) const
 {
-    if (body.shape == BodyShape::sphere) {
-        output[0] = {HitShapeKind::sphere, HitZone::head, pose.position};
-        output[0].radius = body.radius.value_or(sphereRadius_ * body.headSize) * pose.scale;
-        return std::span(output).first(1);
-    }
-
     constexpr double pi = std::numbers::pi;
     constexpr double halfPi = pi / 2.0;
     constexpr double aimAirJumpLead = 0.05;
@@ -470,22 +489,48 @@ std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& 
         world[i] = (parents_[i] >= 0 ? world[parents_[i]] : stageMat) * m;
     }
 
-    const double scale = pose.scale * body.hitbox_scale();
-    const glm::dquat yawQuat = glm::angleAxis(pose.yaw, Vec3{0, 1, 0});
+    Skeleton result;
+    result.bones = std::move(world);
+    result.scale = pose.scale * body.hitbox_scale();
+    result.yaw = glm::angleAxis(pose.yaw, Vec3{0, 1, 0});
+    return result;
+}
+
+std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& pose,
+                                             Shapes& output) const
+{
+    if (body.shape == BodyShape::sphere) {
+        output[0] = {HitShapeKind::sphere, HitZone::head, pose.position};
+        output[0].radius = body.radius.value_or(sphereRadius_ * body.headSize) * pose.scale;
+        return std::span(output).first(1);
+    }
+
+    const auto skeleton = this->skeleton(body, pose);
     output = shapes_;
     for (std::size_t i = 0; i < shapeCount; ++i) {
         Vec3 localCenter;
         glm::dquat localOrientation;
-        decompose_world(world[attachments_[i].bone] * attachments_[i].frame,
+        decompose_world(skeleton.bones[attachments_[i].bone] * attachments_[i].frame,
                         localCenter, localOrientation);
         auto& shape = output[i];
-        shape.center = pose.position + yawQuat * (localCenter * scale);
-        shape.orientation = yawQuat * localOrientation;
-        shape.radius *= scale;
-        shape.halfLength *= scale;
-        shape.halfExtents *= scale;
+        shape.center = pose.position + skeleton.yaw * (localCenter * skeleton.scale);
+        shape.orientation = skeleton.yaw * localOrientation;
+        shape.radius *= skeleton.scale;
+        shape.halfLength *= skeleton.scale;
+        shape.halfExtents *= skeleton.scale;
     }
     return output;
+}
+
+std::optional<Vec3> DrillBodies::bone_center(const ActorBody& body, const Pose& pose,
+                                             std::string_view bone) const
+{
+    if (body.shape == BodyShape::sphere) return std::nullopt;
+    const auto index = std::ranges::find(names_, bone);
+    if (index == names_.end()) return std::nullopt;
+    const auto skeleton = this->skeleton(body, pose);
+    return pose.position
+        + skeleton.yaw * (Vec3(skeleton.bones[index - names_.begin()][3]) * skeleton.scale);
 }
 
 }

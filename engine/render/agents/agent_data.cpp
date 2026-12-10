@@ -723,7 +723,7 @@ std::string advance_gait(GaitState& state, glm::vec3 position, glm::vec3 velocit
     bool has_velocity, bool grounded, float yaw, float crouch,
     std::string_view base_motion, std::string_view weapon, bool ads,
     bool snapshot_gait, std::uint64_t born, unsigned actor_id, double seconds,
-    const Rig& rig)
+    const Rig& rig, double gait_time)
 {
     const double dt = seconds - state.at;
     const bool use_snapshot = snapshot_gait && has_velocity;
@@ -786,6 +786,9 @@ std::string advance_gait(GaitState& state, glm::vec3 position, glm::vec3 velocit
         state.rate += (want - state.rate) * std::min(1., dt * 60);
         state.clock += dt * state.rate;
     }
+    // Remote players share the sim's tick clock, so the model plays the same clip frame as the
+    // hit shapes the server tests.
+    if (gait_time >= 0) state.clock = gait_time;
     state.position = position;
     state.at = seconds;
     std::string_view base;
