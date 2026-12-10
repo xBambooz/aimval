@@ -25,6 +25,7 @@ add_executable(aimval_tests
     sim_ability_trace.cpp
     net_moves.cpp
     duel_round.cpp
+    duel_smokes.cpp
     net_duel.cpp
     net_movement_snapshot.cpp
     net_rewind.cpp

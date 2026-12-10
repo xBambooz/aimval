@@ -15,7 +15,8 @@ inline constexpr std::size_t maxDatagram = 1024;
 inline constexpr int tickRate = 128;
 // AV17 added the snapshot arenaWaiting flag for the always-on arena.
 // AV18 adds the player model identity to the slot skins (join, moves and skins events).
-inline constexpr std::string_view gameUdpVersion = "AV18";
+// AV19 adds the scene smokes to the duel snapshot state.
+inline constexpr std::string_view gameUdpVersion = "AV19";
 inline constexpr std::string_view adminProtocolVersion = "AV3";
 inline constexpr std::size_t sealedOverhead = gameUdpVersion.size() + sizeof(std::uint8_t)
     + 3 * sizeof(std::uint64_t) + 16;

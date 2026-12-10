@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/net/client.hpp"
+#include "av/net/smokes.hpp"
 
 #include <filesystem>
 #include <random>
@@ -19,6 +20,7 @@ struct BotProfile {
     int spray;
     double headBelowEye, waypointTolerance, defenderHold, jiggleTime, jiggleOut;
     double jiggleOutFraction, jiggleBackFraction, shotInterval, burstRecovery;
+    SmokeTable smokes{};
 
     [[nodiscard]] static BotProfile load(const std::filesystem::path& path, std::string_view rank);
 };

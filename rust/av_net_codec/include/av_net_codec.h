@@ -222,6 +222,12 @@ typedef struct AvDuelResult {
     uint32_t map_generation;
 } AvDuelResult;
 
+typedef struct AvDuelSmoke {
+    uint8_t agent;
+    int32_t position[3];
+    uint32_t form;
+} AvDuelSmoke;
+
 typedef struct AvDuelState {
     uint8_t phase;
     uint32_t round;
@@ -248,6 +254,8 @@ typedef struct AvDuelState {
     AvStr24 other_weapon;
     uint8_t death_region[2], death_damage[2];
     int8_t death_from[2];
+    uint8_t smoke_count;
+    AvDuelSmoke smokes[6];
 } AvDuelState;
 
 typedef struct AvSnapshot {

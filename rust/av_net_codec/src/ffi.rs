@@ -15,7 +15,7 @@ use crate::moves::{
     MOVE_REDUNDANCY,
 };
 use crate::snapshots::{
-    decode_snapshot, encode_snapshot, DuelResult, DuelShotStats, DuelState, PlayerState, Snapshot,
+    decode_snapshot, encode_snapshot, DuelResult, DuelShotStats, DuelSmoke, DuelState, PlayerState, Snapshot,
     WeaponSnapshot, ROOM_CAPACITY,
 };
 use crate::transport::{
@@ -426,6 +426,14 @@ pub struct AvDuelResult {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+pub struct AvDuelSmoke {
+    pub agent: u8,
+    pub position: [i32; 3],
+    pub form: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct AvDuelState {
     pub phase: u8,
     pub round: u32,
@@ -453,6 +461,8 @@ pub struct AvDuelState {
     pub death_region: [u8; 2],
     pub death_damage: [u8; 2],
     pub death_from: [i8; 2],
+    pub smoke_count: u8,
+    pub smokes: [AvDuelSmoke; 6],
 }
 
 #[repr(C)]
@@ -786,6 +796,10 @@ fn snapshot_from_c(s: &AvSnapshot) -> Option<Snapshot> {
             death_region: d.death_region,
             death_damage: d.death_damage,
             death_from: d.death_from,
+            smokes: d.smokes[..(d.smoke_count as usize).min(6)]
+                .iter()
+                .map(|s| DuelSmoke { agent: s.agent, position: s.position, form: s.form })
+                .collect(),
         })
     } else {
         None
@@ -855,6 +869,14 @@ fn snapshot_to_c(s: &Snapshot) -> AvSnapshot {
                 death_region: d.death_region,
                 death_damage: d.death_damage,
                 death_from: d.death_from,
+                smoke_count: d.smokes.len().min(6) as u8,
+                smokes: {
+                    let mut out = [AvDuelSmoke::default(); 6];
+                    for (dst, s) in out.iter_mut().zip(d.smokes.iter()) {
+                        *dst = AvDuelSmoke { agent: s.agent, position: s.position, form: s.form };
+                    }
+                    out
+                },
             },
         ),
         None => (false, AvDuelState::default()),

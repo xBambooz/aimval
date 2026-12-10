@@ -223,3 +223,7 @@ Duels use the pinned upstream movement rules (`data/rulesets/valorant.json` over
 ### Player model slot (AV18)
 
 The skin identity list (join hello, moves batch, skins event, welcome) has a fourth entry, the player model id. Only `tung` is a valid id, and the server clears it for any player it has not marked allowed (`Peer.modelAllowed`, set by the devtools branch from the dev hello). Clients without `content/agents/tung.pack` show the default agent. AV17 clients and servers reject each other, so the client (Dev publish), game server and Node lobby move together. Build the pack with `node tools/agents/build-tung-sahur.cjs <zip>`; the release publish ships it to Dev and Live.
+
+### Scene smokes (AV19)
+
+A scene may carry up to 6 smokes, `{agent, x, y, z, delay}` (agents in `smokeAgents`, `engine/net/include/av/net/smokes.hpp`, timings in `data/rulesets/smokes.json`). The duel snapshot state (`DuelState::smokes`, the Rust codec `DuelSmoke`) lists each with its centre in millimeters and the absolute tick it finishes forming: 17 bytes each, one count byte when a scene has none. The server arms them at the start of each round (`delay` 0 is already formed, so form = round start minus the expand), shifts them with a pause, and treats a smoke that is holding (formed until its duration ends) as an occluder for `duel_can_see` (reaction timing, the Duel bot, the client minimap sight). The client draws the same smokes from the snapshot. AV18 clients and servers reject each other: client (Dev publish), game server and lobby move together.
