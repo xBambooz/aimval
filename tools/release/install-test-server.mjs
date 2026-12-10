@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const [, , site, control] = process.argv;
 const server = createServer((req, res) => {
     const name = req.url.slice(1);
-    if (!/^(channels\.json|(dev|live)\/manifest\.json|blobs\/[a-f0-9]{64})$/.test(name)) {
+    if (!/^(channels\.json|(dev|live)\/manifest\.json|blobs\/[a-f0-9]{64}(\.zst)?)$/.test(name)) {
         res.writeHead(404).end();
         return;
     }
