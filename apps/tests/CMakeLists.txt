@@ -38,6 +38,10 @@ set_property(SOURCE core_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimv
 set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_movement_main)
 set_property(SOURCE sim_weapon_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_weapon_main)
 target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_net)
+# The Debug Arena tests (Rooms with several pods) used about 900 KB of the default 1 MB stack on dev; AV19 smokes pushed them over.
+if(MSVC)
+    target_link_options(aimval_tests PRIVATE /STACK:8388608)
+endif()
 target_include_directories(aimval_tests PRIVATE ../../engine/sim/src)
 if(NOT AIMVAL_HEADLESS)
     target_sources(aimval_tests PRIVATE ui_rml_tests.cpp)
