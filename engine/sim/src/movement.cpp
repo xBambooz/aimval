@@ -316,7 +316,7 @@ MovementPose MovementRules::interpolate(const PlayerState& previous, const Playe
     const auto eye = feet + Vec3(0, mix(eyeStand_, eyeCrouch_, crouch), 0);
     const double deltaYaw = std::remainder(current.view.yaw - previous.view.yaw, 2 * pi);
     return {feet, eye, {previous.view.yaw + deltaYaw * alpha,
-                       mix(previous.view.pitch, current.view.pitch, alpha)}};
+                       mix(previous.view.pitch, current.view.pitch, alpha)}, crouch};
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 2936-2954) @f74986c
