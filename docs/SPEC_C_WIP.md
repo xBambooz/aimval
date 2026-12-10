@@ -32,3 +32,16 @@ Next for C3: from FModel exports find the actors by name near each spot (tools/f
 
 C1: still no repro. Next: live repro with `--auto-walk strafe` on Lotus or Ascent, frame dump at 240 fps, luma diff over a shadow crop, then A/B caster_cull, cascade_reuse, depth_stream, far cache.
 C4: still no repro or dump. Next: PostMessage refocus sequence script on the secondary monitor after 10 minutes inactive, procdump -ma on a hang, read all thread stacks; first suspect latency.configure on the focus change in frame_loop.cpp.
+
+## Update 2026-12-10 (C3 landed)
+
+Cause found for the generator gap: Instanced static mesh actors (2000+ per map set) export no `StaticMesh` or `BodyInstance`, so `tools/map/generate-decor-collision.py` never classified them. It now takes the mesh asset's own BodySetup, found by the actor's base name (`classify_collision(profile, enabled, None, profile, simple)`), and has two new lists, `noCollisionIsm` and `ignorePawnIsm`, for GLB nodes named `<mesh>#<id>` without `__c` (read in `terrain_load.cpp`). Inputs: `Extract.exe json` of the 11 maps' `*_Art*.umap` and of every mesh package named in the GLBs (build/tmp/decor-umaps, git-ignored).
+
+Named spots, max rise attributable to each instance (rise with the mesh minus rise with the mesh ignored, same walks, 40 ticks, 4 headings, 0.5 m floor grid; dev rules vs new rules, build/validation/decor-collision, `attr.py`):
+- Haven C site back: `Rocks_2_GroundAlphaB` (IgnoreOnlyPawn, was solid for its `#id` instances) 0.168 m on 81 walks before, 0.003 after. `Tech_0_CargoStrapSingleA` is BlockAll complex-as-simple and causes at most 0.004 m. The `Tech_4_RebelExposedCableA` cable is not near C site.
+- Lotus C mound: `Prop_0_VinesTechCablesLeafsA` 0.102 m on 4 walks before, 0 after (now ignorePawn: BlockAll without simple collision). Rubble tiles and pots there cause 0.
+- Lotus A tree: `Rock_5_SmChunkB` causes 0.000 m. `Rock_6_CoverBlockB` causes up to 0.085 m on 10 walks and is BlockAll with complex-as-simple in VALORANT's data, so it stays solid (rule: a mesh blocks the pawn only through simple collision, AggGeom or complex-as-simple, and the profile must block Pawn). Ryan to confirm whether the cover blocks are the "rocks".
+
+The remaining region maxima (0.67 m at the mound, 0.37 m at Haven C) are shell geometry (ramps, steps), not decor. One flip: `Shell_0_AtkSpawnPlungerVineB` (BlockAll, no simple collision) is now ignorePawn, so 4 walks at (49.6..51.1, 10.6, -56) heading 180 pass a vine and climb the roof slope behind it (0.626 m, a surface, not decor).
+
+Scene counts: `--check-drafts` 143/143 before (dev rules via AIMVAL_DECOR_COLLISION_FILE) and 143/143 after. Test `Haven Rocks_2_GroundAlphaB instances use the mesh's IgnoreOnlyPawn profile` passes (maxY 2.01) and fails with the dev rules (2.171). `check.ps1 -Fast`: 573 of 576 pass; the 3 failures are `all Duel weapons have 3P packs`, `map PVS never culls` (both known) and `D13 scene result records first shot` (fails identically with the dev decor rules; not caused by this change). Bullets: NoCollision meshes leave the projectile world too (art triangles are stripped before the projectile world is built); IgnoreOnlyPawn and pawn-only meshes stay for bullets. Game server and lobby redeploy required (same collision world).
