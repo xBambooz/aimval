@@ -2892,8 +2892,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     frame.remote_skins = online->client().remote_skins();
                     // A custom player model, when the opponent has one, replaces the agent look.
                     const std::string_view remote_model = frame.remote_skins[av::net::playerModelSlot];
+                    // A literal, not remote_model: that view points into a short string inside the frame,
+                    // which no longer holds the id by the time the renderer reads the instance.
                     const std::string_view remote_look = av::net::is_player_model(remote_model)
-                        ? remote_model : is_duel ? duel_agent_id : std::string_view{};
+                        ? std::string_view("tung") : is_duel ? duel_agent_id : std::string_view{};
                     av::agents::Instance agent{1, snapshot.duel ? snapshot.duel->round : 0,
                         glm::vec3(p.x, p.y, p.z), agent_yaw, 1.f, float(remote->crouch),
                         remote_look,
