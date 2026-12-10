@@ -8,22 +8,19 @@
 
 ## Current state 2026-12-10
 
-- Dev 0.1.0-dev.6607cdd01bb3 (dev 7943032d plus devtools). Game server on devtools f3ee5c24, AV19 (A3, A5, A6, C2 live). Lobby serves `/aimval/lobby/online`. Live 0.1.0 with GitHub release `v0.1.0` (AimValSetup.exe only).
-- Fix round 2026-12-10, specs in `build/specs/2026-12-10/` (git-ignored, main checkout). Done: A2 (source-size map textures, packs 1.9x, Ascent VRAM +231 MB, ships with the next Dev publish), A3 to A7 (A4 verified, no change), B1 to B4, C1, C2 and C8, C9 (devtools fceb2d40), C4 to C7, D1 to D3, sccache build cache. A1 done as written (dev 29705953: batches within 8 m of the eye always draw; the PVS column-copy bake hid the deck under the player). Ryan then clarified A1 meant the opposite: with the devtools wireframe on at A site, B site and mid still draw. That is A1b in the spec file (Ascent PVS hides only 64 of about 960 batches); next worker. A8 done (dev 92781169: hit shapes sample the 3P gait clips at the server tick on server and client, gaps to 0 cm, AV19 unchanged; captures `build/validation/hit-shapes-anim/`). C3 waits on Ryan. HQ posted for every item.
-- Dev sync blocked since about 21:30 UTC: dev into devtools conflicts in `apps/client/frame_loop.cpp`, `engine/render/src/static_map.cpp`, `docs/HANDOFF.md` (`node tools/release/dev-status.mjs`). A1, A2, A7, A8 are not on Dev yet. Next lead: merge dev into devtools (take dev's HANDOFF.md), build, push devtools, confirm Dev moves, then game-guard, build-linux and deploy the game server from devtools for A8.
-- Worker lesson candidates not yet in the brain: shared sccache served an object built against another worktree's older `drill_body.hpp` (depfile pointed at `build/github-dev/source`) and hung Release room creation, so rebuild with `SCCACHE_RECACHE=1` after a header layout change; Node 24 `request.iterator({destroyOnReturn:false})` in `services/lobby/lobby.mjs` never yields locally (loopback rooms hang; `for await` works; not committed, needs a lobby deploy). Per item detail is in HANDOFF_HISTORY.md under the 2026-12-10 sections.
-- Game server deploy: `node tools/game-guard.mjs`, then from devtools `tools/server/deploy.ps1 -ServerId 38 -Uuid 07af3c9f-b166-4404-a096-63bf1776bf5b -WhenIdle` with Git `usr/bin` on PATH. The lead deploys server and lobby only after the client change is on Dev.
+- Dev 0.1.0-dev.8a18abca5f37 (dev ff782e3d plus devtools 8a18abca): A1, A2, A7, A8 live. Game server on devtools 8a18abca, AV19. Lobby `lobby.mjs` from 8a18abca (Node 24 body fix, backup `/home/ubuntu/backups/aimval/lobby.mjs.f3ee5c24`). Live 0.1.0 with GitHub release `v0.1.0`.
+- Fix round 2026-12-10, specs in `build/specs/2026-12-10/` (git-ignored, main checkout). Done: A1 to A8 (A4 verified, no change), B1 to B4, C1, C2, C4 to C9, D1 to D3, sccache. HQ posted for every item. Open: A1b, C3 (waits on Ryan).
+- A1b (Ryan: with the devtools wireframe on at A site, B site and mid still draw): branch `t3/a1b-pvs-culling` in `AimVal-wt/a1b-pvs`, not merged. Cause: 920 of 1083 map groups get no PVS bits because only 163 of 357 upstream merged batch names match (`al-cluster:` merges, `__vc` suffixes), and bitless groups always draw. Fix in progress: install the object bake `<map>.pvsobj.json.gz` beside the merged bake (zlib), object bits first. Dev baseline at Ascent A main: 991 drawn, 513 batches past 50 m. Union WIP 08df805b had 0 holes on Ascent and Lotus but drew more (671 far). Part 4 on Codex Sol low. The shared `content/maps` ascent, triad and jam packs are WIP bakes until A1b merges (the client rebuilds packs, Dev is unaffected).
+- Dev sync failures today: dev into devtools conflicts (merged by hand, 5f54c60d), then Release ctest crashed in drill tests because sccache direct mode served a `drill_spawn.cpp` object from another worktree without the devtools Bot fields. Fixed by `SCCACHE_DIRECT=false` in the compiler launcher (dev ff782e3d).
+- Game server deploy: `node tools/game-guard.mjs`, then from devtools `tools/server/build-linux.ps1` and `tools/server/deploy.ps1 -ServerId 38 -Uuid 07af3c9f-b166-4404-a096-63bf1776bf5b -WhenIdle`. The lead deploys server and lobby only after the client change is on Dev.
 - `tools/check-public-repo.mjs` reports 235 findings that predate 2026-12-10 (tracked AGENTS.md, handoffs, specs). They do not block pushes; new work adds none.
 
 ## Known test failures
 
 These fail in every worktree today. Do not investigate them inside another task.
 
-- `all Duel weapons have 3P packs and missing weapon or skin falls back to stock` (`apps/tests/render_agent_tests.cpp:620`) depends on which `weapon-*.pack` files the shared `content/agents` holds. The built `weapon-melee.pack` breaks its fallback assertion.
-- `map PVS never culls a visible batch at sampled positions` (`apps/tests/render_pvs_tests.cpp:113`) requires a pack for every map in `data/maps.json`, and `aimrush1.pack` is not baked. `apps/tests/creator_map_tests.cpp` already skips when that pack is missing.
-- Debug only: `Agent shadow config loads and caster uploads follow the selected mode` segfaults in `GroundShadows::prepare`. Release passes.
+- `map PVS never culls a visible batch at sampled positions` (`apps/tests/render_pvs_tests.cpp:112`) now skips maps without a pack (dev 85ca9174) and finds real culling holes on Ascent, Bonsai, Infinity and Haven. A1b owns it. It stops the Live publish gate (`tools/release/publish.ps1` and `test-install.ps1` run `aimval_tests`).
 - Flaky under load: the DrillSession angle aids timing case.
-- The first two also stop the Live publish gate (`tools/release/publish.ps1` and `test-install.ps1` run `aimval_tests`).
 
 ## Open for Ryan
 
@@ -36,8 +33,8 @@ These fail in every worktree today. Do not investigate them inside another task.
 
 ## Queue
 
-1. Known test failures (one worker, Codex Sol low or DeepSeek Flash high): make the 3P weapon case and the PVS case skip or narrow when shared content lacks a pack, the way `creator_map_tests.cpp` does, so `tools/check.ps1 -Fast` and the Live publish gate pass. Then the Debug shadow segfault.
-2. `tools/server/wait-idle.mjs` spawns `ssh` by name and fails without Git `usr/bin` on PATH (deploy.ps1 falls back, wait-idle does not).
+1. A1b (above). When it merges, rerun the PVS pixel test so the Live publish gate passes.
+2. Known test failures and wait-idle ssh done (dev 85ca9174, 82935516); the Debug shadow segfault did not reproduce.
 3. The `release-live.ps1` GitHub release create path is untested end to end (the update path ran on v0.1.0).
 4. E1 smokes use a sphere stand in; the openVaim Omen and Clove VFX port is not done.
 5. openVaim gaps from `build/specs/2026-12-09/F-openvaim-gap-research.md`: Reyna, Raze and Iso kits, Kill Contract and Counter Raze drill rules, rope climbing.
