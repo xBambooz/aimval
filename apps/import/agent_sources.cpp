@@ -229,9 +229,19 @@ std::set<std::string> build_weapon_from_viewmodel(
             {"idx", idx_off},
         });
     }
+    std::array<double, 4> attach_q{0.5, -0.5, 0.5, 0.5};
+    if (weapon_id == "melee") {
+        // The knife mesh has no Trigger bone and its blade runs along the mesh Z axis, not the
+        // barrel axis (X) of a gun. In the 3P melee hold R_WeaponPoint sits in the fist, Z forward
+        // and Y up, so the gun attach would hang the blade straight down. Map mesh Z (tip) to
+        // bone Z, mesh X (blade width, edge on the -X side) to bone Y and put the handle's centre
+        // (mesh 1, 0, -6) on the weapon point.
+        attach_q = {0, 0, 0.7071067811865476, 0.7071067811865476};
+        attach_t = {0.0, -1.0, 6.0};
+    }
     mesh_json = {
         {"source", weapon_id},
-        {"attach", {{"t", attach_t}, {"q", {0.5, -0.5, 0.5, 0.5}}}},
+        {"attach", {{"t", attach_t}, {"q", attach_q}}},
         {"posScale", pos_scale},
         {"uvMax", uv_max},
         {"parts", std::move(parts)},
