@@ -154,6 +154,13 @@ struct MeleeEvent {
     av::melee::NaruForm form{av::melee::NaruForm::katana};
 };
 
+enum class MeleeAttack { none, light, heavy };
+
+struct PendingMeleeHit {
+    std::int64_t tick;
+    MeleeAttack attack;
+};
+
 // port: app/site/next/js/OkAdunfX.js:948 (window.__aimNaru) @91eb5be
 struct NaruKamiState {
     av::melee::NaruForm form{av::melee::NaruForm::katana};
@@ -166,6 +173,7 @@ struct WeaponState {
     std::int64_t lastFireTick = std::numeric_limits<std::int64_t>::lowest() / 2;
     WeaponShotBurst viewmodel_burst;
     MeleeEvent melee;
+    std::optional<PendingMeleeHit> pendingMelee;
     NaruKamiState naru;
     std::int64_t reloadEndTick = 0;
     std::int64_t zoomUnlockTick = 0;
@@ -227,6 +235,7 @@ struct WeaponShot {
     std::size_t pelletCount = 0;
     bool buckyAlternate = false;
     bool knifeBurst = false;
+    MeleeAttack melee = MeleeAttack::none;
 };
 
 [[nodiscard]] WeaponState equip_weapon(const WeaponDefinition& weapon);

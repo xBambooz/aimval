@@ -64,6 +64,53 @@ TEST_CASE("Scope zoom click and key cycles")
     CHECK(scope_second_zoom(0, 0, true) == 0);
 }
 
+TEST_CASE("Melee swings resolve once after 23 ticks against visible body shapes")
+{
+    const auto& melee = rules().weapon("melee");
+    auto state = equip_weapon(melee);
+    ShotRandom random(1);
+    PlayerState player;
+    WeaponInput input;
+    bool heavy = false;
+    SUBCASE("Primary") {}
+    SUBCASE("Alternate without primary") { heavy = true; }
+    input.alternate = heavy;
+    input.fire = !heavy;
+    CHECK_FALSE(step_weapon(state, melee, input, player, {}, random));
+    input = {};
+    for (int tick = 0; tick < 22; ++tick)
+        CHECK_FALSE(step_weapon(state, melee, input, player, {}, random));
+    const Vec3 eye{2, 1.5, 3};
+    const auto shot = step_weapon(state, melee, input, player, eye, random);
+    REQUIRE(shot);
+    CHECK(shot->origin == eye);
+    CHECK(shot->melee == (heavy ? MeleeAttack::heavy : MeleeAttack::light));
+    CHECK_FALSE(step_weapon(state, melee, input, player, eye, random));
+
+    const Vec3 position{2, 0, 2};
+    HitShape body{HitShapeKind::capsule, HitZone::body, {2.32, 1.2, 2}};
+    body.radius = .15;
+    body.halfLength = .35;
+    std::array targets{ShotTarget{7, std::span(&body, 1), true, position, std::numbers::pi}};
+    const auto hit = [&](const ProjectileWorld& world) {
+        return resolve_weapon_shot(world, rules(), melee, *shot, targets).pellets.at(0).first;
+    };
+    const auto front = hit(ProjectileWorld{});
+    REQUIRE(front);
+    CHECK(front->actor == 7);
+    CHECK(front->damage == (heavy ? 75 : 50));
+    targets[0].viewYaw = 0;
+    const auto back = hit(ProjectileWorld{});
+    REQUIRE(back);
+    CHECK(back->damage == (heavy ? 150 : 100));
+
+    const std::array wall{ProjectileTriangle{
+        {{{0, 0, 2.5}, {5, 0, 2.5}, {2, 5, 2.5}}}, ShotSurface::wood}};
+    CHECK_FALSE(hit(ProjectileWorld(wall)));
+    body.center.z = 0;
+    CHECK_FALSE(hit(ProjectileWorld{}));
+}
+
 TEST_CASE("Melee events follow upstream light combo and heavy cadence")
 {
     const auto& knife = rules().weapon("melee");

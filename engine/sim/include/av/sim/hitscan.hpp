@@ -93,6 +93,8 @@ struct ShotTarget {
     std::uint32_t id; // Must be unique among targets in the query.
     std::span<const HitShape> shapes;
     bool passThrough = true; // Humanoid targets allow a bullet to continue.
+    Vec3 position{};
+    std::optional<double> viewYaw;
 };
 
 struct ShotImpact {

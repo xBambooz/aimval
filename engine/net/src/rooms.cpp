@@ -1193,7 +1193,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         for (std::size_t i = 0; i < moves.size(); ++i) {
             const auto& move = moves[i];
             const auto count = std::max<std::size_t>(move.input.shotCount,
-                room.simulation->continuing_burst(i) ? 1 : 0);
+                room.simulation->continuing_attack(i) ? 1 : 0);
             for (std::size_t shot = 0; shot < count; ++shot) {
                 const auto& view = views[i][shot];
                 const auto& snapshots = room.players[i].snapshots;
