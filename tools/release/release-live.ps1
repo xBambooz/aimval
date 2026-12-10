@@ -24,6 +24,20 @@ function Get-NextVersion([string] $Version) {
     "$major.$minor.$patch"
 }
 
+# The "## <version>" section that patch-notes.mjs just wrote into PATCH_NOTES.md, so the
+# GitHub release carries the same short notes as the launcher.
+function Get-ReleaseNotes([string[]] $Lines, [string] $Version) {
+    $inside = $false
+    $body = foreach ($line in $Lines) {
+        if ($line -match '^##\s+(.+?)\s*$') {
+            $inside = ($Matches[1] -ceq $Version)
+            continue
+        }
+        if ($inside) { $line }
+    }
+    ($body -join "`n").Trim()
+}
+
 Invoke-Git -C $repo fetch --quiet $remote dev main --tags | Out-Null
 $dev = (Invoke-Git -C $repo rev-parse "$remote/dev").Trim()
 $main = (Invoke-Git -C $repo rev-parse "$remote/main").Trim()
@@ -80,6 +94,49 @@ try {
 }
 Invoke-Git -C $repo fetch --quiet $remote dev main | Out-Null
 Write-Host "Pushed Release $next ($commit) to dev and main."
+
+# GitHub release: AimValSetup.exe as the only asset. The setup exe downloads the game from
+# bambooz.dev, so nothing else belongs in the release. The stable link
+# https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe resolves to the
+# newest release, which is why every Live publish gets one. The setup itself is the bootstrapper
+# from the last Live build; it installs whatever version the Live channel serves.
+$tag = "v$next"
+$setup = Join-Path $repo 'build/github-live/source/build/release/apps/setup/AimValSetup.exe'
+if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+    $setup = Join-Path $repo 'build/release/apps/setup/AimValSetup.exe'
+}
+if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+    throw 'No AimValSetup.exe found under build. Build the release preset first.'
+}
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    throw 'The GitHub CLI (gh) is required to create the release.'
+}
+$lines = [string[]] (Invoke-Git -C $repo show "${commit}:PATCH_NOTES.md")
+$notes = Get-ReleaseNotes $lines $next
+if (-not $notes) { $notes = "- AimVal $next for Windows." }
+$notesFile = Join-Path ([IO.Path]::GetTempPath()) "aimval-release-notes-$next.md"
+[IO.File]::WriteAllText($notesFile, $notes + "`n", (New-Object Text.UTF8Encoding $false))
+Push-Location $repo
+try {
+    $ErrorActionPreference = 'Continue'
+    & gh release view $tag --json tagName 2>$null | Out-Null
+    $exists = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Stop'
+    if ($exists) {
+        & gh release upload $tag $setup --clobber 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "gh release upload $tag failed with exit code $LASTEXITCODE." }
+        & gh release edit $tag --title "AimVal $next" --notes-file $notesFile 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "gh release edit $tag failed with exit code $LASTEXITCODE." }
+        Write-Host "Updated the GitHub release $tag."
+    } else {
+        & gh release create $tag $setup --title "AimVal $next" --notes-file $notesFile 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "gh release create $tag failed with exit code $LASTEXITCODE." }
+        Write-Host "Created the GitHub release $tag with AimValSetup.exe."
+    }
+} finally {
+    Pop-Location
+    Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
+}
 
 $task = Get-ScheduledTask -TaskName 'AimVal Dev sync' -ErrorAction SilentlyContinue
 if ($task) {

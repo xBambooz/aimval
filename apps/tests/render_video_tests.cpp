@@ -6,6 +6,7 @@
 #include "agents/ground_shadows.hpp"
 #include "../client/drill_draw.hpp"
 #include "../../engine/render/src/map_depth_layer.hpp"
+#include "../../engine/render/src/map_pvs.hpp"
 #include "../../engine/render/src/map_vfx.hpp"
 #include "../../engine/render/src/shadow_cascades.hpp"
 
@@ -14,11 +15,24 @@
 #include <d3dcompiler.h>
 #include <d3d11sdklayers.h>
 #include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
 #include <ostream>
 #include <string_view>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
+
+TEST_CASE("map PVS leaves all batches visible outside baked cells")
+{
+    const nlohmann::json bake = {{"cell", 1}, {"layer", 1},
+                                 {"batches", {"visible", "hidden"}},
+                                 {"cells", {{"0,0,0", "AQ=="}}}};
+    const av::map_detail::Pvs pvs(bake);
+    const std::array<unsigned, 1> hidden{1};
+    CHECK_FALSE(av::map_detail::Pvs::visible(pvs.mask({0.5f, 0.5f, 0.5f}), hidden));
+    CHECK(av::map_detail::Pvs::visible(pvs.mask({1.5f, 0.5f, 0.5f}), hidden));
+    CHECK(av::map_detail::Pvs::visible(pvs.mask({1.5f, 0.5f, 0.5f}), hidden));
+}
 
 TEST_CASE("Map, arena and agent shadow shaders compile")
 {
