@@ -48,6 +48,7 @@ try {
         'UI/Screens/InGame/HUD/Minimap/Assets/TX_Minimap_backing3|' +
         'UI/Screens/Shared/Icons/Armor/TX_Armor_Icons_ArmorLight|' +
         'UI/Screens/Shared/Icons/Armor/TX_UI_HUD_Shield_ChannelPack|' +
+        'UI/InGame/HUD/GameInfoHUD/assets/TX_Symbol_(Defenders|Attackers)_2|' +
         'UI/Screens/Shared/Icons/Weapons/Icons/TX_Hud_|' +
         'UI/InGame/HUD/Shared/Textures/(AbilityCharges/TX_UI_|TX_bottomhud_|TX_hud_bottom_|TX_character_container_(endpoint_top|socrebg)|TX_ammo_health_container|TX_top_ornamate_TRGA|TX_Healthbar|TX_UI_WeaponWheelOrnament)|' +
         'UI/Shared/Icons/Character/Thumbnails/TX_Character_Thumb_'
@@ -102,6 +103,8 @@ try {
     & $copy 'UI/InGame/HUD/Shared/Textures/TX_hud_bottom_backing.png' (Join-Path $frames 'bottom_backing.png')
     & $copy 'UI/InGame/HUD/Shared/Textures/TX_top_ornamate_TRGA.png' (Join-Path $frames 'top_ornament.png')
     & $copy 'UI/InGame/HUD/Shared/Textures/TX_Healthbar.png' (Join-Path $frames 'healthbar.png')
+    & $copy 'UI/InGame/HUD/GameInfoHUD/assets/TX_Symbol_Defenders_2.png' (Join-Path $frames 'symbol_defenders.png')
+    & $copy 'UI/InGame/HUD/GameInfoHUD/assets/TX_Symbol_Attackers_2.png' (Join-Path $frames 'symbol_attackers.png')
     & $copy 'UI/InGame/HUD/Shared/Textures/TX_character_container_endpoint_top.png' (Join-Path $frames 'top_endpoint.png')
     & $copy 'UI/InGame/HUD/Shared/Textures/TX_character_container_socrebg.png' (Join-Path $frames 'score_backing.png')
     & $copy 'UI/InGame/HUD/Shared/Textures/TX_ammo_health_container.png' (Join-Path $frames 'timer_side.png')

@@ -441,6 +441,8 @@ void IngameHud::load_sprites()
     (void)load_sprite("ui/hud/frames/charge_ornament.png", charge_ornament_);
     (void)load_sprite("ui/hud/frames/top_ornament.png", top_ornament_);
     (void)load_sprite("ui/hud/frames/top_endpoint.png", top_endpoint_);
+    (void)load_sprite("ui/hud/frames/symbol_defenders.png", symbol_defenders_);
+    (void)load_sprite("ui/hud/frames/symbol_attackers.png", symbol_attackers_);
     (void)load_sprite("ui/hud/frames/score_backing.png", score_backing_);
     (void)load_sprite("ui/hud/frames/timer_center.png", timer_center_);
     (void)load_sprite("ui/hud/frames/armor_shield_outline.png", armor_shield_outline_);
@@ -981,6 +983,21 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     draw_sprite(ctx, top_endpoint_, {cx + bar_inner_x + bar_center_w, bar_y, endcap_w, bar_h},
                 width, height, enemy_tint, 0.f, true);
 
+    // TeamParticipantsWidget_v2: a 20 x 20 team objective symbol sits on each outer endcap, vertically
+    // centered, right aligned on the left (Defenders) and left aligned on the right (Attackers).
+    // The widget has them hidden until the game assigns sides; Duels have no sides, so the default
+    // textures are shown (provisional: the white tint and the side per bar are not in the export).
+    {
+        const float symbol = 20.0f * scale;
+        const float symbol_y = bar_y + (bar_h - symbol) * 0.5f;
+        const std::array<float, 4> symbol_tint{1.0f, 1.0f, 1.0f, 0.9f};
+        const float left_cap_x = cx - bar_inner_x - bar_center_w - endcap_w;
+        draw_sprite(ctx, symbol_defenders_, {left_cap_x + endcap_w - symbol, symbol_y, symbol, symbol},
+                    width, height, symbol_tint);
+        draw_sprite(ctx, symbol_attackers_, {cx + bar_inner_x + bar_center_w, symbol_y, symbol, symbol},
+                    width, height, symbol_tint);
+    }
+
     const auto draw_team_portraits = [&](const std::vector<HudPortrait>& list, float dir) {
         const float slot_pitch = (336.0f / 5.0f) * scale;
         const float portrait_size = 34.0f * scale;
@@ -1076,7 +1093,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                         width, height, {0.92f, 0.94f, 0.97f, 0.92f});
         }
         if (data.health || data.armor) {
-            const float shield_sz = 42.f * scale;
+            // ArmorHUDElement_CharacterHUD_Standard: the icon sits in a 38 x 38 SizeBox.
+            const float shield_sz = 38.f * scale;
             const std::array<float, 4> shield_rect{
                 cx - 400.f * scale - shield_sz * .5f,
                 readout_y - shield_sz * .5f,
@@ -1298,9 +1316,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const ImU32 ar_col = data.armor && armor_val > 0
                 ? IM_COL32(236, 240, 244, 245)
                 : IM_COL32(236, 233, 226, 110);
-            draw_centered_text(dl, f_small, 14.f * scale,
-                               {cx - 400.f * scale, readout_y - 2.f * scale},
-                               ar_col, ar_str.c_str());
+            // ArmorValue: DIN Next Medium 14, centered, padding left 0.4 and top -3 in an overlay
+            // (a centered slot shifts by half of that). DIN Next is not shipped, so Bahnschrift is
+            // drawn twice a third of a unit apart to get the Medium weight.
+            const ImVec2 ar_pos{cx - 400.f * scale + 0.2f * scale, readout_y - 1.5f * scale};
+            draw_centered_text(dl, f_small, 14.f * scale, ar_pos, ar_col, ar_str.c_str());
+            draw_centered_text(dl, f_small, 14.f * scale, {ar_pos.x + 0.35f * scale, ar_pos.y}, ar_col,
+                               ar_str.c_str());
         }
 
         // Ability key labels and ult points.
