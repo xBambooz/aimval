@@ -1,3 +1,4 @@
+#include "av/net/combat_loadout.hpp"
 #include "av/sim/hitscan.hpp"
 #include "av/sim/drill_round.hpp"
 #include "av/core/melee_motion.hpp"
@@ -747,4 +748,14 @@ TEST_CASE("Naru Kami form switch thresholds, committed guard, equip reset and sw
     CHECK(round.weapon_state().naru.form == av::melee::NaruForm::katana);
     CHECK_FALSE(round.weapon_state().melee.inspect);
     CHECK_FALSE(round.weapon_state().melee.transform);
+}
+
+TEST_CASE("Combat loadout idle ages the weapon so the viewmodel clock keeps running")
+{
+    const auto loadoutRules = av::net::PlayerLoadoutRules::load(dataDir / "player-loadout.json");
+    av::net::CombatLoadout loadout(rules(), loadoutRules);
+    loadout.reset("vandal");
+    const auto start = loadout.gun().tick;
+    for (int i = 0; i < 30; ++i) loadout.idle();
+    CHECK(loadout.gun().tick == start + 30);
 }

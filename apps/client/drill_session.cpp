@@ -660,7 +660,8 @@ void DrillSession::resume()
     crouch_last_pressed_ = crouch_toggled_ = false;
     ability_edge_.fill(false);
     pending_slot_.reset();
-    inspect_start_.reset();
+    // The inspect clock stays: the drill stops advancing under the overlay, so the clip
+    // continues from where it paused instead of being cancelled by the menu.
     intent_.inspectHeld = false;
     intent_.zoom = 0;
     aim_spring_.reset();
