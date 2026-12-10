@@ -60,6 +60,10 @@ public:
     [[nodiscard]] Mesh mesh(const std::filesystem::path& file) const;
     [[nodiscard]] std::vector<Mesh> weapon(const std::filesystem::path& file) const;
     [[nodiscard]] std::string clip(std::string_view motion, bool armed, bool ads) const;
+    // `motion:hold[:ads]` when the rig has it, else the unarmed clip. Hold is a weapon class set
+    // such as vandal, pistol or melee.
+    [[nodiscard]] std::string clip_for_hold(std::string_view motion, std::string_view hold, bool ads) const;
+    [[nodiscard]] bool has_hold(std::string_view hold) const;
     [[nodiscard]] Pose pose(std::string_view clip, double seconds, float crouch) const;
     [[nodiscard]] Pose blend(const Pose& from, Pose to, float amount) const;
     void matrices(const Pose& pose, std::span<glm::mat4> out) const;
@@ -123,6 +127,10 @@ struct GaitState {
 [[nodiscard]] std::string_view motion(std::string_view base, bool moving, bool running,
                                       std::string_view direction);
 [[nodiscard]] std::string_view direction(glm::vec2 velocity, float yaw, std::string_view prior);
+[[nodiscard]] std::string_view weapon_hold(std::string_view weapon);
+// Hold set for a weapon pack id. A class without clips logs once and uses the Vandal rifle hold
+// (the knife uses the unarmed pose).
+[[nodiscard]] std::string_view resolve_hold(const Rig& rig, std::string_view weapon);
 [[nodiscard]] std::string advance_gait(GaitState& state, glm::vec3 position,
     glm::vec3 velocity, bool has_velocity, bool grounded, float yaw, float crouch,
     std::string_view base_motion, std::string_view weapon, bool ads,

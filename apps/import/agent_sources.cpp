@@ -296,10 +296,39 @@ Inputs Sources::agent(const std::string& id) const
     script.name.insert(0, "agents-v1/");
     inputs.dependencies.push_back(std::move(script));
     if (id == "rig") {
-        const json rig = {{"animated", table(source, ",PD=")}, {"tracks", tracks(source)},
-                          {"bases", table(source, ",MC=")}, {"clips", table(source, ",TQ=")},
-                          {"bind", table(source, ",vw=")}, {"names", table(source, ",Zw=")},
-                          {"phoenix", table(source, ",Lg=")}, {"bot", table(source, ",Ng=")}};
+        json rig = {{"animated", table(source, ",PD=")}, {"tracks", tracks(source)},
+                    {"bases", table(source, ",MC=")}, {"clips", table(source, ",TQ=")},
+                    {"bind", table(source, ",vw=")}, {"names", table(source, ",Zw=")},
+                    {"phoenix", table(source, ",Lg=")}, {"bot", table(source, ",Ng=")}};
+        // Pistol and melee upper body holds from the game's 3P animations
+        // (tools/agents/import-hold-poses.cjs). Each hold adds `<motion>:<hold>` bases and a
+        // `<clip>:<hold>` copy of every `<clip>:vandal` clip that points at them.
+        if (auto holds = resolve("agents/holds.json")) {
+            const auto data = read_json(holds->path);
+            auto& bases = rig.at("bases");
+            auto& clips = rig.at("clips");
+            const auto vandal_clips = clips;
+            for (const auto& [hold, motions] : data.at("holds").items()) {
+                for (const auto& [motion, base] : motions.items()) {
+                    bases[motion + ":" + hold] = base;
+                }
+                for (const auto& [name, clip] : vandal_clips.items()) {
+                    constexpr std::string_view suffix = ":vandal";
+                    if (!name.ends_with(suffix)) {
+                        continue;
+                    }
+                    auto copy = clip;
+                    const auto base = clip.at("base").get<std::string>();
+                    const auto motion = base.substr(0, base.size() - suffix.size());
+                    if (!base.ends_with(suffix) || !motions.contains(motion)) {
+                        continue;
+                    }
+                    copy["base"] = motion + ":" + hold;
+                    clips[name.substr(0, name.size() - suffix.size()) + ":" + hold] = std::move(copy);
+                }
+            }
+            inputs.dependencies.push_back(std::move(*holds));
+        }
         inputs.files.push_back({require(models), "models.bin"});
         inputs.generated.push_back(packed_json("rig.json", rig));
         return inputs;
