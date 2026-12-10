@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace av::import {
@@ -560,7 +561,7 @@ std::set<std::string> Sources::viewmodels() const
     return result;
 }
 
-Inputs Sources::staged_agent(const fs::path& folder) const
+Inputs Sources::staged_agent(const fs::path& folder, std::string_view id) const
 {
     Inputs inputs;
     for (const auto* name : {"mesh.json", "mesh.bin"}) {
@@ -571,17 +572,18 @@ Inputs Sources::staged_agent(const fs::path& folder) const
         }
         append(inputs, {name, file}, name);
     }
-    for (const auto& [name, usage] : {std::pair{"kayo-albedo.png", ImageUsage::color},
-                                     std::pair{"kayo-orm.png", ImageUsage::linear},
-                                     std::pair{"kayo-mask.png", ImageUsage::linear}}) {
+    // The albedo is required. A missing orm or mask falls back to the renderer's flat defaults.
+    for (const auto& [suffix, logical, usage, required] :
+         {std::tuple{"-albedo.png", "albedo", ImageUsage::color, true},
+          std::tuple{"-orm.png", "orm", ImageUsage::linear, false},
+          std::tuple{"-mask.png", "mask", ImageUsage::linear, false}}) {
+        const auto name = std::string(id) + suffix;
         const auto file = folder / name;
         if (!fs::is_regular_file(file)) {
-            throw std::runtime_error("missing extracted agent texture " + file.string());
+            if (required) throw std::runtime_error("missing extracted agent texture " + file.string());
+            continue;
         }
-        const std::string_view file_name(name);
-        const std::string_view logical = file_name.starts_with("kayo-albedo") ? "albedo"
-            : file_name.starts_with("kayo-orm") ? "orm" : "mask";
-        append(inputs, {name, file}, std::string(logical), usage);
+        append(inputs, {name, file}, logical, usage);
     }
     return inputs;
 }

@@ -52,7 +52,7 @@ pub fn encode_moves(batch: &MoveBatch) -> Option<Vec<u8>> {
     buf.put_u64_le(batch.moves[0].tick);
     buf.put_u8(u8::from(batch.skins.is_some()));
     if let Some(skins) = &batch.skins {
-        let refs = [skins[0].as_slice(), skins[1].as_slice(), skins[2].as_slice()];
+        let refs = [skins[0].as_slice(), skins[1].as_slice(), skins[2].as_slice(), skins[3].as_slice()];
         write_slot_skins(&mut buf, &refs);
     }
     for i in 0..(batch.count as usize) {

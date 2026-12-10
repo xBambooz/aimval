@@ -16,7 +16,11 @@ inline constexpr Tick effectLifetime = tickRate / 4;
 using EventPoint = std::array<float, 3>;
 inline constexpr std::size_t maxEventIdentity = 32;
 inline constexpr std::size_t maxSkinIdentity = 48;
-using SlotSkins = std::array<std::string, 3>;
+// Three weapon slot skins, then the player model id (empty for the default agent).
+using SlotSkins = std::array<std::string, 4>;
+inline constexpr std::size_t playerModelSlot = 3;
+// Player models other than the default agent. The server accepts one only from an allowed player.
+[[nodiscard]] inline bool is_player_model(std::string_view id) { return id == "tung"; }
 
 void write_slot_skins(Writer& writer, const SlotSkins& skins);
 [[nodiscard]] bool read_slot_skins(Reader& reader, SlotSkins& skins);

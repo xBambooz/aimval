@@ -61,6 +61,10 @@ struct Peer {
     Tag key{};
     Tick lastPacket = 0;
     Tick joined = 0;
+    // The player model is cosmetic. Only a player the server allows may use a custom one; the
+    // requested id is kept so it applies as soon as the player becomes allowed.
+    bool modelAllowed = false;
+    std::string requestedModel;
     ReceiveWindow received;
     MoveQueue moves;
     SnapshotHistory snapshots;
@@ -68,6 +72,13 @@ struct Peer {
     std::uint64_t snapshotAck = 0;
     std::uint64_t eventAck = 0, lastEventSent = 0;
 };
+
+// Keeps the player model only for a player the server allows to use a custom one.
+void apply_model_rule(SlotSkins& skins, Peer& peer)
+{
+    peer.requestedModel = skins[playerModelSlot];
+    if (!peer.modelAllowed || !is_player_model(skins[playerModelSlot])) skins[playerModelSlot].clear();
+}
 
 struct Room {
     Tag id{};
@@ -406,6 +417,20 @@ struct Rooms::State {
         target.simulation->set_skins(seat, skins);
     }
 
+    // Applies the requested player model after the player's permission changed.
+    void reapply_model(Room& room, Peer& peer, Tick now)
+    {
+        const auto seat = static_cast<std::size_t>(&peer - room.players.data());
+        if (seat >= room.players.size()) return;
+        auto skins = room.skins[seat];
+        skins[playerModelSlot] = peer.requestedModel;
+        apply_model_rule(skins, peer);
+        if (room.skins[seat] == skins) return;
+        room.skins[seat] = skins;
+        room.simulation->set_skins(seat, skins);
+        room.add_event(now, SkinsEvent{static_cast<std::uint8_t>(seat), skins});
+    }
+
     void announce_skins(Room& pod, Tick now)
     {
         for (std::size_t seat = 0; seat < pod.players.size(); ++seat) {
@@ -584,8 +609,10 @@ struct Rooms::State {
         slot.key = session_key(proof, token);
         slot.lastPacket = slot.joined = now;
         slot.eventAck = slot.lastEventSent = pod->lastEvent;
-        pod->skins[0] = skins;
-        pod->simulation->set_skins(0, skins);
+        auto applied = skins;
+        apply_model_rule(applied, slot);
+        pod->skins[0] = applied;
+        pod->simulation->set_skins(0, applied);
         sessions.emplace(slot.session, std::pair(pod, &slot));
         arena->seats[slot.session] = {now, 0};
         welcome(*pod, slot, 0, send);
@@ -653,6 +680,7 @@ struct Rooms::State {
             return;
         }
         const auto seat = static_cast<std::size_t>(slot - room.players.begin());
+        apply_model_rule(joinSkins, *slot);
         if (room.skins[seat] != joinSkins) {
             room.skins[seat] = joinSkins;
             room.simulation->set_skins(seat, joinSkins);
@@ -820,10 +848,12 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         peer->lastPacket = now;
         if (newest && batch->skins) {
             const auto seat = static_cast<std::size_t>(peer - room->players.data());
-            if (room->skins[seat] != *batch->skins) {
-                room->skins[seat] = *batch->skins;
-                room->simulation->set_skins(seat, *batch->skins);
-                room->add_event(now, SkinsEvent{static_cast<std::uint8_t>(seat), *batch->skins});
+            auto skins = *batch->skins;
+            apply_model_rule(skins, *peer);
+            if (room->skins[seat] != skins) {
+                room->skins[seat] = skins;
+                room->simulation->set_skins(seat, skins);
+                room->add_event(now, SkinsEvent{static_cast<std::uint8_t>(seat), skins});
             }
         }
         if (batch->eventAck > peer->eventAck && batch->eventAck <= peer->lastEventSent)

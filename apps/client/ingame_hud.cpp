@@ -3,6 +3,7 @@
 #endif
 #include "ingame_hud.hpp"
 #include "minimap_math.hpp"
+#include "weapon_wheel_layout.hpp"
 #include "../installer_common/theme.hpp"
 
 #include "av/assets/image.hpp"
@@ -183,6 +184,7 @@ constexpr char minimap_shader[] = R"(
         float4 rect;      // xy center NDC, zw half-size NDC
         float4 player_uv; // xy player uv, zw cos/sin of map rotation
         float4 scale_uv;  // x UV radius, yz facing, w cone radius
+        float4 mode;      // x fixed layout, yz cone origin (local), w cones on
     };
     Texture2D map_tex : register(t0);
     SamplerState map_samp : register(s0);
@@ -201,9 +203,11 @@ constexpr char minimap_shader[] = R"(
     }
     float4 ps(Vertex vertex) : SV_TARGET {
         const float r = length(vertex.local);
-        if (r > 1.0) discard;
+        // Fixed layout (player not centered) shows the whole map square, like openVaim.
+        const bool fixed_layout = mode.x > 0.5;
+        if (!fixed_layout && r > 1.0) discard;
 
-        const float edge_aa = smoothstep(1.0, 0.985, r);
+        const float edge_aa = fixed_layout ? 1.0 : smoothstep(1.0, 0.985, r);
         // Invert the canvas rotation into the unrotated map image UV.
         const float cos_y = player_uv.z;
         const float sin_y = player_uv.w;
@@ -217,9 +221,11 @@ constexpr char minimap_shader[] = R"(
         const float inside = all(uv >= 0) && all(uv <= 1) ? 1.0 : 0.0;
         float4 out_col = float4(saturate(map_col.rgb * 1.3), map_col.a * .9 * inside);
         // openVaim draws a 36 degree cone, 38 pixels long at 1080p.
-        const float forward = dot(vertex.local, scale_uv.yz);
-        const float side = vertex.local.x * scale_uv.z - vertex.local.y * scale_uv.y;
-        if (r < scale_uv.w && forward > 0.0 && abs(side) < forward * 0.3249197) {
+        const float2 from_player = vertex.local - mode.yz;
+        const float forward = dot(from_player, scale_uv.yz);
+        const float side = from_player.x * scale_uv.z - from_player.y * scale_uv.y;
+        if (mode.w > 0.5 && length(from_player) < scale_uv.w && forward > 0.0 &&
+            abs(side) < forward * 0.3249197) {
             // rgba(129, 237, 224, .16) over whatever is below, map or world.
             const float cone_a = 0.16;
             const float merged = out_col.a + cone_a * (1.0 - out_col.a);
@@ -300,58 +306,6 @@ std::string upper_ascii(std::string_view text)
     std::string out(text);
     for (char& ch : out) {
         if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
-    }
-    return out;
-}
-
-struct WeaponRowLayout {
-    float top{};
-    float icon_h{};
-    float cy{};
-    float total_h{};
-};
-
-struct WeaponColumnLayout {
-    float column_alpha{1.f};
-    float flash{0.f};
-    float right_edge{};
-    float line_x{};
-    float icon_right{};
-    float key_x{};
-    float diamond_x{};
-    std::vector<WeaponRowLayout> rows;
-};
-
-WeaponColumnLayout compute_weapon_column(const IngameHudData& data, unsigned width,
-                                         unsigned height, float scale)
-{
-    WeaponColumnLayout out;
-    const double age = std::max(0.0, data.hud_time_seconds - data.last_slot_change_seconds);
-    out.flash = age < 0.28 ? static_cast<float>(1.0 - age / 0.28) : 0.f;
-    if (age >= 3.6) out.column_alpha = 0.30f;
-    else if (age > 3.0) out.column_alpha = 1.f - 0.70f * static_cast<float>((age - 3.0) / 0.6);
-
-    out.right_edge = static_cast<float>(width) - 18.f * scale;
-    out.diamond_x = out.right_edge - 6.f * scale;
-    out.key_x = out.right_edge - 21.f * scale;
-    out.line_x = out.right_edge - 34.f * scale;
-    out.icon_right = out.line_x - 10.f * scale;
-
-    const float gap = 10.f * scale;
-    float total_h = 0.f;
-    out.rows.reserve(data.weapons.size());
-    for (std::size_t i = 0; i < data.weapons.size(); ++i) {
-        const auto& w = data.weapons[i];
-        const float icon_h = w.equipped ? 38.f * scale : 26.f * scale;
-        const float label_h = w.equipped ? (!w.skin_name.empty() ? 28.f * scale : 16.f * scale) : 0.f;
-        const float row_total = icon_h + label_h;
-        out.rows.push_back({total_h, icon_h, total_h + icon_h * .5f, row_total});
-        total_h += row_total + (i + 1 < data.weapons.size() ? gap : 0.f);
-    }
-    const float top_y = static_cast<float>(height) * 0.54f - total_h * .5f;
-    for (auto& r : out.rows) {
-        r.top += top_y;
-        r.cy += top_y;
     }
     return out;
 }
@@ -833,32 +787,47 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     if (!has_map_ || !map_srv_) {
         return;
     }
-    const float backing_r = 95.f * scale;
-    const float map_r = 93.f * scale;
+    // VALORANT MinimapSize scales the whole widget; 1.1 (the game default) is the 190 px circle.
+    const float mm_scale = scale * data.minimap_size / 1.1f;
+    const float backing_r = 95.f * mm_scale;
+    const float map_r = 93.f * mm_scale;
     const float cx_px = 12.f * scale + backing_r;
     const float cy_px = 40.f * scale + backing_r;
+    const bool fixed_layout = !data.minimap_centered;
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
 
     const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
     const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
-    const float rotation = minimap_rotation(data.player_yaw, data.minimap_rotates,
+    const bool rotates = data.minimap_rotates && !fixed_layout;
+    const float rotation = minimap_rotation(data.player_yaw, rotates,
                                              minimap_quarter_turns(data.map_id));
-    const double pixels_per_uv = 1.5 * data.minimap_zoom * scale / scale_u_;
+    // Centered: 1.5 px per meter times zoom around the player. Fixed: the whole map, 80% wide.
+    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * mm_scale
+        : 1.5 * data.minimap_zoom * mm_scale / scale_u_;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
-        data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates,
-        scale, minimap_quarter_turns(data.map_id), false);
+        data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, rotates,
+        mm_scale, minimap_quarter_turns(data.map_id), false);
     const float facing_angle = std::atan2(facing.y, facing.x);
+    // Where the player sits relative to the circle centre.
+    const auto player_point = fixed_layout
+        ? project_minimap_fixed(u0, v0, mm_scale, minimap_quarter_turns(data.map_id), false)
+        : MinimapPoint{};
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (SUCCEEDED(ctx->Map(minimap_cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
         MinimapConstants constants{};
         constants.rect = {cx_px / w * 2.f - 1.f, 1.f - cy_px / h * 2.f,
                           map_r * 2.f / w, map_r * 2.f / h};
-        constants.player_uv = {u0, v0, std::cos(rotation), std::sin(rotation)};
+        constants.player_uv = {fixed_layout ? .5f : u0, fixed_layout ? .5f : v0,
+                               std::cos(rotation), std::sin(rotation)};
+        // openVaim cone length: 38 px centered, 36 px fixed, at the 190 px circle.
         constants.scale_uv = {static_cast<float>(map_r / pixels_per_uv),
-                              std::cos(facing_angle), std::sin(facing_angle), 38.f / 93.f};
+                              std::cos(facing_angle), std::sin(facing_angle),
+                              (fixed_layout ? 36.f : 38.f) / 93.f};
+        constants.mode = {fixed_layout ? 1.f : 0.f, player_point.x / map_r, player_point.y / map_r,
+                          data.minimap_cones ? 1.f : 0.f};
         std::memcpy(mapped.pData, &constants, sizeof(constants));
         ctx->Unmap(minimap_cb_.Get(), 0);
     }
@@ -874,9 +843,10 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     ctx->Draw(4, 0);
 
     // The source arrow texture points right.
-    const float arrow_sz = 18.f * scale;
+    const float arrow_sz = 18.f * mm_scale;
     draw_sprite(ctx, player_arrow_,
-                {cx_px - arrow_sz * 0.5f, cy_px - arrow_sz * 0.5f, arrow_sz, arrow_sz},
+                {cx_px + player_point.x - arrow_sz * 0.5f, cy_px + player_point.y - arrow_sz * 0.5f,
+                 arrow_sz, arrow_sz},
                 width, height, {0.96f, 0.98f, 1.0f, 0.96f},
                 -facing_angle);
 }
@@ -927,9 +897,19 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         }
         return nullptr;
     };
-    const auto wcol = !data.dead && !data.weapons.empty()
-        ? compute_weapon_column(data, width, height, scale)
-        : WeaponColumnLayout{};
+    WheelLayout wcol;
+    if (!data.dead && !data.weapons.empty()) {
+        std::vector<WheelSlotInput> inputs;
+        inputs.reserve(data.weapons.size());
+        for (const auto& slot : data.weapons) {
+            const auto* icon = find_weapon_icon(slot.weapon_id);
+            inputs.push_back({slot.equipped, !slot.skin_name.empty(),
+                              icon ? static_cast<float>(icon->width) : 0.f,
+                              icon ? static_cast<float>(icon->height) : 0.f});
+        }
+        wcol = compute_wheel_layout(inputs, width, height, scale,
+                                    data.hud_time_seconds - data.last_slot_change_seconds);
+    }
 
     if (!data.dead) {
         draw_sprite(ctx, bottom_separator_,
@@ -1148,22 +1128,21 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const auto& slot = data.weapons[i];
             const auto& row = wcol.rows[i];
             const float row_alpha = (slot.equipped ? 1.0f : 0.45f) * wcol.column_alpha;
+            const float content_top = row.top + wheel::pad_y * scale;
             if (weapon_ornament_.view) {
-                const float orn_w = 14.f * scale;
-                const float orn_h = std::max(row.icon_h, 30.f * scale);
                 draw_sprite(ctx, weapon_ornament_,
-                            {wcol.line_x - orn_w * .5f, row.cy - orn_h * .5f, orn_w, orn_h},
+                            {wcol.ornament_left, content_top, wcol.ornament_w, row.content_h},
                             width, height, {1.f, 1.f, 1.f, row_alpha});
             }
             if (const auto* icon = find_weapon_icon(slot.weapon_id)) {
-                const float aspect = icon->height > 0
-                    ? static_cast<float>(icon->width) / static_cast<float>(icon->height)
-                    : 3.66f;
-                const float max_w = slot.equipped ? 150.f * scale : 104.f * scale;
-                const float icon_w = std::min(max_w, row.icon_h * aspect);
-                const float icon_h = icon_w / aspect;
+                const float iw = static_cast<float>(icon->width);
+                const float ih = static_cast<float>(icon->height);
+                const float k = wheel_icon_scale(iw, ih) * scale;
+                const float icon_w = iw * k;
+                const float icon_h = ih * k;
                 draw_sprite(ctx, *icon,
-                            {wcol.icon_right - icon_w, row.cy - icon_h * .5f, icon_w, icon_h},
+                            {wcol.icon_right - icon_w, content_top + (row.icon_h - icon_h) * .5f,
+                             icon_w, icon_h},
                             width, height, {1.f, 1.f, 1.f, row_alpha});
             }
         }
@@ -1188,13 +1167,18 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
 
     // Minimap enemy dots.
     if (has_map_) {
-        const float radius_px = 95.f * scale;
-        const float mm_cx = (12.f + 95.f) * scale;
-        const float mm_cy = (40.f + 95.f) * scale;
-        dl->AddCircle({mm_cx, mm_cy}, 93.5f * scale, IM_COL32(255, 255, 255, 97), 96, scale);
+        const float mm_scale = scale * data.minimap_size / 1.1f;
+        const float radius_px = 95.f * mm_scale;
+        const float mm_cx = 12.f * scale + radius_px;
+        const float mm_cy = 40.f * scale + radius_px;
+        dl->AddCircle({mm_cx, mm_cy}, 93.5f * mm_scale, IM_COL32(255, 255, 255, 97), 96, scale);
         const auto project = [&](float x, float z, bool clamp = true) {
+            if (!data.minimap_centered) {
+                return project_minimap_fixed(x * scale_u_ + offset_u_, z * scale_v_ + offset_v_,
+                    mm_scale, minimap_quarter_turns(data.map_id), clamp);
+            }
             return project_minimap(x, z, data.player_x, data.player_z, data.player_yaw,
-                scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, scale,
+                scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, mm_scale,
                 minimap_quarter_turns(data.map_id), clamp);
         };
         for (const auto& p : data.pulses) {
@@ -1228,7 +1212,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const auto alpha = static_cast<int>(std::clamp(fade * 200.f, 0.f, 255.f));
             const ImU32 col = p.enemy ? IM_COL32(255, 70, 85, alpha) : IM_COL32(86, 232, 184, alpha);
             if (p.radius_meters > 0.f) {
-                const float area_px = p.radius_meters * 1.5f * data.minimap_zoom * scale;
+                const float pixels_per_meter = data.minimap_centered
+                    ? 1.5f * data.minimap_zoom * mm_scale
+                    : static_cast<float>(190.0 * minimap_fixed_fraction * mm_scale * scale_u_);
+                const float area_px = p.radius_meters * pixels_per_meter;
                 dl->AddCircleFilled(pt, area_px, IM_COL32(255, 70, 85, 36), 32);
                 dl->AddCircle(pt, area_px * (0.65f + 0.5f * phase), col, 32, 1.5f * scale);
             } else {
@@ -1366,16 +1353,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const auto& slot = data.weapons[i];
             const auto& row = wcol.rows[i];
             const float row_alpha = (slot.equipped ? 1.0f : 0.45f) * wcol.column_alpha;
-            if (slot.equipped && wcol.flash > 0.f) {
-                const int wash_a = static_cast<int>(36.f * wcol.flash * wcol.column_alpha);
-                dl->AddRectFilled({wcol.icon_right - 154.f * scale, row.top - 2.f * scale},
-                                  {wcol.right_edge, row.top + row.total_h + 2.f * scale},
-                                  IM_COL32(255, 255, 255, wash_a), 2.f * scale);
-            }
+            const float content_top = row.top + wheel::pad_y * scale;
             if (!weapon_ornament_.view) {
                 const int line_a = static_cast<int>(190.f * row_alpha);
-                dl->AddLine({wcol.line_x, row.cy - row.icon_h * .45f},
-                            {wcol.line_x, row.cy + row.icon_h * .45f},
+                dl->AddLine({wcol.line_x, content_top}, {wcol.line_x, content_top + row.content_h},
                             IM_COL32(240, 244, 248, line_a), 1.5f * scale);
             }
             const auto* icon = find_weapon_icon(slot.weapon_id);
@@ -1383,39 +1364,40 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 slot.display_name.empty() ? slot.weapon_id : slot.display_name);
             if (!icon) {
                 const int text_a = static_cast<int>(235.f * row_alpha);
-                draw_right_text(dl, f_med, (slot.equipped ? 16.f : 12.f) * scale,
-                                {wcol.icon_right, row.cy},
+                draw_right_text(dl, f_med, wheel::name_px * scale,
+                                {wcol.icon_right, content_top + row.icon_h * .5f},
                                 IM_COL32(248, 250, 252, text_a), name_upper.c_str());
             }
             if (!slot.keybind.empty()) {
                 const int key_a = static_cast<int>(235.f * row_alpha);
-                draw_centered_text(dl, f_small, (slot.equipped ? 14.f : 12.f) * scale,
+                draw_centered_text(dl, f_small, wheel::name_px * scale,
                                    {wcol.key_x, row.cy},
                                    IM_COL32(246, 248, 250, key_a), slot.keybind.c_str());
             }
-            const float dr = (slot.equipped ? 4.4f : 3.0f) * scale;
-            const int d_a = static_cast<int>((slot.equipped ? 230.f : 185.f) * row_alpha);
+            const float dr = 5.f * scale;
+            const int d_a = static_cast<int>((slot.equipped ? 0.85f : 0.60f) * 255.f * wcol.column_alpha);
             const ImVec2 diamond[4]{
                 {wcol.diamond_x, row.cy - dr},
                 {wcol.diamond_x + dr, row.cy},
                 {wcol.diamond_x, row.cy + dr},
                 {wcol.diamond_x - dr, row.cy},
             };
-            dl->AddConvexPolyFilled(diamond, 4, IM_COL32(248, 250, 252, d_a));
+            dl->AddConvexPolyFilled(diamond, 4, IM_COL32(255, 255, 255, d_a));
 
             if (slot.equipped) {
-                const int name_a = static_cast<int>(235.f * wcol.column_alpha);
+                const int name_a = static_cast<int>(0.75f * 255.f * wcol.column_alpha);
+                float y = content_top + row.icon_h + wheel::pad_y * scale;
                 if (icon) {
-                    draw_right_text(dl, f_med, 13.f * scale,
-                                    {wcol.icon_right, row.top + row.icon_h + 7.f * scale},
-                                    IM_COL32(250, 252, 255, name_a), name_upper.c_str());
+                    const float h = wheel::name_px * 1.2f * scale;
+                    draw_right_text(dl, f_med, wheel::name_px * scale, {wcol.icon_right, y + h * .5f},
+                                    IM_COL32(255, 255, 255, name_a), name_upper.c_str());
+                    y += h;
                 }
                 if (!slot.skin_name.empty()) {
                     const auto skin_upper = upper_ascii(slot.skin_name);
-                    const int skin_a = static_cast<int>(170.f * wcol.column_alpha);
-                    draw_right_text(dl, f_small, 10.f * scale,
-                                    {wcol.icon_right, row.top + row.icon_h + 21.f * scale},
-                                    IM_COL32(226, 232, 238, skin_a), skin_upper.c_str());
+                    const float h = wheel::skin_px * 1.2f * scale;
+                    draw_right_text(dl, f_small, wheel::skin_px * scale, {wcol.icon_right, y + h * .5f},
+                                    IM_COL32(255, 255, 255, name_a), skin_upper.c_str());
                 }
             }
         }

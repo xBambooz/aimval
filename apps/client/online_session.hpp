@@ -101,7 +101,20 @@ public:
     [[nodiscard]] const std::optional<av::net::KillEvent>& death_kill() const { return death_kill_; }
     [[nodiscard]] std::string skin_key(int slot) const;
     [[nodiscard]] std::string viewmodel_weapon(int slot) const;
-    void set_skins(av::net::SlotSkins skins) { tracer_skins_ = skins; client_.set_skins(std::move(skins)); }
+    void set_skins(av::net::SlotSkins skins)
+    {
+        skins[av::net::playerModelSlot] = model_;
+        tracer_skins_ = skins;
+        client_.set_skins(std::move(skins));
+    }
+    // The player model other players see (empty for the default agent). The server keeps it only
+    // for a player it allows.
+    void set_model(std::string model)
+    {
+        if (model == model_) return;
+        model_ = std::move(model);
+        set_skins(tracer_skins_);
+    }
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
@@ -212,6 +225,7 @@ private:
     DrillShotEffects shot_effects_;
     ShotErrorGraph shot_errors_;
     av::net::SlotSkins tracer_skins_;
+    std::string model_;
     std::array<bool, 3> inspect_clips_{};
     CombatParticipantReport combat_participant_;
     std::optional<av::net::KillEvent> death_kill_;
