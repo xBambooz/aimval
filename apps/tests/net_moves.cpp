@@ -14,7 +14,8 @@ TEST_CASE("Full input packet with shot views and event ack fits the UDP budget")
     batch.control = DuelControl::changeMap;
     batch.map = std::string(maxDuelMapId, 'm');
     batch.skins = SlotSkins{std::string(maxSkinIdentity, 'a'), std::string(maxSkinIdentity, 'b'),
-                             std::string(maxSkinIdentity, 'c')};
+                             std::string(maxSkinIdentity, 'c'),
+                             std::string(maxSkinIdentity, 'd')};
     for (std::size_t i = 0; i < batch.count; ++i) {
         auto& move = batch.moves[i];
         move.tick = 100 - i;

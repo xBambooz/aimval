@@ -273,6 +273,8 @@ struct Renderer::Data {
     fs::path folder;
     fs::path root;
     fs::path local_kayo_pack;
+    // Optional custom third-person body (look "tung"). A client without the pack draws the default agent.
+    fs::path local_tung_pack;
     map_detail::Lighting light = default_lighting();
     std::optional<KayoTintTable> tints;
     std::optional<KayoFaceConfig> face_config;
@@ -430,6 +432,17 @@ Model& Renderer::Data::model(ID3D11DeviceContext* context, std::string_view look
             local_face_config.reset();
         }
     }
+    if (look == "tung" && !local_tung_pack.empty()) {
+        if (const auto found = models.find(look); found != models.end()) {
+            return found->second;
+        }
+        try {
+            return models.emplace(look, upload(device.Get(), context, rig.mesh(local_tung_pack))).first->second;
+        } catch (const std::exception& error) {
+            av::log(av::LogLevel::warning, std::string("Could not load optional agent: ") + error.what());
+            local_tung_pack.clear();
+        }
+    }
     if (!looks.contains(look)) {
         look = "default";
     }
@@ -506,6 +519,9 @@ Renderer::Renderer(ID3D11Device* device, const fs::path& root)
         }
         if (const auto file = FileLayers::upward(root).resolve("content/agents/kayo.pack")) {
             data_->local_kayo_pack = *file;
+        }
+        if (const auto file = FileLayers::upward(root).resolve("content/agents/tung.pack")) {
+            data_->local_tung_pack = *file;
         }
         if (const auto file = find_kayo_face_atlas(root, "agent-effects/kayo-face.json")) {
             try {

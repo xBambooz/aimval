@@ -106,7 +106,7 @@ typedef struct AvFlagEvent {
 
 typedef struct AvSkinsEvent {
     uint8_t seat;
-    AvStr48 skins[3];
+    AvStr48 skins[4];
 } AvSkinsEvent;
 
 typedef union AvEventPayload {
@@ -161,7 +161,7 @@ typedef struct AvMoveBatch {
     uint64_t event_ack;
     uint8_t control;
     bool has_skins;
-    AvStr48 skins[3];
+    AvStr48 skins[4];
     AvStr32 map;
     AvStr24 weapon;
 } AvMoveBatch;
@@ -275,8 +275,8 @@ bool av_net_seal(uint8_t kind, AvHeader header, AvSlice body, AvTag key, AvBytes
 bool av_net_open(uint8_t kind, AvSlice packet, AvTag key, AvHeader* out_header, size_t* out_body_offset, size_t* out_body_len);
 bool av_net_receive_window_accept(AvReceiveWindow* window, uint64_t sequence);
 
-AvBytes av_net_write_slot_skins(AvSlice s0, AvSlice s1, AvSlice s2);
-bool av_net_read_slot_skins(AvSlice data, AvStr48 (*out_skins)[3], size_t* out_consumed);
+AvBytes av_net_write_slot_skins(AvSlice s0, AvSlice s1, AvSlice s2, AvSlice s3);
+bool av_net_read_slot_skins(AvSlice data, AvStr48 (*out_skins)[4], size_t* out_consumed);
 AvBytes av_net_write_events(uint64_t through, const AvRoomEvent* events, size_t event_count, size_t event_bytes, size_t* out_written);
 bool av_net_read_events(AvSlice data, uint64_t tick, uint32_t generation, AvEventBatch* out_batch, size_t* out_consumed);
 
