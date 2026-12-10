@@ -77,8 +77,16 @@ void append_collision_set(std::vector<ProjectileTriangle>& output, const json& m
         throw std::runtime_error("Invalid projectile collision set");
     }
     const auto begin = output.size();
+    std::size_t dropped = 0;
     for (std::size_t instance = 0; instance < indices.size(); ++instance) {
         const auto& primitive = map.at("prims").at(indices[instance]);
+        // Level design grid blocks (SuperGrid_*) in the projectile set are the spawn barrier
+        // planes: Corrode has 16 of them, 85 m tall, with no art behind them. The barriers only
+        // stop movement while up, so they must never block or wall bang a bullet.
+        if (isVolume && primitive.at("name").get<std::string>().starts_with("SuperGrid_")) {
+            dropped += primitive.at("tris").get<std::size_t>();
+            continue;
+        }
         const auto vertices = primitive.at("pos").get<std::vector<double>>();
         const auto triangles = primitive.at("idx").get<std::vector<std::size_t>>();
         if (vertices.size() % 3 != 0 || triangles.size() % 3 != 0
@@ -107,7 +115,7 @@ void append_collision_set(std::vector<ProjectileTriangle>& output, const json& m
             output.push_back({triangle, surface, isVolume});
         }
     }
-    if (output.size() - begin != set.at("tris").get<std::size_t>()) {
+    if (output.size() - begin + dropped != set.at("tris").get<std::size_t>()) {
         throw std::runtime_error("Projectile collision triangle count mismatch");
     }
 }

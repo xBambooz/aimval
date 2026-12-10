@@ -9,6 +9,7 @@ add_executable(aimval_tests
     sim_movement.cpp
     sim_trace.cpp
     sim_weapons.cpp
+    sim_projectile_audit.cpp
     sim_head_hitbox_tests.cpp
     sim_player_shapes_tests.cpp
     sim_weapon_trace.cpp
