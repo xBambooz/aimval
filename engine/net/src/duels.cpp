@@ -265,8 +265,17 @@ public:
         sim::ShotTarget actor{1, {}};
         if (target.pose && target.id == players_[other].id && health_[other] > 0) {
             const auto& p = *target.pose;
+            const auto& targetGun = loadouts_[other].gun();
+            sim::ActorBody targetBody = body_;
+            targetBody.weapon = std::string(loadouts_[other].weapon().id);
+            if (targetGun.zoomLevel > 0 || targetGun.adsAmount > 0.5) {
+                targetBody.weaponPose = std::string("ads");
+            }
+            const sim::DrillBodies::PlayerMotion motion{
+                p.position, p.velocity, p.view.yaw, p.crouchAmount, p.grounded,
+                static_cast<double>(now_) * sim::tick_seconds};
             actor.shapes = rules_->bodies.place(
-                body_, sim::DrillBodies::player_pose(p.position, p.view.yaw, p.crouchAmount), storage);
+                targetBody, sim::DrillBodies::player_pose(motion), storage);
             actor.position = p.position;
             actor.viewYaw = p.view.yaw;
         }

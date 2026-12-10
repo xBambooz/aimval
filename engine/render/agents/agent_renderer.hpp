@@ -38,6 +38,8 @@ struct Instance {
     bool face_vfx{true};
     std::string_view stock_weapon;
     bool snapshot_gait{true};
+    // Animation clock shared with the sim hit shapes. Negative keeps the per-actor gait clock.
+    double gait_time{-1};
     bool aim_pitch_enabled{true};
     std::array<HeadCapsule, 3> head{};
     float death_roll{};

@@ -374,8 +374,17 @@ TEST_CASE("Duel hit slow replicates in snapshot and matches client prediction")
             sim::PlayerInput in;
             const auto duel = clients[i].latest().duel;
             if (duel && duel->phase == DuelPhase::fight) {
-                if (i == 0 && clients[0].latest().players[1].weapon.health == 10000) {
-                    in.shotCount = 1;
+                if (i == 0) {
+                    // Animated hit shapes follow the strafing silhouette, so aim where the target
+                    // is now instead of relying on a straight -Z shot at its spawn.
+                    const auto& me = clients[0].latest().players[0].movement.position;
+                    const auto& other = clients[0].latest().players[1].movement.position;
+                    const double yaw = std::atan2(me.x - other.x, me.z - other.z);
+                    in.yaw = static_cast<std::uint16_t>(std::lround(
+                        yaw * 65536 / (2 * std::numbers::pi)));
+                    if (clients[0].latest().players[1].weapon.health == 10000) {
+                        in.shotCount = 1;
+                    }
                 } else if (i == 1) {
                     in.moveAxes[1] = 127;
                 }
