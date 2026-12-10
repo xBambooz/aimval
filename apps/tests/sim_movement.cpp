@@ -119,6 +119,22 @@ TEST_CASE("Packed player input uses the movement step and camera interpolation")
     CHECK(pose.eye.y - pose.feet.y == doctest::Approx(1.75));
 }
 
+TEST_CASE("Movement render pose interpolates position and crouch")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    PlayerState previous;
+    PlayerState current;
+    previous.position = {2, 4, 6};
+    current.position = {6, 8, 10};
+    previous.crouchAmount = 0;
+    current.crouchAmount = 1;
+    const auto pose = rules.interpolate(previous, current, 0.25);
+    CHECK(pose.feet.x == doctest::Approx(3));
+    CHECK(pose.feet.y == doctest::Approx(5));
+    CHECK(pose.feet.z == doctest::Approx(7));
+    CHECK(pose.crouch == doctest::Approx(0.25));
+}
+
 TEST_CASE("Releasing WASD follows the pinned run stopping curve")
 {
     const auto rules = MovementRules::load(upstreamRules);
