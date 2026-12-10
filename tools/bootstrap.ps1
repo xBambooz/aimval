@@ -8,6 +8,8 @@ if ($env:AIMVAL_TOOLS) {
 $cmakeVersion = '3.31.10'
 $cmakeArchive = "cmake-$cmakeVersion-windows-x86_64"
 $ninjaVersion = '1.13.1'
+$sccacheVersion = '0.21.0'
+$sccacheArchive = "sccache-v$sccacheVersion-x86_64-pc-windows-msvc"
 $vcpkgTag = '2025.12.12'
 $vcpkgCommit = '84bab45d415d22042bd0b9081aea57f362da3f35'
 $vcpkgDir = Join-Path $toolsDir 'vcpkg'
@@ -50,6 +52,22 @@ if (-not (Test-Path (Join-Path $ninjaDir 'ninja.exe') -PathType Leaf)) {
     Remove-Item -LiteralPath $zip
 }
 
+$sccacheExe = Join-Path $toolsDir "$sccacheArchive/sccache.exe"
+if (-not (Test-Path $sccacheExe -PathType Leaf)) {
+    $release = "https://github.com/mozilla/sccache/releases/download/v$sccacheVersion"
+    $zip = Join-Path $toolsDir "$sccacheArchive.zip"
+    $hashFile = Join-Path $toolsDir "$sccacheArchive.zip.sha256"
+    Get-ReleaseFile "$release/$sccacheArchive.zip.sha256" $hashFile
+    $hashText = (Get-Content -LiteralPath $hashFile -Raw).Trim()
+    Get-ReleaseFile "$release/$sccacheArchive.zip" $zip
+    if (-not $hashText -or
+        (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() -ne $hashText.Split()[0].ToLower()) {
+        throw "sccache $sccacheVersion failed SHA-256 verification."
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $toolsDir -Force
+    Remove-Item -LiteralPath $zip, $hashFile
+}
+
 if (-not (Test-Path (Join-Path $vcpkgDir '.git'))) {
     $cloneArgs = @('-c', 'core.longpaths=true', 'clone', '--depth', '1', '--branch', $vcpkgTag)
     & git @cloneArgs https://github.com/microsoft/vcpkg.git $vcpkgDir
@@ -64,4 +82,4 @@ if (-not (Test-Path (Join-Path $vcpkgDir 'vcpkg.exe') -PathType Leaf)) {
     if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed (exit $LASTEXITCODE)." }
 }
 
-Write-Host "Tools ready: CMake $cmakeVersion, Ninja $ninjaVersion, vcpkg $vcpkgCommit."
+Write-Host "Tools ready: CMake $cmakeVersion, Ninja $ninjaVersion, sccache $sccacheVersion, vcpkg $vcpkgCommit."

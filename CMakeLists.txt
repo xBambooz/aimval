@@ -14,6 +14,24 @@ endif()
 
 option(AIMVAL_HEADLESS "Build only core, simulation and networking" OFF)
 
+# Shared compiler cache. tools/devshell.ps1 puts sccache on PATH and sets SCCACHE_DIR
+# under %LOCALAPPDATA% so every worktree hits the same cache. Without sccache the
+# build is unchanged. sccache cannot cache /Zi, so Debug uses /Z7 (CMP0141 Embedded).
+find_program(AIMVAL_SCCACHE NAMES sccache
+    HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.tools/sccache-v0.21.0-x86_64-pc-windows-msvc")
+if(AIMVAL_SCCACHE)
+    if(POLICY CMP0141)
+        cmake_policy(SET CMP0141 NEW)
+    endif()
+    set(CMAKE_C_COMPILER_LAUNCHER "${AIMVAL_SCCACHE}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${AIMVAL_SCCACHE}")
+    if(MSVC)
+        set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
+    endif()
+    message(STATUS "sccache found: ${AIMVAL_SCCACHE}")
+endif()
+
+
 function(aimval_module name directory)
     add_library(av_${name} STATIC "${directory}/src/module.cpp")
     target_include_directories(av_${name} PUBLIC "${directory}/include")
