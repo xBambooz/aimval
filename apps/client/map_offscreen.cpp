@@ -357,9 +357,8 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
 
 // The authored poses plus standing eyes sampled from baked PVS cells, four headings each.
 std::vector<MapPose> pvs_probes(const std::filesystem::path& path,
-                                const std::vector<MapPose>& poses)
+                                const std::vector<MapPose>& poses, unsigned eyes)
 {
-    constexpr unsigned eyes = 24;
     constexpr float quarter = 1.5707964f;
     auto probes = poses;
     for (const auto& eye : av::sample_pvs_eyes(path, eyes)) {
@@ -544,7 +543,8 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
         output.check_debug();
         write_json(options.output.value_or(fs::path(label + "-bench.json")), report);
     } else if (options.map_mode == MapMode::verify_pvs) {
-        auto probes = verify_pvs(output, map, pvs_probes(path, poses), options.map_video);
+        auto probes = verify_pvs(output, map, pvs_probes(path, poses, options.pvs_eyes),
+                                 options.map_video);
         output.check_debug();
         const bool changed = std::ranges::any_of(probes, [](const auto& probe) {
             return probe.at("changed_pixels") != 0;
