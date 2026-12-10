@@ -7,6 +7,17 @@ FetchContent_Declare(monocypher
 )
 FetchContent_MakeAvailable(monocypher)
 
+# Decoder only, built from the pinned zstd 1.5.7 sources so the static launcher needs no DLL.
+FetchContent_Declare(zstd_src
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG f8745da6ff1ad1e7bab384bd1f9d742439278e99
+    SOURCE_SUBDIR aimval-unused
+)
+FetchContent_MakeAvailable(zstd_src)
+file(GLOB zstd_decoder_sources
+    "${zstd_src_SOURCE_DIR}/lib/common/*.c"
+    "${zstd_src_SOURCE_DIR}/lib/decompress/*.c")
+
 set(AIMVAL_TEST_PUBLIC_KEY "" CACHE STRING "Test-only Ed25519 public key in hex")
 if(AIMVAL_TEST_PUBLIC_KEY)
     string(LENGTH "${AIMVAL_TEST_PUBLIC_KEY}" key_length)
@@ -35,18 +46,22 @@ set(installer_common_sources
     manifest.cpp
     protocol.cpp
     dev_access.cpp
+    unpack.cpp
+    ${zstd_decoder_sources}
     "${monocypher_SOURCE_DIR}/src/monocypher.c"
     "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c"
 )
+set_source_files_properties(${zstd_decoder_sources} PROPERTIES
+    COMPILE_DEFINITIONS "ZSTD_DISABLE_ASM=1;ZSTD_LEGACY_SUPPORT=0")
 add_library(av_installer_common STATIC ${installer_common_sources})
 add_library(av_installer_common_client STATIC ${installer_common_sources})
 target_include_directories(av_installer_common_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-    PRIVATE "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
+    PRIVATE "${zstd_src_SOURCE_DIR}/lib" "${zstd_src_SOURCE_DIR}/lib/common" "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
 target_link_libraries(av_installer_common_client PRIVATE bcrypt winhttp nlohmann_json::nlohmann_json)
 set_property(TARGET av_installer_common PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_include_directories(av_installer_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-    PRIVATE "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
+    PRIVATE "${zstd_src_SOURCE_DIR}/lib" "${zstd_src_SOURCE_DIR}/lib/common" "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
 target_link_libraries(av_installer_common PRIVATE bcrypt winhttp nlohmann_json::nlohmann_json)
 if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(av_installer_common PRIVATE
