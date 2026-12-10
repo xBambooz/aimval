@@ -339,7 +339,9 @@ function remote(stage) {
     const flags = ['-o', 'BatchMode=yes', '-i', sshKey];
     const root = '/var/www/aimval';
     const slot = `${root}/.publish-lock`;
-    const ssh = command => execFileSync('ssh', [...flags, login, command], { encoding: 'utf8' });
+    // The Dev manifest passed 1 MB of base64 on 2026-12-10, so readback needs a larger buffer.
+    const ssh = command => execFileSync('ssh', [...flags, login, command],
+        { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     const upload = (sources, path) => execFileSync('scp', [...flags,
         ...sources, `${login}:${path}`], { cwd: stage });
     ssh(`mkdir ${slot}`);

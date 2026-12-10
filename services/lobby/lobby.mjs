@@ -60,11 +60,12 @@ async function readBody(request) {
     throw new RequestError(400, 'Expected a JSON object');
 }
 
-function reply(response, status, body) {
+function reply(response, status, body, headers = {}) {
     if (response.destroyed) return;
     response.writeHead(status, {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
+        ...headers,
         'X-Content-Type-Options': 'nosniff',
         ...(status === 413 && { Connection: 'close' })
     }).end(JSON.stringify(body));
@@ -164,6 +165,20 @@ export function createLobby({
         if (!info) throw new RequestError(404, 'Room closed or code unknown');
         if (info.humans >= info.capacity) throw new RequestError(409, 'The arena is full');
         return info;
+    }
+
+    // Public player count for the website: humans waiting in parties, humans in a match and the
+    // arena. Cached for 10 s so page refreshes never add load. No names, codes or maps leave here.
+    const onlineCacheMs = 10_000;
+    let onlineCache = { at: 0, value: 0 };
+    async function onlineCount() {
+        if (now() - onlineCache.at < onlineCacheMs) return onlineCache.value;
+        let players = 0;
+        for (const entry of codes.values()) players += entry.players?.size ?? 0;
+        const standing = await arena();
+        players += Number.isSafeInteger(standing?.humans) ? standing.humans : 0;
+        onlineCache = { at: now(), value: players };
+        return players;
     }
 
     function nextCode() {
@@ -703,8 +718,13 @@ export function createLobby({
     }, async (request, response) => {
         const partyRoute = request.url === '/aimval/lobby/party';
         const healthRoute = request.method === 'GET' && request.url === '/aimval/lobby/health';
-        if (!rateAllowed(request, healthRoute ? 'health' : partyRoute ? 'party' : 'room')) {
+        const onlineRoute = request.method === 'GET' && request.url === '/aimval/lobby/online';
+        if (!rateAllowed(request, healthRoute || onlineRoute ? 'health' : partyRoute ? 'party' : 'room')) {
             return reply(response, 429, { error: 'Too many requests' });
+        }
+        if (onlineRoute) {
+            const players = await onlineCount();
+            return reply(response, 200, { players }, { 'Cache-Control': 'public, max-age=10' });
         }
         if (healthRoute) {
             statusRequest ??= queryGameStatus(address, gamePort).then(JSON.parse)

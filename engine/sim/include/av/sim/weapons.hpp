@@ -190,13 +190,14 @@ struct WeaponState {
     double zoomDuration = 0;
     double lastRun = -1;
     double runStart = -1;
-    WeaponDecay movementHip, movementZoom;
+    WeaponDecay movementHip, movementZoom, movementBurst;
     double movementError = 0;
+    double movementBurstError = 0; // Classic right click burst only.
     double landingTime = -1;
     double landingSpeed = 0;
     bool wasGrounded = true;
     unsigned stance = 0;
-    SprayState hip, zoom;
+    SprayState hip, zoom, burst;
     ViewAngles shotRecoil{}, cameraRecoil{}; // Radians.
 };
 

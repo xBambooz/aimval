@@ -131,6 +131,39 @@ StanceValues movement_caps(const json& movement, double runSpeed, double ropeSca
     return result;
 }
 
+WeaponCurve burst_curve(std::initializer_list<WeaponKey> keys)
+{
+    return WeaponCurve(keys);
+}
+
+// port: BasePistol.json (VALORANT 13.09 export, openVaim has no Classic right click):
+// FiringStateBurst (FiringRate 2.22, ProjectilesPerShot 3, ResourcesConsumedPerShot 3,
+// ErrorRetries 5) and BurstStability_GEN_VARIABLE. Recoil, camera and yaw settings are the
+// hip ones; the firing error, state multiplier, recovery and movement curves are the burst's.
+void read_classic_burst(WeaponDefinition::Model& model)
+{
+    using enum CurveInterpolation;
+    FireModel burst = model.hip;
+    burst.spread.curve = burst_curve({{0, 1.9, constant, 0, 0}, {1, 2.4, constant, 0, 0},
+                                      {1.4, 6.0, linear, 0, 0}});
+    burst.spread.state = {1, 1, 1, 0.9, 1, 1, 1};
+    burst.spread.adsMult = {1, 1, 1, 1, 1, 1, 1};
+    burst.spread.adsAdd = {0, 0, 0, 0, 0, 0, 0};
+    burst.recovery = burst_curve({{0, 0, linear, 0, 0}, {0.05, 0.1, linear, 0, 0}});
+    model.burst = std::move(burst);
+    MovementErrorModel move = model.move;
+    move.move[0] = burst_curve({{0, 0, linear, 0, 0}, {0.03, 0.1, linear, 0, 0}});
+    move.move[1] = burst_curve({{0.601, 1.5, constant, 3.6288788, 0}});
+    move.move[2] = burst_curve({{0, 0.2, linear, 0, 0}});
+    move.move[3] = burst_curve({{0, 0, cubic, 0, 0}});
+    for (auto& curve : move.tag) {
+        curve.clear();
+    }
+    move.land.clear();
+    model.burstMove = std::move(move);
+    model.altFireRate = 2.22;
+}
+
 WeaponDefinition read_weapon(const json& source, const json& shared, const json& movement)
 {
     WeaponDefinition weapon;
@@ -209,6 +242,7 @@ WeaponDefinition read_weapon(const json& source, const json& shared, const json&
         model->classicBurst = true;
         model->altPellets = 3;
         model->altSpread = 5;
+        read_classic_burst(*model);
     }
     constexpr auto maxPellets = static_cast<int>(std::tuple_size_v<decltype(WeaponShot::pellets)>);
     if (weapon.magazineSize <= 0 || !(weapon.fireRate > 0) || !(weapon.zoomFireRate > 0)
