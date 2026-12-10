@@ -1566,3 +1566,31 @@ TEST_CASE("The shipped impact manifest names known surfaces, layers every clip p
     CHECK(near_mix.gain > 0.5f);
     CHECK(far_mix.gain == 0);
 }
+
+TEST_CASE("Audio bus limiter passes quiet mixes and keeps loud mixes under full scale")
+{
+    const auto path = test::root / "build/validation/limiter-tone.wav";
+    fs::create_directories(path.parent_path());
+    std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 2);
+    for (std::size_t frame = 0; frame < tone.size() / Mixer::channels; ++frame) {
+        const float value = .6f * std::sin(6.2831853f * 440.f * float(frame) / Mixer::sample_rate);
+        tone[frame * 2] = tone[frame * 2 + 1] = value;
+    }
+    REQUIRE(av::audio::write_wave(path, tone));
+    const auto peak = [&](int voices, float gain) {
+        Mixer mixer;
+        for (int i = 0; i < voices; ++i) REQUIRE(mixer.play(path, gain));
+        std::vector<float> samples(Mixer::sample_rate * Mixer::channels / 4);
+        REQUIRE(mixer.render(samples));
+        float result = 0;
+        for (const float sample : samples) result = (std::max)(result, std::abs(sample));
+        return result;
+    };
+    // One voice at .6 sits under the knee and passes unchanged.
+    CHECK(peak(1, 1.f) == doctest::Approx(.6f).epsilon(.001));
+    // Four voices sum to 2.4. The bus bends toward full scale and never reaches it.
+    const float loud = peak(4, 1.f);
+    CHECK(loud > .9f);
+    CHECK(loud < 1.f);
+    fs::remove(path);
+}
