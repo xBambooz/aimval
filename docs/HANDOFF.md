@@ -1,5 +1,14 @@
 # Handoff
 
+## Spec E1 scene smokes 2026-12-10 (branch t3/spec-e1, WIP, not yet merged into dev)
+
+- Step 1 done: `data/rulesets/smokes.json` (Omen, Clove, Brimstone, Jett; per-row source). Clove and Brimstone radius provisional. Game SmokeDuration is Omen 14.7 and Clove 13.5, not the spec's 15 and 14.
+- Steps 2 and 3 done: scene `smokes: [{agent,x,y,z,delay}]` parsed and validated (`duel_setup.cpp`), armed per round in `duels.cpp` (form = round start + delay), occlude `duel_can_see` (server reaction stats, Duel bot, client minimap). Wire AV19 (DuelState carries up to 6 smokes, Rust codec updated). Tests `apps/tests/duel_smokes.cpp` 7 of 7 pass; Rust codec tests pass. Known unrelated failure: "3P packs" test.
+- Step 4 WIP: client draws smokes as a tinted Jett cloud sphere (stand-in, correct radius and timing, `frame_loop.cpp` after `presentation.emplace`, tint in `drill_draw.cpp`). Omen and Clove openVaim VFX not ported. No ally and enemy colors (scene format has no side).
+- Step 5 done in HQ Dashboard (commit 2bd1f8f, local only): Smokes panel in `public/duels.mjs`, capture `scripts/capture-smokes.py`, images in `build/validation/duel-smokes-editor/`.
+- Not done: full dev build was just finished OK; Solo Duel capture of Omen and Clove forming, holding, dispersing (scene `build/validation/duel-smokes/ascent.draft.json` in the main checkout, `tools/server/local-duel.ps1 -SceneFile`), timing log, merge of `origin/dev`, Release build, `tools/check.ps1 -Fast`, merge into `dev`, push, worktree cleanup (junctions first), HQ timeline post by the lead.
+- Deploys needed: game server and lobby together (AV18 and AV19 reject each other), Dev client publish, HQ Dashboard (validation and game feed `smokes`).
+
 ## Spec B in-game HUD 2026-12-10 (branch t3/hud-b, merged into dev)
 
 - B1 done (874094da): kill banner tiers 2+ no longer land at random spots, captures `build/validation/kill-banner/after-k1.png` to `after-k6.png` and `after-sheet.png` (centered, aligned every tier, headshot on k6).

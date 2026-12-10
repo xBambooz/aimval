@@ -2829,6 +2829,24 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             const auto remote = ready ? online->remote_view() : std::nullopt;
             presentation.emplace(online->presentation(frame.map_camera, remote));
+            if (snapshot.duel) {
+                // Scene smokes (AV19). Stand-in sphere with the real radius and timing.
+                const double smoke_tick = static_cast<double>(snapshot.tick) + alpha;
+                for (const auto& smoke : snapshot.duel->smokes) {
+                    const auto* kind = online->smoke_table().find(smoke.agent);
+                    if (!kind) continue;
+                    const double age = (smoke_tick - smoke.form) * av::sim::tick_seconds;
+                    if (age < 0 || age >= kind->duration + kind->contract) continue;
+                    double scale = 1;
+                    if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);
+                    else if (age > kind->duration) scale = 1 - (age - kind->duration) / kind->contract;
+                    if (scale <= .002) continue;
+                    frame.clouds.push_back({{smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                                             smoke.position[2] / 1000.0},
+                                            kind->radius * scale, age, 0, false,
+                                            static_cast<float>(smoke.agent + 1)});
+                }
+            }
             if (remote) {
                 frame.remote_view = remote->time;
                 const auto& p = remote->player;
