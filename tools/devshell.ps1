@@ -48,6 +48,16 @@ $env:SCCACHE_DIR = $sccacheCache
 $env:SCCACHE_CACHE_SIZE = '20G'
 # Normalize the source root so separate worktrees produce identical cache keys.
 $env:SCCACHE_BASEDIRS = $root
+# Base dirs are fixed when a server starts, so give each checkout its own server
+# (same shared disk cache) instead of letting the first worktree win the port.
+$sha256 = [Security.Cryptography.SHA256]::Create()
+try {
+    $rootHash = [BitConverter]::ToUInt32(
+        $sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())), 0)
+} finally {
+    $sha256.Dispose()
+}
+$env:SCCACHE_SERVER_PORT = [string](4400 + ($rootHash % 800))
 $env:TEMP = Join-Path $root 'build/tmp'
 $env:TMP = $env:TEMP
 $null = New-Item -ItemType Directory -Force -Path @(
