@@ -215,6 +215,9 @@ struct DecorExclusions {
     std::unordered_set<std::string> ignorePawnBases;
     std::unordered_set<std::string> noCollisionNodes;
     std::unordered_set<std::string> ignorePawnNodes;
+    // Instanced mesh instances ("<mesh>#<id>", no "__c") by mesh name.
+    std::unordered_set<std::string> noCollisionIsm;
+    std::unordered_set<std::string> ignorePawnIsm;
 };
 
 const std::map<std::string, DecorExclusions, std::less<>>& decor_exclusions_map()
@@ -239,6 +242,8 @@ const std::map<std::string, DecorExclusions, std::less<>>& decor_exclusions_map(
             fill("ignorePawnBases", rules.ignorePawnBases);
             fill("noCollisionNodes", rules.noCollisionNodes);
             fill("ignorePawnNodes", rules.ignorePawnNodes);
+            fill("noCollisionIsm", rules.noCollisionIsm);
+            fill("ignorePawnIsm", rules.ignorePawnIsm);
             out.emplace(mapId, std::move(rules));
         }
         return out;
@@ -499,11 +504,14 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                     const auto base = basePos == std::string::npos
                         ? std::string_view(prefix)
                         : std::string_view(prefix).substr(0, basePos);
+                    const bool instanced = basePos == std::string::npos;
                     if (decor->noCollisionNodes.contains(prefix)
-                        || decor->noCollisionBases.contains(std::string(base))) {
+                        || decor->noCollisionBases.contains(std::string(base))
+                        || (instanced && decor->noCollisionIsm.contains(prefix))) {
                         decorNoColl = true;
                     } else if (decor->ignorePawnNodes.contains(prefix)
-                        || decor->ignorePawnBases.contains(std::string(base))) {
+                        || decor->ignorePawnBases.contains(std::string(base))
+                        || (instanced && decor->ignorePawnIsm.contains(prefix))) {
                         decorIgnPawn = true;
                     }
                 }
@@ -552,6 +560,15 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
         visit(visit, root, {}, identity);
     }
     lift_overlapping_surfaces(meshes);
+    // Dev aid: AIMVAL_ART_LOG=<file> lists every art mesh (name, world bounds, collision state).
+    if (const char* log_path = std::getenv("AIMVAL_ART_LOG"); log_path && *log_path) {
+        std::ofstream log(log_path);
+        for (const auto& item : meshes) {
+            log << item.name << ' ' << item.min.x << ' ' << item.min.y << ' ' << item.min.z << ' '
+                << item.max.x << ' ' << item.max.y << ' ' << item.max.z << ' ' << item.collision
+                << ' ' << item.decorNoCollision << ' ' << item.decorIgnorePawn << '\n';
+        }
+    }
     std::size_t triangleCount = 0;
     for (const auto& item : meshes) {
         if (item.collision) {

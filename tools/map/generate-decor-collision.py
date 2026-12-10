@@ -161,11 +161,18 @@ def main():
         ignore_pawn_bases = []
         no_coll_nodes = []
         ignore_pawn_nodes = []
+        no_coll_ism = []
+        ignore_pawn_ism = []
 
         for base in sorted(by_base.keys()):
             states = mesh_states.get(base)
             if not states:
-                continue
+                # Instanced static mesh actors export no StaticMesh or BodyInstance, so the
+                # mesh asset's own BodySetup (found by the actor's base name) is the only fact.
+                info = sm_info.get(base)
+                if info is None:
+                    continue
+                states = {classify_collision(info[0], info[1], None, info[0], info[2])}
             if states == {"none"}:
                 no_coll_bases.append(base)
             elif "solid" not in states:
@@ -190,11 +197,26 @@ def main():
                         else:
                             ignore_pawn_nodes.append(best)
 
+        # Instanced mesh instances (GLB nodes named "<mesh>#<id>", no "__c") export no component
+        # data, so they take the mesh asset's own BodySetup, whatever the base's other instances use.
+        done = set(no_coll_bases) | set(ignore_pawn_bases)
+        for base, nodes in by_base.items():
+            info = sm_info.get(base)
+            if info is None or base in done or not any("__c" not in prefix for prefix, _ in nodes):
+                continue
+            state = classify_collision(info[0], info[1], None, info[0], info[2])
+            if state == "none":
+                no_coll_ism.append(base)
+            elif state == "pawn_only":
+                ignore_pawn_ism.append(base)
+
         result[map_id] = {
             "noCollisionBases": sorted(set(no_coll_bases)),
             "ignorePawnBases": sorted(set(ignore_pawn_bases)),
             "noCollisionNodes": sorted(set(no_coll_nodes)),
             "ignorePawnNodes": sorted(set(ignore_pawn_nodes)),
+            "noCollisionIsm": sorted(set(no_coll_ism)),
+            "ignorePawnIsm": sorted(set(ignore_pawn_ism)),
         }
         print(
             f"{map_id:10s}: noCollBases={len(no_coll_bases):3d} ignorePawnBases={len(ignore_pawn_bases):3d} "
