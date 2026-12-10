@@ -256,6 +256,8 @@ Searched and not found: openVaim (`.upstream/open-aim` `app/site/next/js`, `app/
 
 AimVal: Duels learn of damage from `HitEvent` with `victim == seat` (`apps/client/online_session.cpp`, drives `DrillShotEffects::damage_from` for the HUD) and Drills from `DrillEnemyShot` (`apps/client/drill_session.cpp`). The model is `HitRollShake` in `engine/render/viewmodel/procedural.hpp`; it feeds the same camera roll and pitch path as `LandingCameraShake`.
 
+Implemented 2026-12-09: `hit_roll_kind(weapon, headshot)` picks the class (Odin headshot plays the Rifle roll, any other Odin hit the machine gun roll, Ares has no body roll), `HitRollShake::on_hit` holds the 0.75 s gap (started only by a played roll) and `on_land_tagged` plays the landing roll scaled by the landing curve. Blend in and out multiply as in a UE legacy shake, pitch and yaw are constant offsets at full scale 1, the roll keeps its amplitude with a random sign per hit. `CameraShakeDamageScalar` is not used (not proven). Both sessions call it from the hit that lands on the local player, and `camera()` adds the pitch, yaw and roll to the view. Capture: `tools/ui/capture-victim-camera.ps1` (`AIMVAL_TEST_HITROLL`) saves a still before the roll and one at its 0.05 s peak. No server or protocol change: the roll is client side and only reads the existing `HitEvent` and `DrillEnemyShot`.
+
 ## Weapon inspect
 
 - `docs/PRELUDE_INSPECT_SPEC.md` is stale for this baseline. Both sessions now start gun
