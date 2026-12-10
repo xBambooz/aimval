@@ -90,6 +90,23 @@ for face in bm.faces:
         small.extend(island)
 bmesh.ops.delete(bm, geom=small, context='FACES')
 bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+
+# Close the open rims. Cutting the right arm out leaves a slit down the torso flank, and the mirrored
+# left arm only meets it within centimetres (nearest rim vertices 0.04 to 0.66 model units apart), so
+# both rims stay open edges. A raised or bent arm then shows the gap as a tear. Capping each rim
+# gives watertight shells; the arm cap hides inside the body, the flank patch seals the torso.
+rim = [e for e in bm.edges if len(e.link_faces) == 1]
+filled = bmesh.ops.holes_fill(bm, edges=rim, sides=1024)['faces']
+uv_layer = bm.loops.layers.uv.active
+fresh = set(filled)
+for face in filled:
+    for loop in face.loops:
+        donor = next((other for other in loop.vert.link_loops if other.face not in fresh), None)
+        if donor is not None and uv_layer is not None:
+            loop[uv_layer].uv = donor[uv_layer].uv.copy()
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
+print('RIM closed', len(rim), 'edges with', len(filled), 'faces,', len(open_edges), 'open edges left')
 bm.to_mesh(mesh)
 bm.free()
 
