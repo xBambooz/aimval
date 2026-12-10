@@ -507,9 +507,8 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     // The importer appends the per-object bake after those merged bits ("batchBits" splits the
     // two sets). Upstream merges instances into texture array clusters and adds material variant
     // suffixes, so only 163 of 357 merged names match an AimVal group and 88.7 percent of map
-    // triangles never received bits. Every source node is its own object bit, so a group takes
-    // the bits of the objects it draws, and the union of both sets covers the holes either bake
-    // has on its own. An instance that the object bake does not list keeps no object bits.
+    // triangles never received bits. Use object bits for fully covered groups, and keep the
+    // merged batch bits as a fallback for groups with missing source nodes.
     std::unordered_map<std::string, std::vector<unsigned>> pvs_indices;
     std::unordered_map<std::string, unsigned> pvs_object_bits;
     std::unordered_map<std::string, std::vector<unsigned>> pvs_objects;
@@ -601,13 +600,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             match != pvs_indices.end()) {
             indices = match->second;
         }
-        // Object bits: the union is safe because the batch fold below adds the coarser merged
-        // masks, so a group is hidden only when neither bake saw any of its geometry. Only the
-        // per-object bit is used: the bake's object to batch fold points at the merged texture
-        // array clusters, whose bits cover the whole map and would keep every group visible.
-        // The bake leaves some source nodes out, and a partial group would then cull on the
-        // nodes it does know while a missing node is the visible one, so a group takes object
-        // bits only when every instance in it is in the object bake.
+        // A partial object list could hide a visible instance omitted from the bake.
         std::vector<unsigned> object_indices;
         bool object_complete = true;
         for (const auto& instance : instances) {
@@ -620,7 +613,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             }
         }
         if (object_complete) {
-            indices.insert(indices.end(), object_indices.begin(), object_indices.end());
+            indices = std::move(object_indices);
         }
         std::ranges::sort(indices);
         indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
