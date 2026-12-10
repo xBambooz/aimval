@@ -87,6 +87,12 @@ Options parse(int argc, wchar_t** argv)
             }
         } else if (flag == L"--hold-bench-poses") {
             result.hold_bench_poses = true;
+        } else if (flag == L"--pvs-eyes") {
+            const auto value = number(arg());
+            if (value < 8 || value > 2000) {
+                throw std::runtime_error("--pvs-eyes must be between 8 and 2000");
+            }
+            result.pvs_eyes = value;
         } else if (flag == L"--viewmodel") {
             result.viewmodel = arg();
             if (result.viewmodel.empty()) {
