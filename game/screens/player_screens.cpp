@@ -1382,7 +1382,7 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     if (target && target->GetTagName() == "input") {
         if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) {
             if (screen_ == Screen::duel_lobby && target->GetId() == "duel-chat-input") {
-                send_lobby_chat();
+                // The change event RmlUi raises for Enter sends the message and keeps the focus.
             } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
                 menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
