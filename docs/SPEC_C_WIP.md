@@ -1,0 +1,21 @@
+# Spec C 2026-12-09c, work in progress
+
+Branch t3/render-stability-c (WIP, nothing merged to dev, nothing verified end to end).
+
+## C1 shadow pop
+- Offscreen A/B (ascent, 120 fps, 180 frames, forward walk): base, cascade_reuse=0, caster_cull=0, depth_stream=0, no far cache, no cascades all give identical step stats. Cascades are engaged (4 shadow passes; 1 with --no-shadow-cascades). The pop did not reproduce offscreen, so no cause is established.
+- Added render_ab switch `caster_cull` (default on) in static_map.cpp.
+- Next: reproduce live (--auto-walk, PrintWindow sequence), then A/B each switch.
+
+## C2 blur and jitter in third person
+- Code fact, not a verified cause: devtools frame_loop builds the 3P self model from the latest tick state while the camera uses an interpolated pose.
+- Added MovementPose::crouch, MovementRules::interpolate fills it, OnlineSession::render_pose(alpha) and DrillSession::render_pose(alpha). The devtools frame_loop edit and the trace A/B are NOT done.
+
+## C3 decor collision
+- tools/map/generate-decor-collision.py: a mesh with a solid profile but no simple collision (no AggGeom and not complex-as-simple) becomes ignorePawn; glob now *_Art*.json. data/map_decor_collision.json regenerated (jam +51, triad +20, others more). Built and loads.
+- aimval_tests --walk-spot <collision.json> x y z yaw_deg ticks [unfiltered] added in apps/tests/sim_trace.cpp.
+- Open: Lotus A tree rocks (Rock_5_SmChunkB, ISM instances with stripped export, mesh is complex-as-simple) are not covered; walk traces there showed at most 0.12 m rise. Haven C cable not identified (Tech_4_RebelExposedCableA is complex-as-simple, at -137,11.7,-24, not near C site). Lotus C mound rubble was already ignorePawn.
+- Not done: before/after rise traces, unit test, --check-scenes counts, server redeploy (required once merged).
+
+## C4 refocus hang
+- Evidence only: Application Hang events for aimval.exe including 2026-12-09 21:29 on 0.1.0-dev.de793c989f11 (after the earlier fix); installed logs have no watchdog lines, so the hang is outside the covered waits. Candidate untested: latency.configure on focus change in frame_loop.cpp. No repro or dump yet.

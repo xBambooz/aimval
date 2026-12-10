@@ -321,11 +321,42 @@ int check_maps()
     return 0;
 }
 
+// Dev aid: aimval_tests --walk-spot <collision.json> <x> <y> <z> <yaw degrees> <ticks> [unfiltered]
+// walks a pawn forward from a spot with the real movement rules and prints the feet height per
+// tick plus the largest rise over the start height (decor collision checks).
+int walk_spot(int argc, char** argv)
+{
+    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json");
+    const bool filtered = !(argc >= 9 && std::string_view(argv[8]) == "unfiltered");
+    const auto world = CollisionWorld::load_map(argv[2], {}, filtered);
+    PlayerState player;
+    player.position = {std::stod(argv[3]), std::stod(argv[4]), std::stod(argv[5])};
+    player.view.yaw = std::stod(argv[6]) / radiansToDegrees;
+    const int ticks = std::stoi(argv[7]);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    const MovementInput input{1, 0, player.view, false, false, false};
+    double top = player.position.y;
+    double low = player.position.y;
+    for (int tick = 0; tick < ticks; ++tick) {
+        rules.step(player, input, world, modifiers);
+        top = std::max(top, player.position.y);
+        low = std::min(low, player.position.y);
+        std::cout << tick << ' ' << player.position.x << ' ' << player.position.y << ' '
+                  << player.position.z << '\n';
+    }
+    std::cout << "rise " << top - player.position.y << " maxAboveStart "
+              << top - std::stod(argv[4]) << " minBelowStart " << std::stod(argv[4]) - low << '\n';
+    return 0;
+}
+
 }
 
 int main(int argc, char** argv)
 {
     try {
+        if (argc >= 8 && std::string_view(argv[1]) == "--walk-spot") {
+            return walk_spot(argc, argv);
+        }
         if (argc >= 2 && std::string_view(argv[1]) == "--trace") {
             if (argc == 3 || (argc == 4 && std::string_view(argv[3]) == "--benchmark")) {
                 return replay_trace(argv[2], argc == 4);
