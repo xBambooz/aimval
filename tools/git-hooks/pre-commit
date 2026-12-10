@@ -1,0 +1,11 @@
+#!/bin/sh
+# Rejects a commit whose staged docs/HANDOFF.md is over 15 KB, so the file every lead and
+# worker reads stays small. Enable once per clone: git config core.hooksPath tools/git-hooks
+limit=15360
+size=$(git cat-file -s :docs/HANDOFF.md 2>/dev/null) || exit 0
+if [ "$size" -gt "$limit" ]; then
+  echo "docs/HANDOFF.md is $size bytes, the limit is $limit." >&2
+  echo "Move finished sections to the top of docs/HANDOFF_HISTORY.md; keep state, open items and the next action." >&2
+  exit 1
+fi
+exit 0
