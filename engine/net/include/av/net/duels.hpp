@@ -17,7 +17,7 @@ struct DuelSide {
     std::vector<sim::Vec3> checkedSpawns;
 };
 
-// A smoke authored in the Duel editor. delay is seconds from round start, 0 is already formed.
+// A smoke authored in the Duel editor. delay is seconds from round start, 0 forms at round start.
 struct DuelSmoke {
     std::uint8_t agent = 0;
     sim::Vec3 position{};

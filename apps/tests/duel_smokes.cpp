@@ -1,5 +1,6 @@
 #include "av/core/json.hpp"
 #include "av/net/duels.hpp"
+#include "av/net/map_assets.hpp"
 #include "av/net/snapshots.hpp"
 
 #include <doctest/doctest.h>
@@ -22,7 +23,7 @@ nlohmann::json scene_doc(nlohmann::json smokes)
         {"sides", {{"attacker", {{"spawn", {{"area", {{0, 0, 5}, {0, 0, 5}}}, {"yaw", {0, 0}}}}}},
                    {"defender", {{"spawn", {{"area", {{0, 0, -5}, {0, 0, -5}}}, {"yaw", {0, 0}}}}}}}}};
     if (!smokes.is_null()) scene["smokes"] = std::move(smokes);
-    return {{"map", "ascent"}, {"revision", 1}, {"setups", {scene}}};
+    return {{"map", "ascent"}, {"revision", 1u}, {"setups", {scene}}};
 }
 
 struct Floor {
@@ -176,9 +177,8 @@ TEST_CASE("The duel room arms scene smokes at round start and snapshots carry th
     (void)room->step(10, moves);
     const auto state = *room->duel_state();
     REQUIRE(state.smokes.size() == 2);
-    const auto expand = net::smoke_ticks(rules->smokes.find(state.smokes[0].agent)->expand);
-    // Delay 0 is already formed at round start (tick 10).
-    CHECK(state.smokes[0].form == 10 - expand);
+    // Delay 0 starts forming at round start (tick 10).
+    CHECK(state.smokes[0].form == 10);
     CHECK(state.smokes[1].form == 10 + 2 * net::tickRate);
     CHECK(state.smokes[0].position == std::array<std::int32_t, 3>{0, 1000, 0});
 

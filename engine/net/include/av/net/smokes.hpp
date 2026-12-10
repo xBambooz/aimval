@@ -35,8 +35,8 @@ struct SmokeTable {
     }
 };
 
-// A smoke as the server and clients agree on it: absolute tick the smoke finishes forming
-// (a smoke placed with delay 0 is already formed at round start, so form = round start - expand).
+// A smoke as the server and clients agree on it: absolute tick the smoke starts forming
+// (a smoke placed with delay 0 starts forming at round start).
 struct SmokeInstance {
     std::uint8_t agent = 0;
     sim::Vec3 position{};
