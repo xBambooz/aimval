@@ -38,8 +38,11 @@ inline ShadowCascade fit_shadow_cascade(unsigned index, FXMMATRIX view, CXMMATRI
 {
     BoundingFrustum slice;
     BoundingFrustum::CreateFromMatrix(slice, projection, true);
-    slice.Near = index == 0 ? camera_near : cascade_blend_start(index - 1);
-    slice.Far = cascade_splits[index];
+    // CreateFromMatrix(rhcoords) gives a frustum along -z with negative Near and Far, the way a
+    // right handed view space looks. Positive values put the slice behind the camera, mirrored
+    // through the eye, so receivers in front fell out of the fit as the camera moved.
+    slice.Near = -cascade_splits[index];
+    slice.Far = -(index == 0 ? camera_near : cascade_blend_start(index - 1));
     const auto camera_to_light = XMMatrixInverse(nullptr, view) * light;
     std::array<XMFLOAT3, 8> corners;
     slice.GetCorners(corners.data());

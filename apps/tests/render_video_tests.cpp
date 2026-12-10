@@ -341,12 +341,21 @@ TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap"
     const BoundingBox map_bounds{{0, 0, 0}, {100, 100, 100}};
     for (unsigned index = 0; index < cascade_splits.size(); ++index) {
         const auto fit = fit_shadow_cascade(index, view, projection, shadow_light_view(sun), map_bounds);
-        BoundingFrustum slice;
-        BoundingFrustum::CreateFromMatrix(slice, projection, true);
-        slice.Near = index ? cascade_blend_start(index - 1) : camera_near;
-        slice.Far = cascade_splits[index];
-        std::array<XMFLOAT3, 8> corners;
-        slice.GetCorners(corners.data());
+        // The slice sits in front of the camera: a right handed view looks down -z. Built from
+        // the projection's own half angles, not from the frustum type under test.
+        const float near_distance = index ? cascade_blend_start(index - 1) : camera_near;
+        const float far_distance = cascade_splits[index];
+        const float half_x = 1.f / XMVectorGetX(projection.r[0]);
+        const float half_y = 1.f / XMVectorGetY(projection.r[1]);
+        std::vector<XMFLOAT3> corners;
+        for (const float distance : {near_distance, far_distance}) {
+            for (const float sx : {-1.f, 1.f}) {
+                for (const float sy : {-1.f, 1.f}) {
+                    corners.push_back({sx * half_x * distance, sy * half_y * distance, -distance});
+                }
+            }
+        }
+        corners.push_back({0, 0, -.5f * (near_distance + far_distance)});
         for (const auto& corner : corners) {
             const auto world = XMVector3TransformCoord(XMLoadFloat3(&corner),
                                                        XMMatrixInverse(nullptr, view));

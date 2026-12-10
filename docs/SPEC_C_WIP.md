@@ -54,3 +54,20 @@ Scene counts: `--check-drafts` 143/143 before (dev rules via AIMVAL_DECOR_COLLIS
 - procdump is not installed (not installed by me); the script uses `rundll32 comsvcs.dll, MiniDump <pid> <file> full`. No dump was taken because nothing hung.
 - Unproven suspect: `latency.configure` (NvAPI_D3D_SetSleepMode) on the main thread at every focus change in frame_loop.cpp while the render thread calls NvAPI_D3D_Sleep. Not changed, since no stack shows it.
 - Windows logged 6 Application Hang events for aimval.exe (2026-12-08 13:45 to 2026-12-09 21:29), none with stacks.
+
+## Update 2026-12-10 (C1 map shadow pop, fixed)
+
+Repro: rook, `tools/render/shadow-pop-capture.ps1 -Map rook -Spawn '19.1,4,-29.4' -Yaw 1.5708 -Walk left -WalkPitch -5 -Seconds 2.5 -Crop '0,700,2560,1250'`, 240 fps fixed step dump. At frame 223 a large lit floor shadow on the right vanishes in one frame while the camera moves smoothly (step 5.2 luma against a median of 2.3). Lotus and Ascent paths did not show it.
+
+Evidence (one variable per run, same deterministic path, build/validation/shadow-pop):
+- No pop change with caster_cull=0 (pixel identical to base), cascade_reuse=0, depth_stream=0 or the far cache off (shadow-pop.py contrib transient 1.48 in all five).
+- `--no-shadow-cascades` (single map shadow) removes the pop (transient 0.30). Dev switches skip_c0 (pixels of cascade 0 use cascade 1) removed it (step 2.32); skip_c1 kept it (5.22). Cascade depth stats per frame (coverage and mean) are smooth across the pop, so the depth content does not change; the fit matrix moves by texels only.
+- A shader debug view (out of range cascade coordinates in black) showed the vanished region leaving the cascade 0 box at frame 223, and far floor patches outside the box earlier in the walk.
+
+Cause: `fit_shadow_cascade` set `BoundingFrustum::Near` and `Far` to positive distances after `CreateFromMatrix(..., rhcoords=true)`. DirectXMath returns negative Near and Far for right handed coordinates (the view looks down -z), so the slice was the point mirror of the real slice behind the camera. The box only covered the real slice near the eye; receivers in front left the box while moving and the clamped sampler returned lit. The old unit test built its corners with the same sign, so it passed.
+
+Fix: `engine/render/src/shadow_cascades.hpp` uses `Near = -split` and `Far = -start`. The unit test now builds the slice corners from the projection's half angles in -z and also checks the slice center; it fails 52 assertions with the old sign and passes with the fix.
+
+After (same path, build/validation/shadow-pop/rook-p2-before-after.png and .json): contrib transient max 1.48 to 0.32, step at 222 to 223 5.2 to 2.34, no out of range coordinates in any frame of the debug run. The remaining spikes at frames 255 to 258 are the end of the walk (no shadow runs show it too).
+
+Frame time (fps-ab.ps1 drill-sweep, ascent drill, 5 runs each, interleaved, build/validation/shadow-pop/fps-ab.log): fixed p50 1.321 ms (median of runs; range 1.308 to 1.339), old fit 1.268 ms (1.258 to 1.270). The fix costs about 0.05 ms (4 percent) because the cascades now draw the casters of the real slice, which the mirrored slice partly skipped. The earlier fps gains (reuse, caster cull, depth stream) are untouched.
