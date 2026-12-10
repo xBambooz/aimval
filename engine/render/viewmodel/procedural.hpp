@@ -101,6 +101,67 @@ private:
     bool active_{};
 };
 
+// VALORANT victim camera hit rolls (BasePawn.ShouldAimPunch, damage type OnHitHeadshotCameraMod,
+// LandWhileTaggedHitRollEffect; docs/PARITY_SPECS_2026-12-09.md, Victim camera).
+enum class HitRollKind : std::uint8_t { none, rifle, pistol, shotgun, machine_gun, land_tagged };
+
+struct HitRollParams {
+    float duration;
+    float blend_in;
+    float blend_out;
+    float pitch_deg;
+    float yaw_deg;
+    float roll_deg;
+};
+
+[[nodiscard]] const HitRollParams& hit_roll_params(HitRollKind kind);
+
+// Roll class a bullet hit plays on the victim. Only headshots roll, except that Odin rolls on every hit:
+// a headshot plays the rifle roll and any other hit the machine gun roll (BasePawn.ShouldAimPunch).
+[[nodiscard]] HitRollKind hit_roll_kind(std::string_view weapon, bool headshot);
+
+// Camera pitch, yaw and roll offsets in radians (pitch positive looks up).
+class HitRollShake {
+public:
+    struct Sample {
+        float pitch_rad{};
+        float yaw_rad{};
+        float roll_rad{};
+    };
+
+    // BasePawn MinimumTimeBetweenCameraHitRolls.
+    static constexpr float kMinSecondsBetweenHitRolls = 0.75f;
+
+    void reset();
+    // Plays the hit roll for a bullet that hit the local player. phase in [0, 1) picks the roll direction
+    // (below 0.5 rolls one way, otherwise the other). Returns whether a roll started.
+    bool on_hit(std::string_view weapon, bool headshot, float phase);
+    // Comp_CharacterFalling: landing while slowed by a hit tag, scaled by the landing curve.
+    void on_land_tagged(float land_speed_mps, float phase);
+    void advance(float dt);
+    [[nodiscard]] Sample sample() const;
+    [[nodiscard]] bool active() const { return hit_.active || land_.active; }
+    // Uniform [0, 1) from the shake's own generator, for the phase arguments.
+    [[nodiscard]] float next_phase();
+
+private:
+    struct Slot {
+        HitRollKind kind{HitRollKind::none};
+        float elapsed{};
+        float scale{};
+        float phase{};
+        bool active{};
+    };
+    static void start(Slot& slot, HitRollKind kind, float scale, float phase);
+    static void step(Slot& slot, float dt);
+    static void add(const Slot& slot, Sample& out);
+
+    Slot hit_;
+    Slot land_;
+    float since_hit_roll_{kMinSecondsBetweenHitRolls};
+    std::uint32_t rng_{0x9e3779b9u};
+};
+
 // Melee airborne lift and pitch response (melee-landing.mjs).
 class MeleeAirborneState {
 public:

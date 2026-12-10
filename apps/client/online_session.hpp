@@ -204,6 +204,7 @@ private:
     av::sim::PlayerState previous_movement_;
     av::vm::AimSway aim_spring_;
     av::vm::LandingCameraShake land_shake_;
+    av::vm::HitRollShake hit_roll_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
     std::array<int, 2> auto_move_{};
     DrillShotEffects shot_effects_;

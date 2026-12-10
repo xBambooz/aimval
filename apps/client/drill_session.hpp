@@ -368,6 +368,9 @@ public:
     [[nodiscard]] bool script_seeing_target() const { return script_target_since_.has_value(); }
     static constexpr unsigned spray_shots = 15;
     [[nodiscard]] unsigned script_shots() const { return static_cast<unsigned>(result().shots); }
+    // AIMVAL_TEST_HITROLL capture aid: 1 once the still before the roll may be taken, 2 while the headshot roll
+    // is held at its peak.
+    [[nodiscard]] unsigned hit_roll_test_stage() const { return hit_roll_test_; }
 
     // port: app/site/local/weapon-loadout.mjs (select, held) @f74986c
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
@@ -453,6 +456,7 @@ private:
     av::sim::WeaponState previous_weapon_;
     av::vm::AimSway aim_spring_;
     av::vm::LandingCameraShake land_shake_;
+    av::vm::HitRollShake hit_roll_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
     std::array<int, 2> auto_move_{};
     bool auto_fire_{};
@@ -462,6 +466,7 @@ private:
     std::array<bool, 5> ability_edge_{}; // C, Q, E, X, weapon select.
     std::uint64_t previous_shots_{};
     bool script_fire_{}, script_walk_{}, script_ads_{};
+    unsigned hit_roll_test_{};
     std::optional<double> script_target_since_;
     std::unique_ptr<std::ofstream> walk_log_;
 };
