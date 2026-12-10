@@ -7,6 +7,7 @@
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/duels.hpp"
+#include "av/net/smokes.hpp"
 #include "av/net/udp_socket.hpp"
 #include "viewmodel/procedural.hpp"
 
@@ -77,6 +78,7 @@ public:
     }
     [[nodiscard]] std::string status() const;
     [[nodiscard]] const av::net::Client& client() const { return client_; }
+    [[nodiscard]] const av::net::SmokeTable& smoke_table() const { return smoke_table_; }
     [[nodiscard]] const av::sim::MovementRules& rules() const { return rules_; }
     [[nodiscard]] const std::string& mode() const { return connection_.mode; }
     [[nodiscard]] const std::string& map() const { return connection_.map; }
@@ -200,6 +202,7 @@ private:
     av::sim::MovementRules rules_;
     av::sim::WeaponRules weapons_;
     av::net::PlayerLoadoutRules loadout_rules_;
+    av::net::SmokeTable smoke_table_;
     std::map<std::string, double, std::less<>> loadout_armor_;
     av::net::CombatLoadout loadout_;
     std::string remote_primary_weapon_{"vandal"};

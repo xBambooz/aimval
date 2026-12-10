@@ -379,6 +379,7 @@ OnlineSession::OnlineSession(RoomConnection connection, const std::filesystem::p
       weapons_(av::sim::WeaponRules::load(root / "data/rulesets/upstream-weapons.json",
                                           root / "data/rulesets/upstream.json")),
       loadout_rules_(DrillLoadoutRules::load(root / "data/rulesets/player-loadout.json")),
+      smoke_table_(av::net::SmokeTable::load(root / "data/rulesets/smokes.json")),
       loadout_(weapons_, loadout_rules_),
       client_(connection_.token, [this](auto state, const auto& input) {
           return predict(state, input);
@@ -1143,7 +1144,9 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
                            active_remote->player.z};
         target.crouchAmount = active_remote->crouch;
         const auto* world = connection_.terrain ? &connection_.terrain->projectiles : nullptr;
-        direct_sight = av::net::duel_can_see(world, rules_, viewer, target);
+        direct_sight = av::net::duel_can_see(world, rules_, viewer, target,
+            av::net::defaultSightConfig,
+            av::net::snapshot_smokes(snapshot.duel, smoke_table_, snapshot.tick));
     }
     enemy_visible_on_minimap_ = sight_tracker_.update(snapshot.tick, direct_sight);
     if (!opponent_death_age()) {

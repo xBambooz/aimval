@@ -198,6 +198,13 @@ AvSnapshot to_av_snapshot(const Snapshot& s)
         std::copy(d.deathRegion.begin(), d.deathRegion.end(), dst.death_region);
         std::copy(d.deathDamage.begin(), d.deathDamage.end(), dst.death_damage);
         std::copy(d.deathFrom.begin(), d.deathFrom.end(), dst.death_from);
+        dst.smoke_count = static_cast<std::uint8_t>(std::min<std::size_t>(d.smokes.size(), 6));
+        for (std::size_t i = 0; i < dst.smoke_count; ++i) {
+            dst.smokes[i].agent = d.smokes[i].agent;
+            std::copy(d.smokes[i].position.begin(), d.smokes[i].position.end(),
+                      dst.smokes[i].position);
+            dst.smokes[i].form = d.smokes[i].form;
+        }
     }
     return out;
 }
@@ -255,6 +262,13 @@ Snapshot from_av_snapshot(const AvSnapshot& s)
         std::copy_n(src.death_region, 2, d.deathRegion.begin());
         std::copy_n(src.death_damage, 2, d.deathDamage.begin());
         std::copy_n(src.death_from, 2, d.deathFrom.begin());
+        for (std::size_t i = 0; i < std::min<std::size_t>(src.smoke_count, 6); ++i) {
+            DuelSmokeState smoke;
+            smoke.agent = src.smokes[i].agent;
+            std::copy_n(src.smokes[i].position, 3, smoke.position.begin());
+            smoke.form = src.smokes[i].form;
+            d.smokes.push_back(smoke);
+        }
     }
     return out;
 }
