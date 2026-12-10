@@ -762,9 +762,9 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         held_.reset();
         if (!player.ads_toggle) desired_zoom_ = 0;
         jump_ = click_ = reload_ = alternate_ = false;
-        inspect_start_.reset();
+        // An inspect that already started keeps playing while the menu blocks input (VALORANT
+        // only cancels it on a shot, reload, ADS or switch, which the checks below still do).
         crouch_last_pressed_ = crouch_toggled_ = false;
-        melee_inspect_start_ = -1;
         melee_inspect_queued_ = false;
     }
     const auto& current_duel = client_.latest().duel;
