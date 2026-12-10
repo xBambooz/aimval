@@ -666,8 +666,11 @@ av::net::PlayerState OnlineSession::predict(av::net::PlayerState state,
 {
     using namespace av::net;
     const auto& snapshot = client_.latest();
+    // The viewmodel clock is the weapon age, so a phase that skips the weapon step (result,
+    // paused, dead) still ages it or the 1P animation holds one frame until the next round.
     if (state.weapon.slot && state.weapon.health == 0) {
         predicted_shot_.reset();
+        loadout_.idle();
         return state;
     }
     if (const auto& duel = snapshot.duel) {
@@ -675,6 +678,7 @@ av::net::PlayerState OnlineSession::predict(av::net::PlayerState state,
             || (duel->phase == DuelPhase::result && duel->result.reason == DuelEnd::elimination);
         if (duel->phase != DuelPhase::freeze && duel->phase != DuelPhase::fight && !active_post_kill) {
             predicted_shot_.reset();
+            loadout_.idle();
             return state;
         }
     }
@@ -762,9 +766,9 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         held_.reset();
         if (!player.ads_toggle) desired_zoom_ = 0;
         jump_ = click_ = reload_ = alternate_ = false;
-        inspect_start_.reset();
+        // An inspect that already started keeps playing while the menu blocks input (VALORANT
+        // only cancels it on a shot, reload, ADS or switch, which the checks below still do).
         crouch_last_pressed_ = crouch_toggled_ = false;
-        melee_inspect_start_ = -1;
         melee_inspect_queued_ = false;
     }
     const auto& current_duel = client_.latest().duel;

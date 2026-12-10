@@ -86,7 +86,7 @@ $settings = @'
 '@
 [IO.File]::WriteAllText($settingsPath, $settings, [Text.UTF8Encoding]::new($false))
 $report = Join-Path $output "spray-$Mode.json"
-$stages = @{ 'spray8' = "vandal-$Mode-shot8.png"; 'spray' = "vandal-$Mode.png" }
+$stages = @{ 'adsequip' = "vandal-$Mode-equip.png"; 'spray8' = "vandal-$Mode-shot8.png"; 'spray' = "vandal-$Mode.png" }
 foreach ($stage in $stages.Keys) {
     $signal = [IO.Path]::ChangeExtension($report, $stage)
     if (Test-Path -LiteralPath $signal) { Remove-Item -LiteralPath $signal }
@@ -141,7 +141,7 @@ try {
     if ([SprayCapture]::GetForegroundWindow() -eq $window) {
         throw 'The capture client took foreground focus.'
     }
-    foreach ($stage in @('spray8', 'spray')) {
+    foreach ($stage in @('adsequip', 'spray8', 'spray')) {
         $signal = [IO.Path]::ChangeExtension($report, $stage)
         $timer.Restart()
         while (!$process.HasExited -and $timer.ElapsedMilliseconds -lt 300000) {
