@@ -2821,13 +2821,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 const auto& p = remote->player;
                 const auto yaw = remote->yaw;
                 av::sim::DrillBodies::Shapes storage;
-                const auto shapes = online_bodies->place(av::sim::ActorBody{},
-                    {{p.x, p.y, p.z}, yaw, 1, remote->crouch}, storage);
+                const auto pose = av::sim::DrillBodies::player_pose({p.x, p.y, p.z}, yaw, remote->crouch);
+                const auto shapes = online_bodies->place(av::sim::ActorBody{}, pose, storage);
                 if (!drill_draw->has_agents()) {
                     frame.shapes.assign(shapes.begin(), shapes.end());
                 }
                 frame.blood_anchors.push_back(
-                    blood_anchor_pose(remote_agent_id, yaw, shapes));
+                    blood_anchor_pose(remote_agent_id, pose.yaw, shapes));
                 {
                     // The agent rig uses the drill actor's +Z forward convention.
                     const auto agent_yaw = static_cast<float>(yaw + std::numbers::pi);
