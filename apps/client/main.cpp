@@ -122,6 +122,8 @@ Options parse(int argc, wchar_t** argv)
             }
             if (result.auto_walk) walk.view = result.auto_walk->view;
             result.auto_walk = walk;
+        } else if (flag == L"--auto-fire") {
+            result.auto_fire = true;
         } else if (flag == L"--auto-walk-view") {
             const double yaw = real(arg());
             const double pitch = real(arg());
@@ -378,6 +380,9 @@ Options parse(int argc, wchar_t** argv)
         (!result.play_test && result.online.solo.map.empty() && !result.join_code &&
          !result.duel_preview))) {
         throw std::runtime_error("--auto-walk needs a direction and --play-test, --solo-duel, --duel-preview or --join");
+    }
+    if (result.auto_fire && !result.auto_walk) {
+        throw std::runtime_error("--auto-fire needs --auto-walk");
     }
     if (result.agent_shot && result.map_mode != MapMode::shot) {
         throw std::runtime_error("--agent-shot requires --shot");

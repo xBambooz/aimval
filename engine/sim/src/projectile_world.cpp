@@ -213,7 +213,9 @@ ProjectileWorld ProjectileWorld::load_map(const std::filesystem::path& path, con
         for (std::size_t i = 0; i < art->triangles.size(); ++i) {
             const auto surface = art->surfaces.empty() ? ShotSurface::concrete
                 : static_cast<ShotSurface>(art->surfaces[i]);
-            geometry.push_back({art->triangles[i], surface});
+            geometry.push_back({art->triangles[i], surface, false,
+                                i < art->stepSurfaces.size() ? art->stepSurfaces[i]
+                                                             : unknown_step_surface});
         }
     } else {
         for (const auto& set : map.value("walkSets", std::vector<std::string>{"pawn", "greybox"})) {
@@ -337,12 +339,30 @@ std::optional<ProjectileHit> ProjectileWorld::raycast_solid(
                 }
                 if (auto hit = intersect_triangle(origin, direction, bestLimit, tri, id)) {
                     bestLimit = hit->distance;
-                    best = ProjectileHit{hit->distance, hit->normal};
+                    best = ProjectileHit{hit->distance, hit->normal, tri.material};
                 }
             }
         }
     }
     return best;
+}
+
+StepSurface ProjectileWorld::material_at(Vec3 point, Vec3 normal) const
+{
+    const double length = std::sqrt(collision_math::square_length(normal));
+    if (!(length > 1e-9)) {
+        return unknown_step_surface;
+    }
+    // Start a little in front of the surface so a point on or just behind it still hits, and
+    // look a little past it. A hit point is on the triangle up to quantization of the event.
+    constexpr double lead = 0.1, reach = 0.25;
+    // The reported normal may face either way, so look from both sides.
+    const Vec3 facing = normal / length;
+    for (const double side : {1.0, -1.0}) {
+        const auto hit = raycast_solid(point + facing * (lead * side), facing * -side, reach);
+        if (hit) return hit->material;
+    }
+    return unknown_step_surface;
 }
 
 // port: app/site/next/js/OkAdunfX.js:39 (Fs, offset 7732) at 91eb5be

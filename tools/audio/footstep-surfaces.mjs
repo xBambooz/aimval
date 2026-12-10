@@ -118,6 +118,10 @@ for (const [kind, name] of Object.entries(kinds)) {
   }
 }
 const names = Object.keys(surfaces).filter((n) => surfaces[n].run && surfaces[n].land).sort();
+// Surfaces with bullet impact clips but no footstep set. They still need a map material binding so a hit
+// on a glass pane or a pipe resolves them (see tools/audio/impact-surfaces.mjs). Footsteps on them
+// play the default surface.
+const impactOnly = ['Glass', 'Tree', 'Impenetrable', 'CFabric', 'MetalPipe', 'Cloth'];
 const ordered = ['Concrete', ...names.filter((n) => n !== 'Concrete')];
 
 // 2. Physical materials: effective audio surface id, then the Wwise value of the same name.
@@ -132,7 +136,7 @@ for (const [name, value] of Object.entries(pm)) {
   const own = value.audio ?? value.surface;
   const surface = name.replace(/^M_/, '').replace(/_/g, '');
   // A physical material names its own surface only when its audio id is its own surface id.
-  if (own !== undefined && own === (value.surface ?? own) && ordered.includes(surface)) {
+  if (own !== undefined && own === (value.surface ?? own) && (ordered.includes(surface) || impactOnly.includes(surface))) {
     audioToSurface[own] = surface;
   }
 }

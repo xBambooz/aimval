@@ -265,6 +265,50 @@ gun in `Q5` (7244-7267):
 (0.5, 0.8) and `Os` is (1, 1). The hitscan loop that applies this is BiMsX6Xn.js 8353-8427; the
 surface ray test is `aS` at 7309-7371.
 
+## Tagging
+
+Tagging is the movement slow a player gets when a bullet damages them. Checked 2026-12-09
+against VALORANT 13.09 and openVaim 91eb5be.
+
+Rule (VALORANT, from Blueprint bytecode): a hit adds one `ForceModule_Tag_*` module to the
+victim. Each module scales `CurrentSpeed` by a curve over its `Tag Duration`. Every tick,
+`ForceModule_TagBase_C:TickForceModule` loops the other active tag modules and ends itself
+(returns false) when another module's `CurrentSpeed` multiplier is less than or equal to its
+own. Only the slowest module survives, so hits never multiply or add. A repeat hit starts a new
+module at its start value, which is at most the old module's current value, so the old module
+ends and the slow resets to the start value. A weaker hit (higher start value than the current
+slow) ends itself and changes nothing. `OffGroundTimeModifier` is 0, so the timer pauses in the
+air. `GetTagDuration` divides `Tag Duration` by a character gameplay attribute (floored at
+0.001); the ability buffs `Buff_Clay_E_IncreasedTagging` and
+`Buff_BountyHunter_4_IncreasedTagging` exist, which AimVal does not model.
+
+| Module | Start | Duration | Used for |
+| --- | ---: | ---: | --- |
+| `ForceModule_Tag_Heavy` | 0.275 | 0.75 s | normal hit |
+| `ForceModule_Tag_lIGHT`, `_ShotgunLongRange` | 0.7 | 0.5 s | far shotgun pellets |
+| `ForceModule_Tag_WallPen` | 0.75 | 0.35 s | hit through a wall |
+| `ForceModule_Tag_Medium` | 0.5 | 0.65 s | not used by AimVal (referrers not found in the index) |
+
+AimVal matches: `apply_hit_tag` (`engine/sim/src/movement.cpp`) replaces the tag and resets
+elapsed time only when the new start is less than or equal to the current scale, and the server
+(`engine/net/src/duels.cpp` `finish_tick`) and client prediction use the same function and
+tick. openVaim bots use the identical rule in `ZI` (`CnrSARj_.js` line 26: ignore when
+`FB[type].start > jI(current)`), and openVaim players are never slowed. Regression test:
+`Repeat hits reset the player hit slow to its start and never stack` in
+`apps/tests/sim_drill_tests.cpp`.
+
+`TaggingOverrideCurve*` (Rifles 5, SMGs 2.2, AutoPistol 1.25, BasePistol 2, LugerPistol 2,
+MachineGuns 5.5, RevolverPistol 2.3, keys at 0 and 0.25) are not movement slows. They sit in each
+gun blueprint's `Error` struct (`TaggingOverrideCurves`, with `MinTaggingOverrideSpeedPercent`
+0.15) and feed the accuracy error of a tagged shooter, which is `error.tag` and `tagMin` in
+`engine/sim/src/weapons.cpp`.
+
+Evidence: `assets-local/_work/hitslow/ShooterGame/Content/Equippables/Guns/_Core/Tags/*.json`
+(properties), `assets-local/_work/hitslow-k/.../Tags/ForceModule_TagBase.json` (bytecode, from
+`Extract.exe kismet`), `.../Curves/TaggingOverrideCurve*.json`, and
+`.../Rifles/AK/AssaultRifle_AK.json` (the `Error` struct). Not proven: tick order when two
+modules have equal multipliers (only the resulting speed is the same either way).
+
 ## ADS and scopes
 
 `ads` is the primary stability `ads` block. `levels` lists zoom steps, each with a zoom
