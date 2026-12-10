@@ -5,6 +5,7 @@
 - Specs: `build/specs/2026-12-09/` (git-ignored, main checkout). Wave 1 started 2026-12-10: A (menus, launcher), C (render stability), D (devtools, private repo first). Wave 2 when slots free: B (HUD), E (smokes, 3P anims, audio).
 - Ryan was in Fortnite at the start; workers build and test, and hold live launches until `game-guard.mjs` clears.
 - The lead deploys protocol bumps, game server and lobby after the client change is on Dev.
+- Routing update (Ryan, 2026-12-10): Terra for C and E, Sonnet medium for A, B, D. C had already started on Sonnet and keeps running. E goes to Terra medium on Codex Jimmy (Ryan and Sysco at 100% weekly). Queue for free slots: B, E, then F (openVaim gap research, Sonnet, read-only, output `build/specs/2026-12-09/F-openvaim-gap-research.md`).
 
 ## Parity round lead 2026-12-09 (Opus lead, Claude Ryan Sonnet workers)
 
