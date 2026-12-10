@@ -23,8 +23,11 @@ if(AIMVAL_SCCACHE)
     if(POLICY CMP0141)
         cmake_policy(SET CMP0141 NEW)
     endif()
-    set(CMAKE_C_COMPILER_LAUNCHER "${AIMVAL_SCCACHE}")
-    set(CMAKE_CXX_COMPILER_LAUNCHER "${AIMVAL_SCCACHE}")
+    # Force preprocessing before cache lookup. Direct mode reused objects across
+    # worktrees with different headers, causing incompatible simulation layouts.
+    set(CMAKE_C_COMPILER_LAUNCHER
+        "${CMAKE_COMMAND}" -E env SCCACHE_DIRECT=false "${AIMVAL_SCCACHE}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_C_COMPILER_LAUNCHER}")
     if(MSVC)
         set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
     endif()
