@@ -5,12 +5,12 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { queryGameStatus } from '../../tools/server/game-status.mjs';
+import { queryGameStatus } from './game-status.mjs';
 import {
     adminProtocolVersion, arenaRoomId, createRoom, endRoomSession, issueRoomToken, listRooms,
     roomSessionStatus,
     roomSessionScene, validRoomBot, validRoomScenes, validRoomWeapon
-} from '../../tools/server/rooms.mjs';
+} from './rooms.mjs';
 import { mapInfo, randomMapId, randomWeaponId, weaponInfo } from './catalog.mjs';
 
 const loopback = '127.0.0.1';
