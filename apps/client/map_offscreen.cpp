@@ -400,7 +400,15 @@ json verify_pvs(const Offscreen& output, av::StaticMap& map, const std::vector<M
                                static_cast<int>(index));
                 const auto forced = output.pixels();
                 if (forced != visible) {
-                    culprits.push_back(map.batch_label(index));
+                    const auto box = map.batch_bounds(index);
+                    const auto gap_axis = [](float center, float extent, float eye) {
+                        return std::max(0.f, std::abs(center - eye) - extent);
+                    };
+                    const float gx = gap_axis(box[0], box[3], pose.camera.eye[0]);
+                    const float gy = gap_axis(box[1], box[4], pose.camera.eye[1]);
+                    const float gz = gap_axis(box[2], box[5], pose.camera.eye[2]);
+                    const auto gap = std::sqrt(gx * gx + gy * gy + gz * gz);
+                    culprits.push_back({{"label", map.batch_label(index)}, {"gap", gap}});
                 }
             }
         }
