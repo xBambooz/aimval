@@ -37,7 +37,7 @@ std::string encode_moves(const MoveBatch& batch)
     avBatch.control = static_cast<std::uint8_t>(batch.control);
     avBatch.has_skins = batch.skins.has_value();
     if (batch.skins) {
-        for (std::size_t i = 0; i < 3; ++i) {
+        for (std::size_t i = 0; i < batch.skins->size(); ++i) {
             copy_to_av_str((*batch.skins)[i], avBatch.skins[i]);
         }
     }
@@ -104,7 +104,7 @@ std::optional<MoveBatch> decode_moves(Reader& body)
     batch.count = avBatch.count;
     if (avBatch.has_skins) {
         auto& skins = batch.skins.emplace();
-        for (std::size_t i = 0; i < 3; ++i) {
+        for (std::size_t i = 0; i < skins.size(); ++i) {
             skins[i] = from_av_str(avBatch.skins[i]);
         }
     }

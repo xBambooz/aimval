@@ -320,7 +320,7 @@ AvRoomEvent to_av_event(const RoomEvent& e)
         } else if constexpr (std::same_as<T, SkinsEvent>) {
             out.kind = 8;
             out.payload.skins.seat = p.seat;
-            for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t i = 0; i < p.skins.size(); ++i) {
                 copy_to_av_str(p.skins[i], out.payload.skins.skins[i]);
             }
         }
@@ -389,7 +389,8 @@ RoomEvent from_av_event(const AvRoomEvent& e)
         const auto& s = e.payload.skins;
         out.payload = SkinsEvent{
             s.seat,
-            {from_av_str(s.skins[0]), from_av_str(s.skins[1]), from_av_str(s.skins[2])}
+            {from_av_str(s.skins[0]), from_av_str(s.skins[1]), from_av_str(s.skins[2]),
+             from_av_str(s.skins[3])}
         };
         break;
     }

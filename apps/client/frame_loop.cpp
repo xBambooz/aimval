@@ -2848,9 +2848,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const auto remote_weapon = remote->weapon.slot
                         ? online->remote_slot_weapon(remote->weapon.slot - 1) : online->remote_start_weapon();
                     frame.remote_skins = online->client().remote_skins();
+                    // A custom player model, when the opponent has one, replaces the agent look.
+                    const std::string_view remote_model = frame.remote_skins[av::net::playerModelSlot];
+                    const std::string_view remote_look = av::net::is_player_model(remote_model)
+                        ? remote_model : is_duel ? duel_agent_id : std::string_view{};
                     av::agents::Instance agent{1, snapshot.duel ? snapshot.duel->round : 0,
                         glm::vec3(p.x, p.y, p.z), agent_yaw, 1.f, float(remote->crouch),
-                        is_duel ? duel_agent_id : std::string_view{},
+                        remote_look,
                         "stand", remote_weapon};
                     if (remote->weapon.slot >= 1 && remote->weapon.slot <= 3) {
                         agent.skin = std::string_view(
@@ -2954,6 +2958,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
             frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom;
+            frame.ingame_hud.minimap_centered = menus->settings().minimap_centered;
+            frame.ingame_hud.minimap_size = menus->settings().minimap_size;
+            frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
             {
                 const auto& binds = menus->settings().binds;
                 const auto slot_for = [&](std::string_view wid) -> int {
