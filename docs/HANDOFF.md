@@ -1,5 +1,9 @@
 # Handoff
 
+## Spec D shared side done 2026-12-10 (AV18, branches t3/d4-shared, t3/d5-shared)
+- D4: player hit shapes use `DrillBodies::player_pose` (rig yaw = view yaw + pi) on the server duel hit test and the client. Gameplay change: game server redeploy, no protocol change.
+- D5: AV18 adds the player model id as 4th skin slot; server drops it unless `Peer.modelAllowed`; `tung.pack` built by `tools/agents/build-tung-sahur.cjs` and shipped by `tools/release/publish.mjs` (Dev and Live). Client Dev publish, game server and lobby redeploy together. Model license is unverified (no license file in the zip).
+
 ## Spec A menus, patch notes, launcher 2026-12-10 (worker)
 
 - A1 done: Enter in the Duel lobby chat sends once and keeps focus (RmlUi raises a change with linebreak; the generic commit path blurred the field, and the keydown path also sent, which doubled the message). Proof: loopback lobby plus PostMessage, one chat line per Enter, field cleared and focused, build/validation/lobby-chat-enter/after.png.
