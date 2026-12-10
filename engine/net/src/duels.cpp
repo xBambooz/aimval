@@ -202,12 +202,13 @@ public:
         return players_;
     }
 
-    bool continuing_burst(std::size_t i) const override
+    bool continuing_attack(std::size_t i) const override
     {
         if (!players_[i].id) return false;
         if (state_.phase != fight && !(survivor_active() && health_[i] > 0)) return false;
         const auto& gun = loadouts_[i].gun();
-        return gun.zoomLevel > 0 && gun.burstRemaining > 0;
+        return (gun.zoomLevel > 0 && gun.burstRemaining > 0) ||
+            (gun.pendingMelee && gun.pendingMelee->tick <= gun.tick + 1);
     }
 
     void set_skins(std::size_t seat, const SlotSkins& skins) override { skins_[seat] = skins; }
@@ -258,15 +259,18 @@ public:
         }
 
         const std::size_t other = 1 - i;
-        const auto& target = targets[other];
+        const auto target = shot->melee == sim::MeleeAttack::none
+            ? targets[other] : hitboxes(players_)[other];
         sim::DrillBodies::Shapes storage;
-        std::span<const sim::HitShape> shapes;
+        sim::ShotTarget actor{1, {}};
         if (target.pose && target.id == players_[other].id && health_[other] > 0) {
             const auto& p = *target.pose;
-            shapes = rules_->bodies.place(
+            actor.shapes = rules_->bodies.place(
                 body_, sim::DrillBodies::player_pose(p.position, p.view.yaw, p.crouchAmount), storage);
+            actor.position = p.position;
+            actor.viewYaw = p.view.yaw;
         }
-        const std::array actors{sim::ShotTarget{1, shapes}};
+        const std::array actors{actor};
         const auto resolved = sim::resolve_weapon_shot(map_.movement->projectiles, rules_->weapons,
                                                        loadouts_[i].weapon(), *shot, actors);
         if (resolved.pellets.empty()) return 0;
@@ -898,7 +902,7 @@ private:
         if (!fire) {
             input.shotCount = 0;
             input.buttons &= ~alternateButton;
-        } else if (!continuing_burst(i)) {
+        } else if (!continuing_attack(i)) {
             input.shotCount = 1;
         }
         auto& loadout = loadouts_[i];

@@ -438,6 +438,56 @@ TEST_CASE("D7 Duel zoom works during freeze and Classic alternate traces three p
     CHECK(view.players[0].weapon.magazine == f.rules->weapons.weapon("classic").magazineSize - 3);
 }
 
+TEST_CASE("Duel melee resolves a released alternate swing and reports a knife kill")
+{
+    Scenes f;
+    f.rules->loadoutArmor["melee"] = 0;
+    auto scene = Scenes::scene("melee");
+    const sim::Vec3 close{0, 0, 4};
+    scene.sides[1] = {close, close, 0, 0, close};
+    REQUIRE(f.publish(1, {scene}));
+    f.start({}, {}, 0, "melee");
+    f.at(1);
+    const std::uint16_t yaw = f.players[0].movement.position.z > 4.5 ? 0 : 32768;
+    for (auto& move : f.moves) move.input.yaw = yaw;
+    f.at(f.state().deadline);
+    REQUIRE(f.state().phase == net::DuelPhase::fight);
+
+    f.moves[0].input.shotCount = 1;
+    f.moves[0].input.buttons = net::alternateButton;
+    f.at(f.tick + 1);
+    CHECK(f.room->fire(f.moves[0], {}, f.room->hitboxes(f.players)) == 0);
+    f.room->finish_tick();
+    CHECK(f.state().phase == net::DuelPhase::fight);
+    f.moves[0].input.shotCount = 0;
+    f.moves[0].input.buttons = 0;
+
+    for (int i = 0; i < 22; ++i) {
+        f.at(f.tick + 1);
+        CHECK_FALSE(f.room->continuing_attack(0));
+        f.room->finish_tick();
+    }
+    f.at(f.tick + 1);
+    REQUIRE(f.room->continuing_attack(0));
+    // The swing uses the current server pose even if there is no rewind sample.
+    REQUIRE(f.room->fire(f.moves[0], {}, {}) == f.moves[1].id);
+    f.room->finish_tick();
+    CHECK(f.state().phase == net::DuelPhase::death);
+    CHECK(f.state().deathDamage[1] == 150);
+    bool shot = false, hit = false, killed = false;
+    for (const auto& event : f.room->events()) {
+        if (const auto* trace = std::get_if<net::ShotEvent>(&event))
+            shot = trace->slot == 3 && trace->contact;
+        if (const auto* damage = std::get_if<net::HitEvent>(&event))
+            hit = damage->victim == 1 && damage->damage == 10000;
+        if (const auto* kill = std::get_if<net::KillEvent>(&event))
+            killed = kill->weapon == "melee" && !kill->headshot;
+    }
+    CHECK(shot);
+    CHECK(hit);
+    CHECK(killed);
+}
+
 TEST_CASE("Duel wallbang tracer reaches the hit and preserves wall decals")
 {
     const sim::Triangle entry{{{-3, -3, 0}, {3, -3, 0}, {0, 4, 0}}};

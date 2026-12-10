@@ -225,6 +225,21 @@ damage table is applied before armor; armor absorption is a separate step in BiM
 6842-6856. Upstream does not define a separate headshot multiplier: the head and legs values
 are authored per gun.
 
+### Melee
+
+The openVaim bundle `app/site/next/js/CnrSARj_.js` (search `__aimMeleeQ` and
+`melee-attacks-v1`) supplies the delay, reach, radius and damage for both attacks.
+
+| Swing | Hit delay (s) | Sweep reach (m) | Sweep radius (m) | Front damage | Back damage |
+|---|---:|---:|---:|---:|---:|
+| Primary | 0.18 | 1.35 | 0.4 | 50 | 100 |
+| Alternate | 0.18 | 1.25 | 0.3 | 75 | 150 |
+
+AimVal rounds the delay to 23 ticks at 128 Hz and sweeps from the current eye along
+the current view. The sweep uses the same posed body shapes as bullets. It hits the
+nearest visible target and deals back damage when the attacker is behind the target's
+facing plane. Solid map geometry blocks the hit.
+
 ## Wall penetration
 
 Upstream has no named classes such as light, medium or heavy. It defines two coefficients per
