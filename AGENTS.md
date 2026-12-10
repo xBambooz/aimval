@@ -35,10 +35,12 @@ Cost is context size times turns, and most turns go to searching. A one-issue fi
 
 - Find code with `node tools/codemap.mjs <words>` (definitions as path:line, then tests) or `node tools/codemap.mjs --outline <file>` before grepping; with no words it prints the subsystem table. Read line ranges, never a whole file over 300 lines.
 - Put independent searches and reads in one turn as parallel tool calls. Trust the facts and file:line pointers in your brief: read those lines instead of searching again. Make the first edit as soon as the cause is located.
-- Run builds and tests in the foreground with a timeout, log to a file and read only the failure lines. No sleep or polling loops.
-- Test what you touched with `aimval_tests.exe -tc="<your cases>"`, then one `tools/check.ps1 -Fast` before merging. The cases under Known test failures in `docs/HANDOFF.md` are not yours; do not investigate them.
-- Workers never edit `docs/HANDOFF.md`. Report in the final message (about 30 lines: commits, checks, evidence paths, open items); the lead records it. The file stays under 15 KB through `tools/git-hooks/pre-commit` (enable once per clone: `git config core.hooksPath tools/git-hooks`).
+- Build and test in the foreground with `tools/build.ps1 [-Preset release] [-Target <t>] [-Tests "<doctest filter>"]`: it loads the dev shell, logs to `build/logs` and prints only the result, the first errors and the test summary. No sleep or polling loops.
+- Test what you touched with `-Tests "<your cases>"`, then one `tools/check.ps1 -Fast` before merging. The cases under Known test failures in `docs/HANDOFF.md` are not yours; do not investigate them.
+- Workers never edit `docs/HANDOFF.md`. Report in the final message (about 30 lines: commits, checks, evidence paths, open items); the lead records it on `dev`, never on the devtools branch (dev tools notes go in `docs/DEVTOOLS.md`). `tools/git-hooks/pre-commit` enforces that and the 15 KB limit (enable once per clone: `git config core.hooksPath tools/git-hooks`).
 - New worktree: `tools/worktree-setup.ps1` (sccache makes the first build about 1 minute). Finished worktree: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/worktree-done.ps1 -Path <worktree>` checks the merge, stops its sccache server, unlinks the junctions and deletes the folder and branch.
+- Dev and Live channel state (what each serves, unpublished commits, why the last sync stopped, dev into devtools conflicts): `node tools/release/dev-status.mjs [commit...]`.
+- Before a multi-step procedure, look for a helper: `node tools/codemap.mjs --scripts [word]`. A procedure you do by hand twice (several commands or a throwaway script) becomes a `tools/` script with a purpose comment and a usage line, committed with the work.
 
 ## Context Routing (Read Only What Matches Your Task)
 
