@@ -689,7 +689,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     };
     bool signaled_play = false, signaled_hit = false, signaled_impact = false;
     bool signaled_flash = false, signaled_kill = false;
-    bool signaled_spray_mid = false, signaled_spray_end = false;
+    bool signaled_spray_mid = false, signaled_spray_end = false, signaled_ads_equip = false;
     bool signaled_hit_before = false, signaled_hit_peak = false;
     const bool spray_capture = std::getenv("AIMVAL_TEST_SPRAY") != nullptr;
     // AIMVAL_TEST_KILLBANNER=<kills>: scripted multikill, one kill per second from second 1,
@@ -1034,6 +1034,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const auto stage = "kb" + std::to_string(++banner_test_signaled);
                     test_signal(stage.c_str());
                     Sleep(250); // Hold the banner frame for the external window capture.
+                }
+                if (spray_capture && !signaled_ads_equip && frame.drill_seconds >= 0.9) {
+                    signaled_ads_equip = true;
+                    test_signal("adsequip");
+                    Sleep(250); // ADS pressed at 0.3 s, so this frame is mid draw clip.
                 }
                 if (spray_capture && !signaled_spray_mid && frame.script_shots >= 8) {
                     signaled_spray_mid = true;
