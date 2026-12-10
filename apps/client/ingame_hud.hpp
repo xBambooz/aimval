@@ -244,6 +244,7 @@ private:
     Sprite charge_ornament_;
     Sprite top_ornament_;
     Sprite top_endpoint_;
+    Sprite symbol_defenders_, symbol_attackers_;
     Sprite score_backing_;
     Sprite timer_center_;
     Sprite armor_shield_outline_;

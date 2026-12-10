@@ -280,6 +280,7 @@ void PlayerScreens::update_settings()
             t("Movement rules"),
             menus_.settings_.movement_ruleset == "valorant" ? "es-red-wash" : "",
             menus_.settings_.movement_ruleset == "upstream" ? "es-red-wash" : "");
+        body += toggle_row("discord-presence", "", "Discord activity", menus_.settings_.discord_presence);
     } else if (active_tab == 1) {
         auto& root = menus_.settings_.crosshair;
         auto& cfg = active_crosshair_node(root, xh_scope_);
@@ -1376,6 +1377,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "vid-buffering" && index >= 0 && index <= 2) {
         s.network_buffering = index;
+        menus_.save();
+        return true;
+    }
+    if (action == "discord-presence") {
+        s.discord_presence = !s.discord_presence;
         menus_.save();
         return true;
     }

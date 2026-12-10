@@ -272,6 +272,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
         settings.valorant_lighting = enabled;
         settings.skybox = enabled;
         settings.show_network_rtt = enabled;
+        settings.discord_presence = enabled;
         settings.show_packet_loss = enabled;
         settings.map_vfx = enabled;
         settings.map_vfx_density = 0.52f;
@@ -280,12 +281,14 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
         defaults.valorant_lighting = !enabled;
         defaults.skybox = !enabled;
         defaults.show_network_rtt = !enabled;
+        defaults.discord_presence = !enabled;
         defaults.show_packet_loss = !enabled;
         defaults.map_vfx = !enabled;
         const auto loaded = load_player_settings(path, defaults);
         CHECK(loaded.valorant_lighting == enabled);
         CHECK(loaded.skybox == enabled);
         CHECK(loaded.show_network_rtt == enabled);
+        CHECK(loaded.discord_presence == enabled);
         CHECK(loaded.show_packet_loss == enabled);
         CHECK(loaded.map_vfx == enabled);
         CHECK(loaded.map_vfx_density == 0.52f);
