@@ -258,7 +258,8 @@ public:
         std::span<const sim::HitShape> shapes;
         if (target.pose && target.id == players_[other].id && health_[other] > 0) {
             const auto& p = *target.pose;
-            shapes = rules_->bodies.place(body_, {p.position, p.view.yaw, 1, p.crouchAmount}, storage);
+            shapes = rules_->bodies.place(
+                body_, sim::DrillBodies::player_pose(p.position, p.view.yaw, p.crouchAmount), storage);
         }
         const std::array actors{sim::ShotTarget{1, shapes}};
         const auto resolved = sim::resolve_weapon_shot(map_.movement->projectiles, rules_->weapons,
