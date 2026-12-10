@@ -1,9 +1,9 @@
 # Handoff
 
-## Spec E audio and third person WIP 2026-12-10
+## Spec E audio and third person done 2026-12-10 (t3/spec-e, merged into dev)
 
-- Audio investigation and live bus capture instrumentation are in progress on `t3/spec-e`. Measurements and WAVs are in `build/validation/audio-quality` in the main checkout. A float decode of footstep 7187671 exceeds full scale before PCM16 export; four direct PCM16 decodes match the local WAVs byte for byte. No audio fix is verified yet.
-- The shipped agent rig has only unarmed, Vandal, and Vandal ADS variants. Pistol and melee clips must be imported before weapon class selection can show the requested poses. No third person fix is implemented yet.
+- E2: pistol, autopistol, luger, revolver, slim and melee holds come from the game idle and crouch poses (ActorX PSA, `tools/agents/import-hold-poses.cjs` writes `data/overrides/agents/holds.json`; `aimval_import --agents` adds `<clip>:<hold>` clips). `weapon_hold()` and `resolve_hold()` in `engine/render/agents/agent_data.cpp` pick the class from the weapon pack id and log once when a class is missing, falling back to the rifle hold (unarmed for melee). Knife: socket and bone were right; the unarmed pose put R_WeaponPoint 30 cm from the hand and the gun attach rolled the blade downward. Fixed with the melee pose plus a melee attach in `apps/import/agent_sources.cpp`. Captures: `tools/agents/capture-3p-holds.cjs` (offscreen `--agent-shot`), sheet in `build/validation/3p-weapons/after-sheet.png` of the main checkout. A Dev publish rebuilds the agent packs from upstream, which also refreshes walk clips to the current bundle.
+- E3: measurements are in `build/validation/audio-quality/notes.md`. Mixer, spatializer and conversion are transparent. Real causes: bus sum passed full scale in a burst (1.233 peak) and 143 of 571 exported WAVs had hard clipped samples. Fixes: master bus limiter in `engine/audio/src/mixer.cpp`, float decode with whole clip scaling in `tools/audio/wem-to-wav.mjs`. Regenerate footsteps and impacts with `tools/audio/extract-footstep-surfaces.ps1` and `extract-impact-surfaces.ps1` (set `AIMVAL_FMODEL`, pass `-Cue4ParseDir`). Record the bus with `tools/audio/record-bus.ps1`. Not done: Wwise volume offsets (-4 to +5 dB per random sequence) are not applied.
 
 ## Spec B in-game HUD 2026-12-10 (branch t3/hud-b, merged into dev)
 
