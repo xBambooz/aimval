@@ -22,7 +22,7 @@ const skipContent = Boolean(localRoot && args.includes('--skip-content'));
 const packedTypes = /\.(png|jpe?g|webp|mp3|ogg|zip|7z|gz|zst)$/i;
 function compress(path, bytes) {
     // Measured on the Dev set: level 9 saves 31.8 percent for 3.4 s, level 19 only 2.4 points more.
-    if (bytes.length < 4096 || packedTypes.test(path)) return undefined;
+    if (process.env.AIMVAL_NO_ZSTD || bytes.length < 4096 || packedTypes.test(path)) return undefined;
     const packed = zlib.zstdCompressSync(bytes, {
         params: { [zlib.constants.ZSTD_c_compressionLevel]: 9 },
     });
