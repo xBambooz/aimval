@@ -691,6 +691,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
     bool signaled_spray_mid = false, signaled_spray_end = false;
     bool signaled_hit_before = false, signaled_hit_peak = false;
     const bool spray_capture = std::getenv("AIMVAL_TEST_SPRAY") != nullptr;
+    // AIMVAL_TEST_KILLBANNER=<kills>: scripted multikill, one kill per second from second 1,
+    // the last one a headshot. Signals kb1..kbN half a second into each banner.
+    const unsigned banner_test_kills = [] {
+        const char* value = std::getenv("AIMVAL_TEST_KILLBANNER");
+        return value ? static_cast<unsigned>(std::clamp(std::atoi(value), 0, 9)) : 0u;
+    }();
+    unsigned banner_test_signaled = 0;
     unsigned peak_visible_bots = 0;
     std::optional<double> capture_started;
     bool captured = false;
@@ -1012,6 +1019,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     signaled_impact = true;
                     test_signal("impact");
                     Sleep(250); // Keep the tracer visible for the external capture.
+                }
+                if (banner_test_kills && banner_test_signaled < banner_test_kills &&
+                    frame.drill_seconds >= 1.5 + banner_test_signaled) {
+                    const auto stage = "kb" + std::to_string(++banner_test_signaled);
+                    test_signal(stage.c_str());
+                    Sleep(250); // Hold the banner frame for the external window capture.
                 }
                 if (spray_capture && !signaled_spray_mid && frame.script_shots >= 8) {
                     signaled_spray_mid = true;
@@ -2821,13 +2834,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 const auto& p = remote->player;
                 const auto yaw = remote->yaw;
                 av::sim::DrillBodies::Shapes storage;
-                const auto shapes = online_bodies->place(av::sim::ActorBody{},
-                    {{p.x, p.y, p.z}, yaw, 1, remote->crouch}, storage);
+                const auto pose = av::sim::DrillBodies::player_pose({p.x, p.y, p.z}, yaw, remote->crouch);
+                const auto shapes = online_bodies->place(av::sim::ActorBody{}, pose, storage);
                 if (!drill_draw->has_agents()) {
                     frame.shapes.assign(shapes.begin(), shapes.end());
                 }
                 frame.blood_anchors.push_back(
-                    blood_anchor_pose(remote_agent_id, yaw, shapes));
+                    blood_anchor_pose(remote_agent_id, pose.yaw, shapes));
                 {
                     // The agent rig uses the drill actor's +Z forward convention.
                     const auto agent_yaw = static_cast<float>(yaw + std::numbers::pi);
@@ -2980,6 +2993,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame.effects_epoch = p.effects->clear_epoch();
             }
             frame.kills.assign(p.kills.begin(), p.kills.end());
+            if (banner_test_kills) {
+                frame.kills.clear();
+                for (unsigned i = 1; i <= banner_test_kills; ++i) {
+                    if (frame.drill_seconds >= i) {
+                        frame.kills.push_back({static_cast<double>(i), i == banner_test_kills,
+                                               std::min(i, 5u), {}});
+                    }
+                }
+            }
             frame.kill_banner = menus->settings().killBanner;
         }
         if (presentation && presentation->death_age) {

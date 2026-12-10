@@ -38,6 +38,25 @@
 namespace aimval {
 namespace {
 
+// The picker scene art is 1660x1020. Scale it to cover the area right of the fan (screen width
+// minus 260, height minus the 64 px top bar) and crop the overflow at the right and bottom, so
+// it reaches the right edge at any window size without stretching.
+void fit_scene_image(Rml::Element* image)
+{
+    constexpr float art_w = 1660.f, art_h = 1020.f, fan_w = 260.f, bar_h = 64.f;
+    auto* context = image ? image->GetContext() : nullptr;
+    if (!context) return;
+    const auto size = context->GetDimensions();
+    if (size.x <= 1 || size.y <= 1) return;
+    const float area_w = std::max(1.f, float(size.x) - fan_w);
+    const float area_h = std::max(1.f, float(size.y) - bar_h);
+    const float scale = std::max(area_w / art_w, area_h / art_h);
+    const auto width = std::format("{:.0f}px", art_w * scale);
+    const auto height = std::format("{:.0f}px", art_h * scale);
+    if (image->GetProperty<Rml::String>("width") != width) image->SetProperty("width", width);
+    if (image->GetProperty<Rml::String>("height") != height) image->SetProperty("height", height);
+}
+
 namespace fs = std::filesystem;
 
 class PlaylistArc : public Rml::Element {
@@ -902,6 +921,12 @@ void PlayerScreens::sync_lobby_launch_config()
     menus_.launch_config_ = std::move(cfg);
 }
 
+void PlayerScreens::fit_lobby_scene()
+{
+    // The context is resized after the screen builds, so refit every frame.
+    fit_scene_image(document_->GetElementById("ml-scene-img"));
+}
+
 void PlayerScreens::update_lobby()
 {
     lobby_load_state();
@@ -1133,6 +1158,7 @@ void PlayerScreens::update_lobby()
         }
         if (auto* simg = document_->GetElementById("ml-scene-img")) {
             simg->SetAttribute("src", "/" + ensure_picker_scene_png(cache, data_, preview_id));
+            fit_scene_image(simg);
         }
         if (auto* edge = document_->GetElementById("ml-fan-edge")) {
             edge->SetAttribute("src", "/" + ensure_picker_slash_png(cache));
@@ -1899,6 +1925,7 @@ void PlayerScreens::handle_lobby_hover(Rml::Element* element)
                     if (item.label == label || (item.isCreate && label == "Create")) {
                         if (auto* simg = document_->GetElementById("ml-scene-img")) {
                             simg->SetAttribute("src", "/" + ensure_picker_scene_png(cache, data_, item.id));
+                            fit_scene_image(simg);
                         }
                         set_text(document_, "ml-scene-title", markup(item.label));
                         set_text(document_, "ml-scene-count",

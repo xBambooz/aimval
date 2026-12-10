@@ -18,8 +18,11 @@ param(
     [switch] $KeepLauncher,
     [Parameter(ParameterSetName = 'Build')]
     [string] $GitHubRemote,
+    # Private remote that holds the devtools branch (Dev builds of the merged devtools branch).
+    [Parameter(ParameterSetName = 'Build')]
+    [string] $ToolsRemote,
     # GitHub branch the channel builds from: dev for Dev, main for Live. devtools is a local
-    # merge of GitHub devtools and GitHub dev made by sync-dev.ps1.
+    # merge of the private devtools and GitHub dev made by sync-dev.ps1.
     [ValidateSet('dev', 'devtools', 'main')]
     [string] $Branch
 )
@@ -113,12 +116,17 @@ try {
     if ($GitHubRemote) {
         # The branch may advance while the build runs; the built commit only has to stay on it.
         # The next sync publishes the newer tip.
-        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote,
+        $branchRemote = $GitHubRemote
+        if ($Branch -eq 'devtools') {
+            if (-not $ToolsRemote) { throw 'A devtools build needs -ToolsRemote, the private devtools repo.' }
+            $branchRemote = $ToolsRemote
+        }
+        Invoke-Checked git @('fetch', '--quiet', '--no-tags', $branchRemote,
             "+refs/heads/${Branch}:refs/remotes/published/$Branch")
         & git merge-base --is-ancestor HEAD "refs/remotes/published/$Branch"
         $onGitHub = $LASTEXITCODE -eq 0
         if (-not $onGitHub -and $Branch -eq 'devtools') {
-            # A local merge of devtools (first parent) and dev (second parent): both must be on GitHub.
+            # A local merge of devtools (first parent) and dev (second parent): both must be pushed.
             Invoke-Checked git @('fetch', '--quiet', '--no-tags', $GitHubRemote,
                 '+refs/heads/dev:refs/remotes/published/dev')
             $parents = @((Invoke-Checked git @('rev-list', '--parents', '-n', '1', 'HEAD')) -split ' ')

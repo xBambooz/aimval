@@ -33,6 +33,18 @@ public:
         double airTime = 0;
     };
 
+    // Pose of a player body. The rig faces (sin yaw, cos yaw), while a player's view yaw looks
+    // along (-sin yaw, -cos yaw), so the rig turns half a circle from the view yaw. Drill bots
+    // already carry a rig yaw and use Pose directly.
+    [[nodiscard]] static Pose player_pose(const Vec3& feet, double viewYaw, double crouch)
+    {
+        Pose pose;
+        pose.position = feet;
+        pose.yaw = viewYaw + 3.14159265358979323846;
+        pose.crouch = crouch;
+        return pose;
+    }
+
     static constexpr std::size_t shapeCount = 22;
     // The skull shapes sit on the Head bone. The Neck shape is also a head zone but is not part
     // of the skull, so the rendered head aligns to the skull only.

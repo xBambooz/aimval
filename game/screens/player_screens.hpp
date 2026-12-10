@@ -59,6 +59,7 @@ private:
     void update_content();
     void lobby_load_state();
     void update_lobby();
+    void fit_lobby_scene();
     void update_playlists();
     bool handle_playlist_action(const std::string& action, Rml::Element* element);
     bool handle_playlist_input(Rml::Element* element, bool commit);
