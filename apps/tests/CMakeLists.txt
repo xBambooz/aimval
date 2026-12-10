@@ -1,4 +1,5 @@
 find_package(doctest CONFIG REQUIRED)
+find_package(ZLIB REQUIRED)
 
 add_executable(aimval_tests
     core_tests.cpp
@@ -83,7 +84,7 @@ if(NOT AIMVAL_HEADLESS)
         ../client/map_session.cpp
     )
     find_package(imgui CONFIG REQUIRED)
-    target_link_libraries(aimval_tests PRIVATE av_assets av_input av_latency av_render
+    target_link_libraries(aimval_tests PRIVATE ZLIB::ZLIB av_assets av_input av_latency av_render
         imgui::imgui meshoptimizer::meshoptimizer zstd::libzstd d3d11)
     target_sources(aimval_tests PRIVATE playfix_tests.cpp ../client/drill_session.cpp
         ../client/impact_emitters.cpp impact_emitters_tests.cpp
@@ -195,7 +196,7 @@ add_executable(aimval_import_test
     ../import/agent_sources.cpp
     ../import/skin_plan.cpp
 )
-target_link_libraries(aimval_import_test PRIVATE av_assets av_core av_platform av_audio)
+target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio)
 target_compile_definitions(aimval_import_test PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
 
 add_executable(aimval_installer_tests installer_tests.cpp)
