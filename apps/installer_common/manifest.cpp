@@ -91,7 +91,16 @@ File read_file(const Json& value, bool content) {
         name == "extract.exe" || name == "extract.dll" || name.starts_with("cue4parse")) {
         throw std::runtime_error("Disallowed release file: " + path);
     }
-    return {std::move(path), size.get<std::uint64_t>(), std::move(hash)};
+    std::uint64_t packed_size = 0;
+    if (!content && value.contains("encoding")) {
+        const auto& packed = value.at("packedSize");
+        if (value.at("encoding") != "zstd" || !packed.is_number_unsigned() ||
+            packed.get<std::uint64_t>() == 0) {
+            throw std::runtime_error("Invalid manifest file encoding");
+        }
+        packed_size = packed.get<std::uint64_t>();
+    }
+    return {std::move(path), size.get<std::uint64_t>(), std::move(hash), packed_size};
 }
 
 std::vector<File> read_files(const Json& values, bool content) {
