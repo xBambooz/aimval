@@ -11,11 +11,15 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cmath>
+#include <cstdio>
 #include <map>
 #include <vector>
 
 namespace av::audio {
 namespace {
+
+constexpr float limiter_knee = .8f;
 
 struct Voice {
     ma_sound sound{};
@@ -45,6 +49,9 @@ struct Mixer::State {
     std::vector<float> trace_samples;
     std::size_t trace_count{};
     std::filesystem::path trace_path;
+    float bus_peak{};            // loudest mixed sample before the limiter
+    std::uint64_t over_knee{};   // mixed samples above the limiter knee
+    std::uint64_t over_full{};   // mixed samples at or above full scale
 
     float channel_gain(VoiceGroup group) const
     {
@@ -69,6 +76,12 @@ struct Mixer::State {
         }
         if (!trace_path.empty()) {
             write_wave(trace_path, std::span(trace_samples).first(trace_count));
+            if (FILE* stats = std::fopen((trace_path.string() + ".txt").c_str(), "w")) {
+                std::fprintf(stats, "bus peak before limiter %.6f, %llu samples above %.2f, %llu at or above 1.0\n",
+                             bus_peak, static_cast<unsigned long long>(over_knee), limiter_knee,
+                             static_cast<unsigned long long>(over_full));
+                std::fclose(stats);
+            }
         }
     }
 };
@@ -79,19 +92,35 @@ Mixer::Mixer(bool playback) : state_(std::make_unique<State>())
     config.channels = channels;
     config.sampleRate = sample_rate;
     config.noDevice = !playback;
+    config.pProcessUserData = state_.get();
+    config.onProcess = [](void* user, float* frames, ma_uint64 count) {
+        auto& state = *static_cast<State*>(user);
+        const auto samples = static_cast<std::size_t>(count) * channels;
+        // The sum of many voices (a burst of impacts, a shot and the announcer) can pass full scale,
+        // and the device then clips it flat. Samples under the knee pass unchanged; louder ones are
+        // bent toward 1 so the bus never exceeds it.
+        for (std::size_t i = 0; i < samples; ++i) {
+            const float magnitude = std::abs(frames[i]);
+            state.bus_peak = (std::max)(state.bus_peak, magnitude);
+            if (magnitude > limiter_knee) {
+                ++state.over_knee;
+                state.over_full += magnitude >= 1.f;
+                const float headroom = 1.f - limiter_knee;
+                const float limited = limiter_knee + headroom * std::tanh((magnitude - limiter_knee) / headroom);
+                frames[i] = std::copysign(limited, frames[i]);
+            }
+        }
+        if (!state.trace_path.empty()) {
+            const auto copy = (std::min)(samples, state.trace_samples.size() - state.trace_count);
+            std::copy_n(frames, copy, state.trace_samples.data() + state.trace_count);
+            state.trace_count += copy;
+            std::fill_n(frames, samples, 0.f);
+        }
+    };
     if (playback) {
         if (const auto* path = std::getenv("AIMVAL_AUDIO_BUS")) {
             state_->trace_path = path;
             state_->trace_samples.resize(sample_rate * channels * 90);
-            config.pProcessUserData = state_.get();
-            config.onProcess = [](void* user, float* frames, ma_uint64 count) {
-                auto& state = *static_cast<State*>(user);
-                const auto samples = static_cast<std::size_t>(count) * channels;
-                const auto copy = (std::min)(samples, state.trace_samples.size() - state.trace_count);
-                std::copy_n(frames, copy, state.trace_samples.data() + state.trace_count);
-                state.trace_count += copy;
-                std::fill_n(frames, samples, 0.f);
-            };
         }
     }
     state_->ready = ma_engine_init(&config, &state_->engine) == MA_SUCCESS;
