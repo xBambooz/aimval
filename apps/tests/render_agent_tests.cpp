@@ -669,6 +669,7 @@ TEST_CASE("all Duel weapons have 3P packs and missing weapon or skin falls back 
           (available.contains("prelude-chaos-vandal-blue") ? "prelude-chaos-vandal-blue" : "vandal"));
     CHECK(resolve_weapon_pack(available, "prelude-chaos-vandal-blue") ==
           (available.contains("prelude-chaos-vandal-blue") ? "prelude-chaos-vandal-blue" : "vandal"));
+    available.erase("melee");
     CHECK(resolve_weapon_pack(available, "melee", "classic") == "classic");
     CHECK(resolve_weapon_pack(available, "melee") == "vandal");
     CHECK(resolve_weapon_pack(available, "", "").empty());

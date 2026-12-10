@@ -1,7 +1,0 @@
-#!/bin/sh
-# Gives each new worktree an untracked CLAUDE.md that imports AGENTS.md, so Claude agents load
-# the same router Codex and OpenCode read on their own. .gitignore lists /CLAUDE.md.
-if [ -f AGENTS.md ] && [ ! -e CLAUDE.md ]; then
-  printf '@AGENTS.md\n' > CLAUDE.md
-fi
-exit 0
