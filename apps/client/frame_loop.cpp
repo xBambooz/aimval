@@ -2833,6 +2833,18 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 menus->settings().show_network_rtt, menus->settings().show_packet_loss,
                 online->preview() ? std::string{} : online->code()};
             frame.weapon = online->weapon_view(alpha);
+            // Trace aid: AIMVAL_VM_TRACE=<file> logs the viewmodel clock per frame across round swaps.
+            if (static const char* vm_trace_path = std::getenv("AIMVAL_VM_TRACE");
+                vm_trace_path && *vm_trace_path) {
+                static std::ofstream vm_trace(vm_trace_path, std::ios::trunc);
+                static unsigned long vm_trace_frame = 0;
+                vm_trace << vm_trace_frame++ << ',' << (snapshot.duel ? snapshot.duel->round : 0) << ','
+                         << (snapshot.duel ? int(snapshot.duel->phase) : -1) << ','
+                         << frame.weapon.seconds << ',' << frame.weapon.equip_seconds << ','
+                         << frame.weapon.inspect_seconds << ',' << frame.weapon.ads << ','
+                         << frame.weapon.reload_seconds << ',' << frame.weapon.fire_seconds
+                         << std::endl;
+            }
             if (snapshot.duel) {
                 frame.weapon.team_tint = options.online.kayo_color
                     ? *options.online.kayo_color
