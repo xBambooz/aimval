@@ -330,7 +330,7 @@ test('moves the host role in the lobby and follows server status past 180 second
 });
 
 test('AV3 signs session status, end and legacy existence exchanges', async t => {
-    const { roomSessionStatus, endRoomSession, roomExists } = await import('../../../tools/server/rooms.mjs');
+    const { roomSessionStatus, endRoomSession, roomExists } = await import('../rooms.mjs');
     const server = createSocket('udp4');
     t.after(() => new Promise(resolve => server.close(resolve)));
     server.bind(0, '127.0.0.1');
@@ -377,7 +377,7 @@ test('AV3 signs session status, end and legacy existence exchanges', async t => 
 });
 
 test('createRoom sends timing ticks and reports unavailable scenes on AV3', async t => {
-    const { createRoom } = await import('../../../tools/server/rooms.mjs');
+    const { createRoom } = await import('../rooms.mjs');
     const server = createSocket('udp4');
     t.after(() => new Promise(resolve => server.close(resolve)));
     server.bind(0, '127.0.0.1');
@@ -738,7 +738,7 @@ test('both seats can recover the same scene records after leave and a rematch', 
 });
 
 test('createRoom maps mapBusy on AV3 and failed launch retries once while keeping players ready', async t => {
-    const { createRoom } = await import('../../../tools/server/rooms.mjs');
+    const { createRoom } = await import('../rooms.mjs');
     const server = createSocket('udp4');
     t.after(() => new Promise(resolve => server.close(resolve)));
     server.bind(0, '127.0.0.1');
@@ -802,7 +802,7 @@ test('createRoom maps mapBusy on AV3 and failed launch retries once while keepin
 });
 
 test('RULESETS_MISSING returns HTTP 503 immediately without retry', async t => {
-    const { createRoom } = await import('../../../tools/server/rooms.mjs');
+    const { createRoom } = await import('../rooms.mjs');
     const server = createSocket('udp4');
     await new Promise(resolve => server.bind(0, '127.0.0.1', resolve));
     t.after(() => server.close());

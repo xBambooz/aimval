@@ -187,9 +187,11 @@ add_test(NAME aimval_fpgraph_reference
         "$<TARGET_FILE:aimval_tests>"
         "${PROJECT_BINARY_DIR}/../tmp/fpgraph-reference.json" "${PROJECT_SOURCE_DIR}")
 set_tests_properties(aimval_fpgraph_reference PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
-add_test(NAME aimval_viewmodel_packs
-    COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_viewmodel_packs.mjs")
-set_tests_properties(aimval_viewmodel_packs PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+if(EXISTS "${PROJECT_SOURCE_DIR}/tools/skins/lib/viewmodel-pack.cjs")
+    add_test(NAME aimval_viewmodel_packs
+        COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_viewmodel_packs.mjs")
+    set_tests_properties(aimval_viewmodel_packs PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
 add_test(NAME aimval_rust_pack_tests
     COMMAND "${CARGO_EXECUTABLE}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack)
 set_tests_properties(aimval_rust_pack_tests PROPERTIES TIMEOUT 60)
