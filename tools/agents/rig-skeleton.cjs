@@ -62,7 +62,9 @@ const local = rig.names.map((_, i) => matrix(bindT[i], bindQ[i]));
 if (baseName !== 'bind') {
   const base = rig.bases[baseName];
   if (!base) throw new Error('No base ' + baseName + ' in ' + Object.keys(rig.bases).join(', '));
-  const baseT = decode(base.t, rig.animated.length, 3), baseQ = decode(base.q, rig.animated.length, 4);
+  // openVaim 1.5.0 stores base poses as [offset, length] parts of models.bin, older packs as base64.
+  const field = value => Array.isArray(value) ? blobs['models.bin'].subarray(value[0], value[0] + value[1]).toString('base64') : value;
+  const baseT = decode(field(base.t), rig.animated.length, 3), baseQ = decode(field(base.q), rig.animated.length, 4);
   rig.animated.forEach((bone, i) => { local[bone] = matrix(baseT[i], baseQ[i]); });
 }
 const parents = rig.bind.parents;

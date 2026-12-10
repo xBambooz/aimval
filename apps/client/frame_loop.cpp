@@ -705,6 +705,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
     int buy_menu_frames = 0;
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
+    // Diagnostic: AIMVAL_SMOKE_LOG=1 writes smoke-log.txt next to the executable (scene smoke age and phase).
+    std::FILE* smoke_log = std::getenv("AIMVAL_SMOKE_LOG")
+        ? std::fopen((av::executable_folder() / "smoke-log.txt").string().c_str(), "w") : nullptr;
+    std::string smoke_now;
     std::optional<std::filesystem::path> arena_shot_dir;
     if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
         arena_shot_dir = std::filesystem::path(folder);
@@ -950,6 +954,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 save_render_target_png(temporary, renderer.device(), renderer.context(), renderer.target());
                 std::filesystem::rename(temporary, *options.output);
                 captured = true;
+                if (smoke_log) {
+                    std::fprintf(smoke_log, "CAPTURE\n%s", smoke_now.c_str());
+                    std::fflush(smoke_log);
+                }
             }
         }
         if (frame.dump_index && frame_dump) {
@@ -2830,6 +2838,39 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             const auto remote = ready ? online->remote_view() : std::nullopt;
             presentation.emplace(online->presentation(frame.map_camera, remote));
+            if (snapshot.duel) {
+                // Scene smokes (AV19). Stand-in sphere with the real radius and timing.
+                const double smoke_tick = static_cast<double>(snapshot.tick) + alpha;
+                smoke_now.clear();
+                for (const auto& smoke : snapshot.duel->smokes) {
+                    const auto* kind = online->smoke_table().find(smoke.agent);
+                    if (!kind) continue;
+                    const double age = (smoke_tick - smoke.form) * av::sim::tick_seconds;
+                    if (age < 0 || age >= kind->duration + kind->contract) continue;
+                    if (smoke_log) {
+                        const char* phase = age < kind->expand ? "forming"
+                            : age <= kind->duration ? "holding" : "dispersing";
+                        char line[160];
+                        std::snprintf(line, sizeof line, "tick %u smoke %zu at %.1f %.1f %.1f age %.2f %s\n",
+                                      static_cast<unsigned>(snapshot.tick), size_t(smoke.agent),
+                                      smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                                      smoke.position[2] / 1000.0, age, phase);
+                        smoke_now += line;
+                        if (snapshot.tick % 32 == 0) {
+                            std::fputs(line, smoke_log);
+                            std::fflush(smoke_log);
+                        }
+                    }
+                    double scale = 1;
+                    if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);
+                    else if (age > kind->duration) scale = 1 - (age - kind->duration) / kind->contract;
+                    if (scale <= .002) continue;
+                    frame.clouds.push_back({{smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                                             smoke.position[2] / 1000.0},
+                                            kind->radius * scale, age, 0, false,
+                                            static_cast<float>(smoke.agent + 1)});
+                }
+            }
             if (remote) {
                 frame.remote_view = remote->time;
                 const auto& p = remote->player;
@@ -2851,8 +2892,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     frame.remote_skins = online->client().remote_skins();
                     // A custom player model, when the opponent has one, replaces the agent look.
                     const std::string_view remote_model = frame.remote_skins[av::net::playerModelSlot];
+                    // A literal, not remote_model: that view points into a short string inside the frame,
+                    // which no longer holds the id by the time the renderer reads the instance.
                     const std::string_view remote_look = av::net::is_player_model(remote_model)
-                        ? remote_model : is_duel ? duel_agent_id : std::string_view{};
+                        ? std::string_view("tung") : is_duel ? duel_agent_id : std::string_view{};
                     av::agents::Instance agent{1, snapshot.duel ? snapshot.duel->round : 0,
                         glm::vec3(p.x, p.y, p.z), agent_yaw, 1.f, float(remote->crouch),
                         remote_look,

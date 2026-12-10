@@ -133,6 +133,12 @@ constexpr char cloud_shader[] = R"(
         float wisps = smoothstep(.28, .72, c) * .19 + smoothstep(.42, .8, d) * .07;
         color = lerp(color, float3(.91, .97, .98), wisps + fresnel * .24);
         color *= .91 + .09 * max(p.y, 0);
+        // WIP stand-in for scene smokes: the cloud look tinted per agent until the VFX port lands.
+        if (params.z > .5) {
+            float3 tint = params.z < 1.5 ? float3(.20, .19, .27) : params.z < 2.5 ? float3(.86, .55, .66)
+                        : params.z < 3.5 ? float3(.78, .60, .42) : float3(.51, .68, .75);
+            color = lerp(tint * (.75 + .5 * density), color, .18) + fresnel * .06;
+        }
         if (!front) color = lerp(float3(.45, .60, .65), color, .35);
         color += params.x * fresnel * .035;
         return float4(color, 1);
@@ -1011,7 +1017,7 @@ void DrillDraw::draw_clouds(ID3D11DeviceContext* context, ID3D11RenderTargetView
         constants.center_radius = {float(cloud.position.x), float(cloud.position.y),
                                    float(cloud.position.z), float(cloud.radius)};
         constants.eye_time = {camera.eye[0], camera.eye[1], camera.eye[2], float(cloud.age)};
-        constants.params = {float(cloud.telegraph), cloud.ball ? 1.f : 0.f, 0, 0};
+        constants.params = {float(cloud.telegraph), cloud.ball ? 1.f : 0.f, cloud.tint, 0};
         context->UpdateSubresource(cloud_constants_.Get(), 0, nullptr, &constants, 0, 0);
         context->Draw(cloud_vertex_count_, 0);
     }

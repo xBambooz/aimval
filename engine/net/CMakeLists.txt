@@ -68,6 +68,7 @@ target_sources(av_net PRIVATE
     src/rewind.cpp
     src/rooms.cpp
     src/simulation.cpp
+    src/smokes.cpp
     src/snapshots.cpp
     src/transport.cpp
     src/udp_socket.cpp
