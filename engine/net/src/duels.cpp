@@ -675,9 +675,8 @@ private:
         for (const auto& smoke : scene_.smokes) {
             const auto* kind = rules_->smokes.find(smoke.agent);
             if (!kind) continue;
-            const Tick expand = smoke_ticks(kind->expand);
             const Tick delay = smoke_ticks(smoke.delay);
-            const Tick form = delay ? now_ + delay : (now_ > expand ? now_ - expand : 0);
+            const Tick form = now_ + delay;
             smokes_.push_back({smoke.agent, smoke.position, form});
             DuelSmokeState wire;
             wire.agent = smoke.agent;
