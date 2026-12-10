@@ -405,7 +405,8 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
         }
         confirm_hit(hit.point, *hit.zone, direction, human, seconds, *hit.actor);
     };
-    const bool draw_tracer = !pellets.empty() && tracer_selected(false, std::string(weapon));
+    const bool draw_tracer = weapon != "melee" && !pellets.empty() &&
+        tracer_selected(false, std::string(weapon));
     std::optional<TracerLook> look;
     if (draw_tracer && tracer_settings_.custom) {
         look = weapon == "tourdeforce" ? TracerLook{true, "#ffd52a", 2.5, .045, 30, .18}
