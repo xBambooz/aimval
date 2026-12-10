@@ -62,6 +62,8 @@ public:
     [[nodiscard]] double alpha() const { return std::clamp(ticks_.alpha(), 0.0, 1.0); }
     [[nodiscard]] av::MapCamera camera(double fov) const;
     [[nodiscard]] av::MapCamera camera(double fov, double alpha) const;
+    // The local pawn at the same interpolated state the camera uses (feet, eye, crouch).
+    [[nodiscard]] av::sim::MovementPose render_pose(double alpha) const;
     [[nodiscard]] av::ViewmodelInput weapon_view() const;
     [[nodiscard]] av::ViewmodelInput weapon_view(double alpha) const;
     [[nodiscard]] std::optional<av::net::RemoteView> remote_view() const;
