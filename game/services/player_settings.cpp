@@ -137,6 +137,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read_range(doc, "announcerVolume", value.announcer_volume, 0.f, 1.f);
     read(doc, "borderless", value.borderless);
     read(doc, "show_network_rtt", value.show_network_rtt);
+    read(doc, "discordPresence", value.discord_presence);
     read(doc, "show_packet_loss", value.show_packet_loss);
     std::string graph_mode;
     read(doc, "shootingErrorGraph", graph_mode);
@@ -348,6 +349,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"maxFpsBackground", value.max_fps_background},
         {"reflex", value.reflex}, {"borderless", value.borderless},
         {"show_network_rtt", value.show_network_rtt}, {"show_packet_loss", value.show_packet_loss},
+        {"discordPresence", value.discord_presence},
         {"shootingErrorGraph", shot_graph_mode_names[static_cast<std::size_t>(value.shot_graph)]},
         {"angleAids", {{"easy", write_angle_aids(value.easy_angle_aids)},
                        {"other", write_angle_aids(value.angle_aids)}}},

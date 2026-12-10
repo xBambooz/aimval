@@ -40,7 +40,8 @@ add_library(av_player_settings STATIC
     ../../game/services/player_settings.cpp ../../game/services/valorant_import.cpp
     ../../game/services/player_data.cpp
     ../../game/services/migration.cpp
-    ../../game/services/updates.cpp)
+    ../../game/services/updates.cpp
+    ../../game/services/discord_presence.cpp)
 target_include_directories(av_player_settings PUBLIC ../../game/services)
 target_link_libraries(av_player_settings PUBLIC av_core)
 target_link_libraries(av_player_settings PRIVATE unofficial::sqlite3::sqlite3 bcrypt av_platform av_installer_common_client)
