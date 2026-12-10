@@ -1,6 +1,8 @@
 param(
     [ValidateSet('dev', 'release')]
-    [string] $Preset = 'dev'
+    [string] $Preset = 'dev',
+    # Replaces data/duels/<map>.draft.json in the run copy, so a local scene (for example one with smokes) loads.
+    [string] $SceneFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +35,10 @@ $runDir = Join-Path $root "build/validation/local-duel/$([Guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path (Join-Path $runDir 'data') -Force
 Copy-Item -LiteralPath (Join-Path $root 'data/rulesets'), (Join-Path $root 'data/duels') `
     -Destination (Join-Path $runDir 'data') -Recurse
+if ($SceneFile) {
+    $draft = (Get-Content -LiteralPath $SceneFile -Raw | ConvertFrom-Json).map + '.draft.json'
+    Copy-Item -LiteralPath $SceneFile -Destination (Join-Path $runDir "data/duels/$draft") -Force
+}
 $environment = @{
     AIMVAL_LOBBY_SECRET = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     AIMVAL_UPSTREAM = $upstream

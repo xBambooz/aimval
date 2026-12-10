@@ -78,6 +78,7 @@ public:
     }
     [[nodiscard]] std::string status() const;
     [[nodiscard]] const av::net::Client& client() const { return client_; }
+    [[nodiscard]] const av::net::SmokeTable& smoke_table() const { return smoke_table_; }
     [[nodiscard]] const av::sim::MovementRules& rules() const { return rules_; }
     [[nodiscard]] const std::string& mode() const { return connection_.mode; }
     [[nodiscard]] const std::string& map() const { return connection_.map; }
