@@ -155,6 +155,7 @@ function devAssets(add, stage) {
     };
     const files = Object.entries({
         'agent-effects': /./,
+        'aim-maps-hires': /\.(ktx2|json)$/, // source-size map textures (tools/map/import-map-textures.py)
         'aim-viewmodel': /^(prelude-chaos-vandal|kuronami-vandal|champions-2024-jade-sword)([.-].*)?\.(bin|json|png)$/,
         'aim-skin3p': /^prelude-chaos-vandal-.*\.(bin|json|png)$/,
         'aim-ui/collection': /^(vandal--prelude-chaos-vandal-.*|melee--champions-2024-jade-sword)\.png$/,
