@@ -67,6 +67,8 @@ struct PlayerSettings {
     int max_fps_background{30};
     int reflex{1};
     bool show_network_rtt{true};
+    // Discord Rich Presence (Playing AimVal). Silent when Discord is not running.
+    bool discord_presence{true};
     bool show_packet_loss{false};
     ShotGraphMode shot_graph{ShotGraphMode::off};
     AngleAidSettings easy_angle_aids{angle_aids_preset("easy").easy};

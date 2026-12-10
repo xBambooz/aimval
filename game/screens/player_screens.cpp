@@ -637,11 +637,16 @@ void PlayerScreens::update_duel_lobby()
     }
     set_text(document_, "duel-roster", roster);
     std::string colors_markup;
+    // KAY/O baked in each color (tools/ui/bake-kayo-colors.cjs); a plain swatch when they are missing.
+    const bool kayo_portraits = has_asset("/ui/kayo_colors/kayo_0.png");
     for (int i = 0; i < 8; ++i) {
+        const std::string swatch = kayo_portraits
+            ? std::format("<img class='duel-kayo' src='/ui/kayo_colors/kayo_{}.png'/>", i)
+            : std::format("<span class='duel-swatch' style='background-color: {};'></span>", color_hexes[i]);
         colors_markup += std::format(
-            "<button action='duel-color' index='{}' class='es-control duel-color-btn {}'>"
-            "<span class='duel-swatch' style='background-color: {};'></span>{}</button>",
-            i, own_color == i ? "es-red-wash" : "", color_hexes[i], color_names[i]);
+            "<button action='duel-color' index='{}' class='es-control duel-color-btn {} {}'>{}{}</button>",
+            i, kayo_portraits ? "duel-color-kayo" : "", own_color == i ? "es-red-wash" : "", swatch,
+            color_names[i]);
     }
     set_text(document_, "duel-colors", colors_markup);
     set_text(document_, "duel-preview",
