@@ -299,13 +299,46 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
                 ? L"https://raw.githubusercontent.com/unkwsr/open-aim/" + wide(item.commit) +
                     L"/" + encoded(file.path)
                 : options.server + L"blobs/" + wide(file.hash);
-            session.download(url, blob ? L"" : options.key, partial,
-                             [&](std::uint64_t written, std::uint64_t delta) {
-                                 batch.network_bytes.fetch_add(delta, std::memory_order_relaxed);
-                                 credit(written);
-                                 batch.emit();
-                             },
-                             &cancel, pause, blob ? std::wstring_view{} : dev_access_header(options));
+            const auto fetch = [&](const std::wstring& address, const fs::path& into,
+                                   std::uint64_t wire_size) {
+                session.download(address, blob ? L"" : options.key, into,
+                                 [&](std::uint64_t written, std::uint64_t delta) {
+                                     batch.network_bytes.fetch_add(delta, std::memory_order_relaxed);
+                                     credit(wire_size == file.size ? written
+                                         : written * file.size / std::max<std::uint64_t>(wire_size, 1));
+                                     batch.emit();
+                                 },
+                                 &cancel, pause, blob ? std::wstring_view{} : dev_access_header(options));
+            };
+            bool unpacked = false;
+            if (!blob && file.packed_size != 0) {
+                // The signed manifest says the server also hosts a zstd copy. Any trouble with it
+                // falls back to the raw blob, which every launcher can read.
+                const auto packed = cache / (file.hash + ".zst.partial");
+                try {
+                    std::error_code error;
+                    if (fs::file_size(packed, error) > file.packed_size && !error) fs::remove(packed);
+                    if (fs::file_size(packed, error) != file.packed_size || error) {
+                        fetch(url + L".zst", packed, file.packed_size);
+                    }
+                    if (fs::file_size(packed) != file.packed_size) {
+                        throw std::runtime_error("Compressed size mismatch");
+                    }
+                    unpack_zstd(packed, partial, file.size);
+                    fs::remove(packed);
+                    unpacked = matches(partial, file, blob);
+                } catch (const HttpAccessDenied&) {
+                    throw;
+                } catch (const std::exception&) {
+                    if (cancel.load(std::memory_order_relaxed) || update.cancelled) throw;
+                }
+                if (!unpacked) {
+                    std::error_code ignored;
+                    fs::remove(packed, ignored);
+                    fs::remove(partial, ignored);
+                }
+            }
+            if (!unpacked) fetch(url, partial, file.size);
         }
         if (!matches(partial, file, blob)) {
             fs::remove(partial);
