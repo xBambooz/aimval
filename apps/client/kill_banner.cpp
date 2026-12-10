@@ -21,6 +21,7 @@ constexpr char shader[] = R"HLSL(
         float4 rect;
         float4 tint;
         float opacity;
+        float rotation;
     };
     Texture2D sprite : register(t0);
     SamplerState spriteSampler : register(s0);
@@ -30,7 +31,13 @@ constexpr char shader[] = R"HLSL(
     }
 
     float4 ps(float4 position : SV_Position) : SV_Target {
-        float2 uv = (position.xy - rect.xy) / rect.zw;
+        // Rotate about the rect center; the inverse maps the pixel back into the sprite.
+        float2 center = rect.xy + rect.zw * 0.5;
+        float2 offset = position.xy - center;
+        float cs = cos(rotation);
+        float sn = sin(rotation);
+        float2 local = float2(offset.x * cs + offset.y * sn, -offset.x * sn + offset.y * cs);
+        float2 uv = (center + local - rect.xy) / rect.zw;
         if (any(uv < 0) || any(uv > 1)) {
             discard;
         }
@@ -349,8 +356,10 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
     if (!available_ || !width || !height) {
         return;
     }
-    if (!kills.empty()) {
-        for (const auto& kill : kills) {
+    // The session lists every kill of the round each frame, so show only the new ones.
+    const auto first_new = first_unseen_kill(seen_kills_, kills.size());
+    if (first_new < kills.size()) {
+        for (const auto& kill : kills.subspan(first_new)) {
             const auto family = family_for(kill.skin.empty() ? skin : std::string_view(kill.skin));
             if (active_.size() >= max_live_) {
                 active_.erase(active_.begin());
@@ -472,16 +481,15 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
                               config.ring_primary ? rgba(config.primary) : white,
                               opacity * wheel_opacity);
             } else if (layer == "pips") {
-                for (unsigned i = 0; i < pips; ++i) {
-                    const auto angle = -std::numbers::pi_v<float> * .5f +
-                        static_cast<float>(i) * 2.f * std::numbers::pi_v<float> / pip_count_;
+                // Pips share the ring evenly (newest on top), each arc tangent to the ring.
+                for (const auto& slot : kill_pip_slots(pips, pip_radius)) {
                     const std::array<float, 4> rect{
-                        center_x + std::cos(angle) * pip_radius - pip_width * .5f,
-                        center_y + std::sin(angle) * pip_radius - pip_height * .5f,
+                        center_x + slot.x - pip_width * .5f,
+                        center_y + slot.y - pip_height * .5f,
                         pip_width, pip_height};
                     draw_sprite(context, target, width, height, family.pip, rect,
                                 config.pip_primary ? rgba(config.primary) : white,
-                                opacity * wheel_opacity);
+                                opacity * wheel_opacity, slot.rotation);
                 }
             } else if (layer == "emblem") {
                 draw_centered(sprite, emblem_width, emblem_height, emblem_tint, opacity);
@@ -498,15 +506,22 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
 
 void KillBanner::draw_sprite(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                              unsigned width, unsigned height, const Sprite& sprite,
-                             std::array<float, 4> rect, std::array<float, 4> tint, float opacity)
+                             std::array<float, 4> rect, std::array<float, 4> tint, float opacity,
+                             float rotation)
 {
     Constants constants{};
     constants.rect = rect;
     constants.tint = tint;
     constants.opacity = opacity;
-    D3D11_RECT bounds{static_cast<LONG>(std::floor(rect[0])), static_cast<LONG>(std::floor(rect[1])),
-                      static_cast<LONG>(std::ceil(rect[0] + rect[2])),
-                      static_cast<LONG>(std::ceil(rect[1] + rect[3]))};
+    constants.rotation = rotation;
+    // A rotated sprite can reach past its rect: scissor to the circle around it.
+    const auto reach = rotation == 0.f ? 0.f : std::hypot(rect[2], rect[3]) * .5f;
+    const auto center_x = rect[0] + rect[2] * .5f;
+    const auto center_y = rect[1] + rect[3] * .5f;
+    D3D11_RECT bounds{static_cast<LONG>(std::floor(rotation == 0.f ? rect[0] : center_x - reach)),
+                      static_cast<LONG>(std::floor(rotation == 0.f ? rect[1] : center_y - reach)),
+                      static_cast<LONG>(std::ceil(rotation == 0.f ? rect[0] + rect[2] : center_x + reach)),
+                      static_cast<LONG>(std::ceil(rotation == 0.f ? rect[1] + rect[3] : center_y + reach))};
     bounds.left = std::max<LONG>(0, bounds.left);
     bounds.top = std::max<LONG>(0, bounds.top);
     bounds.right = std::min<LONG>(static_cast<LONG>(width), bounds.right);

@@ -2,6 +2,7 @@
 
 #include "av/core/file_layers.hpp"
 #include "drill_session.hpp"
+#include "kill_banner_math.hpp"
 
 #include <array>
 #include <filesystem>
@@ -61,7 +62,8 @@ private:
         std::array<float, 4> rect{};
         std::array<float, 4> tint{};
         float opacity{1};
-        std::array<float, 3> padding{};
+        float rotation{};
+        std::array<float, 2> padding{};
     };
 
     [[nodiscard]] unsigned family_for(std::string_view skin);
@@ -73,7 +75,7 @@ private:
                    Sprite& sprite);
     void draw_sprite(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
                      unsigned height, const Sprite&, std::array<float, 4> rect,
-                     std::array<float, 4> tint, float opacity);
+                     std::array<float, 4> tint, float opacity, float rotation = 0.f);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::filesystem::path root_;
@@ -84,6 +86,7 @@ private:
     std::vector<std::pair<std::string, std::string>> skin_families_;
     std::vector<Family> families_;
     std::vector<Entry> active_;
+    std::size_t seen_kills_{};
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
