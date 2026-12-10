@@ -36,3 +36,4 @@ FModel/
 *.p12
 *.sqlite
 services/workshop/*.db
+/CLAUDE.md
