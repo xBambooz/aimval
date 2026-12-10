@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -75,8 +76,63 @@ std::string gunzip(const std::vector<std::byte>& source)
     return text;
 }
 
-ImageUsage usage_for(const std::string& name)
+// PVS cells are base64 bitmasks, one bit per baked batch or per object. The merged pack keeps
+// both sets side by side, so each cell needs decode and re-encode across a bit offset.
+std::vector<unsigned char> decode_bits(std::string_view text, std::size_t bytes)
 {
+    constexpr std::string_view alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::vector<unsigned char> result;
+    result.reserve(bytes);
+    unsigned pending = 0;
+    unsigned held = 0;
+    for (const char ch : text) {
+        if (ch == '=') {
+            break;
+        }
+        const auto digit = alphabet.find(ch);
+        if (digit == alphabet.npos) {
+            throw std::runtime_error("Invalid base64 in a PVS cell");
+        }
+        pending = (pending << 6) | static_cast<unsigned>(digit);
+        held += 6;
+        if (held >= 8) {
+            held -= 8;
+            result.push_back(static_cast<unsigned char>(pending >> held));
+        }
+    }
+    if (result.size() != bytes) {
+        throw std::runtime_error("PVS cell has another bit count");
+    }
+    return result;
+}
+
+std::string encode_bits(const std::vector<unsigned char>& bits)
+{
+    constexpr std::string_view alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string result;
+    result.reserve((bits.size() + 2) / 3 * 4);
+    unsigned pending = 0;
+    unsigned held = 0;
+    for (const auto byte : bits) {
+        pending = (pending << 8) | byte;
+        held += 8;
+        while (held >= 6) {
+            held -= 6;
+            result.push_back(alphabet[(pending >> held) & 63]);
+        }
+    }
+    if (held > 0) {
+        result.push_back(alphabet[(pending << (6 - held)) & 63]);
+    }
+    while (result.size() % 4 != 0) {
+        result.push_back('=');
+    }
+    return result;
+}
+
+ImageUsage usage_for(const std::string& name){
     const auto stem = fs::path(name).stem().string();
     if (stem.ends_with("normal")) {
         return ImageUsage::normal;
@@ -406,10 +462,13 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
         auto bytes = assets::read_asset_bytes(file.source.path);
         if (!file.usage) {
             if (pvs_objects && file.name.ends_with(".pvs.json")) {
-                // Keep the baked cells and add the object level map: object name to the baked
-                // batch indices it hides behind. Without it the renderer can only match batches
-                // whose name, material and counts equal the bake, which misses clustered meshes
-                // and material variant suffixes.
+                // Keep the upstream merged batch bits and add a per-object bit and cell set.
+                // The merged bake matches only 163 of 357 AimVal group names and merges single
+                // instances into clusters, so 88.7 percent of map triangles never received bits;
+                // its coarser masks still catch far geometry that the object bake misses. The
+                // object bake is per source node, which is exactly what a group or instance is,
+                // but it skips thin and see-through parts. Neither bake is complete, so each
+                // group takes the union of both.
                 const auto* pvs_bytes = reinterpret_cast<const char*>(bytes.data());
                 auto pvs = json::parse(pvs_bytes, pvs_bytes + bytes.size());
                 const auto bake = json::parse(gunzip(
@@ -417,24 +476,73 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                 const auto& batches = pvs.at("batches");
                 const auto& lists = bake.at("batchObjects");
                 const auto& objects = bake.at("objects");
-                if (!batches.is_array() || lists.size() != batches.size()) {
+                if (pvs.is_null()) {
+                    throw std::runtime_error(file.name + ": object bake without a merged bake");
+                }
+                if (!batches.is_array() || !objects.is_array() || lists.size() != batches.size()) {
                     throw std::runtime_error(file.name + ": PVS object bake has another batch count");
                 }
-                json map = json::object();
                 for (std::size_t i = 0; i < lists.size(); ++i) {
                     if (lists.at(i).at(0).get<std::string>() != batches.at(i).get<std::string>()) {
                         throw std::runtime_error(file.name + ": PVS object bake batch order differs");
                     }
-                    const auto start = lists.at(i).at(1).get<std::size_t>();
-                    const auto count = lists.at(i).at(2).get<std::size_t>();
-                    if (start + count > objects.size()) {
+                    if (lists.at(i).at(1).get<std::size_t>() + lists.at(i).at(2).get<std::size_t>() >
+                        objects.size()) {
                         throw std::runtime_error(file.name + ": PVS object bake range is out of bounds");
                     }
+                }
+                for (const auto* key : {"cell", "layer", "eyeOffset"}) {
+                    if (bake.contains(key) && pvs.contains(key) && bake.at(key) != pvs.at(key)) {
+                        throw std::runtime_error(file.name + ": PVS object bake has another grid");
+                    }
+                }
+                const auto batch_bits = batches.size();
+                const auto cell_bits = batch_bits + objects.size();
+                const auto batch_bytes = (batch_bits + 7) / 8;
+                const auto cell_bytes = (cell_bits + 7) / 8;
+                std::map<std::string, std::vector<unsigned char>> merged;
+                for (const auto& [key, text] : pvs.at("cells").items()) {
+                    auto& cell = merged[key];
+                    cell = decode_bits(text.get_ref<const std::string&>(), batch_bytes);
+                    cell.resize(cell_bytes, 0);
+                }
+                for (const auto& [key, text] : bake.at("cells").items()) {
+                    const auto object = decode_bits(text.get_ref<const std::string&>(),
+                                                    (objects.size() + 7) / 8);
+                    auto& cell = merged[key];
+                    if (cell.empty()) {
+                        cell.assign(cell_bytes, 0);
+                    }
+                    for (std::size_t bit = 0; bit < objects.size(); ++bit) {
+                        if (object[bit >> 3] & (1u << (bit & 7))) {
+                            const auto at = batch_bits + bit;
+                            cell[at >> 3] |= static_cast<unsigned char>(1u << (at & 7));
+                        }
+                    }
+                }
+                json cells = json::object();
+                for (const auto& [key, bits] : merged) {
+                    cells[key] = encode_bits(bits);
+                }
+                json map = json::object();
+                for (std::size_t i = 0; i < lists.size(); ++i) {
+                    const auto start = lists.at(i).at(1).get<std::size_t>();
+                    const auto count = lists.at(i).at(2).get<std::size_t>();
                     for (std::size_t o = start; o < start + count; ++o) {
                         map[objects.at(o).get<std::string>()].push_back(static_cast<unsigned>(i));
                     }
                 }
+                auto names = json::array();
+                for (const auto& name : batches) {
+                    names.push_back(name);
+                }
+                for (const auto& name : objects) {
+                    names.push_back(name);
+                }
+                pvs["batches"] = std::move(names);
+                pvs["cells"] = std::move(cells);
                 pvs["objects"] = std::move(map);
+                pvs["batchBits"] = batch_bits;
                 const auto text = pvs.dump();
                 pack.blobs.push_back({file.name,
                     std::vector<std::byte>(reinterpret_cast<const std::byte*>(text.data()),

@@ -504,18 +504,27 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     // openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), mU: a group takes every baked index
     // that shares its name, material, instance count and triangle count.
     // Maps without a bake (openVaim 1.5.0 aimrush1, aimrush2, fastreflex) ship null.
+    // The importer appends the per-object bake after those merged bits ("batchBits" splits the
+    // two sets). Upstream merges instances into texture array clusters and adds material variant
+    // suffixes, so only 163 of 357 merged names match an AimVal group and 88.7 percent of map
+    // triangles never received bits. Every source node is its own object bit, so a group takes
+    // the bits of the objects it draws, and the union of both sets covers the holes either bake
+    // has on its own. An instance that the object bake does not list keeps no object bits.
     std::unordered_map<std::string, std::vector<unsigned>> pvs_indices;
-    // Upstream merges single instances into texture array clusters and adds material variant
-    // suffixes that AimVal keeps apart, so most batches cannot match a baked name. The packed
-    // bake also lists the source object of every baked batch; object names are the node names
-    // AimVal uses, so a group can inherit the bits of every object it contains.
+    std::unordered_map<std::string, unsigned> pvs_object_bits;
     std::unordered_map<std::string, std::vector<unsigned>> pvs_objects;
     unsigned pvs_batch_count = 0;
+    unsigned pvs_batch_bits = 0;
     if (!pvs.is_null()) {
         const auto& pvs_batches = pvs.at("batches");
         pvs_batch_count = static_cast<unsigned>(pvs_batches.size());
-        for (unsigned i = 0; i < pvs_batches.size(); ++i) {
+        pvs_batch_bits = pvs.value("batchBits", pvs_batch_count);
+        pvs_batch_bits = std::min(pvs_batch_bits, pvs_batch_count);
+        for (unsigned i = 0; i < pvs_batch_bits; ++i) {
             pvs_indices[pvs_batches[i].get<std::string>()].push_back(i);
+        }
+        for (unsigned i = pvs_batch_bits; i < pvs_batch_count; ++i) {
+            pvs_object_bits.emplace(pvs_batches[i].get<std::string>(), i);
         }
         if (pvs.contains("objects") && pvs.at("objects").is_object()) {
             for (const auto& [name, list] : pvs.at("objects").items()) {
@@ -528,7 +537,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             }
         }
     }
-    std::vector<bool> pvs_used(pvs_batch_count, false);
+    std::vector<bool> pvs_used(pvs_batch_bits, false);
 
     // Keep material draws local enough that frustum culling can reject offscreen geometry.
     constexpr float batch_cell = 18;
@@ -592,12 +601,16 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             match != pvs_indices.end()) {
             indices = match->second;
         }
+        // Object bits: the union is safe because the batch fold below adds the coarser merged
+        // masks, so a group is hidden only when neither bake saw any of its geometry.
         for (const auto& instance : instances) {
-            const auto found = pvs_objects.find(instance.name);
-            if (found == pvs_objects.end()) {
-                continue;
+            if (const auto found = pvs_objects.find(instance.name); found != pvs_objects.end()) {
+                indices.insert(indices.end(), found->second.begin(), found->second.end());
             }
-            indices.insert(indices.end(), found->second.begin(), found->second.end());
+            if (const auto found = pvs_object_bits.find(instance.name);
+                found != pvs_object_bits.end()) {
+                indices.push_back(found->second);
+            }
         }
         std::ranges::sort(indices);
         indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
@@ -655,16 +668,18 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     std::set<std::string> group_only;
     if (!pvs.is_null()) {
         const auto& pvs_batches = pvs.at("batches");
-        for (unsigned i = 0; i < pvs_batches.size(); ++i) {
+        for (unsigned i = 0; i < pvs_batch_bits; ++i) {
             if (i >= pvs_used.size() || !pvs_used[i]) {
                 baked_only.insert(pvs_batches[i].get<std::string>());
             }
         }
     }
-    result.pvs_unmatched = static_cast<unsigned>(baked_only.size());
     for (const auto& [group, name] : pvs_names) {
         if (group_indices.at(group).empty()) group_only.insert(name);
     }
+    // Object bits: an unused baked object is a node this scene no longer draws, so the batch
+    // names that no group used are what --verify-pvs reports.
+    result.pvs_unmatched = static_cast<unsigned>(baked_only.size());
     result.pvs_baked_only.assign(baked_only.begin(), baked_only.end());
     result.pvs_group_only.assign(group_only.begin(), group_only.end());
     return result;
