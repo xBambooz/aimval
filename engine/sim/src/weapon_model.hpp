@@ -51,6 +51,9 @@ struct MovementErrorModel {
 struct WeaponDefinition::Model {
     FireModel hip;
     std::optional<FireModel> zoom;
+    std::optional<FireModel> burst; // Classic right click stability.
+    std::optional<MovementErrorModel> burstMove;
+    double altFireRate = 0;
     MovementErrorModel move;
     std::optional<MovementErrorModel> zoomMove;
     StanceValues speedCaps;

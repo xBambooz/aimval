@@ -10,6 +10,9 @@ namespace {
 
 enum Stance : unsigned { walk, run, air, crouch, rope, special };
 
+// port: BasePistol FiringStateBurst ErrorRetries, VALORANT 13.09 export
+constexpr int classic_burst_retries = 5;
+
 std::int64_t interval(double rate)
 {
     return std::max<std::int64_t>(1, std::llround(tick_rate / rate));
@@ -84,6 +87,9 @@ void update_movement_error(WeaponState& state, const WeaponDefinition::Model& mo
     const double zoom = model.zoomMove
         ? error_for(state.movementZoom, *model.zoomMove, state.zoom) : hip;
     state.movementError = state.zoomLevel > 0 ? zoom : hip;
+    if (model.burst && model.burstMove) {
+        state.movementBurstError = error_for(state.movementBurst, *model.burstMove, state.burst);
+    }
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 8288-8299) @f74986c
@@ -138,10 +144,11 @@ WeaponShot make_shot(WeaponState& state, const WeaponDefinition::Model& model,
                     ShotRandom& random)
 {
     const bool ads = state.zoomLevel > 0;
-    auto& spray = ads && model.zoom ? state.zoom : state.hip;
-    const auto& fire = ads && model.zoom ? *model.zoom : model.hip;
     const bool altPellets = input.alternate && model.altPellets > 0;
     const bool bucky = altPellets && !model.classicBurst;
+    const bool burstStability = altPellets && model.classicBurst && model.burst;
+    auto& spray = burstStability ? state.burst : ads && model.zoom ? state.zoom : state.hip;
+    const auto& fire = burstStability ? *model.burst : ads && model.zoom ? *model.zoom : model.hip;
     const bool knife = model.knifeBurst;
     const bool knifeBurst = knife && input.alternate;
     WeaponShot shot;
@@ -160,9 +167,11 @@ WeaponShot make_shot(WeaponState& state, const WeaponDefinition::Model& model,
         shot.firingDegrees = firing_error(spray, fire, state.stance, ads);
         begin_spray_shot(spray, fire, state.stance, seconds, random);
     }
-    const double move = input.movable ? state.movementError : 0;
+    const double move = input.movable
+        ? (burstStability ? state.movementBurstError : state.movementError) : 0;
     shot.spreadDegrees = knife ? (knifeBurst ? model.altSpread : 0)
-        : input.perfectAccuracy ? 0 : std::max(0.0, (altPellets ? model.altSpread : shot.firingDegrees) + move);
+        : input.perfectAccuracy ? 0
+        : std::max(0.0, (altPellets && !burstStability ? model.altSpread : shot.firingDegrees) + move);
     const double horizontal = std::cos(view.pitch);
     const Vec3 aim{-std::sin(view.yaw) * horizontal, std::sin(view.pitch),
                    -std::cos(view.yaw) * horizontal};
@@ -172,7 +181,8 @@ WeaponShot make_shot(WeaponState& state, const WeaponDefinition::Model& model,
             shot.pellets[i] = uniform_cone(shot.pellets[0].direction, shot.spreadDegrees, random);
         }
     } else {
-        const int retries = knife ? model.retries : shot.pelletCount > 1 ? model.retries : 0;
+        const int retries = burstStability ? classic_burst_retries
+            : knife ? model.retries : shot.pelletCount > 1 ? model.retries : 0;
         const double power = knife ? 0.5 : fire.spreadPower[state.stance];
         spread_pellets(shot, aim, power, retries, random);
     }
@@ -190,6 +200,9 @@ WeaponState equip_weapon(const WeaponDefinition& weapon)
         state.hip = initial_spray(weapon.model->hip);
         if (weapon.model->zoom) {
             state.zoom = initial_spray(*weapon.model->zoom);
+        }
+        if (weapon.model->burst) {
+            state.burst = initial_spray(*weapon.model->burst);
         }
     }
     return state;
@@ -385,6 +398,9 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
     if (model.zoom) {
         advance_spray(state.zoom, *model.zoom, state.stance, ads);
     }
+    if (model.burst) {
+        advance_spray(state.burst, *model.burst, state.stance, ads);
+    }
     const bool firing = input.fire || (input.alternate && (model.altPellets > 0 || model.knifeBurst));
     if (!firing || input.blocked) {
         state.firedThisPress = false;
@@ -395,8 +411,10 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
     }
     const bool burst = ads && model.burstShots > 0;
     const bool continueBurst = burst && state.burstRemaining > 0;
-    const auto cadence = interval(burst ? model.burstRate : ads ? weapon.zoomFireRate : weapon.fireRate);
-    const bool needsCadence = burst || input.holdFire;
+    const bool classicAlt = model.classicBurst && model.altFireRate > 0 && input.alternate;
+    const auto cadence = interval(classicAlt ? model.altFireRate
+        : burst ? model.burstRate : ads ? weapon.zoomFireRate : weapon.fireRate);
+    const bool needsCadence = burst || input.holdFire || classicAlt;
     const bool ready = !needsCadence || state.tick - state.lastFireTick >= cadence;
     const bool newPress = input.holdFire || !state.firedThisPress;
     std::optional<WeaponShot> result;

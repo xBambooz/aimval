@@ -240,6 +240,30 @@ the current view. The sweep uses the same posed body shapes as bullets. It hits 
 nearest visible target and deals back damage when the attacker is behind the target's
 facing plane. Solid map geometry blocks the hit.
 
+### Classic right click
+
+openVaim has no Classic alternate fire (`altFire` is null for Classic in its weapon data), so
+nothing could be ported from it. The values come from `BasePistol` in the VALORANT 13.09 export
+(`FiringStateBurst` and `BurstStability`). The older AimVal rule was invented: 3 pellets,
+a fixed 5 degree cone, the primary fire cadence and the primary movement error.
+
+| Rule | Old AimVal | VALORANT 13.09 (now) |
+|---|---|---|
+| Pellets and ammo | 3 pellets, 3 rounds | 3 pellets, 3 rounds (ProjectilesPerShot, ResourcesConsumedPerShot) |
+| Cadence | 6.75 per second (primary) | 2.22 per second (FiringRate), 58 ticks at 128 Hz |
+| First burst cone | 5 degrees | 1.9 degrees (FiringCurve at burst 0) |
+| Consecutive bursts | no growth | 2.4 at burst 1, then rises linearly to 6.0 at 1.4 (recovery 0.05 s to 0.1 s) |
+| Crouch multiplier | primary 0.75 | 0.9 |
+| Walking error | primary curve | 0.1 degrees past 3 percent of walk speed |
+| Running error | primary curve | 1.5 degrees (RunningMovementErrorCurve_BasePistol_Burst) |
+| Air error | primary curve (7 at speed) | 0.2 degrees (BurstStability MovementCurves[2]; the Jump_Burst curve is 2.25 but only the Flagged component uses it) |
+| Landing and tagging penalty | primary | none |
+| Pellet placement | one try | best of 6 tries per pellet (ErrorRetries 5) |
+| Error power | .75 / .52 per stance | same |
+
+The hip movement data in `upstream-weapons.json` comes from an older patch than 13.09, so the
+burst uses 13.09 values next to a primary fire that does not. Recoil and camera are unchanged.
+
 ## Wall penetration
 
 Upstream has no named classes such as light, medium or heavy. It defines two coefficients per
