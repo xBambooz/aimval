@@ -148,6 +148,8 @@ function devAssets(add, stage) {
         'media/kuronami-vandal': /\.(wav|ogg|mp3|json)$/,
         'media/announcer': /\.wav$/, // Duel announcer lines
         'media/lobby': /\.wav$/, // Duel lobby join, leave, chat and match found sounds
+        'media/footsteps': /\.wav$/, // per surface run and land clips (data/audio/footstep-surfaces.json)
+        'media/impacts': /\.wav$/, // per surface bullet impact layers (data/audio/impact-surfaces.json)
         'ui/ads/demonstone': /\.png$/,
         'ui/ads/kuronami-vandal': /\.png$/,
         'ui/hud': /\.png$/,
@@ -172,7 +174,6 @@ function devAssets(add, stage) {
         /^content\/(audio|maps|viewmodels|sights|agents\/weapon-)/, // rebuilt by the importer from shipped sources
         /^media\/ambience\/[a-z]+\/_wem\//, // raw Wwise extracts behind the decoded clips
         /^media\/audio\/match-flow\//, // not loaded by the client yet
-        /^media\/impacts\//, // per surface impact sounds, not loaded by the client yet
         /^aim-viewmodel\/gaia-vandal-blue\./, // not in the skin registry
     ];
     const unaccounted = readdirSync(root, { recursive: true, withFileTypes: true })
