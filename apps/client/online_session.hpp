@@ -7,6 +7,7 @@
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/duels.hpp"
+#include "av/net/smokes.hpp"
 #include "av/net/udp_socket.hpp"
 #include "viewmodel/procedural.hpp"
 
@@ -200,6 +201,7 @@ private:
     av::sim::MovementRules rules_;
     av::sim::WeaponRules weapons_;
     av::net::PlayerLoadoutRules loadout_rules_;
+    av::net::SmokeTable smoke_table_;
     std::map<std::string, double, std::less<>> loadout_armor_;
     av::net::CombatLoadout loadout_;
     std::string remote_primary_weapon_{"vandal"};
