@@ -4,7 +4,11 @@ Run from a clean checkout in PowerShell. The Release preset builds and tests the
 artifacts. GitHub `dev` is the Dev channel and GitHub `main` is the Live channel.
 Agents push to `dev`. Run `publish-live.bat` (`tools/release/release-live.ps1`) to release:
 it raises the `vcpkg.json` version by one (0.1.9 becomes 0.2.0), pushes that commit to `dev`
-and `main`, tags `v<version>` and starts the sync task, which publishes `main` to Live.
+and `main`, tags `v<version>`, creates the GitHub release on `xBambooz/aimval` with
+`AimValSetup.exe` as its only asset, and starts the sync task, which publishes `main` to Live.
+The release notes are the `PATCH_NOTES.md` section for that version. The stable link
+`https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe` always downloads
+the newest setup, which downloads the game from bambooz.dev.
 Add `-DryRun` to print the next version without changing anything.
 A Dev version is the vcpkg version plus the commit ID. A Live version is the plain vcpkg
 version, and Live refuses to publish the same version twice. Live needs no access code.
