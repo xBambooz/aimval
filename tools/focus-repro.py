@@ -113,7 +113,11 @@ def main():
             pass
     (x, y, w, h), monitors = monitor_origin(args.monitor)
     log = {'monitors': monitors, 'monitor_rect': [x, y, w, h], 'settings': settings, 'cycles': []}
-    env = dict(os.environ, APPDATA=appdata)
+    root = os.path.abspath(os.path.join(os.path.dirname(exe), '..', '..', '..', '..'))
+    env = dict(os.environ, APPDATA=appdata,
+               AIMVAL_PACK_ROOT=os.path.join(root, 'assets-local', 'content'),
+               AIMVAL_UPSTREAM=os.path.join(root, '.upstream', 'open-aim'),
+               AIMVAL_ASSETS=os.path.join(root, 'assets-local'))
     cmd = [exe, '--monitor', str(args.monitor)]
     if args.mode == 'solo':
         cmd += ['--solo-duel', args.map]
@@ -174,6 +178,9 @@ def main():
                 if bad >= 5:
                     break
                 time.sleep(0.2)
+            rect = wt.RECT()
+            u32.GetWindowRect(game, ctypes.byref(rect))
+            row['rect'] = [rect.left, rect.top, rect.right, rect.bottom]
             row['worst_ping_ms'] = round(worst, 1)
             row['hung'] = bad >= 5
             row['exit'] = proc.poll()
