@@ -121,3 +121,5 @@ Shader constant buffers:
 - Inspect (2026-12-09): a gun inspects only when its session holds the clip flag from
   `Viewmodel::has_inspect`; every new session must call `set_inspect_clips` after its slots load
   (Drill did, Duel did not). `tools/inspect-smoke.ps1` presses it headlessly in either mode.
+
+- Prelude to Chaos (2026-12-10): a translated sprite whose only texture is the engine Debug number strip draws digits, and a 4x4 debris flipbook draws a solid quad (sprites have no subUV), so leave both out of the descriptor. Inspect and reload effects exist in the game systems but not in a hand descriptor until merged with tools/skins/merge-generated-fx.cjs.

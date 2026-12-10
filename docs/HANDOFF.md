@@ -1,12 +1,12 @@
 # Handoff
 
-## Spec B animation and VFX work in progress 2026-12-10
+## Spec B 1P animations and Prelude VFX 2026-12-10 (branch t3/fix-1p-anim-vfx-spec-b)
 
-- B3: ADS at 0.3 s during equip reproduced zoom with `slot_ads` at zero until equip ends. A candidate change lets the placement blend follow ADS during equip. Traces are `build/validation/ads-baseline-b.csv`, `ads-after-b.csv` and `ads-sight-after-b.csv` in the main checkout. The last uses a generated red dot pack and shows sight open with ADS, but its shot capture shows a displaced ring. Early-frame captures and other timing cases remain. Columns are seconds, zoom scale, ADS, placement, equip, reload, equip seconds, sight loaded and sight open (last two only in the later trace version).
-- B2: drill advancement stops while the match overlay is open and `DrillSession::resume()` clears inspect. Online inactive input clears inspect in `OnlineSession::step`. Reproduce both before changing the pause semantics.
-- B4: the Prelude descriptor contains idle dome effects but no inspect or reload effects. The local `assets-local/_work/dsauto/fx/prelude-chaos-vandal.report.json` lists translated action systems and skipped inspect beam and reload overlay. Compare the generated effects to the extracted systems and a game reference before integrating.
-- B1: not reproduced. Capture three consecutive swaps and trace clip state before selecting a reset fix. No server or protocol change is proposed.
-- Public push check currently reports 235 findings in existing tracked files, including handoffs and specs. Resolve the check policy with the lead before pushing this work.
+- B3: the sim zooms during the draw clip (upstream rule, `update_weapon_zoom` has no equip gate) while the viewmodel stayed in the draw pose, so FOV was in ADS and the gun and sight were not for the clip length (about 1.5 s on the Vandal). Fix in `Viewmodel::Impl::prepare`: ADS during equip latches `equip_ads_cut`, which ends the draw pose until the next equip. Test `viewmodel ADS during the draw clip reaches the ADS placement` fails without the latch. `capture-ads-spray.ps1` now also saves `vandal-<mode>-equip.png` (signal `adsequip` at 0.9 s).
+- B2: the drill does not advance under the match overlay, and `DrillSession::resume()` and `OnlineSession::step` (input inactive) cleared the inspect clock. Both keep it now; the drill clip pauses with the sim and continues on resume, online keeps playing because the sim runs. Shots, reload, ADS and switches still cancel it. Test: `Gun inspect obeys equip and action cancellation in a drill`.
+- B1: no freeze found by reading. `AIMVAL_VM_TRACE=<file>` writes frame, round, duel phase, viewmodel seconds, equip, inspect, ads, reload, fire per frame in `frame_loop.cpp`. The online viewmodel clock is `gun_.tick` and only advances when the loadout steps.
+- B4: the Prelude descriptor lacked every inspect and reload effect. `tools/skins/merge-generated-fx.cjs` copies translated effects into the hand descriptor (`--prefix inspect-,reload- --skip -elecstone,-debrishard,-debrishardburst`), `demonstone-vfx.cjs` resolves their textures and meshes through `fx-translate.cjs` (needs `assets-local/_work/dsauto`), then `import-demonstone-vandal.cjs --work assets-local/_work/dsauto --skip-sounds` and `aimval_import --viewmodel <id>` for the four chromas. Left out: ElecStone (its only texture is the Debug number strip, drew digits), debris sprites (4x4 flipbook, drew a solid quad; the sprite type has no subUV), equip effects (not asked), inspect beams (`CoreBeam` beam type data).
+- Public push check reports 235 findings in existing tracked files; this work adds none.
 
 ## Fix round 2026-12-10 lead (Opus lead, Codex Jimmy GPT-6.1 Terra medium workers)
 
