@@ -695,7 +695,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     };
     bool signaled_play = false, signaled_hit = false, signaled_impact = false;
     bool signaled_flash = false, signaled_kill = false;
-    bool signaled_spray_mid = false, signaled_spray_end = false;
+    bool signaled_spray_mid = false, signaled_spray_end = false, signaled_ads_equip = false;
     bool signaled_hit_before = false, signaled_hit_peak = false;
     const bool spray_capture = std::getenv("AIMVAL_TEST_SPRAY") != nullptr;
     const bool melee_test = solo && options.output && !options.capture &&
@@ -1046,6 +1046,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const auto stage = "kb" + std::to_string(++banner_test_signaled);
                     test_signal(stage.c_str());
                     Sleep(250); // Hold the banner frame for the external window capture.
+                }
+                if (spray_capture && !signaled_ads_equip && frame.drill_seconds >= 0.9) {
+                    signaled_ads_equip = true;
+                    test_signal("adsequip");
+                    Sleep(250); // ADS pressed at 0.3 s, so this frame is mid draw clip.
                 }
                 if (spray_capture && !signaled_spray_mid && frame.script_shots >= 8) {
                     signaled_spray_mid = true;
@@ -2879,6 +2884,18 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 menus->settings().show_network_rtt, menus->settings().show_packet_loss,
                 online->preview() ? std::string{} : online->code()};
             frame.weapon = online->weapon_view(alpha);
+            // Trace aid: AIMVAL_VM_TRACE=<file> logs the viewmodel clock per frame across round swaps.
+            if (static const char* vm_trace_path = std::getenv("AIMVAL_VM_TRACE");
+                vm_trace_path && *vm_trace_path) {
+                static std::ofstream vm_trace(vm_trace_path, std::ios::trunc);
+                static unsigned long vm_trace_frame = 0;
+                vm_trace << vm_trace_frame++ << ',' << (snapshot.duel ? snapshot.duel->round : 0) << ','
+                         << (snapshot.duel ? int(snapshot.duel->phase) : -1) << ','
+                         << frame.weapon.seconds << ',' << frame.weapon.equip_seconds << ','
+                         << frame.weapon.inspect_seconds << ',' << frame.weapon.ads << ','
+                         << frame.weapon.reload_seconds << ',' << frame.weapon.fire_seconds
+                         << std::endl;
+            }
             if (snapshot.duel) {
                 frame.weapon.team_tint = options.online.kayo_color
                     ? *options.online.kayo_color

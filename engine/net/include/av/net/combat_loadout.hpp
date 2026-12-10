@@ -30,6 +30,8 @@ public:
         const sim::PlayerState& player, sim::Vec3 eye, sim::ShotRandom& random, bool frozen);
     [[nodiscard]] WeaponSnapshot snapshot() const;
     void restore(const WeaponSnapshot&);
+    // Ages the weapon by one tick without simulating it, for phases where nothing is predicted.
+    void idle() { ++gun_.tick; }
     [[nodiscard]] int active() const { return active_; }
     [[nodiscard]] const sim::WeaponDefinition& weapon() const { return *slots_[active_]; }
     [[nodiscard]] const sim::WeaponDefinition* weapon(int slot) const { return slots_[slot]; }

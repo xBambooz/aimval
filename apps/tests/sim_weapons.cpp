@@ -1,3 +1,4 @@
+#include "av/net/combat_loadout.hpp"
 #include "av/sim/hitscan.hpp"
 #include "av/sim/drill_round.hpp"
 #include "av/core/melee_motion.hpp"
@@ -274,6 +275,63 @@ TEST_CASE("Weapon movement error and alternate fire select the upstream channels
     CHECK(knives.magazine == 0);
     refill_weapon_on_kill(knives, bladestorm, *burst);
     CHECK(knives.magazine == 0);
+}
+
+TEST_CASE("Classic right click uses the 13.09 burst stability and 2.22 per second cadence")
+{
+    const auto& classic = rules().weapon("classic");
+    PlayerState player;
+    WeaponInput input;
+    input.alternate = true;
+    input.holdFire = false;
+    auto standing = equip_weapon(classic);
+    ShotRandom random(7);
+    const auto first = step_weapon(standing, classic, input, player, {}, random);
+    REQUIRE(first);
+    CHECK(first->pelletCount == 3);
+    CHECK(first->firingDegrees == doctest::Approx(1.9));
+    CHECK(first->spreadDegrees == doctest::Approx(1.9));
+    CHECK(standing.magazine == classic.magazineSize - 3);
+    // Every pellet stays inside the cone and the cone grows with each burst.
+    for (const auto& pellet : std::span(first->pellets).first(first->pelletCount)) {
+        const double angle = std::acos(std::clamp(-pellet.direction.z, -1.0, 1.0)) * 180 / std::numbers::pi;
+        CHECK(angle <= first->spreadDegrees + 1e-9);
+    }
+    // 2.22 per second at 128 Hz rounds to 58 ticks; a second click inside it does nothing.
+    input.alternate = false;
+    CHECK_FALSE(step_weapon(standing, classic, input, player, {}, random));
+    int ticks = 1;
+    std::optional<WeaponShot> second;
+    input.alternate = true;
+    while (!second && ticks < 200) {
+        second = step_weapon(standing, classic, input, player, {}, random);
+        ++ticks;
+    }
+    REQUIRE(second);
+    CHECK(ticks == 58);
+    CHECK(second->firingDegrees > first->firingDegrees);
+
+    // Running adds the burst's own 1.5 degree run error, not the hip one.
+    auto running = equip_weapon(classic);
+    player.velocity.x = classic.runSpeed;
+    ShotRandom runRandom(7);
+    const auto moving = step_weapon(running, classic, input, player, {}, runRandom);
+    REQUIRE(moving);
+    CHECK(moving->spreadDegrees == doctest::Approx(1.9 + 1.5));
+    for (const auto& pellet : std::span(moving->pellets).first(moving->pelletCount)) {
+        const double angle = std::acos(std::clamp(-pellet.direction.z, -1.0, 1.0)) * 180 / std::numbers::pi;
+        CHECK(angle <= moving->spreadDegrees + 1e-9);
+    }
+
+    // Crouching uses the 0.9 burst state multiplier.
+    auto crouched = equip_weapon(classic);
+    player.velocity = {};
+    player.crouchAmount = 1;
+    input.crouchHeld = true;
+    ShotRandom crouchRandom(7);
+    const auto low = step_weapon(crouched, classic, input, player, {}, crouchRandom);
+    REQUIRE(low);
+    CHECK(low->firingDegrees == doctest::Approx(1.9 * 0.9));
 }
 
 TEST_CASE("Weapon hitscan handles shaped targets, falloff and projectile surfaces")
@@ -690,4 +748,14 @@ TEST_CASE("Naru Kami form switch thresholds, committed guard, equip reset and sw
     CHECK(round.weapon_state().naru.form == av::melee::NaruForm::katana);
     CHECK_FALSE(round.weapon_state().melee.inspect);
     CHECK_FALSE(round.weapon_state().melee.transform);
+}
+
+TEST_CASE("Combat loadout idle ages the weapon so the viewmodel clock keeps running")
+{
+    const auto loadoutRules = av::net::PlayerLoadoutRules::load(dataDir / "player-loadout.json");
+    av::net::CombatLoadout loadout(rules(), loadoutRules);
+    loadout.reset("vandal");
+    const auto start = loadout.gun().tick;
+    for (int i = 0; i < 30; ++i) loadout.idle();
+    CHECK(loadout.gun().tick == start + 30);
 }
