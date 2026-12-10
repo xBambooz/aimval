@@ -57,8 +57,13 @@ bool wait_until(Predicate predicate, DWORD timeout = 5000) {
 
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 
+std::wstring stand_in_event_name(DWORD owner) {
+    return L"Local\\AimValInstallerRepairFixture-" + std::to_wstring(owner);
+}
+
 Handle start_stand_in(const fs::path& exe) {
-    std::wstring command = L"\"" + exe.wstring() + L"\" --repair-stand-in";
+    std::wstring command = L"\"" + exe.wstring() + L"\" --repair-stand-in " +
+        std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW startup{sizeof(STARTUPINFOW)};
     PROCESS_INFORMATION child{};
     require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
@@ -69,7 +74,7 @@ Handle start_stand_in(const fs::path& exe) {
 }
 
 struct StandIn {
-    Handle stop{CreateEventW(nullptr, TRUE, FALSE, L"Local\\AimValInstallerRepairFixture"),
+    Handle stop{CreateEventW(nullptr, TRUE, FALSE, stand_in_event_name(GetCurrentProcessId()).c_str()),
                 CloseHandle};
     Handle process{nullptr, CloseHandle};
     ~StandIn() {
@@ -92,14 +97,19 @@ struct StandIn {
     }
 };
 
-inline constexpr wchar_t coexistence_stand_in_name[] = L"aimval-coexistence-stand-in.exe";
-inline constexpr wchar_t client_stand_in_name[] = L"aimval-installer-test-client.exe";
+// Process image names and the stop event are machine wide, so every test process gets its own.
+// A second installer test (another checkout, the Dev sync or an agent) must never see this run's
+// stand-ins as a running game, and this run must never see theirs.
+inline const std::wstring coexistence_stand_in_name =
+    L"aimval-coexistence-" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+inline const std::wstring client_stand_in_name =
+    L"aimval-installer-test-client-" + std::to_wstring(GetCurrentProcessId()) + L".exe";
 
 void coexistence_test(const wchar_t* importer) {
     _wputenv_s(L"AIMVAL_COEXISTENCE_WATCH", L"");
     require(std::wstring_view(av::valorant_executable_name()) == L"VALORANT-Win64-Shipping.exe",
             "Default coexistence watch must remain VALORANT-Win64-Shipping.exe");
-    require(_wputenv_s(L"AIMVAL_COEXISTENCE_WATCH", coexistence_stand_in_name) == 0,
+    require(_wputenv_s(L"AIMVAL_COEXISTENCE_WATCH", coexistence_stand_in_name.c_str()) == 0,
             "Cannot set AIMVAL_COEXISTENCE_WATCH");
     require(std::wstring_view(av::valorant_executable_name()) == coexistence_stand_in_name,
             "Test build must honor AIMVAL_COEXISTENCE_WATCH");
@@ -446,8 +456,9 @@ int wmain(int argc, wchar_t** argv) {
         std::ofstream(executable().parent_path() / L"played-fixture") << "played";
         return 0;
     }
-    if (argc == 2 && std::wstring_view(argv[1]) == L"--repair-stand-in") {
-        const auto event = OpenEventW(SYNCHRONIZE, FALSE, L"Local\\AimValInstallerRepairFixture");
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--repair-stand-in") {
+        const auto event = OpenEventW(SYNCHRONIZE, FALSE,
+            stand_in_event_name(static_cast<DWORD>(_wtoi(argv[2]))).c_str());
         if (!event) return 1;
         const auto result = WaitForSingleObject(event, 50'000);
         CloseHandle(event);
