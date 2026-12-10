@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { finished } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { queryGameStatus } from '../../tools/server/game-status.mjs';
 import {
@@ -40,15 +41,20 @@ class RequestError extends Error {
     }
 }
 
-async function readBody(request) {
+async function readBody(request, response) {
     if (Number(request.headers['content-length']) > bodyLimit) {
         throw new RequestError(413, 'Request too large');
     }
     let size = 0;
     const chunks = [];
-    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    for await (const chunk of request) {
         size += chunk.length;
-        if (size > bodyLimit) throw new RequestError(413, 'Request too large');
+        if (size > bodyLimit) {
+            // Flush the rejection before the iterator closes the request.
+            reply(response, 413, { error: 'Request too large' });
+            await finished(response, { cleanup: true });
+            return;
+        }
         chunks.push(chunk);
     }
     try {
@@ -753,7 +759,8 @@ export function createLobby({
         if (pending >= maxPending) return reply(response, 503, { error: 'Lobby busy' });
         ++pending;
         try {
-            const body = await readBody(request);
+            const body = await readBody(request, response);
+            if (!body) return;
             if (partyRoute) {
                 reply(response, 200, await party(body));
             } else if (createRoute) {
