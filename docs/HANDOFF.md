@@ -6,6 +6,7 @@
 - Wave 1 started 2026-12-10 on Codex Jimmy (Ryan and Sysco at 100% weekly): A (maps, combat), B (1P anims, Prelude dome), C (UI, devtools C1 and C2, Discord). Wave 2: D (README, site, GitHub release) when a slot frees.
 - Discord Application ID for C7: 1580635420859826340 (from Ryan, image key `logo`).
 - Terra quit with research only on A (three times), C and B; per the brain Terra hard ban the rest goes to Sol. A5 on Sol high (WIP t3/a5-melee). B WIP 8ba9a0bf on origin t3/fix-1p-anim-vfx-spec-b (B3 equip ADS candidate in viewmodel.cpp), held until Jimmy session use drops (52% at 17:40 UTC). C continuation on Terra from devtools t3/spec-c-devtools 12f17363.
+- C1 done (devtools 7e2da920, HQ posted). C2 WIP devtools a0b3e567 on t3/spec-c-devtools (Solo Duel spawn works in a capture; two-human Duel test expects bot commands rejected; online fix and redeploy open). C3 to C7 not started. Jimmy 5-hour session at 91% at 17:45 UTC (resets about 22:15 UTC); no Codex account has room, launches held.
 - check-public-repo reports 235 findings that predate the round (tracked AGENTS.md, handoffs, specs); workers add none, they do not block pushes.
 - Lead deploys after the client change is on Dev: A3 (map data), A5 (AV bump likely), C2 (from devtools), D2 (lobby endpoint).
 
