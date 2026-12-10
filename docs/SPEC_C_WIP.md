@@ -45,3 +45,12 @@ Named spots, max rise attributable to each instance (rise with the mesh minus ri
 The remaining region maxima (0.67 m at the mound, 0.37 m at Haven C) are shell geometry (ramps, steps), not decor. One flip: `Shell_0_AtkSpawnPlungerVineB` (BlockAll, no simple collision) is now ignorePawn, so 4 walks at (49.6..51.1, 10.6, -56) heading 180 pass a vine and climb the roof slope behind it (0.626 m, a surface, not decor).
 
 Scene counts: `--check-drafts` 143/143 before (dev rules via AIMVAL_DECOR_COLLISION_FILE) and 143/143 after. Test `Haven Rocks_2_GroundAlphaB instances use the mesh's IgnoreOnlyPawn profile` passes (maxY 2.01) and fails with the dev rules (2.171). `check.ps1 -Fast`: 573 of 576 pass; the 3 failures are `all Duel weapons have 3P packs`, `map PVS never culls` (both known) and `D13 scene result records first shot` (fails identically with the dev decor rules; not caused by this change). Bullets: NoCollision meshes leave the projectile world too (art triangles are stripped before the projectile world is built); IgnoreOnlyPawn and pawn-only meshes stay for bullets. Game server and lobby redeploy required (same collision world).
+
+## Update 2026-12-10 (C4 refocus hang, no repro)
+
+- Repro: `tools/focus-repro.py` (decoy window takes foreground via AttachThreadInput, then SetForegroundWindow(game), plus posted WM_MOUSEACTIVATE, WM_NCLBUTTON*, WM_ACTIVATEAPP, WM_ACTIVATE, WM_SETFOCUS; WM_NULL ping for 8 s, hung = 5 failed pings or IsHungAppWindow; comsvcs MiniDump on a hang). `tools/focus-repro-matrix.sh` runs the matrix. No real input is used.
+- Result: menu and Solo Duel (ascent), borderless and windowed, 10 of 10 cycles each (15 s idle), worst ping 3 to 10 ms, no hang. Two cycles with 600 s idle (solo borderless): worst ping 30.7 ms, no hang, client-error.txt absent. Logs: build/validation/focus-hang-2/.
+- Not covered: drill mode (no CLI entry, `--play-test` forces no_activate), exclusive fullscreen (the client has no SetFullscreenState or ResizeTarget path, so it does not exist).
+- procdump is not installed (not installed by me); the script uses `rundll32 comsvcs.dll, MiniDump <pid> <file> full`. No dump was taken because nothing hung.
+- Unproven suspect: `latency.configure` (NvAPI_D3D_SetSleepMode) on the main thread at every focus change in frame_loop.cpp while the render thread calls NvAPI_D3D_Sleep. Not changed, since no stack shows it.
+- Windows logged 6 Application Hang events for aimval.exe (2026-12-08 13:45 to 2026-12-09 21:29), none with stacks.
