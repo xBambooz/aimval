@@ -4,7 +4,7 @@
 
 - Specs: `build/specs/2026-12-10/` (git-ignored, main checkout). Baseline dev 0e1fcd45, devtools 95ce2209, Dev 0.1.0-dev.402d36d3b220, server AV19.
 - Wave 1 started 2026-12-10 on Codex Jimmy (Ryan and Sysco at 100% weekly): A (maps, combat), B (1P anims, Prelude dome), C (UI, devtools C1 and C2, Discord). Wave 2: D (README, site, GitHub release) when a slot frees.
-- Waiting on Ryan: Discord Application ID for C7 (built with an empty config value until then).
+- Discord Application ID for C7: 1580635420859826340 (from Ryan, image key `logo`).
 - Lead deploys after the client change is on Dev: A3 (map data), A5 (AV bump likely), C2 (from devtools), D2 (lobby endpoint).
 
 ## Spec E1 scene smokes done 2026-12-10 (AV19, merged into dev)
