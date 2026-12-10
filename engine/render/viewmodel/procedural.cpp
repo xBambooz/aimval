@@ -512,15 +512,14 @@ const HitRollParams& hit_roll_params(HitRollKind kind)
 
 HitRollKind hit_roll_kind(std::string_view weapon, bool headshot)
 {
-    // DmgType_*::OnHitHeadshotCameraMod, inheritance resolved per weapon.
-    if (weapon == "odin") {
-        return HitRollKind::machine_gun;
-    }
+    // DmgType_*::OnHitHeadshotCameraMod, inheritance resolved per weapon. BasePawn.ShouldAimPunch returns a
+    // Shotgun, Pistol or Rifle result as is, and otherwise the machine gun roll for Odin only (Ares moving target
+    // hits are filtered out), so an Odin hit that is not a headshot still rolls.
     if (!headshot) {
-        return HitRollKind::none;
+        return weapon == "odin" ? HitRollKind::machine_gun : HitRollKind::none;
     }
     for (const auto id : {"vandal", "phantom", "bulldog", "warden", "guardian", "sheriff", "operator", "marshal",
-                          "outlaw", "ares"}) {
+                          "outlaw", "headhunter", "tourdeforce", "ares", "odin"}) {
         if (weapon == id) {
             return HitRollKind::rifle;
         }
@@ -601,7 +600,8 @@ void HitRollShake::add(const Slot& slot, Sample& out)
     constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0f;
     out.pitch_rad += p.pitch_deg * deg_to_rad * w;
     out.yaw_rad += p.yaw_deg * deg_to_rad * w;
-    out.roll_rad += p.roll_deg * deg_to_rad * w * std::sin(2.0f * std::numbers::pi_v<float> * slot.phase);
+    // The roll oscillator starts at a random offset; AimVal keeps its amplitude and randomises the sign per hit.
+    out.roll_rad += p.roll_deg * deg_to_rad * w * (slot.phase < 0.5f ? 1.0f : -1.0f);
 }
 
 HitRollShake::Sample HitRollShake::sample() const
