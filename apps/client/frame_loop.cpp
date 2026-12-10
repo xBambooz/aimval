@@ -100,6 +100,7 @@ struct Frame {
     unsigned visible_bots{};
     bool script_target{};
     unsigned script_shots{};
+    unsigned hit_roll_stage{};
     std::string room_status;
     bool room_ready{};
     std::optional<av::net::Tick> duel_smoke_tick;
@@ -688,6 +689,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     bool signaled_play = false, signaled_hit = false, signaled_impact = false;
     bool signaled_flash = false, signaled_kill = false;
     bool signaled_spray_mid = false, signaled_spray_end = false;
+    bool signaled_hit_before = false, signaled_hit_peak = false;
     const bool spray_capture = std::getenv("AIMVAL_TEST_SPRAY") != nullptr;
     unsigned peak_visible_bots = 0;
     std::optional<double> capture_started;
@@ -1021,6 +1023,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     signaled_spray_end = true;
                     test_signal("spray");
                     Sleep(250); // Final tracers and holes for the external window capture.
+                }
+                if (!signaled_hit_before && frame.hit_roll_stage == 1) {
+                    signaled_hit_before = true;
+                    test_signal("hitbefore");
+                    Sleep(250); // Camera still before the victim hit roll.
+                }
+                if (!signaled_hit_peak && frame.hit_roll_stage == 2) {
+                    signaled_hit_peak = true;
+                    test_signal("hitpeak");
+                    Sleep(250); // The roll is held at its peak, so the window capture sees it.
                 }
                 if (!signaled_flash && frame.flash_rules && frame.blind.seconds > .05
                     && frame.blind.active(frame.drill_seconds)) {
@@ -2552,6 +2564,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
 
             frame.script_target = drill->script_seeing_target();
             frame.script_shots = drill->script_shots();
+            frame.hit_roll_stage = drill->hit_roll_test_stage();
             frame.drill_seconds = drill->result().time;
             // AIMVAL_BOT_TICK_POSE=1 restores the tick time bot pose and clock, to A/B the fix.
             static const bool tick_time = std::getenv("AIMVAL_BOT_TICK_POSE") != nullptr;
