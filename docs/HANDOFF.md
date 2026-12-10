@@ -1,5 +1,11 @@
 # Handoff
 
+## Fix round 2026-12-09c lead (Opus lead, Claude Ryan Sonnet 5.5 medium workers)
+
+- Specs: `build/specs/2026-12-09/` (git-ignored, main checkout). Wave 1 started 2026-12-10: A (menus, launcher), C (render stability), D (devtools, private repo first). Wave 2 when slots free: B (HUD), E (smokes, 3P anims, audio).
+- Ryan was in Fortnite at the start; workers build and test, and hold live launches until `game-guard.mjs` clears.
+- The lead deploys protocol bumps, game server and lobby after the client change is on Dev.
+
 ## Parity round lead 2026-12-09 (Opus lead, Claude Ryan Sonnet workers)
 
 Ryan asked for six VALORANT parity subjects (openVaim first, then FModel 1:1), a killfeed matching the real game, and an in-client update notice. Research notes: `docs/PARITY_SPECS_2026-12-09.md`.
