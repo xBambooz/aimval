@@ -1,5 +1,13 @@
 # Handoff
 
+## Spec A menus, patch notes, launcher 2026-12-10 (worker)
+
+- A1 done: Enter in the Duel lobby chat sends once and keeps focus (RmlUi raises a change with linebreak; the generic commit path blurred the field, and the keydown path also sent, which doubled the message). Proof: loopback lobby plus PostMessage, one chat line per Enter, field cleared and focused, build/validation/lobby-chat-enter/after.png.
+- A2 done: the .maps and .map-card CSS was dead (no markup). The real defect was the home picker scene art (.ml-scene-img) fixed at 1660 px wide, so at 2560x1440 it stopped at 1920 and stretched. It now covers the stage from the 260 px fan edge to the right edge (fit_scene_image, refit every frame). Captures build/validation/home-maps/1080.png and 1440.png.
+- A3 done: Dev notes are generated from user facing commit subjects since the previous Dev commit (tools/release/patch-notes.mjs, publish.mjs), release-live.ps1 writes a version section into PATCH_NOTES.md, Next release now lists the new features, the launcher notes box scrolls. Capture build/validation/patch-notes/launcher.png. Needs a Dev publish to show.
+- A4 done: zstd blobs. publish.mjs writes blobs/<sha>.zst next to the raw blob (encoding zstd, packedSize), deploy.mjs verifies them, the launcher decodes with a pinned zstd 1.5.7 and falls back to raw. Skip-content install 32.2 to 12.6 MB (61 percent), 2.50 to 1.10 s, numbers in build/validation/launcher-speed/. VPS nginx needs the blob regex change in tools/release/server/aimval-nginx.conf (lead applies it) before the saving shows; until then the launcher falls back to raw.
+- Not done: no old launcher binary was run against the new manifest (code reading only), and no clean install from the real Dev server (test launchers only reach loopback).
+
 ## Fix round 2026-12-09c lead (Opus lead, Claude Ryan Sonnet 5.5 medium workers)
 
 - Specs: `build/specs/2026-12-09/` (git-ignored, main checkout). Wave 1 started 2026-12-10: A (menus, launcher), C (render stability), D (devtools, private repo first). Wave 2 when slots free: B (HUD), E (smokes, 3P anims, audio).
