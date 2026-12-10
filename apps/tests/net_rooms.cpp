@@ -1329,6 +1329,40 @@ TEST_CASE("Duel room creation with no playable scenes returns RoomError::noPlaya
     REQUIRE(read_kind(r) == Kind::roomError);
 }
 
+TEST_CASE("A player model is dropped for a player the server does not allow")
+{
+    DuelFixture fixture;
+    auto& net = fixture.exchange;
+    const std::array seats{random_tag(), random_tag()};
+    const auto room = net.create(net.create_request(0, "duels", {}, seats), 0);
+    const UdpEndpoint hostEndpoint{10, 9000}, guestEndpoint{11, 9001};
+    const auto hostToken = issue_token(net.secret, room, 1030, seats[0]);
+    const auto guestToken = issue_token(net.secret, room, 1030, seats[1]);
+    Client host(hostToken, predict_placeholder_move);
+    Client guest(guestToken, predict_placeholder_move);
+    host.set_skins({"vandal-default", "sheriff-default", "knife-default", ""});
+    // The model is accepted by the codec and the client, but the server only keeps it for an allowed player.
+    guest.set_skins({"vandal-default", "ghost-default", "knife-default", "tung"});
+    net.join(host, hostEndpoint, 1);
+    net.join(guest, guestEndpoint, 1);
+    CHECK(is_player_model("tung"));
+    CHECK_FALSE(is_player_model("kayo"));
+    net.rooms.step(2, [&](UdpEndpoint endpoint, std::string_view bytes) {
+        if (endpoint == hostEndpoint) host.receive(bytes, 2);
+        else if (endpoint == guestEndpoint) guest.receive(bytes, 2);
+    });
+    CHECK(host.remote_skins()[0] == "vandal-default");
+    CHECK(host.remote_skins()[playerModelSlot].empty());
+    // A later change requests the model again; it is still dropped.
+    guest.set_skins({"vandal-default", "ghost-default", "knife-default", "tung"});
+    guest.step(2, {});
+    net.rooms.step(3, [&](UdpEndpoint endpoint, std::string_view bytes) {
+        if (endpoint == hostEndpoint) host.receive(bytes, 3);
+        else if (endpoint == guestEndpoint) guest.receive(bytes, 3);
+    });
+    CHECK(host.remote_skins()[playerModelSlot].empty());
+}
+
 TEST_CASE("Equipped slot skins exchange via connect/welcome and reliable skin events")
 {
     DuelFixture fixture;

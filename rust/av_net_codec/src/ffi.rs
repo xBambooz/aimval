@@ -259,7 +259,7 @@ pub struct AvFlagEvent {
 #[derive(Clone, Copy, Default)]
 pub struct AvSkinsEvent {
     pub seat: u8,
-    pub skins: [AvStr48; 3],
+    pub skins: [AvStr48; 4],
 }
 
 #[repr(C)]
@@ -332,7 +332,7 @@ pub struct AvMoveBatch {
     pub event_ack: u64,
     pub control: u8,
     pub has_skins: bool,
-    pub skins: [AvStr48; 3],
+    pub skins: [AvStr48; 4],
     pub map: AvStr32,
     pub weapon: AvStr24,
 }
@@ -539,6 +539,7 @@ unsafe fn room_event_from_c(e: &AvRoomEvent) -> Option<RoomEvent> {
                     s.skins[0].as_slice().to_vec(),
                     s.skins[1].as_slice().to_vec(),
                     s.skins[2].as_slice().to_vec(),
+                    s.skins[3].as_slice().to_vec(),
                 ],
             }
         }
@@ -632,6 +633,7 @@ fn room_event_to_c(e: &RoomEvent) -> AvRoomEvent {
                         AvStr48::from_slice(&skins[0]),
                         AvStr48::from_slice(&skins[1]),
                         AvStr48::from_slice(&skins[2]),
+                        AvStr48::from_slice(&skins[3]),
                     ],
                 },
             },
@@ -1066,9 +1068,14 @@ pub unsafe extern "C" fn av_net_receive_window_accept(
 }
 
 #[no_mangle]
-pub extern "C" fn av_net_write_slot_skins(s0: AvSlice, s1: AvSlice, s2: AvSlice) -> AvBytes {
+pub extern "C" fn av_net_write_slot_skins(
+    s0: AvSlice,
+    s1: AvSlice,
+    s2: AvSlice,
+    s3: AvSlice,
+) -> AvBytes {
     let mut buf = BytesMut::with_capacity(160);
-    let refs = unsafe { [s0.as_slice(), s1.as_slice(), s2.as_slice()] };
+    let refs = unsafe { [s0.as_slice(), s1.as_slice(), s2.as_slice(), s3.as_slice()] };
     write_slot_skins(&mut buf, &refs);
     AvBytes::from_vec(buf.to_vec())
 }
@@ -1076,7 +1083,7 @@ pub extern "C" fn av_net_write_slot_skins(s0: AvSlice, s1: AvSlice, s2: AvSlice)
 #[no_mangle]
 pub unsafe extern "C" fn av_net_read_slot_skins(
     data: AvSlice,
-    out_skins: *mut [AvStr48; 3],
+    out_skins: *mut [AvStr48; 4],
     out_consumed: *mut usize,
 ) -> bool {
     let raw = unsafe { data.as_slice() };
@@ -1090,6 +1097,7 @@ pub unsafe extern "C" fn av_net_read_slot_skins(
                 AvStr48::from_slice(&skins[0]),
                 AvStr48::from_slice(&skins[1]),
                 AvStr48::from_slice(&skins[2]),
+                AvStr48::from_slice(&skins[3]),
             ];
         }
     }
@@ -1184,6 +1192,7 @@ pub unsafe extern "C" fn av_net_encode_moves(batch: *const AvMoveBatch, out_byte
             b.skins[0].as_slice().to_vec(),
             b.skins[1].as_slice().to_vec(),
             b.skins[2].as_slice().to_vec(),
+            b.skins[3].as_slice().to_vec(),
         ])
     } else {
         None
@@ -1232,6 +1241,7 @@ pub unsafe extern "C" fn av_net_decode_moves(
                 AvStr48::from_slice(&skins[0]),
                 AvStr48::from_slice(&skins[1]),
                 AvStr48::from_slice(&skins[2]),
+                AvStr48::from_slice(&skins[3]),
             ];
         }
         for i in 0..MOVE_REDUNDANCY {
