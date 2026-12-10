@@ -57,7 +57,7 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
         .at("bot");
     const auto spray = read_knob(r, "sprayControlShots", 100);
     if (spray < 1 || std::floor(spray) != spray) throw std::runtime_error("Invalid spray length");
-    return {read_range(r.at("reactionSeconds")), read_range(flick.at("overshootDegrees")),
+    BotProfile profile{read_range(r.at("reactionSeconds")), read_range(flick.at("overshootDegrees")),
             read_range(r.at("counterStrafeSeconds")), read_knob(flick, "baseSeconds", 10),
             read_knob(flick, "secondsPerRadian", 10), read_knob(flick, "overshootChance", 1),
             read_knob(r, "trackingErrorDegrees", 90), read_knob(r, "firstShotAccuracy", 1),
@@ -70,6 +70,8 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
             read_knob(tuning, "jiggleBackFraction", 1),
             read_knob(tuning, "shotIntervalSeconds", 10),
             read_knob(tuning, "burstRecoverySeconds", 10)};
+    profile.smokes = SmokeTable::load(path.parent_path().parent_path() / "rulesets/smokes.json");
+    return profile;
 }
 
 DuelBot::DuelBot(BotProfile profile, std::uint32_t seed)
@@ -130,7 +132,8 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         if (view) {
             opponent.position = {view->player.x, view->player.y, view->player.z};
             opponent.crouchAmount = view->crouch;
-            canSee = duel_can_see(world, rules, self, opponent);
+            canSee = duel_can_see(world, rules, self, opponent, defaultSightConfig,
+                                  snapshot_smokes(snapshot.duel, profile_.smokes, now));
         }
         if (canSee) {
             auto target = rules.interpolate(opponent, opponent, 1).eye;

@@ -2,6 +2,7 @@
 
 #include "av/net/simulation.hpp"
 #include "av/net/combat_loadout.hpp"
+#include "av/net/smokes.hpp"
 #include "av/sim/drill_body.hpp"
 
 #include <numbers>
@@ -16,12 +17,20 @@ struct DuelSide {
     std::vector<sim::Vec3> checkedSpawns;
 };
 
+// A smoke authored in the Duel editor. delay is seconds from round start, 0 forms at round start.
+struct DuelSmoke {
+    std::uint8_t agent = 0;
+    sim::Vec3 position{};
+    double delay = 0;
+};
+
 struct DuelSetup {
     std::string id;
     std::array<DuelSide, roomCapacity> sides; // Attacker, defender.
     Tick freeze, limit;
     double weight;
     std::optional<bool> playerAttacker{};
+    std::vector<DuelSmoke> smokes;
 };
 
 struct DuelSceneList {
@@ -73,6 +82,7 @@ struct DuelRules {
     std::map<std::string, std::vector<std::string>, std::less<>> loadoutTiers;
     Tick resultTicks;
     std::uint16_t sceneLimit = 0;
+    SmokeTable smokes;
 };
 
 [[nodiscard]] std::vector<DuelSetup> load_duel_setups(const std::filesystem::path& folder,
@@ -80,6 +90,11 @@ struct DuelRules {
 [[nodiscard]] std::vector<DuelSetup> parse_duel_setups(const nlohmann::json& doc,
                                                      std::string_view map);
 [[nodiscard]] bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b);
+
+// The smokes of a snapshot's duel state as instances, and the ones blocking sight at now.
+[[nodiscard]] std::vector<SmokeInstance> smoke_instances(std::span<const DuelSmokeState> wire);
+[[nodiscard]] std::vector<SmokeSphere> snapshot_smokes(const std::optional<DuelState>& duel,
+                                                       const SmokeTable& table, Tick now);
 
 struct SightConfig {
     double maxRangeMeters = 90.0;
@@ -93,7 +108,8 @@ inline constexpr SightConfig defaultSightConfig{};
                                 const sim::MovementRules& rules,
                                 const sim::PlayerState& viewer,
                                 const sim::PlayerState& target,
-                                const SightConfig& config = defaultSightConfig);
+                                const SightConfig& config = defaultSightConfig,
+                                std::span<const SmokeSphere> smokes = {});
 
 class SightTracker {
 public:
