@@ -1,6 +1,7 @@
 // Waits until the live game server has had zero rooms for a quiet period, then exits 0.
 // Usage: node tools/server/wait-idle.mjs <ssh-alias> <volume-uuid> <udp-port> [quiet-seconds] [max-minutes]
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { listRooms } from './rooms.mjs';
 
 const [alias, uuid, portText, quietText = '20', maxText = '60'] = process.argv.slice(2);
@@ -9,8 +10,15 @@ if (!alias || !/^[0-9a-f-]{36}$/.test(uuid ?? '') || !Number.isInteger(port)) {
     console.error('Usage: node tools/server/wait-idle.mjs <ssh-alias> <volume-uuid> <udp-port> [quiet-seconds] [max-minutes]');
     process.exit(2);
 }
-const host = /^hostname (.+)$/m.exec(execFileSync('ssh', ['-G', alias], { encoding: 'utf8' }))?.[1];
-const secret = execFileSync('ssh', ['-o', 'BatchMode=yes', alias,
+const gitSsh = 'C:/Program Files/Git/usr/bin/ssh.exe';
+const sshProbe = spawnSync('ssh', ['-V'], { stdio: 'ignore' });
+if (sshProbe.error && sshProbe.error.code !== 'ENOENT') throw sshProbe.error;
+const ssh = sshProbe.error ? gitSsh : 'ssh';
+if (ssh === gitSsh && !existsSync(gitSsh)) {
+    throw new Error(`SSH was not found on PATH or at ${gitSsh}`);
+}
+const host = /^hostname (.+)$/m.exec(execFileSync(ssh, ['-G', alias], { encoding: 'utf8' }))?.[1];
+const secret = execFileSync(ssh, ['-o', 'BatchMode=yes', alias,
     `sudo -n cat /var/lib/pterodactyl/volumes/${uuid}/lobby-secret.txt`], { encoding: 'utf8' }).trim();
 const quiet = Number(quietText) * 1000;
 const deadline = Date.now() + Number(maxText) * 60 * 1000;
