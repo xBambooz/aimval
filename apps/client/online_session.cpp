@@ -1019,6 +1019,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     walk_held_ = pressed("walk") != player.default_to_walk;
     if (crouch_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::crouch);
     if (walk_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::walk);
+    if ((auto_move_[0] || auto_move_[1]) && auto_buttons_) input.buttons |= auto_buttons_;
     bool fired = false;
     for (int n = ticks_.advance(elapsed); n > 0; --n) {
         const bool post_kill = duel && (duel->phase == DuelPhase::death
