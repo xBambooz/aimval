@@ -330,7 +330,7 @@ TEST_CASE("victim hit roll classes follow the damage type camera mods")
     using av::vm::HitRollKind;
     using av::vm::hit_roll_kind;
     for (const auto* id : {"vandal", "phantom", "bulldog", "warden", "guardian", "sheriff", "operator", "marshal",
-                           "outlaw", "headhunter", "tourdeforce", "ares", "odin"}) {
+                           "outlaw", "headhunter", "tourdeforce", "ares"}) {
         CAPTURE(id);
         CHECK(hit_roll_kind(id, true) == HitRollKind::rifle);
         CHECK(hit_roll_kind(id, false) == HitRollKind::none);
@@ -348,6 +348,7 @@ TEST_CASE("victim hit roll classes follow the damage type camera mods")
     // BasePawn.ShouldAimPunch: Odin plays the machine gun roll on a non headshot hit, Ares has no body roll.
     CHECK(hit_roll_kind("odin", false) == HitRollKind::machine_gun);
     CHECK(hit_roll_kind("ares", false) == HitRollKind::none);
+    CHECK(hit_roll_kind("odin", true) == HitRollKind::rifle);
     CHECK(hit_roll_kind("knife", true) == HitRollKind::none);
     CHECK(hit_roll_kind("", true) == HitRollKind::none);
 }
