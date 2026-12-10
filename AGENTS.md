@@ -29,6 +29,17 @@ build/dev/apps/tests/aimval_tests.exe -tc="*vfx*,*registry*,*skin*,*Kuronami*,*P
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/launch-aimval.ps1 -Preset release
 ```
 
+## Working Efficiently
+
+Cost is context size times turns, and most turns go to searching. A one-issue fix should land in well under 40 turns.
+
+- Find code with `node tools/codemap.mjs <words>` (definitions as path:line, then tests) or `node tools/codemap.mjs --outline <file>` before grepping; with no words it prints the subsystem table. Read line ranges, never a whole file over 300 lines.
+- Put independent searches and reads in one turn as parallel tool calls. Trust the facts and file:line pointers in your brief: read those lines instead of searching again. Make the first edit as soon as the cause is located.
+- Run builds and tests in the foreground with a timeout, log to a file and read only the failure lines. No sleep or polling loops.
+- Test what you touched with `aimval_tests.exe -tc="<your cases>"`, then one `tools/check.ps1 -Fast` before merging. The cases under Known test failures in `docs/HANDOFF.md` are not yours; do not investigate them.
+- Workers never edit `docs/HANDOFF.md`. Report in the final message (about 30 lines: commits, checks, evidence paths, open items); the lead records it. The file stays under 15 KB through `tools/git-hooks/pre-commit` (enable once per clone: `git config core.hooksPath tools/git-hooks`).
+- New worktree: `tools/worktree-setup.ps1` (sccache makes the first build about 1 minute). Finished worktree: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/worktree-done.ps1 -Path <worktree>` checks the merge, stops its sccache server, unlinks the junctions and deletes the folder and branch.
+
 ## Context Routing (Read Only What Matches Your Task)
 
 `docs/HANDOFF.md` holds current state and next actions. Never read `docs/HANDOFF_HISTORY.md` in full (100+ KB); search it with line ranges.
