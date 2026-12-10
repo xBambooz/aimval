@@ -1176,8 +1176,8 @@ void StaticMap::Impl::bind_depth_stream(ID3D11DeviceContext* context) const
     constexpr UINT offset = 0;
     context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
     // The depth passes share the map index buffer and must bind it here. The shadow pass used to
-    // be the only caller and bound it itself, so a reused cascade left the last pass's index
-    // buffer bound (the viewmodel's 16 bit one) and the SSAO depth went empty while standing still.
+    // be the only caller and bound it itself, so a reused cascade left the previous pass's index
+    // buffer bound (a 16 bit one) and the SSAO depth went empty while standing still.
     context->IASetIndexBuffer(ib.Get(), DXGI_FORMAT_R32_UINT, 0);
     context->VSSetShader(depth_vs.Get(), nullptr, 0);
 }
