@@ -1,5 +1,10 @@
 # Handoff
 
+## Spec E audio and third person WIP 2026-12-10
+
+- Audio investigation and live bus capture instrumentation are in progress on `t3/spec-e`. Measurements and WAVs are in `build/validation/audio-quality` in the main checkout. A float decode of footstep 7187671 exceeds full scale before PCM16 export; four direct PCM16 decodes match the local WAVs byte for byte. No audio fix is verified yet.
+- The shipped agent rig has only unarmed, Vandal, and Vandal ADS variants. Pistol and melee clips must be imported before weapon class selection can show the requested poses. No third person fix is implemented yet.
+
 ## Spec B in-game HUD 2026-12-10 (branch t3/hud-b, merged into dev)
 
 - B1 done (874094da): kill banner tiers 2+ no longer land at random spots, captures `build/validation/kill-banner/after-k1.png` to `after-k6.png` and `after-sheet.png` (centered, aligned every tier, headshot on k6).

@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
+#include <vector>
 
 namespace av::audio {
 namespace {
@@ -40,6 +42,9 @@ struct Mixer::State {
     std::array<Voice, 64> voices;
     std::array<Voice, 64> ambience;
     std::map<std::filesystem::path, std::unique_ptr<ma_sound>> cached;
+    std::vector<float> trace_samples;
+    std::size_t trace_count{};
+    std::filesystem::path trace_path;
 
     float channel_gain(VoiceGroup group) const
     {
@@ -62,6 +67,9 @@ struct Mixer::State {
         if (ready) {
             ma_engine_uninit(&engine);
         }
+        if (!trace_path.empty()) {
+            write_wave(trace_path, std::span(trace_samples).first(trace_count));
+        }
     }
 };
 
@@ -71,6 +79,21 @@ Mixer::Mixer(bool playback) : state_(std::make_unique<State>())
     config.channels = channels;
     config.sampleRate = sample_rate;
     config.noDevice = !playback;
+    if (playback) {
+        if (const auto* path = std::getenv("AIMVAL_AUDIO_BUS")) {
+            state_->trace_path = path;
+            state_->trace_samples.resize(sample_rate * channels * 90);
+            config.pProcessUserData = state_.get();
+            config.onProcess = [](void* user, float* frames, ma_uint64 count) {
+                auto& state = *static_cast<State*>(user);
+                const auto samples = static_cast<std::size_t>(count) * channels;
+                const auto copy = (std::min)(samples, state.trace_samples.size() - state.trace_count);
+                std::copy_n(frames, copy, state.trace_samples.data() + state.trace_count);
+                state.trace_count += copy;
+                std::fill_n(frames, samples, 0.f);
+            };
+        }
+    }
     state_->ready = ma_engine_init(&config, &state_->engine) == MA_SUCCESS;
 }
 
