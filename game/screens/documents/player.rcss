@@ -136,53 +136,6 @@ button:disabled { opacity: 0.45; cursor: default; }
     text-overflow: ellipsis;
 }
 .duel-panel-history-scene { flex: 0 0 auto; max-width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.maps {
-    display: flex;
-    flex-shrink: 0;
-    gap: 6px;
-    overflow-x: auto;
-    padding: 4px 30px 8px;
-}
-.map-card {
-    position: relative;
-    flex-shrink: 0;
-    width: 100px;
-    height: 56px;
-    padding: 0;
-    overflow: hidden;
-}
-.map-card.is-text {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.map-card img {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-}
-.map-label {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    padding: 4px 8px;
-    font-size: 12px;
-    font-weight: bold;
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-}
-.map-card.is-text .map-label {
-    position: relative;
-    text-align: center;
-    background-color: transparent;
-}
-.map-card.is-on {
-    border-bottom-width: 3px;
-}
 
 .filters {
     display: flex;

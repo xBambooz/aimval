@@ -11,6 +11,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $remote = 'https://github.com/xBambooz/aimval.git'
+# The dev tools branch lives in a private repo. Its URL comes from the local Git remote named
+# devtools, so no private name or token is stored in this public script. Git authenticates with
+# the gh credential helper of the user that runs the task.
+$toolsRemote = (& git -C $repo remote get-url devtools 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $toolsRemote) {
+    throw "Add the private dev tools remote first: git -C $repo remote add devtools <private repo URL>"
+}
 
 function Invoke-Git {
     & git @args
@@ -32,9 +39,9 @@ function Test-DocsOnly([string] $Checkout, [string] $From, [string] $To) {
     return $true
 }
 
-function Get-RemoteTip([string] $Branch) {
+function Get-RemoteTip([string] $Branch, [string] $Url = $remote) {
     $ErrorActionPreference = 'Continue'
-    $ref = & git ls-remote --exit-code $remote "refs/heads/$Branch" 2>$null
+    $ref = & git ls-remote --exit-code $Url "refs/heads/$Branch" 2>$null
     $found = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
     if ($found) { ($ref -split '\s+')[0] } else { '' }
@@ -44,7 +51,7 @@ function Read-Marker([string] $Path) {
     if (Test-Path -LiteralPath $Path) { (Get-Content -LiteralPath $Path -Encoding ASCII -Raw).Trim() } else { '' }
 }
 
-# Dev tools live only on GitHub devtools and never reach dev or main. The Dev channel builds
+# Dev tools live only on the private devtools repo and never reach dev or main. The Dev channel builds
 # devtools with dev merged in locally, so the sync task never needs to push.
 function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work, [string] $ToolsBranch) {
     $checkout = Join-Path $Work 'source'
@@ -59,7 +66,7 @@ function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work, [stri
             Write-Host "GitHub has no $Branch branch yet."
             return
         }
-        $tools = if ($ToolsBranch) { Get-RemoteTip $ToolsBranch } else { '' }
+        $tools = if ($ToolsBranch) { Get-RemoteTip $ToolsBranch $toolsRemote } else { '' }
         $sources = if ($tools) { "$commit $tools" } else { $commit }
         $published = Read-Marker $lastPublished
         $publishedSources = Read-Marker $lastSources
@@ -81,7 +88,7 @@ function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work, [stri
             return
         }
         if ($tools) {
-            Invoke-Git -C $checkout fetch --quiet --no-tags $remote "refs/heads/${ToolsBranch}"
+            Invoke-Git -C $checkout fetch --quiet --no-tags $toolsRemote "refs/heads/${ToolsBranch}"
             $tools = Invoke-Git -C $checkout rev-parse FETCH_HEAD
             $sources = "$commit $tools"
         }
@@ -155,7 +162,7 @@ function Sync-Channel([string] $Channel, [string] $Branch, [string] $Work, [stri
         $env:AIMVAL_RELEASE_ASSETS = Join-Path $repo 'assets-local'
         $publish = Join-Path $checkout 'tools/release/publish.ps1'
         if ($Channel -eq 'dev') {
-            & $publish -Channel dev -Branch $Branch -KeepSetup -GitHubRemote $remote
+            & $publish -Channel dev -Branch $Branch -KeepSetup -GitHubRemote $remote -ToolsRemote $toolsRemote
         } else {
             # Live ships the public setup, so new installs start on the newest release.
             & $publish -Channel live -Branch main -GitHubRemote $remote
