@@ -59,7 +59,16 @@ try {
     if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Could not find the version in vcpkg.json.' }
     $text = [regex]::Replace($text, $pattern, '${1}' + $next + '"')
     [IO.File]::WriteAllText($file, $text, (New-Object Text.UTF8Encoding $false))
-    Invoke-Git -C $work add vcpkg.json | Out-Null
+    # Patch notes: this release's section comes from Next release, or from the user facing commits
+    # since the previous Live tag when Next release is empty. Next release is then reset.
+    $since = ''
+    $ErrorActionPreference = 'Continue'
+    $tag = & git -C $repo describe --tags --abbrev=0 --match 'v*' $main 2>$null
+    if ($LASTEXITCODE -eq 0 -and $tag) { $since = $tag.Trim() }
+    $ErrorActionPreference = 'Stop'
+    & node (Join-Path $PSScriptRoot 'patch-notes.mjs') live $work $next $since
+    if ($LASTEXITCODE -ne 0) { throw 'Could not write the patch notes section.' }
+    Invoke-Git -C $work add vcpkg.json PATCH_NOTES.md | Out-Null
     Invoke-Git -C $work commit --quiet -m "Release $next" | Out-Null
     # dev first: if someone pushed to dev meanwhile this fails and nothing reaches main.
     Invoke-Git -C $work push --quiet $remote "HEAD:refs/heads/dev" | Out-Null

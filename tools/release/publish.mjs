@@ -10,6 +10,7 @@ import { ffmpegPath } from '../skins/lib/skin-extras.cjs';
 import { classify } from '../upstream/rules.mjs';
 import { loadLock, upstreamDir } from '../upstream/lib.mjs';
 import { checkReleaseFiles, deploy, hash, metadata, readOptional } from './deploy.mjs';
+import { devHead, generateNotes } from './patch-notes.mjs';
 import { generate, publicHex } from './keygen.mjs';
 import { open, seal } from './signatures.mjs';
 
@@ -193,7 +194,7 @@ function devAssets(add, stage) {
     return files;
 }
 
-function collect(stage, key, previousLauncher) {
+function collect(stage, key, previousLauncher, previousCommit) {
     const client = artifact('aimval.exe');
     const importer = artifact('aimval_import.exe');
     if (!keepSetup) {
@@ -270,6 +271,12 @@ function collect(stage, key, previousLauncher) {
     const notes = notesFile.match(/^## Next release\s*\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/m);
     if (!notes) throw new Error('PATCH_NOTES.md is missing the Next release section');
     const base = JSON.parse(readFileSync(join(repo, 'vcpkg.json')))['version-string'];
+    // Dev notes list the user facing commits since the previous Dev version. Without one (first
+    // publish, local test roots) or with nothing user facing, the Next release section is used.
+    let devNotes = '';
+    if (channel === 'dev' && previousCommit) {
+        try { devNotes = generateNotes(repo, previousCommit, devHead(repo)); } catch { devNotes = ''; }
+    }
     const id = git(repo, ['rev-parse', '--short=12', 'HEAD']);
     const revision = localRoot && localRevision ? `.${localRevision}` : '';
     if (revision) {
@@ -285,7 +292,7 @@ function collect(stage, key, previousLauncher) {
         launcher: previousLauncher ?? add('AimValLauncher.exe', artifact('AimValLauncher.exe')),
         files,
         content: upstream,
-        notes: notes[1].trim(),
+        notes: devNotes || notes[1].trim(),
     }, key);
 }
 
@@ -399,7 +406,14 @@ function publish(stage) {
                     git(repo, ['merge-base', '--is-ancestor', publishedCommit, 'HEAD']);
                 }
             }
-            bytes = collect(stage, key, previousLauncher);
+            let previousCommit;
+            if (channel === 'dev') {
+                const existingDev = destination.read('dev/manifest.json');
+                if (existingDev) {
+                    try { previousCommit = /-dev\.([a-f0-9]{12})/.exec(open(existingDev, publicKey).version)?.[1]; } catch { }
+                }
+            }
+            bytes = collect(stage, key, previousLauncher, previousCommit);
         }
         const manifest = open(bytes, publicKey);
         checkReleaseFiles(manifest);
