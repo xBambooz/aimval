@@ -169,6 +169,87 @@ void merge_visual(assets::Scene& scene, const json& sidecar,
     }
 }
 
+void apply_hires_textures(assets::Scene& scene, const json& manifest,
+                          const std::map<std::string, std::uint32_t>& textures)
+{
+    if (!manifest.is_object() || !manifest.contains("materials") ||
+        !manifest.at("materials").is_object()) {
+        throw std::runtime_error("map hires manifest must hold a materials object");
+    }
+    for (const auto& [name, entry] : manifest.at("materials").items()) {
+        if (!entry.is_object()) {
+            throw std::runtime_error("map hires entry must be an object: " + name);
+        }
+        for (const auto* key : {"baseColor", "normal"}) {
+            if (entry.contains(key) && !entry.at(key).is_string()) {
+                throw std::runtime_error(std::string("map hires ") + key +
+                                         " must be a string: " + name);
+            }
+        }
+        for (auto& material : scene.materials) {
+            if (material.name != name) {
+                continue;
+            }
+            if (entry.contains("baseColor")) {
+                const auto found = textures.find(entry.at("baseColor").get<std::string>());
+                if (found == textures.end()) {
+                    throw std::runtime_error("map hires base color is not an input: " +
+                                             entry.at("baseColor").get<std::string>());
+                }
+                if (material.base_color_texture.texture != assets::no_index) {
+                    material.base_color_texture.texture = found->second;
+                }
+            }
+            if (entry.contains("normal")) {
+                const auto found = textures.find(entry.at("normal").get<std::string>());
+                if (found == textures.end()) {
+                    throw std::runtime_error("map hires normal is not an input: " +
+                                             entry.at("normal").get<std::string>());
+                }
+                auto slot = material.base_color_texture.texture == assets::no_index
+                    ? assets::TextureSlot{} : material.base_color_texture;
+                slot.texture = found->second;
+                material.normal_texture = slot;
+                material.normal_scale = 1;
+            }
+        }
+    }
+}
+
+void compact_textures(assets::Scene& scene)
+{
+    std::set<std::uint32_t> used;
+    for (const auto& material : scene.materials) {
+        for (const auto* slot : {&material.base_color_texture, &material.normal_texture,
+                                 &material.metallic_roughness_texture,
+                                 &material.occlusion_texture, &material.emissive_texture}) {
+            if (slot->texture != assets::no_index) {
+                used.insert(slot->texture);
+            }
+        }
+    }
+    if (used.size() == scene.textures.size()) {
+        return;
+    }
+    std::vector<std::uint32_t> remap(scene.textures.size(), assets::no_index);
+    std::vector<assets::Texture> textures;
+    textures.reserve(used.size());
+    for (const auto index : used) {
+        remap[index] = static_cast<std::uint32_t>(textures.size());
+        textures.push_back(std::move(scene.textures[index]));
+    }
+    scene.textures = std::move(textures);
+    for (auto& material : scene.materials) {
+        for (auto* slot : {&material.base_color_texture, &material.normal_texture,
+                           &material.metallic_roughness_texture, &material.occlusion_texture,
+                           &material.emissive_texture}) {
+            if (slot->texture != assets::no_index) {
+                slot->texture = remap[slot->texture];
+            }
+        }
+    }
+}
+
 void add_visual_floors(assets::Scene& scene, const json& sidecar)
 {
     constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -220,6 +301,12 @@ std::uint64_t Inputs::key() const
     for (const auto& file : map_visual_textures) {
         sources.push_back(file.source);
     }
+    if (map_hires) {
+        sources.push_back(*map_hires);
+    }
+    for (const auto& file : map_hires_textures) {
+        sources.push_back(file.source);
+    }
     sources.insert(sources.end(), dependencies.begin(), dependencies.end());
     return assets::hash_sources(sources);
 }
@@ -244,6 +331,18 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
     pack.blobs = generated;
     if (glb) {
         pack.scene = assets::load_glb(glb->path);
+    }
+    if (map_hires) {
+        std::map<std::string, std::uint32_t> textures;
+        for (const auto& file : map_hires_textures) {
+            if (!file.usage || !file.name.ends_with(".ktx2")) {
+                throw std::runtime_error("map hires texture must be a KTX2 image: " + file.name);
+            }
+            auto bytes = assets::read_asset_bytes(file.source.path);
+            textures.emplace(file.name, static_cast<std::uint32_t>(pack.scene.textures.size()));
+            pack.scene.textures.push_back(assets::decode_ktx2(bytes, *file.usage));
+        }
+        apply_hires_textures(pack.scene, read_json(map_hires->path), textures);
     }
     if (map_visual) {
         std::map<std::pair<std::string, ImageUsage>, std::uint32_t> textures;
@@ -273,6 +372,7 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
         }
         pack.blobs.push_back({map_visual->name, assets::read_asset_bytes(map_visual->path)});
     }
+    compact_textures(pack.scene);
     for (const auto& file : files) {
         auto bytes = assets::read_asset_bytes(file.source.path);
         if (!file.usage) {
@@ -340,6 +440,39 @@ Inputs Sources::map(const std::string& id) const
     const std::string prefix = dir + id;
     Inputs inputs;
     inputs.glb = require(prefix + ".glb");
+    if (auto manifest = resolve("aim-maps-hires/" + id + ".textures.json")) {
+        inputs.map_hires = std::move(*manifest);
+        const auto data = read_json(inputs.map_hires->path);
+        if (!data.is_object() || !data.contains("materials") ||
+            !data.at("materials").is_object()) {
+            throw std::runtime_error("map hires manifest must hold a materials object: " + id);
+        }
+        for (const auto& [material, entry] : data.at("materials").items()) {
+            (void)material;
+            if (!entry.is_object()) {
+                throw std::runtime_error("map hires entry must be an object in " + id);
+            }
+            for (const auto* key : {"baseColor", "normal"}) {
+                if (!entry.contains(key)) {
+                    continue;
+                }
+                if (!entry.at(key).is_string()) {
+                    throw std::runtime_error(std::string("map hires ") + key +
+                                             " must be a string in " + id);
+                }
+                const auto name = entry.at(key).get<std::string>();
+                if (!name.starts_with("aim-maps-hires/")) {
+                    throw std::runtime_error("map hires texture is outside its folder: " + name);
+                }
+                if (std::ranges::none_of(inputs.map_hires_textures, [&](const auto& file) {
+                        return file.name == name;
+                    })) {
+                    inputs.map_hires_textures.push_back({require(name), name,
+                        key == std::string("normal") ? ImageUsage::normal : ImageUsage::color});
+                }
+            }
+        }
+    }
     inputs.map_visual = resolve(prefix + ".visual.json");
     std::set<std::pair<std::string, ImageUsage>> visual_textures;
     if (inputs.map_visual) {

@@ -65,6 +65,8 @@ Positions in drill docs are meters in the game's world space; map geometry is UE
 
 `base/aim-maps/<id>.json` also exists per map (including `infinity`, which is Abyss); read it while porting the map loader.
 
+`assets-local/aim-maps-hires/<id>.textures.json` (optional, local, shipped through `data/overrides`) maps a GLB material name to KTX2 base color and normal images at the authored resolution. `tools/map/import-map-textures.py` reads the game material instances, exports their Diffuse/Normal textures, flips the DirectX normal green channel to the glTF convention and encodes UASTC. `aimval_import` replaces the GLB slots from this manifest and drops textures no longer referenced, so map packs carry the source-size result.
+
 Rendering rules pinned while porting the static map renderer (upstream `f74986c`, `app/site/next/js/BiMsX6Xn.js` unless noted):
 
 - Load removes small decorations first: `app/site/local/map-performance-detail.mjs` drops meshes whose name starts with `Grass_`, `Papers_`, `TrashGround_`, `Clothes_`, `Clothing_`, `Vegetation_`, `Plant_`, `Plants_`, `Foliage_`, `Plushie_`, `Book(s)_`, `Bottle(s)_` or `Scrolls_`, that match none of the keep words, and whose world bounding sphere radius is at most 2.5 m. This happens before merging, so it changes the batch counts in `pvs.json` names.

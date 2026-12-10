@@ -134,6 +134,8 @@ public:
     // Batch diagnostics for validation tools. A hidden batch is one that PVS removes at the eye.
     [[nodiscard]] std::vector<unsigned> pvs_hidden_batches(const std::array<float, 3>& eye) const;
     [[nodiscard]] std::string batch_label(unsigned batch) const;
+    // {center xyz, extents xyz} of a draw batch, for validation tools.
+    [[nodiscard]] std::array<float, 6> batch_bounds(unsigned batch) const;
 
     [[nodiscard]] MapDrawStats draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                                     unsigned width, unsigned height, const MapCamera& camera,

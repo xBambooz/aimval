@@ -1175,6 +1175,10 @@ void StaticMap::Impl::bind_depth_stream(ID3D11DeviceContext* context) const
     constexpr UINT stride = sizeof(std::array<float, 3>);
     constexpr UINT offset = 0;
     context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+    // The depth passes share the map index buffer and must bind it here. The shadow pass used to
+    // be the only caller and bound it itself, so a reused cascade left the previous pass's index
+    // buffer bound (a 16 bit one) and the SSAO depth went empty while standing still.
+    context->IASetIndexBuffer(ib.Get(), DXGI_FORMAT_R32_UINT, 0);
     context->VSSetShader(depth_vs.Get(), nullptr, 0);
 }
 
@@ -1393,19 +1397,45 @@ std::pair<std::vector<std::string>, std::vector<std::string>> StaticMap::pvs_nam
     return impl_->pvs_dump;
 }
 
+namespace {
+// Squared distance from the eye to a batch box, zero inside it. The map draw keeps a batch
+// within two PVS cells of the eye: the baked mask is per x,z column, so it can describe the
+// floor below the eye instead of what stands at it.
+float box_gap_squared(const BoundingBox& box, FXMVECTOR eye)
+{
+    const auto gap = XMVectorMax(
+        XMVectorAbs(XMLoadFloat3(&box.Center) - eye) - XMLoadFloat3(&box.Extents),
+        XMVectorZero());
+    return XMVectorGetX(XMVector3LengthSq(gap));
+}
+}
+
 std::vector<unsigned> StaticMap::pvs_hidden_batches(const std::array<float, 3>& eye) const
 {
     std::vector<unsigned> result;
     const auto mask = impl_->pvs->mask(eye);
+    const auto point = XMVectorSet(eye[0], eye[1], eye[2], 0);
+    const float near_radius = impl_->pvs->cell() * 2;
     for (unsigned i = 0; i < impl_->batches.size(); ++i) {
-        if (!Pvs::visible(mask, impl_->batches[i].pvs_bits)) {
-            result.push_back(i);
+        if (Pvs::visible(mask, impl_->batches[i].pvs_bits)) {
+            continue;
         }
+        if (box_gap_squared(impl_->batches[i].box, point) <= near_radius * near_radius) {
+            continue;
+        }
+        result.push_back(i);
     }
     return result;
 }
 
 std::string StaticMap::batch_label(unsigned batch) const { return impl_->batches.at(batch).label; }
+
+std::array<float, 6> StaticMap::batch_bounds(unsigned batch) const
+{
+    const auto& box = impl_->batches.at(batch).box;
+    return {box.Center.x, box.Center.y, box.Center.z,
+            box.Extents.x, box.Extents.y, box.Extents.z};
+}
 
 MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* output,
                             unsigned width, unsigned height, const MapCamera& camera,
@@ -1644,6 +1674,104 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     ID3D11ShaderResourceView* ao_views[2]{};
     context->PSSetShaderResources(12, 2, ao_views);
     const bool screen_space_ao = video.ssao && !m.fastreflex;
+    // Capture aid (AIMVAL_AO_TRACE): one line per frame with the SSAO pass state, the camera
+    // step and the AO image mean, so a skipped pass and a pass with an empty depth input differ.
+    struct AoTraceState {
+        std::FILE* file{};
+        unsigned index{};
+        Float3 eye{};
+        float yaw{}, pitch{};
+    };
+    static AoTraceState ao_trace = [] {
+        AoTraceState state;
+        if (const char* path = std::getenv("AIMVAL_AO_TRACE"); path && *path) {
+            state.file = std::fopen(path, "w");
+        }
+        return state;
+    }();
+    const auto trace_ao = [&](bool ran) {
+        if (!ao_trace.file) {
+            return;
+        }
+        const auto dx = camera.eye[0] - ao_trace.eye[0];
+        const auto dy = camera.eye[1] - ao_trace.eye[1];
+        const auto dz = camera.eye[2] - ao_trace.eye[2];
+        const auto dyaw = camera.yaw - ao_trace.yaw;
+        const auto dpitch = camera.pitch - ao_trace.pitch;
+        ao_trace.eye = camera.eye;
+        ao_trace.yaw = camera.yaw;
+        ao_trace.pitch = camera.pitch;
+        double sum = 0, darkest = 1;
+        unsigned probes = 0;
+        unsigned depth_valid = 0;
+        double depth_sum = 0;
+        float depth_nearest = 1;
+        if (ran && m.ao.width > 0 && m.ao.height > 0) {
+            // Staging textures live for this call only, so no GPU resource outlives the device.
+            const D3D11_TEXTURE2D_DESC desc{m.ao.width, m.ao.height, 1, 1, DXGI_FORMAT_R8_UNORM,
+                {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
+            auto depth_desc = desc;
+            depth_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+            ComPtr<ID3D11Texture2D> staging, depth_staging;
+            m.device->CreateTexture2D(&desc, nullptr, staging.GetAddressOf());
+            m.device->CreateTexture2D(&depth_desc, nullptr, depth_staging.GetAddressOf());
+            ComPtr<ID3D11Resource> image;
+            m.ao.target->GetResource(&image);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (staging && image) {
+                context->CopyResource(staging.Get(), image.Get());
+            }
+            if (staging &&
+                SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+                const auto* row = static_cast<const std::uint8_t*>(mapped.pData);
+                for (unsigned y = 0; y < m.ao.height; y += 4) {
+                    const auto* pixels = row + static_cast<std::size_t>(y) * mapped.RowPitch;
+                    for (unsigned x = 0; x < m.ao.width; x += 4) {
+                        const double value = pixels[x] / 255.0;
+                        sum += value;
+                        darkest = std::min(darkest, value);
+                        ++probes;
+                    }
+                }
+                context->Unmap(staging.Get(), 0);
+            }
+            ComPtr<ID3D11Resource> depth_image;
+            m.ao.depth->GetResource(&depth_image);
+            D3D11_MAPPED_SUBRESOURCE depth_mapped{};
+            if (depth_staging && depth_image) {
+                context->CopyResource(depth_staging.Get(), depth_image.Get());
+            }
+            if (depth_staging &&
+                SUCCEEDED(context->Map(depth_staging.Get(), 0, D3D11_MAP_READ, 0, &depth_mapped))) {
+                const auto* row = static_cast<const std::uint8_t*>(depth_mapped.pData);
+                for (unsigned y = 0; y < m.ao.height; y += 4) {
+                    const auto* pixels = row + static_cast<std::size_t>(y) * depth_mapped.RowPitch;
+                    const auto* values = reinterpret_cast<const float*>(pixels);
+                    for (unsigned x = 0; x < m.ao.width; x += 4) {
+                        const double value = values[x];
+                        depth_nearest = std::min(depth_nearest, values[x]);
+                        if (value < 1) {
+                            ++depth_valid;
+                            depth_sum += value;
+                        }
+                    }
+                }
+                context->Unmap(depth_staging.Get(), 0);
+            }
+        }
+        std::fprintf(ao_trace.file,
+            "ao %u ran=%d eye %.3f %.3f %.3f yaw %.4f pitch %.4f move %.4f turn %.4f "
+            "size %ux%u ao %ux%u visible %zu depth_valid %u depth_mean %.4f depth_near %.4f "
+            "extent %.3f %.3f ao_mean %.4f ao_darkest %.4f\n",
+            ao_trace.index++, ran ? 1 : 0, camera.eye[0], camera.eye[1], camera.eye[2],
+            camera.yaw, camera.pitch, std::sqrt(dx * dx + dy * dy + dz * dz),
+            std::sqrt(dyaw * dyaw + dpitch * dpitch), w, h, m.ao.width, m.ao.height,
+            m.visible_opaque.size(), depth_valid,
+            depth_valid ? depth_sum / depth_valid : 1.0, depth_nearest,
+            constants.ssao.extent[0], constants.ssao.extent[1],
+            probes ? sum / probes : 1.0, darkest);
+        std::fflush(ao_trace.file);
+    };
     if (screen_space_ao) {
         m.ao.reset(m.device.Get(), (w + 1) / 2, (h + 1) / 2);
         XMFLOAT4X4 proj;
@@ -1678,6 +1806,14 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     m.transparent.clear();
     m.visible_opaque.clear();
     const auto mask = use_pvs ? m.pvs->mask(camera.eye) : std::span<const unsigned char>{};
+    // The bake stores one mask per x,z column and repeats it on every y layer, and only the
+    // reachable floor of a column was sampled, so the mask cannot describe a surface the eye
+    // stands on or looks across at its own height (an A site scaffold deck, a canopy, a
+    // hologram shell). Draw anything within two cells of the eye.
+    const float near_radius = m.pvs ? m.pvs->cell() * 2 : 0.f;
+    const auto near_eye = [&](const BoundingBox& box) {
+        return box_gap_squared(box, eye) <= near_radius * near_radius;
+    };
     unsigned previous = UINT_MAX;
     const auto draw_batch = [&](unsigned i, bool depth_only) {
         const auto material = m.material_index(i);
@@ -1727,7 +1863,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     };
     for (unsigned i = 0; i < m.batches.size(); ++i) {
         const auto& batch = m.batches[i];
-        if (!Pvs::visible(mask, batch.pvs_bits) && static_cast<int>(i) != extra_batch) {
+        const bool forced = static_cast<int>(i) == extra_batch;
+        if (!Pvs::visible(mask, batch.pvs_bits) && !forced && !near_eye(batch.box)) {
             ++stats.pvs_hidden;
         } else if (!frustum.Intersects(batch.box)) {
             ++stats.frustum_hidden;
@@ -1773,6 +1910,9 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         if (profiler) profiler->end_pass(context);
         ao_views[1] = m.ao.view.Get();
         previous = UINT_MAX;
+        trace_ao(true);
+    } else {
+        trace_ao(false);
     }
     if (profiler) profiler->begin_pass(context, MapPass::map_draw);
     context->OMSetRenderTargets(1, &render_target, m.target.dsv.Get());
