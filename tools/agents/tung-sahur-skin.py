@@ -135,7 +135,10 @@ torso = {  # name: model joint (x, y, z)
 }
 head_top = (CENTER_X, CENTER_Y, 14.15)
 LEG_Y = 0.27
-ARM_Y = 0.45
+# Measured on the mesh: the upper arm hangs at y 1.1, the forearm slopes forward to y 0.2 at the wrist (z 5.6)
+# and the hand runs down to z 4.2. The arm joints follow that line, so the elbow and wrist bones sit on
+# the real bends and the hand ends where the rig's palm and fingers are.
+SHOULDER_Y, ELBOW_Y, WRIST_Y = 1.1, 1.1, 0.2
 joints = dict((k, model_joint(*v)) for k, v in torso.items())
 tails = {'Pelvis': 'Spine2', 'Spine2': 'Spine3', 'Spine3': 'Spine4', 'Spine4': 'Neck', 'Neck': 'Head'}
 parents = {'Pelvis': None, 'Spine2': 'Pelvis', 'Spine3': 'Spine2', 'Spine4': 'Spine3', 'Neck': 'Spine4',
@@ -147,9 +150,9 @@ for side, sign in (('L', 1), ('R', -1)):
     cx = CENTER_X + sign * 2.3
     arm = {
         side + '_Clavicle': (CENTER_X + sign * 0.2, CENTER_Y, 9.9),
-        side + '_Shoulder': (CENTER_X + sign * 2.25, ARM_Y, 10.0),
-        side + '_Elbow': (cx, ARM_Y, 6.5),
-        side + '_Hand': (cx, ARM_Y, 4.8),
+        side + '_Shoulder': (CENTER_X + sign * 2.25, SHOULDER_Y, 9.8),
+        side + '_Elbow': (cx, ELBOW_Y, 7.3),
+        side + '_Hand': (cx, WRIST_Y, 5.6),
         side + '_Hip': (CENTER_X + sign * 0.95, LEG_Y, 4.7),
         side + '_Knee': (CENTER_X + sign * 0.95, LEG_Y + 0.05, 2.7),
         side + '_Foot': (CENTER_X + sign * 0.95, LEG_Y + 0.05, 1.1),
@@ -164,8 +167,8 @@ for side, sign in (('L', 1), ('R', -1)):
                     side + '_Elbow': side + '_Shoulder', side + '_Hand': side + '_Elbow',
                     side + '_Hip': 'Pelvis', side + '_Knee': side + '_Hip',
                     side + '_Foot': side + '_Knee', side + '_Toe': side + '_Foot'})
-    tail_points[side + '_Hand'] = model_joint(cx, ARM_Y, 3.6)
-    rig_tail_points[side + '_Hand'] = rig_point(side + '_Middle1')
+    tail_points[side + '_Hand'] = model_joint(cx, WRIST_Y - 0.1, 4.3)
+    rig_tail_points[side + '_Hand'] = rig_point(side + '_Middle2')
     tail_points[side + '_Toe'] = model_joint(CENTER_X + sign * 0.95, LEG_Y - 1.6, 0.1)
     rig_tail_points[side + '_Toe'] = rig_point(side + '_Toe') + Vector((6.0, 0, -2.0))
 
@@ -229,6 +232,48 @@ for v in mesh.vertices:
         position += (weight / total) * (h1 + m @ (v.co - h0))
     final.append(position)
     vertex_weights.append([(index[n], w / total) for w, n in pairs])
+
+# 5b. Fingers. The hold poses curl the rig's finger bones around the grip, so the hand vertices
+#     need weights on them or the hand stays an open mitten beside the weapon. Each hand vertex's Hand
+#     weight is shared by distance (in rig space, where the mesh now sits on the rig's hand) between the
+#     palm segment and the finger segments of its side. Forearm and elbow weights stay as they were.
+def segment_distance(p, a, b):
+    d = b - a
+    t = max(0.0, min(1.0, (p - a).dot(d) / max(d.length_squared, 1e-9)))
+    return (p - (a + d * t)).length
+
+
+finger_segments = {}
+for side in ('L', 'R'):
+    segs = [(side + '_Hand', rig_point(side + '_Hand'), rig_point(side + '_Middle1'), 1.5)]
+    for finger in ('Index', 'Middle', 'Ring', 'Pinky', 'Thumb'):
+        pts = [rig_point('%s_%s%d' % (side, finger, k)) for k in (1, 2, 3)]
+        pts.append(pts[2] + (pts[2] - pts[1]) * 0.9)
+        for k in range(3):
+            segs.append(('%s_%s%d' % (side, finger, k + 1), pts[k], pts[k + 1], 0.0))
+    finger_segments[side] = segs
+moved = 0
+for i, pairs in enumerate(vertex_weights):
+    for side in ('L', 'R'):
+        hand = index[side + '_Hand']
+        share = sum(w for j, w in pairs if j == hand)
+        if share < 0.05:
+            continue
+        near = sorted(((segment_distance(final[i], a, b) + bias, name) for name, a, b, bias in finger_segments[side]))[:3]
+        raw = [1.0 / (d + 0.5) ** 3 for d, _ in near]
+        total = sum(raw)
+        kept = [(j, w) for j, w in pairs if j != hand]
+        merged = {}
+        for (d, name), r in zip(near, raw):
+            merged[index[name]] = merged.get(index[name], 0.0) + share * r / total
+        for j, w in kept:
+            merged[j] = merged.get(j, 0.0) + w
+        top = sorted(merged.items(), key=lambda kv: -kv[1])[:4]
+        norm = sum(w for _, w in top)
+        vertex_weights[i] = [(j, w / norm) for j, w in top]
+        moved += 1
+        break
+print('FINGERS reweighted', moved, 'hand vertices')
 
 for v, p in zip(mesh.vertices, final):
     v.co = p
