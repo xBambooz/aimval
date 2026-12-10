@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "note": "Smoke zone timings from VALORANT 13.09 game data (GameObject smoke zone blueprints, read with tools/asset_index/fxsummary.py). Seconds and meters. duration is the zone's SmokeDuration: the smoke holds from the end of the expand to the start of the outro. A scene smoke forms at its delay and blocks sight from formed (expand) until duration after the form. contract is the outro. Parent defaults (GameObject_NewSmokeZone_Parent): expand 0.5, duration 15, contract 0.5, end telegraph 1.5.",
+  "max": 6,
+  "agents": {
+    "omen": {
+      "label": "Dark Cover",
+      "radius": 4.1, "expand": 0.5, "duration": 14.7, "contract": 1.0, "telegraph": 1.5,
+      "status": "verified",
+      "source": "Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke: SmokeDuration 14.7, SmokeContractDuration 1.0, SmokeDelayTime 0.3, InitialLifeSpan 16.0 (14.7 + 1.0 + 0.3). Radius: VisionBlockingSphere scale 410 cm on a radius 1 sphere (parent default). Expand 0.5 is the parent default. openVaim telegraphLead 1.5."
+    },
+    "clove": {
+      "label": "Ruse",
+      "radius": 4.0, "expand": 0.75, "duration": 13.5, "contract": 0.5, "telegraph": 1.0,
+      "status": "provisional radius",
+      "source": "Characters/Smonk/S0/Ability_E/MapTargetSmoke/GameObject_Smonk_NewSmoke: SmokeExpandDuration 0.75, SmokeDuration 13.5, SmokeDelayTime 1.0, contract is the parent default 0.5. Radius: the zone uses a hollow mesh sphere at scale 0.026 (Brimstone 0.0268 on the same mesh), so 4.0 m is inferred, not read."
+    },
+    "brimstone": {
+      "label": "Sky Smoke",
+      "radius": 4.1, "expand": 0.75, "duration": 19.25, "contract": 0.5, "telegraph": 1.0,
+      "status": "provisional radius",
+      "source": "Characters/Sarge/S0/Ability_MapTargetSmoke/GameObject_Sarge_4_Smoke_ProductionNEW: SmokeExpandDuration 0.75, SmokeDuration 19.25, SmokeDelayTime 1.0, contract is the parent default 0.5. Radius: hollow mesh scale 0.0268, inferred from Clove 0.026 = 4.0 m, not read."
+    },
+    "jett": {
+      "label": "Cloudburst",
+      "radius": 3.35, "expand": 0.6, "duration": 2.5, "contract": 0.5, "telegraph": 0.75,
+      "status": "verified",
+      "source": "Characters/Wushu/S0/Ability_4/GameObject_Wushu_4_SmokeZone: SmokeExpandDuration 0.6, SmokeDuration 2.5, SmokeEndTelegraphDuration 0.75, VisionBlockingSphere scale 335 cm. Contract is the parent default 0.5."
+    }
+  },
+  "unconfirmed": {
+    "astra": "GameObject_Rift_E_SmokeZone sets only SmokeExpandDuration 0.75 and does not state its duration (the ability sets it), so the expected 14.25 s is not confirmed. Not in the table."
+  }
+}
