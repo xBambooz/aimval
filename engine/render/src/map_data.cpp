@@ -532,11 +532,14 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
 
     // Keep material draws local enough that frustum culling can reject offscreen geometry.
     constexpr float batch_cell = 18;
-    // The last element is the first baked index of the group, which identifies its index list.
+    // The last element identifies the group's baked index list. It is a dense id per group that
+    // has bits, not the first baked index: two groups can start at the same index while carrying
+    // different sets, and sharing one list would apply another group's bits and hide this one.
     using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned>;
     std::map<DrawKey, std::vector<const Instance*>> draws;
     constexpr unsigned untracked = assets::no_index;
-    std::map<unsigned, const std::vector<unsigned>*> index_lists;
+    std::vector<const std::vector<unsigned>*> index_lists;
+    std::map<std::vector<unsigned>, std::size_t> list_ids;
 
     // openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), fF and uF: groups are keyed by
     // geometry, material, mirroring and atlas in scene order. Two or more instances keep their
@@ -604,12 +607,18 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             }
         }
         auto& stored = group_indices[&group] = std::move(indices);
+        unsigned bit = untracked;
         if (!stored.empty()) {
-            index_lists[stored.front()] = &stored;
+            // Groups with the same set share one id so they still merge into one draw; groups
+            // with different sets never share an id even when their first index is equal.
+            const auto [entry, inserted] = list_ids.try_emplace(stored, index_lists.size());
+            if (inserted) {
+                index_lists.push_back(&stored);
+            }
+            bit = static_cast<unsigned>(entry->second);
         }
         const auto& primitive = *group.first->primitive;
         const auto material = primitive.material;
-        const unsigned bit = stored.empty() ? untracked : stored.front();
         for (const auto& instance : instances) {
             const auto& world = instance.world;
             const auto cell = [](float value) { return static_cast<int>(std::floor(value /
