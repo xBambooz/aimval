@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include "theme.hpp"
 
 #include <algorithm>
@@ -447,7 +448,8 @@ struct Window {
             add(desktop, L"BUTTON", L"Desktop shortcut", WS_TABSTOP | BS_OWNERDRAW);
         } else {
             add(version, L"STATIC", L"", SS_RIGHT);
-            add(notes, L"EDIT", L"", WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
+            add(notes, L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
+            SetWindowTheme(control(notes), L"DarkMode_Explorer", nullptr);
             add(repair, L"BUTTON", L"Repair", WS_TABSTOP | BS_OWNERDRAW);
             add(dev_check, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_AUTOCHECKBOX);
             SendMessageW(control(dev_check), BM_SETCHECK,
