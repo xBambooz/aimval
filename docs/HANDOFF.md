@@ -1,5 +1,13 @@
 # Handoff
 
+## Spec B animation and VFX work in progress 2026-12-10
+
+- B3: ADS at 0.3 s during equip reproduced zoom with `slot_ads` at zero until equip ends. A candidate change lets the placement blend follow ADS during equip. Traces are `build/validation/ads-baseline-b.csv`, `ads-after-b.csv` and `ads-sight-after-b.csv` in the main checkout. The last uses a generated red dot pack and shows sight open with ADS, but its shot capture shows a displaced ring. Early-frame captures and other timing cases remain. Columns are seconds, zoom scale, ADS, placement, equip, reload, equip seconds, sight loaded and sight open (last two only in the later trace version).
+- B2: drill advancement stops while the match overlay is open and `DrillSession::resume()` clears inspect. Online inactive input clears inspect in `OnlineSession::step`. Reproduce both before changing the pause semantics.
+- B4: the Prelude descriptor contains idle dome effects but no inspect or reload effects. The local `assets-local/_work/dsauto/fx/prelude-chaos-vandal.report.json` lists translated action systems and skipped inspect beam and reload overlay. Compare the generated effects to the extracted systems and a game reference before integrating.
+- B1: not reproduced. Capture three consecutive swaps and trace clip state before selecting a reset fix. No server or protocol change is proposed.
+- Public push check currently reports 235 findings in existing tracked files, including handoffs and specs. Resolve the check policy with the lead before pushing this work.
+
 ## Fix round 2026-12-10 lead (Opus lead, Codex Jimmy GPT-6.1 Terra medium workers)
 
 - Specs: `build/specs/2026-12-10/` (git-ignored, main checkout). Baseline dev 0e1fcd45, devtools 95ce2209, Dev 0.1.0-dev.402d36d3b220, server AV19.

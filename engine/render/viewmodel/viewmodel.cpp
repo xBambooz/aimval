@@ -2370,7 +2370,7 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         locomotion->apply(a, arms, input.seconds, moving, 0.f, {}, &graph_state,
                           1.f - .6f * fallback_envelope);
     }
-    const float slot_ads = equip || reload || (!native_frame && ads_pose.empty()) ? 0.f : ads;
+    const float slot_ads = reload || (!native_frame && ads_pose.empty()) ? 0.f : ads;
     if (!native_frame && slot_ads > 0) blend_pose(a, ads_pose, slot_ads);
 
     if (effects) {
@@ -2496,6 +2496,12 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         pose.sw = sight->rig.world(device_pose);
         pose.sight_visible = sight->route.mesh_visible;
         pose.sight_open = sight_open.open;
+    }
+    if (const auto* path = std::getenv("AIMVAL_ADS_TRACE"); path && *path) {
+        std::ofstream trace(path, std::ios::app);
+        trace << input.seconds << ',' << input.zoom_scale << ',' << ads << ',' << slot_ads
+              << ',' << equip << ',' << reload << ',' << input.equip_seconds << ','
+              << bool(sight) << ',' << pose.sight_open << '\n';
     }
     pose.visual_kunai = visual_kunai;
     if (muzzle_bone_ >= 0 && static_cast<std::size_t>(muzzle_bone_) < pose.gw.size()) {
