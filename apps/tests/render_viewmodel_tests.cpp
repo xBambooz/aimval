@@ -1995,3 +1995,62 @@ TEST_CASE("viewmodel idle breathing sways gently in idle and blends out on activ
         }
     }
 }
+
+TEST_CASE("viewmodel ADS during the draw clip reaches the ADS placement")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    std::filesystem::path path;
+    for (const auto& candidate : {
+             av::pack_root(source) / "viewmodels" / "default-vandal.pack",
+             source / "content/viewmodels/default-vandal.pack",
+             source / "assets-local/content/viewmodels/default-vandal.pack"}) {
+        if (std::filesystem::is_regular_file(candidate)) { path = candidate; break; }
+    }
+    if (path.empty()) return;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+        0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    auto pack = av::assets::read_pack(path);
+    const auto it = std::ranges::find(pack.blobs, "aim-viewmodel/default-vandal.json",
+        &av::assets::PackedBlob::name);
+    REQUIRE(it != pack.blobs.end());
+    auto manifest = nlohmann::json::parse(it->bytes.begin(), it->bytes.end());
+    for (auto& name : manifest["gun"]["skeleton"]["names"]) {
+        if (name == "Muzzle" || name == "MuzzlePoint") name = "TestMuzzle";
+        if (name == "Root") name = "Muzzle";
+    }
+    manifest.erase("silencer");
+    const auto json_bytes = manifest.dump();
+    it->bytes.resize(json_bytes.size());
+    std::memcpy(it->bytes.data(), json_bytes.data(), json_bytes.size());
+    const auto scratch = std::filesystem::path(AV_TEST_SCRATCH);
+    std::filesystem::create_directories(scratch);
+    const auto temp = scratch / "ads-equip-vandal.pack";
+    av::assets::write_pack(temp, pack);
+
+    // Zoom advances during the draw clip in the sim; the gun must settle in the same placement
+    // as a gun whose draw clip already ended.
+    const auto settle = [&](float equip_start) {
+        av::Viewmodel model(gpu.Get(), temp, source, "default-vandal");
+        std::optional<std::array<float, 3>> last;
+        for (int k = 0; k <= 30; ++k) {
+            av::ViewmodelInput in;
+            in.native_graph_frame = true;
+            in.seconds = 0.1f + k * 0.02f;
+            in.equip_seconds = equip_start + k * 0.02f;
+            in.ads = std::min(1.f, k / 8.f);
+            in.zoom_scale = 1.f;
+            model.prepare(in);
+            last = model.muzzle_view_position();
+        }
+        return last;
+    };
+    const auto during_draw = settle(0.f);
+    const auto after_draw = settle(30.f);
+    std::filesystem::remove(temp);
+    REQUIRE(during_draw);
+    REQUIRE(after_draw);
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK(std::abs((*during_draw)[axis] - (*after_draw)[axis]) < 0.002f);
+    }
+}

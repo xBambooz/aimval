@@ -1485,6 +1485,8 @@ struct Viewmodel::Impl {
     MeleeAirborneState melee_airborne;
     float breath_blend{0.f};
     float last_seconds{-1.f};
+    float last_equip_seconds{-1.f};
+    bool equip_ads_cut{};
     std::unordered_map<std::string, Clip> clips;
     std::optional<FpGraph> graph;
     std::optional<FpGraph> locomotion;
@@ -2188,7 +2190,12 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     const bool inspect_since_equip = input.inspect_seconds >= 0 && input.inspect_seconds <= input.equip_seconds;
     const bool equip_active = input.equip_seconds >= 0 && !shot_since_equip &&
         (equipping(arm_equip) || equipping(gun_equip));
-    const bool equip = equip_active && !inspect_since_equip;
+    // ADS ends the draw pose: the sim zooms during equip, so the gun must follow the zoom into
+    // the ADS placement instead of staying in the draw clip until it finishes.
+    if (input.equip_seconds < last_equip_seconds) equip_ads_cut = false;
+    last_equip_seconds = input.equip_seconds;
+    if (equip_active && ads > 0.f) equip_ads_cut = true;
+    const bool equip = equip_active && !inspect_since_equip && !equip_ads_cut;
     const bool reload = input.reload_seconds >= 0 &&
         ((clips.contains("armsReload") && clips.contains("gunReload")) ||
          playing("armsReload", "gunReload", input.reload_seconds));
@@ -2370,7 +2377,7 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         locomotion->apply(a, arms, input.seconds, moving, 0.f, {}, &graph_state,
                           1.f - .6f * fallback_envelope);
     }
-    const float slot_ads = reload || (!native_frame && ads_pose.empty()) ? 0.f : ads;
+    const float slot_ads = equip || reload || (!native_frame && ads_pose.empty()) ? 0.f : ads;
     if (!native_frame && slot_ads > 0) blend_pose(a, ads_pose, slot_ads);
 
     if (effects) {
@@ -2496,12 +2503,6 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         pose.sw = sight->rig.world(device_pose);
         pose.sight_visible = sight->route.mesh_visible;
         pose.sight_open = sight_open.open;
-    }
-    if (const auto* path = std::getenv("AIMVAL_ADS_TRACE"); path && *path) {
-        std::ofstream trace(path, std::ios::app);
-        trace << input.seconds << ',' << input.zoom_scale << ',' << ads << ',' << slot_ads
-              << ',' << equip << ',' << reload << ',' << input.equip_seconds << ','
-              << bool(sight) << ',' << pose.sight_open << '\n';
     }
     pose.visual_kunai = visual_kunai;
     if (muzzle_bone_ >= 0 && static_cast<std::size_t>(muzzle_bone_) < pose.gw.size()) {
