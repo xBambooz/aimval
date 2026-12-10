@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 #include "av/render/static_map.hpp"
 #include "av/render/scene_target.hpp"
 
@@ -1600,6 +1602,15 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                                 seconds, &cascade.casters);
                 if (profiler) profiler->end_pass(context);
                 ++stats.shadow_passes;
+            }
+            if (static std::FILE* trace = [] { const char* path = std::getenv("AIMVAL_SHADOW_TRACE"); return path ? std::fopen(path, "w") : nullptr; }()) {
+                static unsigned frame_counter = 0;
+                if (i == 0) ++frame_counter;
+                std::fprintf(trace, "shadowtrace %u c%u %s eye %.3f %.3f %.3f ctr %.3f %.3f %.3f ext %.3f %.3f %.3f m30 %.4f %.4f %.4f\n",
+                    frame_counter, i, reuse ? "reuse" : unchanged ? "same" : "draw", eye.m128_f32[0], eye.m128_f32[1], eye.m128_f32[2],
+                    cascade.casters.Center.x, cascade.casters.Center.y, cascade.casters.Center.z,
+                    cascade.casters.Extents.x, cascade.casters.Extents.y, cascade.casters.Extents.z,
+                    cascade.matrix._41, cascade.matrix._42, cascade.matrix._43);
             }
             shadow.cascade_matrices[i] = cascade.matrix;
             shadow.cascade_splits[i] = cascade_splits[i];
