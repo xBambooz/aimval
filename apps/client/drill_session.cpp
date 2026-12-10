@@ -1062,10 +1062,15 @@ av::MapCamera DrillSession::camera(double fov) const
     return camera(fov, alpha());
 }
 
+av::sim::MovementPose DrillSession::render_pose(double a) const
+{
+    return movement_.interpolate(previous_, round_.player(), std::clamp(a, 0.0, 1.0));
+}
+
 av::MapCamera DrillSession::camera(double fov, double a) const
 {
     const double interp = std::clamp(a, 0.0, 1.0);
-    const auto pose = movement_.interpolate(previous_, round_.player(), interp);
+    const auto pose = render_pose(interp);
     const auto& gun = round_.weapon_state();
     const double cam_yaw = std::lerp(previous_weapon_.cameraRecoil.yaw, gun.cameraRecoil.yaw, interp);
     const double cam_pitch = std::lerp(previous_weapon_.cameraRecoil.pitch, gun.cameraRecoil.pitch, interp);

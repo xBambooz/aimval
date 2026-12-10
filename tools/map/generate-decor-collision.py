@@ -45,14 +45,19 @@ def load_static_meshes(sm_dir):
                 bs = exp.get("Properties") or {}
                 break
         if bs is None:
-            sm_info[name] = ("NoBodySetup", None)
+            sm_info[name] = ("NoBodySetup", None, True)
         else:
             di = bs.get("DefaultInstance") or {}
-            sm_info[name] = (di.get("CollisionProfileName"), di.get("CollisionEnabled"))
+            # A mesh blocks a pawn capsule sweep only through simple collision: baked
+            # AggGeom shapes, or complex-as-simple. A BlockAll profile on a mesh with
+            # neither (default trace flag, no shapes) blocks complex traces only.
+            simple = bool(bs.get("AggGeom")) or \
+                bs.get("CollisionTraceFlag") == "ECollisionTraceFlag::CTF_UseComplexAsSimple"
+            sm_info[name] = (di.get("CollisionProfileName"), di.get("CollisionEnabled"), simple)
     return sm_info
 
 
-def classify_collision(cp, ce, resp, sm_cp):
+def classify_collision(cp, ce, resp, sm_cp, simple=True):
     if ce == "ECollisionEnabled::NoCollision":
         return "none"
     if cp in NO_COLLISION_PROFILES:
@@ -65,6 +70,8 @@ def classify_collision(cp, ce, resp, sm_cp):
             return "pawn_only"
     if sm_cp == "NoBodySetup" and cp in (None, "None") and ce in (None, "None"):
         return "none"
+    if not simple:
+        return "pawn_only"
     return "solid"
 
 
@@ -113,7 +120,7 @@ def main():
     result = {}
 
     for map_id, umap_prefix in sorted(MAPS.items()):
-        files = glob.glob(os.path.join(args.umaps, "**", f"{umap_prefix}_Art_*.json"), recursive=True)
+        files = glob.glob(os.path.join(args.umaps, "**", f"{umap_prefix}_Art*.json"), recursive=True)
         mesh_states = defaultdict(set)
         mixed_instances = defaultdict(list)
 
@@ -134,10 +141,10 @@ def main():
                 ce = bi.get("CollisionEnabled")
                 cp = bi.get("CollisionProfileName")
                 resp = bi.get("CollisionResponses")
-                sm_cp, sm_ce = sm_info.get(obj, (None, None))
+                sm_cp, sm_ce, simple = sm_info.get(obj, (None, None, True))
                 eff_cp = cp if cp not in (None, "None") else sm_cp
                 eff_ce = ce if ce not in (None, "None") else sm_ce
-                state = classify_collision(eff_cp, eff_ce, resp, sm_cp)
+                state = classify_collision(eff_cp, eff_ce, resp, sm_cp, simple)
                 mesh_states[obj].add(state)
                 loc = props.get("RelativeLocation")
                 if isinstance(loc, dict) and state != "solid":
