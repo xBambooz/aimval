@@ -219,3 +219,7 @@ These are CounterStrikeSharp (C#) plugins. Port ideas and data shapes, not code,
 ## Ruleset
 
 Duels use the pinned upstream movement rules (`data/rulesets/valorant.json` over `upstream.json`), the same for both players in a room. `engine/net` compiles the rules into `network_movement_rules()`, so matching server and client builds share the same numbers. The game UDP version (`gameUdpVersion` in `engine/net/include/av/net/transport.hpp`) rejects clients and servers with earlier transport layouts. The client setting and `--movement-ruleset` select movement in drills and Creator play. The server status reply names the compiled ruleset (`movementRuleset`).
+
+### Player model slot (AV18)
+
+The skin identity list (join hello, moves batch, skins event, welcome) has a fourth entry, the player model id. Only `tung` is a valid id, and the server clears it for any player it has not marked allowed (`Peer.modelAllowed`, set by the devtools branch from the dev hello). Clients without `content/agents/tung.pack` show the default agent. AV17 clients and servers reject each other, so the client (Dev publish), game server and Node lobby move together. Build the pack with `node tools/agents/build-tung-sahur.cjs <zip>`; the release publish ships it to Dev and Live.
