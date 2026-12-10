@@ -1063,7 +1063,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
                                          hit_roll_.next_phase());
             }
         }
-        if (predicted_shot_) {
+        if (predicted_shot_ && predicted_shot_->melee == av::sim::MeleeAttack::none) {
             fired = true;
             ++shots_;
             shot_errors_.push(av::sim::DrillResult::ErrorSample::from_shot(tick_, *predicted_shot_));
@@ -1264,6 +1264,8 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
     for (const auto& event : client_.take_events(tick_)) {
         if (event.generation != snapshot.generation) continue;
         if (const auto* shot = std::get_if<ShotEvent>(&event.payload)) {
+            // Knife swings have no bullet trail. HitEvent still drives confirmed hit feedback.
+            if (shot->slot == 3) continue;
             const bool predicted = shot->shooter == seat &&
                 predicted_ids_[shot->shot % predicted_ids_.size()] == shot->shot;
             shot_effects_.add_authoritative(*shot, seconds(), predicted, shot->shooter != seat);
