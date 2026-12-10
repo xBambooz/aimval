@@ -99,7 +99,7 @@ AvRoomEvent to_av_event(const RoomEvent& e)
         } else if constexpr (std::same_as<T, SkinsEvent>) {
             out.kind = 8;
             out.payload.skins.seat = p.seat;
-            for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t i = 0; i < p.skins.size(); ++i) {
                 copy_to_av_str(p.skins[i], out.payload.skins.skins[i]);
             }
         }
@@ -164,7 +164,8 @@ RoomEvent from_av_event(const AvRoomEvent& e)
         const auto& s = e.payload.skins;
         out.payload = SkinsEvent{
             s.seat,
-            {from_av_str(s.skins[0]), from_av_str(s.skins[1]), from_av_str(s.skins[2])}
+            {from_av_str(s.skins[0]), from_av_str(s.skins[1]), from_av_str(s.skins[2]),
+             from_av_str(s.skins[3])}
         };
         break;
     }
@@ -177,7 +178,7 @@ RoomEvent from_av_event(const AvRoomEvent& e)
 void write_slot_skins(Writer& writer, const SlotSkins& skins)
 {
     const AvBytes encoded = av_net_write_slot_skins(
-        to_slice(skins[0]), to_slice(skins[1]), to_slice(skins[2]));
+        to_slice(skins[0]), to_slice(skins[1]), to_slice(skins[2]), to_slice(skins[3]));
     if (encoded.data && encoded.len > 0) {
         writer.data.append(reinterpret_cast<const char*>(encoded.data), encoded.len);
     }
@@ -186,12 +187,12 @@ void write_slot_skins(Writer& writer, const SlotSkins& skins)
 
 bool read_slot_skins(Reader& reader, SlotSkins& skins)
 {
-    AvStr48 out[3]{};
+    AvStr48 out[4]{};
     std::size_t consumed = 0;
     if (!av_net_read_slot_skins(to_slice(reader.rest), &out, &consumed)) {
         return false;
     }
-    for (std::size_t i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < skins.size(); ++i) {
         skins[i] = from_av_str(out[i]);
     }
     reader.rest.remove_prefix(consumed);
