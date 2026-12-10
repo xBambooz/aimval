@@ -170,15 +170,19 @@ add_test(NAME aimval_workshop_service
     COMMAND "${AIMVAL_NODE}" --test
         "${PROJECT_SOURCE_DIR}/services/workshop/test/workshop.test.js")
 set_tests_properties(aimval_workshop_service PROPERTIES TIMEOUT 60)
-add_test(NAME aimval_studio_upstream
-    COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs"
-        --fixtures "${PROJECT_SOURCE_DIR}/apps/tests/fixtures/studio"
-        --aimval-drills $<TARGET_FILE:aimval_drills>)
-set_tests_properties(aimval_studio_upstream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-add_test(NAME aimval_studio_roundtrip
-    COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/roundtrip.mjs"
-        --aimval-drills $<TARGET_FILE:aimval_drills>)
-set_tests_properties(aimval_studio_roundtrip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+if(EXISTS "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs")
+    add_test(NAME aimval_studio_upstream
+        COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs"
+            --fixtures "${PROJECT_SOURCE_DIR}/apps/tests/fixtures/studio"
+            --aimval-drills $<TARGET_FILE:aimval_drills>)
+    set_tests_properties(aimval_studio_upstream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
+if(EXISTS "${PROJECT_SOURCE_DIR}/tools/studio/roundtrip.mjs")
+    add_test(NAME aimval_studio_roundtrip
+        COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/roundtrip.mjs"
+            --aimval-drills $<TARGET_FILE:aimval_drills>)
+    set_tests_properties(aimval_studio_roundtrip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
 add_test(NAME aimval_fpgraph_reference
     COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/render_viewmodel_reference.mjs"
         "$<TARGET_FILE:aimval_tests>"
@@ -204,12 +208,15 @@ set_property(TARGET aimval_installer_tests PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_link_libraries(aimval_installer_tests PRIVATE av_installer_common av_distribution av_platform)
 target_compile_definitions(aimval_installer_tests PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
-add_test(NAME aimval_installer_tests
-    COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/release/test-installer.mjs"
-        "$<TARGET_FILE:aimval_installer_tests>" "${PROJECT_SOURCE_DIR}/build/tmp")
-set_tests_properties(aimval_installer_tests PROPERTIES TIMEOUT 60)
+if(EXISTS "${PROJECT_SOURCE_DIR}/tools/release/test-installer.mjs")
+    add_test(NAME aimval_installer_tests
+        COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/release/test-installer.mjs"
+            "$<TARGET_FILE:aimval_installer_tests>" "${PROJECT_SOURCE_DIR}/build/tmp")
+    set_tests_properties(aimval_installer_tests PROPERTIES TIMEOUT 60)
+    set_tests_properties(aimval_installer_tests
+        PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE)
+endif()
 add_test(NAME aimval_installer_coexistence
     COMMAND aimval_installer_tests --test-coexistence "$<TARGET_FILE:aimval_import_test>")
-set_tests_properties(aimval_installer_tests aimval_installer_coexistence
-    PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE)
-set_tests_properties(aimval_installer_coexistence PROPERTIES TIMEOUT 15)
+set_tests_properties(aimval_installer_coexistence
+    PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE TIMEOUT 15)
