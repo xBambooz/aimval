@@ -7,6 +7,7 @@
 #include "av/core/sight.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -14,6 +15,8 @@
 #include <stdexcept>
 #include <tuple>
 #include <utility>
+
+#include <zlib.h>
 
 namespace av::import {
 namespace {
@@ -44,6 +47,32 @@ bool is_image(const std::string& name)
 {
     return name.ends_with(".png") || name.ends_with(".webp") || name.ends_with(".avif") ||
            name.ends_with(".jpg") || name.ends_with(".jpeg") || name.ends_with(".ktx2");
+}
+
+// Upstream ships the object-level bake as <map>.pvsobj.json.gz. Inflate it so the import can
+// keep the object to baked batch mapping beside the cells.
+std::string gunzip(const std::vector<std::byte>& source)
+{
+    z_stream stream{};
+    stream.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(source.data()));
+    stream.avail_in = static_cast<uInt>(source.size());
+    if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) {
+        throw std::runtime_error("Cannot start gzip inflate for the PVS object bake");
+    }
+    std::array<unsigned char, 1 << 15> chunk{};
+    std::string text;
+    int code = Z_OK;
+    while (code == Z_OK) {
+        stream.next_out = chunk.data();
+        stream.avail_out = static_cast<uInt>(chunk.size());
+        code = inflate(&stream, Z_NO_FLUSH);
+        text.append(reinterpret_cast<const char*>(chunk.data()), chunk.size() - stream.avail_out);
+    }
+    inflateEnd(&stream);
+    if (code != Z_STREAM_END) {
+        throw std::runtime_error("Truncated or invalid PVS object bake");
+    }
+    return text;
 }
 
 ImageUsage usage_for(const std::string& name)
@@ -376,6 +405,43 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
     for (const auto& file : files) {
         auto bytes = assets::read_asset_bytes(file.source.path);
         if (!file.usage) {
+            if (pvs_objects && file.name.ends_with(".pvs.json")) {
+                // Keep the baked cells and add the object level map: object name to the baked
+                // batch indices it hides behind. Without it the renderer can only match batches
+                // whose name, material and counts equal the bake, which misses clustered meshes
+                // and material variant suffixes.
+                const auto* pvs_bytes = reinterpret_cast<const char*>(bytes.data());
+                auto pvs = json::parse(pvs_bytes, pvs_bytes + bytes.size());
+                const auto bake = json::parse(gunzip(
+                    assets::read_asset_bytes(pvs_objects->path)));
+                const auto& batches = pvs.at("batches");
+                const auto& lists = bake.at("batchObjects");
+                const auto& objects = bake.at("objects");
+                if (!batches.is_array() || lists.size() != batches.size()) {
+                    throw std::runtime_error(file.name + ": PVS object bake has another batch count");
+                }
+                json map = json::object();
+                for (std::size_t i = 0; i < lists.size(); ++i) {
+                    if (lists.at(i).at(0).get<std::string>() != batches.at(i).get<std::string>()) {
+                        throw std::runtime_error(file.name + ": PVS object bake batch order differs");
+                    }
+                    const auto start = lists.at(i).at(1).get<std::size_t>();
+                    const auto count = lists.at(i).at(2).get<std::size_t>();
+                    if (start + count > objects.size()) {
+                        throw std::runtime_error(file.name + ": PVS object bake range is out of bounds");
+                    }
+                    for (std::size_t o = start; o < start + count; ++o) {
+                        map[objects.at(o).get<std::string>()].push_back(static_cast<unsigned>(i));
+                    }
+                }
+                pvs["objects"] = std::move(map);
+                const auto text = pvs.dump();
+                pack.blobs.push_back({file.name,
+                    std::vector<std::byte>(reinterpret_cast<const std::byte*>(text.data()),
+                                           reinterpret_cast<const std::byte*>(text.data()) +
+                                               text.size())});
+                continue;
+            }
             pack.blobs.push_back({file.name, std::move(bytes)});
             continue;
         }
@@ -501,6 +567,12 @@ Inputs Sources::map(const std::string& id) const
     }
     for (const auto* suffix : {".collision.json", ".lightmaps.json", ".lights.json", ".pvs.json"}) {
         append(inputs, require(prefix + suffix));
+    }
+    // The object-level bake is folded into the packed pvs.json, so it is hashed but never
+    // packed on its own.
+    if (auto objects = resolve(prefix + ".pvsobj.json.gz")) {
+        inputs.dependencies.push_back(*objects);
+        inputs.pvs_objects = std::move(objects);
     }
     for (const auto* suffix : {".json", ".surfaces.json", ".ropes.json", ".minimap.json"}) {
         if (auto file = resolve(prefix + suffix)) {

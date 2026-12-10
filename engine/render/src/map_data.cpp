@@ -505,13 +505,30 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     // that shares its name, material, instance count and triangle count.
     // Maps without a bake (openVaim 1.5.0 aimrush1, aimrush2, fastreflex) ship null.
     std::unordered_map<std::string, std::vector<unsigned>> pvs_indices;
+    // Upstream merges single instances into texture array clusters and adds material variant
+    // suffixes that AimVal keeps apart, so most batches cannot match a baked name. The packed
+    // bake also lists the source object of every baked batch; object names are the node names
+    // AimVal uses, so a group can inherit the bits of every object it contains.
+    std::unordered_map<std::string, std::vector<unsigned>> pvs_objects;
+    unsigned pvs_batch_count = 0;
     if (!pvs.is_null()) {
         const auto& pvs_batches = pvs.at("batches");
+        pvs_batch_count = static_cast<unsigned>(pvs_batches.size());
         for (unsigned i = 0; i < pvs_batches.size(); ++i) {
             pvs_indices[pvs_batches[i].get<std::string>()].push_back(i);
         }
+        if (pvs.contains("objects") && pvs.at("objects").is_object()) {
+            for (const auto& [name, list] : pvs.at("objects").items()) {
+                std::vector<unsigned> indices;
+                indices.reserve(list.size());
+                for (const auto& value : list) {
+                    indices.push_back(value.get<unsigned>());
+                }
+                pvs_objects.emplace(name, std::move(indices));
+            }
+        }
     }
-    std::unordered_set<std::string> matched;
+    std::vector<bool> pvs_used(pvs_batch_count, false);
 
     // Keep material draws local enough that frustum culling can reject offscreen geometry.
     constexpr float batch_cell = 18;
@@ -540,6 +557,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         return index < scene.materials.size() ? scene.materials[index] : assets::Material{};
     };
     std::map<const Group*, std::string> pvs_names;
+    std::map<const Group*, std::vector<unsigned>> group_indices;
     std::map<std::pair<unsigned, int>, std::vector<const Group*>> singles;
     for (const auto& group : groups) {
         const auto& primitive = *group.first->primitive;
@@ -566,15 +584,32 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     }
     for (const auto& group : groups) {
         const auto& instances = *group.instances;
+        std::vector<unsigned> indices;
+        if (const auto match = pvs_indices.find(pvs_names.at(&group));
+            match != pvs_indices.end()) {
+            indices = match->second;
+        }
+        for (const auto& instance : instances) {
+            const auto found = pvs_objects.find(instance.name);
+            if (found == pvs_objects.end()) {
+                continue;
+            }
+            indices.insert(indices.end(), found->second.begin(), found->second.end());
+        }
+        std::ranges::sort(indices);
+        indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+        for (const auto index : indices) {
+            if (index < pvs_used.size()) {
+                pvs_used[index] = true;
+            }
+        }
+        auto& stored = group_indices[&group] = std::move(indices);
+        if (!stored.empty()) {
+            index_lists[stored.front()] = &stored;
+        }
         const auto& primitive = *group.first->primitive;
         const auto material = primitive.material;
-        const auto match = pvs_indices.find(pvs_names.at(&group));
-        unsigned bit = untracked;
-        if (match != pvs_indices.end()) {
-            matched.insert(match->first);
-            bit = match->second.front();
-            index_lists[bit] = &match->second;
-        }
+        const unsigned bit = stored.empty() ? untracked : stored.front();
         for (const auto& instance : instances) {
             const auto& world = instance.world;
             const auto cell = [](float value) { return static_cast<int>(std::floor(value /
@@ -606,15 +641,20 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         result.batches.push_back(std::move(batch));
     }
-    result.pvs_total = static_cast<unsigned>(pvs_indices.size());
-    result.pvs_unmatched = result.pvs_total - static_cast<unsigned>(matched.size());
+    result.pvs_total = pvs_batch_count;
     std::set<std::string> baked_only;
     std::set<std::string> group_only;
-    for (const auto& [name, unused] : pvs_indices) {
-        if (!matched.contains(name)) baked_only.insert(name);
+    if (!pvs.is_null()) {
+        const auto& pvs_batches = pvs.at("batches");
+        for (unsigned i = 0; i < pvs_batches.size(); ++i) {
+            if (i >= pvs_used.size() || !pvs_used[i]) {
+                baked_only.insert(pvs_batches[i].get<std::string>());
+            }
+        }
     }
+    result.pvs_unmatched = static_cast<unsigned>(baked_only.size());
     for (const auto& [group, name] : pvs_names) {
-        if (!pvs_indices.contains(name)) group_only.insert(name);
+        if (group_indices.at(group).empty()) group_only.insert(name);
     }
     result.pvs_baked_only.assign(baked_only.begin(), baked_only.end());
     result.pvs_group_only.assign(group_only.begin(), group_only.end());
