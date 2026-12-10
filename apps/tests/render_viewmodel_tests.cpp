@@ -330,7 +330,7 @@ TEST_CASE("victim hit roll classes follow the damage type camera mods")
     using av::vm::HitRollKind;
     using av::vm::hit_roll_kind;
     for (const auto* id : {"vandal", "phantom", "bulldog", "warden", "guardian", "sheriff", "operator", "marshal",
-                           "outlaw", "ares"}) {
+                           "outlaw", "headhunter", "tourdeforce", "ares", "odin"}) {
         CAPTURE(id);
         CHECK(hit_roll_kind(id, true) == HitRollKind::rifle);
         CHECK(hit_roll_kind(id, false) == HitRollKind::none);
@@ -345,9 +345,9 @@ TEST_CASE("victim hit roll classes follow the damage type camera mods")
         CHECK(hit_roll_kind(id, true) == HitRollKind::shotgun);
         CHECK(hit_roll_kind(id, false) == HitRollKind::none);
     }
-    // BasePawn.ShouldAimPunch returns the machine gun roll for Odin on every hit.
+    // BasePawn.ShouldAimPunch: Odin plays the machine gun roll on a non headshot hit, Ares has no body roll.
     CHECK(hit_roll_kind("odin", false) == HitRollKind::machine_gun);
-    CHECK(hit_roll_kind("odin", true) == HitRollKind::machine_gun);
+    CHECK(hit_roll_kind("ares", false) == HitRollKind::none);
     CHECK(hit_roll_kind("knife", true) == HitRollKind::none);
     CHECK(hit_roll_kind("", true) == HitRollKind::none);
 }
@@ -390,16 +390,12 @@ TEST_CASE("victim hit roll envelope and roll direction")
     CHECK(shake.sample().pitch_rad == 0.0f);
     CHECK(shake.sample().roll_rad == 0.0f);
 
-    // A phase of 0.75 rolls the other way, and 0 or 0.5 gives no roll.
+    // A phase of 0.75 rolls the other way.
     av::vm::HitRollShake other;
     REQUIRE(other.on_hit("vandal", true, 0.75f));
     other.advance(0.05f);
     CHECK(other.sample().roll_rad == doctest::Approx(-5.0f * deg));
     CHECK(other.sample().pitch_rad == doctest::Approx(4.5f * deg));
-    av::vm::HitRollShake none;
-    REQUIRE(none.on_hit("vandal", true, 0.5f));
-    none.advance(0.05f);
-    CHECK(none.sample().roll_rad == doctest::Approx(0.0f).epsilon(1e-5));
 
     // The pistol roll blends out for longer than its duration, so it peaks below the full amplitude.
     av::vm::HitRollShake pistol;
@@ -453,7 +449,7 @@ TEST_CASE("landing while tagged adds the larger roll scaled by the landing curve
     REQUIRE(both.on_hit("vandal", true, 0.25f));
     both.on_land_tagged(2.0f, 0.25f);
     both.advance(0.05f);
-    CHECK(both.sample().pitch_rad == doctest::Approx((4.5f - 3.0f * 2.0f) * deg).epsilon(0.02));
+    CHECK(both.sample().pitch_rad == doctest::Approx((4.5f - 3.0f * (0.4f - 0.05f) / 0.375f) * deg));
 }
 
 TEST_CASE("victim hit roll phase generator stays in range")

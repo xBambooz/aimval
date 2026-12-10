@@ -116,8 +116,8 @@ struct HitRollParams {
 
 [[nodiscard]] const HitRollParams& hit_roll_params(HitRollKind kind);
 
-// Roll class a bullet hit plays on the victim. Only headshots roll, except that Odin rolls on every hit
-// (the BasePawn override returns the machine gun roll for DmgType_HeavyMachineGun regardless of zone).
+// Roll class a bullet hit plays on the victim. Only headshots roll, except that Odin rolls on every hit:
+// a headshot plays the rifle roll and any other hit the machine gun roll (BasePawn.ShouldAimPunch).
 [[nodiscard]] HitRollKind hit_roll_kind(std::string_view weapon, bool headshot);
 
 // Camera pitch, yaw and roll offsets in radians (pitch positive looks up).
@@ -133,8 +133,8 @@ public:
     static constexpr float kMinSecondsBetweenHitRolls = 0.75f;
 
     void reset();
-    // Plays the hit roll for a bullet that hit the local player. phase in [0, 1) is the random start of the roll
-    // oscillator (roll = amplitude * sin(2 pi phase)). Returns whether a roll started.
+    // Plays the hit roll for a bullet that hit the local player. phase in [0, 1) picks the roll direction
+    // (below 0.5 rolls one way, otherwise the other). Returns whether a roll started.
     bool on_hit(std::string_view weapon, bool headshot, float phase);
     // Comp_CharacterFalling: landing while slowed by a hit tag, scaled by the landing curve.
     void on_land_tagged(float land_speed_mps, float phase);

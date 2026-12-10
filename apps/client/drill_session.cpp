@@ -837,7 +837,18 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
     hit_feedback_ = std::max(0.0, hit_feedback_ - elapsed);
     aim_spring_.step(static_cast<float>(elapsed));
     land_shake_.advance(static_cast<float>(elapsed));
-    hit_roll_.advance(static_cast<float>(elapsed));
+    if (hit_roll_test_ < 2) hit_roll_.advance(static_cast<float>(elapsed));
+    // Capture aid: AIMVAL_TEST_HITROLL plays a Vandal headshot roll on the local player after the "before" still
+    // and holds it at its peak (0.05 s) for the second still. The roll goes through the same on_hit as a real hit.
+    if (static const bool test_roll = std::getenv("AIMVAL_TEST_HITROLL") != nullptr; test_roll) {
+        if (hit_roll_test_ == 0 && result().time > .8) {
+            hit_roll_test_ = 1;
+        } else if (hit_roll_test_ == 1 && result().time > 1.6) {
+            hit_roll_.on_hit("vandal", true, 0.25f);
+            hit_roll_.advance(0.05f);
+            hit_roll_test_ = 2;
+        }
+    }
     kill_events_.clear();
     tick_budget_ += elapsed;
     // Borrow at most one fixed tick so a fresh click can use this frame's eye and aim.
@@ -1602,6 +1613,7 @@ av::InputSample DrillSession::scripted_input(const PlayerSettings& player,
             previous = down;
         }
     };
+    if (std::getenv("AIMVAL_TEST_HITROLL")) return sample;
     // Capture aid: AIMVAL_TEST_SPRAY=ads or hip holds the aim where it is and fires one spray of
     // spray_shots shots (docs/PARITY_SPECS_2026-12-09.md, ADS spray).
     if (const char* spray = std::getenv("AIMVAL_TEST_SPRAY"); spray && *spray) {
