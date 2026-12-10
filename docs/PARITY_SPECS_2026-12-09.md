@@ -150,19 +150,46 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
 
 ## ADS spray
 
-- AimVal: `engine/sim/src/weapon_spray.cpp:185` applies ADS-dependent recoil scaling and
-  `:237` computes camera recoil. `engine/sim/src/weapons.cpp:422` records shot and camera
-  recoil. `engine/render/viewmodel/viewmodel.cpp:2241` computes procedural kick and `:2390`
-  applies it, while the fallback path at `:2397` receives `1 - ads`.
-- openVaim: `docs/WEAPONS.md:167` documents the active pitch and yaw curves, stance and ADS
-  factors, camera pop, and sources in `BiMsX6Xn.js:6123-6169`. Separate zoomed fire tables
-  apply to scoped weapons. The ADS visual animation graph still needs a direct comparison.
-- VALORANT: matching weapon animation and recoil data has not yet been verified. The fallback
-  attenuation is a possible cause of missing visual kick, not a proven diagnosis.
-- Next: trace the active rig path and compare per-frame gun and camera transforms with the
-  actual source animation and game data. Add deterministic ADS spray and transition traces,
-  verify hit directions and compare video with fixed input. Do not change multipliers without
-  primary evidence.
+Evidence run (2026-12-09): `apps/tests/sim_ads_spray.cpp` fires a 15 shot spray, hip and ADS, with
+the Vandal and the Phantom (seed 1, ADS settled first, still stance). Set `AIMVAL_ADS_SPRAY_LOG`
+to a csv path to dump every shot: firing error, bullet direction offset, shot recoil, camera
+recoil and the viewmodel kick.
+
+Sources checked:
+
+- VALORANT 13.09 `Equippables/Guns/Rifles/AK/AssaultRifle_AK` (Vandal), exported with
+  `Extract.exe json`: `FlaggedStability` Error `ADSStabilityMultipliers` 1.15 and
+  `ADSStabilityAddends` -0.13, PitchRecoil and YawRecoil `ADSStabilityMultipliers` 0.7,
+  `FlaggedStabilityVisualization` `AdsCameraPopTuning` 0.8 and 0.8, `bAdsAnimationEnabled` true,
+  `FiringState` `AnimPunchTuning.ADSPunch` -5.0, `ZoomLevelInfo` 1.25x at 55.2 deg.
+- openVaim `app/site/aim-ads/graph-runtime.mjs` @f74986c: `gn` per gun `adsPop` and
+  `fire.adsKickBackDistance` (Vandal 0.8, 0.8 and -5; Phantom 0.8, 0.8 and -2.5), the
+  `adsRecoveryCurve` tuning, and the ADS mesh pose and kick in `pose()`. `app/site/next/js/DXHU7cEs.js`
+  places the mesh with `adsMeshQ` and `adsKickCm`.
+
+Bullet recoil and spread: no difference. The Vandal ADS first shot error is 0.158 (0.25 * 1.15
+- 0.13), recoil is 0.7 of hip (shot 8: 5.32 deg against 7.60) and camera recoil is 0.8 of the
+shot recoil, all equal to the VALORANT values above and to openVaim `hipFire` (`weapon_spray.cpp:219`
+and `:237`). The Phantom matches the same way (ADS first shot 0.110).
+
+Viewmodel: two differences, both fixed (2026-12-09).
+
+- The hip kick weight is `1 - ads`, so every ADS shot after the transition has weight 0.00
+  (`procedural.cpp:650`, same as openVaim, which also skips the WGO pass at full ADS). openVaim
+  replaces it with an ADS placement that AimVal never ported.
+- `adsPop`, `adsKickBackDistance` and `adsRecoveryCurve` have no counterpart in AimVal, so the
+  gun stays glued to the camera while the bullets climb (shot 8 Vandal: bullets 5.32 deg up
+  against a camera 4.26 deg up, and no kick back).
+
+Fix: `ads_placement` (`procedural.cpp`) ports the pop rotation and the kick back, applied to
+`pose.mount` in `viewmodel.cpp` for the native frame. New viewmodel inputs: camera recoil, the hipFire
+`cam` follow (`WeaponDefinition::camFollow*`), the zoom scale and the shot cycle seconds
+(`WeaponShotBurst::cycle_seconds`). Numbers and sources are in `docs/WEAPONS.md` under ADS viewmodel
+placement. Doctests: `apps/tests/sim_ads_spray.cpp`. Not ported: the roll term of the pop, which is
+zero for spray recoil, and the pop product order (additive small angles).
+
+The fallback path (`viewmodel.cpp:2397`) is not the cause: `1 - ads` there only scales the lean and
+lower movement, the punch is not attenuated (`DXHU7cEs.js` `bO` is not scaled by ads either).
 
 ## Hit slow
 
@@ -181,7 +208,9 @@ Footsteps and landings (done 2026-12-09). Bullet impacts reuse the same surface 
   Rifles 5, SMGs 2.2. These are raw curve values, not proven speed multipliers or durations.
   The asset-name search also found ability-specific increased tagging buffs. Default curves,
   evaluation input, application and repeat-hit behavior remain unverified.
-- Next: trace the gameplay effect and force module lifecycle and determine whether weaker
+- Resolved 2026-12-09: see the Tagging section of `docs/WEAPONS.md`. AimVal already matches
+  VALORANT (slowest module wins, no stacking); the override curves are accuracy, not movement.
+- Old next step (done): trace the gameplay effect and force module lifecycle and determine whether weaker
   hits reset, replace, or are ignored. Add same-type repeated, stronger-after-weaker and
   weaker-after-stronger tests, plus server and prediction agreement. Compare recorded movement
   over successive hits in game. Do not change replacement rules until verified.

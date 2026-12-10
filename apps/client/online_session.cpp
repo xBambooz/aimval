@@ -1484,6 +1484,7 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         model.muzzle_zoomed.reset();
         model.muzzle_spread = model.muzzle_firing_error = 0.f;
         model.fire_interval_seconds = 0.f;
+        model.fire_cycle_seconds = 0.f;
         model.reload_seconds = capture_reload_seconds_;
         if (capture_ads_ > 0.f) {
             model.ads = capture_ads_;
@@ -1494,6 +1495,14 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         -std::lerp(previous_gun_.shotRecoil.yaw, gun_.shotRecoil.yaw, interp) / radians);
     model.recoil_pitch = static_cast<float>(
         std::lerp(previous_gun_.shotRecoil.pitch, gun_.shotRecoil.pitch, interp) / radians);
+    model.cam_recoil_yaw = static_cast<float>(
+        -std::lerp(previous_gun_.cameraRecoil.yaw, gun_.cameraRecoil.yaw, interp) / radians);
+    model.cam_recoil_pitch = static_cast<float>(
+        std::lerp(previous_gun_.cameraRecoil.pitch, gun_.cameraRecoil.pitch, interp) / radians);
+    model.cam_follow_yaw = static_cast<float>(definition.camFollowYaw);
+    model.cam_follow_pitch = static_cast<float>(definition.camFollowPitch);
+    model.zoom_scale = static_cast<float>(1.0 / std::max(1e-3,
+        std::lerp(previous_gun_.zoomMagnification, gun_.zoomMagnification, interp)));
     const auto& spray = gun_.zoomLevel > 0 ? gun_.zoom : gun_.hip;
     const auto& spread = spray.spread;
     const double progress = spread.duration > 0 ? 1.0 - spread.remaining / spread.duration : 1.0;
