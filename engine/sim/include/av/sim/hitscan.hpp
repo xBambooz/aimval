@@ -45,6 +45,8 @@ public:
     [[nodiscard]] static ProjectileWorld load_map(const std::filesystem::path& collision,
                                                   std::span<const Triangle> blocks = {});
     [[nodiscard]] std::size_t triangle_count() const { return triangles_.size(); }
+    // Art and volume triangles in load order (art first, then the projectile volumes).
+    [[nodiscard]] std::span<const ProjectileTriangle> triangles() const { return triangles_; }
     [[nodiscard]] std::vector<SurfaceCrossing> crossings(Vec3 origin, Vec3 direction,
                                                         double limit) const;
     // Closest non-volume triangle hit within `limit` (port: app/site/next/js/BiMsX6Xn.js:48 Al
