@@ -18,6 +18,7 @@ Branch t3/render-stability-c (WIP, nothing merged to dev, nothing verified end t
 - Open: Lotus A tree rocks (Rock_5_SmChunkB, ISM instances with stripped export, mesh is complex-as-simple) are not covered; walk traces there showed at most 0.12 m rise. Haven C cable not identified (Tech_4_RebelExposedCableA is complex-as-simple, at -137,11.7,-24, not near C site). Lotus C mound rubble was already ignorePawn.
 - Not done: before/after rise traces, unit test, --check-scenes counts, server redeploy (required once merged).
 - Added a Python classification test for BlockAll with and without simple collision. This is not the requested real-map instance test. The trace runner was added in the WIP, so compare against baseline collision rules with the same trace runner. Do not merge the WIP until map-specific evidence and scene counts are complete.
+- Release --check-scenes on repository drafts: infinity 14/14, ascent 13/13, duality 14/14, rook 13/13, triad 13/13, port 14/14, jam 16/16, pitt 8/8, juliett 10/10, bonsai 14/14, plummet 14/14. These are not website scene counts and have no comparable baseline yet. The main checkout Release test binary did not recognize --check-scenes and started the normal test suite; it was interrupted.
 
 ## C4 refocus hang
 - Evidence only: Application Hang events for aimval.exe including 2026-12-09 21:29 on 0.1.0-dev.de793c989f11 (after the earlier fix); installed logs have no watchdog lines, so the hang is outside the covered waits. Candidate untested: latency.configure on focus change in frame_loop.cpp. No repro or dump yet.
