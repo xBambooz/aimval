@@ -16,7 +16,7 @@ use bytes::BytesMut;
 
 #[test]
 fn transport_prefix_and_kind_validation() {
-    let mut game_pkt = Vec::from(b"AV17".as_slice());
+    let mut game_pkt = Vec::from(b"AV18".as_slice());
     game_pkt.push(Kind::Hello as u8);
     let (k, rest) = read_kind(&game_pkt).unwrap();
     assert_eq!(k, Kind::Hello);
@@ -36,7 +36,7 @@ fn transport_prefix_and_kind_validation() {
     }
 
     // Admin kind under game prefix and vice versa
-    let mut cross1 = b"AV17".to_vec();
+    let mut cross1 = b"AV18".to_vec();
     cross1.push(Kind::AdminHello as u8);
     assert!(read_kind(&cross1).is_none());
 
@@ -45,7 +45,7 @@ fn transport_prefix_and_kind_validation() {
     assert!(read_kind(&cross2).is_none());
 
     // Out-of-range kind
-    let mut bad_kind = b"AV17".to_vec();
+    let mut bad_kind = b"AV18".to_vec();
     bad_kind.push(0);
     assert!(read_kind(&bad_kind).is_none());
     bad_kind[4] = 22;
@@ -135,6 +135,7 @@ fn moves_round_trip_and_truncation() {
             vec![b'a'; MAX_SKIN_IDENTITY],
             vec![b'b'; MAX_SKIN_IDENTITY],
             vec![b'c'; MAX_SKIN_IDENTITY],
+            vec![b'd'; MAX_SKIN_IDENTITY],
         ]),
         ..MoveBatch::default()
     };
@@ -517,6 +518,7 @@ fn oversized_event_burst_respects_budget_and_round_trips_all_variants() {
                     b"vandal-kuronami".to_vec(),
                     b"sheriff-reaver".to_vec(),
                     b"melee-prime".to_vec(),
+                    b"tung".to_vec(),
                 ],
             },
         },
