@@ -1,5 +1,13 @@
 # Handoff history
 
+## A2 2026-12-10 map textures (t3/map-textures-source-size, merged into dev)
+
+- Maps now build packs from source-size base color and normal textures. `tools/map/import-map-textures.py` resolves each GLB material to its VALORANT material instance, exports Diffuse and Normal at authored size (Ascent HerringBone 256 to 1024), flips the DirectX normal green channel and writes UASTC KTX2 into `assets-local/aim-maps-hires`; `aimval_import` applies the manifest and compacts replaced GLB textures (`apps/import/sources.cpp`).
+- All 11 packs rebuilt: total 2.1 to 4.0 GB (1.9x). Ascent 179 to 409 MB (2.3x), Corrode 226 to 383 MB (1.7x); the per pack range is 1.5x (Pitt) to 2.4x (Bind). No pack came near the 4x stop point. Import takes 2 to 9 s per map; a first install adds a few minutes.
+- Ascent VRAM with `--bench ascent`: 484 to 715 MB (+231 MB), measured from nvidia-smi memory used minus the idle baseline.
+- Captures `build/validation/map-textures/*-before.png` and `*-after.png` for the Ascent herringbone floor, the Corrode courtyard wall and the Haven stone wall plus pebble floor. Haven shows the clearest gain; the Ascent plaster wall gains fine mortar and cracks.
+- `assets-local/aim-maps-hires` (959 MB, 4248 KTX2) is listed in `tools/release/publish.mjs` and ships as `data/overrides`; a Dev publish is needed. No game server change, the server reads collision only.
+
 ## A7 and A4 2026-12-10 (t3/a7-a4-ao-melee-fixes)
 
 - A7 done: `bind_depth_stream` never bound the map index buffer. The SSAO depth pass reused the previous pass's buffer (a 16 bit one) whenever no shadow cascade redrew, which is exactly the standing still case, so the AO depth went nearly empty and AO vanished. Moving refit the cascades and rebound it. `AIMVAL_AO_TRACE` logs the pass state, camera step, AO depth coverage and AO image mean. Release, same pose: still 320 valid depth probes and `ao_mean 0.9994` before, 29936 and `0.9432` after; moving 29932 and `0.9442` before, 29928 and `0.9444` after, so only the still case was broken. Captures `build/validation/map-ao/{still,moving}-{before,after}-corner-1280.png` and `still-diff-x8-corner-1280.png`.

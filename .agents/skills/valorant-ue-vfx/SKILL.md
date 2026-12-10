@@ -103,6 +103,10 @@ Shader constant buffers:
 - Upstream chroma variants may ship only a `.json` manifest and borrow the family `.bin` and
   `.equip.json`; map them in `engine/core/include/av/core/skin_family.hpp`, or no pack is
   built and the Collection entry silently falls back.
+- Map textures (2026-12-10): the openVaim map GLB bake stores base color 2x to 4x below the
+  authored size and drops normals. Re-extract the material instance's Diffuse/Normal with
+  `tools/map/import-map-textures.py` and apply the KTX2 manifest in the map import. VALORANT
+  `_NM` is DirectX, so its green channel is flipped before encoding for the glTF tangent frame.
 - The openVaim stock muzzle manifest references optional textures that never shipped.
   Skip each emitter with a missing material dependency. The fake-light mesh multiplies
   the viewmodel through its stencil mask, and the flash composites in a separate pass.

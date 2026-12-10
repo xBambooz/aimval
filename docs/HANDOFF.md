@@ -9,7 +9,7 @@
 ## Current state 2026-12-10
 
 - Dev 0.1.0-dev.6607cdd01bb3 (dev 7943032d plus devtools). Game server on devtools f3ee5c24, AV19 (A3, A5, A6, C2 live). Lobby serves `/aimval/lobby/online`. Live 0.1.0 with GitHub release `v0.1.0` (AimValSetup.exe only).
-- Fix round 2026-12-10, specs in `build/specs/2026-12-10/` (git-ignored, main checkout). Done: A3 to A7 (A4 verified, no change), B1 to B4, C1, C2 and C8, C9 (devtools fceb2d40), C4 to C7, D1 to D3, sccache build cache. In progress: A1 PVS culling on real routes (`t3/aimval-cull-hidden-areas`), A2 map textures at source size (`t3/map-textures-source-size`), A8 hit shapes follow 3P anims (`t3/hit-shapes-follow-3p-anim`). C3 waits on Ryan. Per item detail is in HANDOFF_HISTORY.md under the 2026-12-10 sections.
+- Fix round 2026-12-10, specs in `build/specs/2026-12-10/` (git-ignored, main checkout). Done: A2 (source-size map textures, packs 1.9x, Ascent VRAM +231 MB, ships with the next Dev publish), A3 to A7 (A4 verified, no change), B1 to B4, C1, C2 and C8, C9 (devtools fceb2d40), C4 to C7, D1 to D3, sccache build cache. In progress: A1 PVS culling on real routes (`t3/aimval-cull-hidden-areas`), A8 hit shapes follow 3P anims (`t3/hit-shapes-follow-3p-anim`). C3 waits on Ryan. Per item detail is in HANDOFF_HISTORY.md under the 2026-12-10 sections.
 - Game server deploy: `node tools/game-guard.mjs`, then from devtools `tools/server/deploy.ps1 -ServerId 38 -Uuid 07af3c9f-b166-4404-a096-63bf1776bf5b -WhenIdle` with Git `usr/bin` on PATH. The lead deploys server and lobby only after the client change is on Dev.
 - `tools/check-public-repo.mjs` reports 235 findings that predate 2026-12-10 (tracked AGENTS.md, handoffs, specs). They do not block pushes; new work adds none.
 
