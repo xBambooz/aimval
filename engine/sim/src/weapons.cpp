@@ -263,7 +263,6 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
 {
     ++state.tick;
     if (!weapon.canFire) {
-        // Melee swings are viewmodel events. This ruleset does not simulate melee damage.
         if (weapon.id == "melee") {
             const bool pressed = input.fire && !state.firedThisPress;
             state.firedThisPress = input.fire && !input.blocked;
@@ -282,6 +281,7 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
         constexpr auto light = tick_rate / 2;
         constexpr auto heavy = tick_rate;
         constexpr auto window = tick_rate / 4;
+        const auto hitTick = state.tick + std::llround(.18 * tick_rate);
         const bool melee_ready = state.tick >= state.equipReadyTick &&
             state.tick - melee.light_tick >= light && state.tick - melee.heavy_tick >= heavy;
         // Inspect may start during the equip, so a switch followed by inspect plays at once.
@@ -296,6 +296,7 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
                 melee.inspect = false;
                 melee.transform = false;
                 melee.form = naru.form;
+                state.pendingMelee = PendingMeleeHit{hitTick, MeleeAttack::heavy};
             } else if (melee_ready && input.fire) {
                 melee.combo = melee.light_tick > melee.heavy_tick &&
                     state.tick - melee.light_tick <= light + window
@@ -305,6 +306,7 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
                 melee.inspect = false;
                 melee.transform = false;
                 melee.form = naru.form;
+                state.pendingMelee = PendingMeleeHit{hitTick, MeleeAttack::light};
             } else if (input.inspect && !(input.kuronamiMelee && melee.inspect)) {
                 melee.tick = state.tick;
                 melee.heavy = false;
@@ -334,6 +336,21 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
                 melee.from = from;
                 melee.form = to;
                 naru.form = to;
+            }
+        }
+        // openVaim resolves the queued swing from the current eye and aim (CnrSARj_.js).
+        if (state.pendingMelee && state.tick >= state.pendingMelee->tick) {
+            const auto attack = state.pendingMelee->attack;
+            state.pendingMelee.reset();
+            if (!input.blocked) {
+                const auto [yaw, pitch] = player.view;
+                WeaponShot shot;
+                shot.origin = eye;
+                shot.melee = attack;
+                shot.pelletCount = 1;
+                shot.pellets[0].direction = {-std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                                             -std::cos(yaw) * std::cos(pitch)};
+                return shot;
             }
         }
         return {};

@@ -10,12 +10,33 @@
 - Packs are content: the Prelude packs need the Dev publish. No server, lobby or protocol change.
 - Public push check reports 235 findings in existing tracked files; this work adds none.
 
+## Spec C UI, devtools, Discord 2026-12-10 (t3/spec-c-dev, merged into dev)
+
+- C1 done (devtools 7e2da920). C2 done on devtools 630a4992 (not in dev): `OnlineSession::dev_crosshair_point()` falls back to 12 m ahead plus a floor drop when the crosshair hits the sky. Two-human Duels still reject bot commands on purpose (spawnBot would teleport the other human, every bot DevOp is `botRoom` gated). Live proof: `build/validation/spec-c2/baseline.png` and `server.log` (spawn request, sent and server lines agree). The sky fallback is build and unit test verified only. Server redeploy from devtools needed (lead).
+- C3 not done. KAY/O is codename Grenadier. The glitched gamemode sheet (squares and X's) is not identified: only character select face sheets found (`ps_CS_faceExpression_01`, `tex_CSfaceExpression_*`, `m_HudGlitch`, `m_glitch_01/02`). Current face data: `data/render/agents/kayo-face.json`, `engine/render/agents/kayo_face.cpp`.
+- C4 done: lobby color buttons show a baked KAY/O head and shoulders per color (`game/screens/player_screens.cpp`, `duel_lobby.rcss`), falling back to the old swatch when `ui/kayo_colors/kayo_0.png` is absent. Images come from `python tools/ui/bake-kayo-colors.py <aimval.exe> <assets-local>` (offscreen `--agent-shot`, team_tint 0 to 7) into `assets-local/ui/kayo_colors/`; they are not committed, a Dev publish must include them. Capture `build/validation/spec-c4/lobby-picker.png`.
+- C5 done: team objective symbols (defenders left, attackers right, 20x20 per `TeamParticipantsWidget_v2`) drawn at the bar endcaps. Textures extracted by `tools/skins/extract-hud.ps1` (changed) into `assets-local/ui/hud/frames/symbol_*.png`. White tint and which side gets which symbol are provisional (Duels have no sides; widget export has no tint). Capture `build/validation/spec-c5/topbar.png`.
+- C6 done: shield icon 38 px and number size 14 at the widget padding (`ArmorHUDElement_CharacterHUD`). The game font is DIN Next, not extractable, so Bahnschrift stays with a double draw for the Medium weight. Capture `build/validation/spec-c6/shield.png`. No VALORANT reference frame is on disk, the reference is the widget export.
+- C7 done: `game/services/discord_presence.cpp` (pipe IPC, worker thread, retry every 5 s), toggle "Discord activity" at the end of the General settings tab (`discordPresence`). Live proof `build/validation/spec-c7/ipc.log` (READY, SET_ACTIVITY Main menu, cleared on exit). The reply carries no `large_image`: the `logo` art asset is not uploaded in the Discord application 1580635420859826340 (Developer Portal, Rich Presence, Art Assets). Needs Ryan.
+- Checks: Debug and Release build clean after merging dev, doctest Discord 3 of 3, settings and lobby 30 of 30, `tools/check.ps1 -Fast` only the known 3P packs and map PVS cases. No AV bump and no protocol change; the Dev publish ships C3 to C7 (client and assets).
+
 ## Fix round 2026-12-10 lead (Opus lead, Codex Jimmy GPT-6.1 Terra medium workers)
 
 - Specs: `build/specs/2026-12-10/` (git-ignored, main checkout). Baseline dev 0e1fcd45, devtools 95ce2209, Dev 0.1.0-dev.402d36d3b220, server AV19.
 - Wave 1 started 2026-12-10 on Codex Jimmy (Ryan and Sysco at 100% weekly): A (maps, combat), B (1P anims, Prelude dome), C (UI, devtools C1 and C2, Discord). Wave 2: D (README, site, GitHub release) when a slot frees.
-- Waiting on Ryan: Discord Application ID for C7 (built with an empty config value until then).
-- Lead deploys after the client change is on Dev: A3 (map data), A5 (AV bump likely), C2 (from devtools), D2 (lobby endpoint).
+- Discord Application ID for C7: 1580635420859826340 (from Ryan, image key `logo`).
+- Terra quit with research only on A (three times), C and B; per the brain Terra hard ban the rest goes to Sol. A5 went to Sol high. B WIP 8ba9a0bf on origin t3/fix-1p-anim-vfx-spec-b (B3 equip ADS candidate in viewmodel.cpp), held until Jimmy session use drops (52% at 17:40 UTC). C continuation on Terra from devtools t3/spec-c-devtools 12f17363.
+- C1 done (devtools 7e2da920, HQ posted). C2 WIP devtools a0b3e567 on t3/spec-c-devtools (Solo Duel spawn works in a capture; two-human Duel test expects bot commands rejected; online fix and redeploy open). C3 to C7 not started. Jimmy 5-hour session at 91% at 17:45 UTC (resets about 22:15 UTC); no Codex account has room, launches held.
+- 17:50 UTC: A5 Sol hit the Jimmy limit after writing the code (origin t3/a5-melee-damage 1845e518, unvalidated). Ryan chose Claude Sonnet medium: A and B on Claude Bambooz, C rest on Claude Ryan. D waits for a slot.
+- Routing from 18:30 UTC (Ryan): new workers on DeepSeek V4.1 Flash 1017 variant high (opencode deepseek/deepseek-flash), Codex Sol low when Jimmy resets; running Sonnet A, B, C keep going. Batched testing per worker. Queue when slots free: D, sccache build cache, A7 (map AO only while moving), A8 (hit shapes follow 3P anims, server), C8 (aim assist stops after a kill) and C9 (through walls option, recoil control), both devtools. New items are appended to the spec files.
+- 18:50 UTC: C done except C3 (dev b42e32d4, devtools 630a4992, HQ posted). Lead fix d66605db: publish.mjs ships ui/kayo_colors (Dev publish threw on the unlisted C4 portraits). Pending: game server redeploy from devtools for C2 (batch with A5 once the A report says whether AV changed), Ryan uploads the Discord logo art asset, C3 glitched visor sheet not found. D running on DeepSeek Flash high.
+- check-public-repo reports 235 findings that predate the round (tracked AGENTS.md, handoffs, specs); workers add none, they do not block pushes.
+- Lead deploys after the client change is on Dev: A3 (map data), A5 (game server), C2 (from devtools), D2 (lobby endpoint).
+
+## Spec A maps and combat, 2026-12-10
+
+- A5: primary and alternate knife swings resolve after 23 ticks using the current eye, posed hitboxes, map sight and target facing. Drills apply damage to bots. The Duel server schedules the hit after the click is released and reports it through the existing shot, damage and kill events. AV19 stays in use. A game server redeploy enables online knife damage.
+- Proof: Debug and Release combat doctests and the loopback net smoke passed. The Release Solo Duel capture `build/validation/melee-damage/solo-duel-knife.png` shows the equipped knife, a knife icon in the killfeed, and a round win with 125 damage. The local Ascent fixture places a light-armored bot facing away from the player.
 
 ## Spec E1 scene smokes done 2026-12-10 (AV19, merged into dev)
 

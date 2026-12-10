@@ -34,6 +34,8 @@
 .duel-swatch { display: inline-block; width: 12px; height: 12px; flex-shrink: 0; }
 .duel-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .duel-color-btn { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; font-size: 12px; }
+.duel-color-kayo { height: 56px; padding: 0 10px 0 6px; }
+.duel-kayo { width: 44px; height: 44px; flex-shrink: 0; border-radius: 4px; }
 .duel-preview { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 4px; }
 .duel-preview-icon { width: 36px; height: 36px; flex-shrink: 0; }
 .duel-preview-badge { box-sizing: border-box; }

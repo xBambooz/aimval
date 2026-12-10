@@ -349,6 +349,31 @@ DrillFile base_drill(double duration)
 
 }
 
+TEST_CASE("Drill melee uses the bot damage path")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(2);
+    file.doc.rules.weapon = "melee";
+    auto& actor = file.doc.actors.emplace_back();
+    actor.id = "bot";
+    actor.body.shape = BodyShape::humanoid;
+    auto& spawner = file.doc.spawners.emplace_back(fixed_spawner("near", actor, {0, 0, -1}));
+    spawner.faceTarget = true;
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                     world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 80; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    DrillInput input;
+    input.alternate = true;
+    round.step(input);
+    CHECK(round.hits().empty());
+    for (int i = 0; i < 23; ++i) round.step({});
+    REQUIRE(round.hits().size() == 1);
+    CHECK(round.hits()[0].damage == 75);
+    CHECK(round.result().hits == 1);
+}
+
 TEST_CASE("Drill bots match upstream movement under both rulesets")
 {
     const test::DrillResources resources;

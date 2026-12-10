@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace av::sim {
 namespace {
@@ -290,6 +291,71 @@ PelletResult cast(const ProjectileWorld& world, const WeaponRules& rules,
     return result;
 }
 
+PelletResult melee_sweep(const ProjectileWorld& world, const WeaponShot& shot,
+                         std::span<const ShotTarget> targets)
+{
+    const bool heavy = shot.melee == MeleeAttack::heavy;
+    const double radius = heavy ? .3 : .4;
+    PelletResult result;
+    result.origin = shot.origin;
+    result.direction = shot.pellets[0].direction;
+    result.range = heavy ? 1.25 : 1.35;
+    double nearest = result.range;
+    for (const auto& target : targets) {
+        for (const auto& shape : target.shapes) {
+            const Vec3 origin = inverse_rotate(shape.orientation, shot.origin - shape.center);
+            const Vec3 direction = inverse_rotate(shape.orientation, result.direction);
+            const bool box = shape.kind == HitShapeKind::box;
+            const double halfLength = shape.kind == HitShapeKind::capsule ? shape.halfLength : 0;
+            const double bodyRadius = box ? 0 : shape.radius;
+            const double combined = radius + bodyRadius;
+            const auto toward_sweep = [&](double t) {
+                const auto point = origin + direction * t;
+                const auto core = box ? glm::clamp(point, -shape.halfExtents, shape.halfExtents)
+                    : Vec3{0, std::clamp(point.y, -halfLength, halfLength), 0};
+                return point - core;
+            };
+            const auto overlaps = [&](double t) {
+                const auto delta = toward_sweep(t);
+                return dot(delta, delta) <= combined * combined;
+            };
+            double contact = 0;
+            if (!overlaps(0)) {
+                // Distance to the shape's convex core is minimized where its slope changes sign.
+                double lo = 0, hi = nearest;
+                for (int i = 0; i < 24; ++i) {
+                    const auto mid = std::midpoint(lo, hi);
+                    if (dot(toward_sweep(mid), direction) < 0) lo = mid;
+                    else hi = mid;
+                }
+                if (!overlaps(hi)) continue;
+                lo = 0;
+                for (int i = 0; i < 24; ++i) {
+                    const auto mid = std::midpoint(lo, hi);
+                    if (overlaps(mid)) hi = mid;
+                    else lo = mid;
+                }
+                contact = hi;
+            }
+            if (result.first && contact >= nearest) continue;
+            const auto delta = toward_sweep(contact);
+            const auto gap = glm::length(delta);
+            const auto core = shot.origin + result.direction * contact - shape.orientation * delta;
+            if (!world.sight_clear(shot.origin, core, 0)) continue;
+            const auto point = gap > bodyRadius
+                ? core + shape.orientation * delta * (bodyRadius / gap)
+                : shot.origin + result.direction * contact;
+            const auto attacker = shot.origin - target.position;
+            const bool back = target.viewYaw && -std::sin(*target.viewYaw) * attacker.x
+                - std::cos(*target.viewYaw) * attacker.z < 0;
+            const double damage = (heavy ? 75 : 50) * (back ? 2 : 1);
+            result.first = ShotImpact{point, contact, target.id, HitZone::body, damage};
+            nearest = contact;
+        }
+    }
+    return result;
+}
+
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 8266-8274) @f74986c
@@ -319,6 +385,10 @@ ResolvedShot resolve_weapon_shot(const ProjectileWorld& world, const WeaponRules
                                   std::span<const ShotTarget> targets)
 {
     ResolvedShot result;
+    if (shot.melee != MeleeAttack::none) {
+        result.pellets.push_back(melee_sweep(world, shot, targets));
+        return result;
+    }
     result.pellets.reserve(shot.pelletCount);
     Vec3 origin = shot.origin;
     std::optional<std::uint32_t> ignore;

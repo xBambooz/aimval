@@ -10,6 +10,7 @@
 #include "map_offscreen.hpp"
 #include "map_session.hpp"
 #include "online_session.hpp"
+#include "discord_presence.hpp"
 
 #include "av/core/clock.hpp"
 #include "av/core/json.hpp"
@@ -616,6 +617,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::optional<DrillSession> drill;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::optional<OnlineSession> online;
+    // Discord Rich Presence: the Application ID comes from AIMVAL_DISCORD_APP_ID or the built in default.
+    std::optional<discord::Presence> discord_link;
+    std::string discord_key;
+    std::int64_t discord_start = 0;
+    std::chrono::steady_clock::time_point discord_checked{};
     std::string loaded_online_weapon;
     std::optional<av::sim::DrillBodies> online_bodies;
     std::optional<av::MapCamera> online_wait_camera;
@@ -692,6 +698,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
     bool signaled_spray_mid = false, signaled_spray_end = false, signaled_ads_equip = false;
     bool signaled_hit_before = false, signaled_hit_peak = false;
     const bool spray_capture = std::getenv("AIMVAL_TEST_SPRAY") != nullptr;
+    const bool melee_test = solo && options.output && !options.capture &&
+        std::getenv("AIMVAL_TEST_MELEE");
     // AIMVAL_TEST_KILLBANNER=<kills>: scripted multikill, one kill per second from second 1,
     // the last one a headshot. Signals kb1..kbN half a second into each banner.
     const unsigned banner_test_kills = [] {
@@ -947,8 +955,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         if (solo && options.output && !captured && frame.room_ready && frame.network_stats.rtt_ms
             && (!options.buy_menu || (buy_menu_visible && ++buy_menu_frames > 4))) {
-            if (!capture_started) capture_started = frame.drill_seconds;
-            if (frame.drill_seconds - *capture_started >= options.weapon_view.seconds) {
+            const bool knife_kill = melee_test && std::ranges::any_of(frame.ingame_hud.killfeed,
+                [](const auto& row) {
+                    return row.weapon == "melee" && row.killer_side == KillFeedSide::self;
+                });
+            if (!capture_started && (!melee_test || knife_kill)) capture_started = frame.drill_seconds;
+            if (capture_started && frame.drill_seconds - *capture_started >= options.weapon_view.seconds) {
                 auto temporary = *options.output;
                 temporary += L".tmp";
                 save_render_target_png(temporary, renderer.device(), renderer.context(), renderer.target());
@@ -1616,6 +1628,32 @@ nlohmann::json run(const Options& options, const Settings& settings,
             } else if (online && overlay_action >= MatchOverlayAction::flag_stuck) {
                 online->flag_scene(static_cast<av::net::DuelFlagReason>(
                     static_cast<unsigned>(overlay_action) - static_cast<unsigned>(MatchOverlayAction::flag_stuck)));
+            }
+        }
+        if (menus && (!options.smoke || std::getenv("AIMVAL_DISCORD_APP_ID")) && std::chrono::steady_clock::now() - discord_checked >= std::chrono::seconds(1)) {
+            discord_checked = std::chrono::steady_clock::now();
+            if (!menus->settings().discord_presence) {
+                discord_link.reset();
+            } else {
+                if (!discord_link) {
+                    const char* configured = std::getenv("AIMVAL_DISCORD_APP_ID");
+                    discord_link.emplace(configured ? configured : std::string(discord::default_application_id));
+                }
+                discord::Place place;
+                if (online) {
+                    place.kind = online->mode() == "arena" ? discord::Place::Kind::arena : discord::Place::Kind::duel;
+                    place.name = online->map();
+                } else if (drill) {
+                    place.kind = discord::Place::Kind::drill;
+                    place.name = menus->selected().name;
+                }
+                const auto key = std::to_string(static_cast<int>(place.kind)) + place.name;
+                if (key != discord_key) {
+                    discord_key = key;
+                    discord_start = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                }
+                discord_link->set(discord::describe(place, discord_start));
             }
         }
         const bool focused = window.focused();
@@ -2525,8 +2563,20 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 inspect_test_log_frames = 3;
             }
         }
+        av::InputSample melee_test_sample;
+        if (melee_test && online && !suppress_game_input) {
+            const auto& duel = online->client().latest().duel;
+            if (duel && (duel->phase == av::net::DuelPhase::freeze ||
+                         duel->phase == av::net::DuelPhase::fight)) {
+                const auto action = online->active_slot() == 2 ? "ads" : "equipMelee";
+                const auto key = menus->settings().binds.at(action).at(0).get<unsigned>();
+                melee_test_sample.edges.push_back({key, true, 0});
+                melee_test_sample.edges.push_back({key, false, 0});
+            }
+        }
         const auto& game_input = suppress_game_input ? empty
-            : inspect_test_done && !inspect_test_sample.edges.empty() ? inspect_test_sample : sample;
+            : !melee_test_sample.edges.empty() ? melee_test_sample
+            : !inspect_test_sample.edges.empty() ? inspect_test_sample : sample;
         const auto log_inspect_test = [&](const av::ViewmodelInput& view_input, std::string_view weapon) {
             if (inspect_test_log_frames == 0 || --inspect_test_log_frames != 0) return;
             inspect_test_active = false;
@@ -2704,7 +2754,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             fired = online->step(game_input, menus->settings(), settings,
                 frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, (options.capture && window.focused() && !suppress_game_input) || inspect_test_active,
+                seen, (options.capture && window.focused() && !suppress_game_input) ||
+                    inspect_test_active || !melee_test_sample.edges.empty(),
                 audio ? &*audio : nullptr);
             log_inspect_test(online->weapon_view(), online->start_weapon());
             frame.drill_seconds = online->seconds();

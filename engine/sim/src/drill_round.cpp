@@ -4,6 +4,7 @@
 #include <av/sim/drill_shuffle.hpp>
 
 #include <algorithm>
+#include <numbers>
 #include <av/core/json.hpp>
 #include <glm/geometric.hpp>
 
@@ -468,7 +469,8 @@ struct DrillRound::State {
                 continue;
             }
             const auto boxes = bodies.place(*bot.body, bot_pose(bot), shapes[i]);
-            targets.push_back({bot.id, boxes, bot.body->shape == BodyShape::humanoid});
+            targets.push_back({bot.id, boxes, bot.body->shape == BodyShape::humanoid,
+                               bot.position + bot.offset, bot.yaw + std::numbers::pi});
         }
     }
 
@@ -667,7 +669,8 @@ struct DrillRound::State {
                     return item.view.id == *hit.actor;
                 });
                 double dealt = hit.damage;
-                if (bot != actors.end() && bot->actor->dotBody.value_or(false)) {
+                if (shot.melee == MeleeAttack::none && bot != actors.end()
+                    && bot->actor->dotBody.value_or(false)) {
                     if (shot.buckyAlternate && &pellet == &resolved.pellets.front()
                         && pellet.first && &hit == &*pellet.first && weapon->model) {
                         dealt = weapon->model->altDamage[static_cast<std::size_t>(HitZone::body)]
