@@ -5,9 +5,14 @@
 - Specs: `build/specs/2026-12-10/` (git-ignored, main checkout). Baseline dev 0e1fcd45, devtools 95ce2209, Dev 0.1.0-dev.402d36d3b220, server AV19.
 - Wave 1 started 2026-12-10 on Codex Jimmy (Ryan and Sysco at 100% weekly): A (maps, combat), B (1P anims, Prelude dome), C (UI, devtools C1 and C2, Discord). Wave 2: D (README, site, GitHub release) when a slot frees.
 - Discord Application ID for C7: 1580635420859826340 (from Ryan, image key `logo`).
-- Terra quit with research only on A (three times), C and B; per the brain Terra hard ban the rest goes to Sol. A5 on Sol high (WIP t3/a5-melee). B WIP 8ba9a0bf on origin t3/fix-1p-anim-vfx-spec-b (B3 equip ADS candidate in viewmodel.cpp), held until Jimmy session use drops (52% at 17:40 UTC). C continuation on Terra from devtools t3/spec-c-devtools 12f17363.
+- Terra quit with research only on A (three times), C and B; per the brain Terra hard ban the rest goes to Sol. A5 went to Sol high. B WIP 8ba9a0bf on origin t3/fix-1p-anim-vfx-spec-b (B3 equip ADS candidate in viewmodel.cpp), held until Jimmy session use drops (52% at 17:40 UTC). C continuation on Terra from devtools t3/spec-c-devtools 12f17363.
 - check-public-repo reports 235 findings that predate the round (tracked AGENTS.md, handoffs, specs); workers add none, they do not block pushes.
-- Lead deploys after the client change is on Dev: A3 (map data), A5 (AV bump likely), C2 (from devtools), D2 (lobby endpoint).
+- Lead deploys after the client change is on Dev: A3 (map data), A5 (game server), C2 (from devtools), D2 (lobby endpoint).
+
+## Spec A maps and combat, 2026-12-10
+
+- A5: primary and alternate knife swings resolve after 23 ticks using the current eye, posed hitboxes, map sight and target facing. Drills apply damage to bots. The Duel server schedules the hit after the click is released and reports it through the existing shot, damage and kill events. AV19 stays in use. A game server redeploy enables online knife damage.
+- Proof: Debug and Release combat doctests and the loopback net smoke passed. The Release Solo Duel capture `build/validation/melee-damage/solo-duel-knife.png` shows the equipped knife, a knife icon in the killfeed, and a round win with 125 damage. The local Ascent fixture places a light-armored bot facing away from the player.
 
 ## Spec E1 scene smokes done 2026-12-10 (AV19, merged into dev)
 
