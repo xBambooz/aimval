@@ -1115,6 +1115,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
+    if (screen == Screen::drills) fit_lobby_scene();
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
     if (!import_startup_done_ && screen == Screen::drills &&
