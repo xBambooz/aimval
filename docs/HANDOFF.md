@@ -41,6 +41,7 @@
 - check-public-repo reports 235 findings that predate the round (tracked AGENTS.md, handoffs, specs); workers add none, they do not block pushes.
 - Lead deploys after the client change is on Dev: A3 (map data), A5 (game server), C2 (from devtools), D2 (lobby endpoint).
 - 20:20 UTC: A partly done (A3, A5, A6 merged; A1, A2, A4, A7, A8 open; HQ posted). Dev sync was blocked by dev into devtools conflicts (frame_loop.cpp, combat_loadout.hpp); worker merge devtools 58b97d56, then lead merge f3ee5c24 (dev 2f3243bc, clean, lobby tests 27 of 27). Dev sync building. D done (dev 9f5739cf, a0f1ca16, d52fedcb, HQ posted); lobby.mjs from f3ee5c24 deployed to minecraft-server, `/aimval/lobby/online` returns 200. Live publish gate fails on the two known test cases (melee 3P fallback, aimrush1.pack). C8 and C9 running on DeepSeek. Game server redeploy (A3, A5, A6, C2) waits for the Dev publish.
+- 20:30 UTC: Dev is 0.1.0-dev.58b97d564e32 (A, B, C included). The f3ee5c24 run failed its readback with ssh ENOBUFS (manifest base64 over 1 MB); lead fix 2a06bf44 raises maxBuffer, the next sync run should publish f3ee5c24 or later. Next lead steps: confirm channels.json moves past 58b97d56; game-guard, build-linux.ps1 from devtools, `deploy.ps1 -ServerId 38 -Uuid 07af3c9f-b166-4404-a096-63bf1776bf5b -WhenIdle` (Git usr/bin on PATH) for A3, A5, A6, C2; HQ post for the deploy. Queue: A7 plus A4 next (DeepSeek Flash high unless Jimmy has room), then A8, A2, A1. Round end: trim this file under 15 KB.
 
 ## Spec A maps and combat, 2026-12-10
 
