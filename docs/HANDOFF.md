@@ -1,5 +1,15 @@
 # Handoff
 
+## Spec B in-game HUD 2026-12-10 (branch t3/hud-b, merged into dev)
+
+- B1 done (874094da): kill banner tiers 2+ no longer land at random spots, captures `build/validation/kill-banner/after-k1.png` to `after-k6.png` and `after-sheet.png` (centered, aligned every tier, headshot on k6).
+- B2 done (31796916): dark disc behind the minimap removed, `build/validation/minimap-bg/after-sheet.png` on Ascent, Haven and Icebox.
+- B3 done (cc8525cc, 41454efb): VALORANT minimap centered, size, zoom and cones imported, fixed (noncentered) layout, `build/validation/minimap-import/fixed-crop.png`. No capture of the wizard preview itself; importer and settings are covered by unit tests only.
+- B4 done: the weapon loadout panel now follows the game widgets (`WBP_WeaponWheel_PC` in `FirstPersonHUDPC`, `WBP_View_EquippableHUDElement_PC`): flush right, bottom 170 units above the bottom edge (it was at 54 percent of the height), icon right edge 104 from the right, 89 wide key box with the 28 wide ornament line and diamond, key cell, icon fitted into 185 x 40, name 10 pt and skin 8 pt, 2 units of row padding, scale = height / 1080. Layout is a pure header, `apps/client/weapon_wheel_layout.hpp`, tested at 1080p and 1440p in `apps/tests/weapon_wheel_tests.cpp`. Removed the invented highlight wash behind the equipped row (no such draw in the widget). Same icon size for every row (the widget has no larger equipped size).
+- B4 proof: Release client on the secondary monitor with `tools/weapon-switch-capture.ps1 -Configuration release`, captures in `build/validation/loadout-panel/` (`after-sheet-1080p-overlay.png` draws the game-data positions over the capture, measured error 0.5 px on the line, 1 px on the bottom). No VALORANT screenshot of the panel exists on disk, so the reference is the extracted widget data. No 2560x1440 live capture (the secondary monitor is 1080p); 1440p is covered by the layout test.
+- Unverified: the idle fade. The widget animation `InFadeOut` fades the element to alpha 0 between 3.135 s and 4.092 s, but the blueprint bytecode that decides when it plays was not read, so the panel keeps a 0.30 floor and only the timing is from the game.
+- No server, lobby, protocol or launcher change from spec B; a Dev publish ships it.
+
 ## Spec D shared side done 2026-12-10 (AV18, branches t3/d4-shared, t3/d5-shared)
 - D4: player hit shapes use `DrillBodies::player_pose` (rig yaw = view yaw + pi) on the server duel hit test and the client. Gameplay change: game server redeploy, no protocol change.
 - D5: AV18 adds the player model id as 4th skin slot; server drops it unless `Peer.modelAllowed`; `tung.pack` built by `tools/agents/build-tung-sahur.cjs` and shipped by `tools/release/publish.mjs` (Dev and Live). Client Dev publish, game server and lobby redeploy together. Model license is unverified (no license file in the zip).
