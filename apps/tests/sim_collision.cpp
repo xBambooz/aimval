@@ -112,3 +112,28 @@ TEST_CASE("Ascent Fish_0 decor meshes do not lift player capsule during movement
     }
     CHECK(maxY <= 1.005);
 }
+
+TEST_CASE("Haven Rocks_2_GroundAlphaB instances use the mesh's IgnoreOnlyPawn profile")
+{
+    const auto havenPath = std::filesystem::path(AV_TEST_SOURCE_ROOT)
+        / ".upstream/open-aim/app/site/aim-maps/triad.collision.json";
+    if (!std::filesystem::exists(havenPath)) {
+        return;
+    }
+    // Walking forward from the back of C site over the ground rocks lifted the pawn 0.168 m with
+    // the rules that skipped instanced meshes (rises are walked with the same movement rules).
+    const auto world = CollisionWorld::load_map(havenPath);
+    const auto rules = MovementRules::load_ruleset(
+        std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets", "valorant");
+    PlayerState player;
+    player.position = {-96.5, 2.01, 31.5};
+    player.grounded = true;
+    PlayerInput input;
+    input.moveAxes = {127, 0};
+    double maxY = player.position.y;
+    for (int tick = 0; tick < 40; ++tick) {
+        rules.step(player, input, world, {});
+        maxY = std::max(maxY, player.position.y);
+    }
+    CHECK(maxY <= 2.02);
+}
