@@ -168,6 +168,7 @@ function devAssets(add, stage) {
         'ui/ads/kuronami-vandal': /\.png$/,
         'ui/hud': /\.png$/,
         'ui/killbanner': /\.png$/,
+        'ui/kayo_colors': /\.png$/, // lobby color picker portraits (tools/ui/bake-kayo-colors.py)
         'vfx/corpse': /./, // death puck mesh, materials and agent thumbnails
     }).flatMap(([directory, allowed]) =>
         readdirSync(join(root, directory), { recursive: true, withFileTypes: true })
