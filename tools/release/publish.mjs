@@ -172,6 +172,7 @@ function devAssets(add, stage) {
         /^content\/(audio|maps|viewmodels|sights|agents\/weapon-)/, // rebuilt by the importer from shipped sources
         /^media\/ambience\/[a-z]+\/_wem\//, // raw Wwise extracts behind the decoded clips
         /^media\/audio\/match-flow\//, // not loaded by the client yet
+        /^media\/impacts\//, // per surface impact sounds, not loaded by the client yet
         /^aim-viewmodel\/gaia-vandal-blue\./, // not in the skin registry
     ];
     const unaccounted = readdirSync(root, { recursive: true, withFileTypes: true })

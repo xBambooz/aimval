@@ -36,7 +36,7 @@ try {
         if ($found -and -not (Test-Path (Join-Path $bin $dll))) { Copy-Item $found.FullName (Join-Path $bin $dll) }
     }
     $env:AIMVAL_FMODEL = if ($env:AIMVAL_FMODEL) { $env:AIMVAL_FMODEL } else { Join-Path $root 'FModel' }
-    $vgm = Join-Path $root 'FModel/Output/.data/vgmstream-cli.exe'
+    $vgm = Join-Path $env:AIMVAL_FMODEL 'Output/.data/vgmstream-cli.exe'
     if (-not (Test-Path $vgm)) { throw "Missing vgmstream: $vgm" }
 
     $work = Join-Path $env:TEMP 'aimval-footstep-surfaces'

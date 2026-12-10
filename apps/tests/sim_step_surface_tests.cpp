@@ -1,5 +1,6 @@
 #include "av/core/step_surface.hpp"
 #include "av/sim/collision.hpp"
+#include "av/sim/hitscan.hpp"
 #include "av/sim/step_surface_map.hpp"
 
 #include <cstdio>
@@ -138,4 +139,62 @@ TEST_CASE("Lotus C site water steps as Water and the stone beside it as Concrete
     CHECK(crossings == 1);
     // Far above or below the floor nothing matches.
     CHECK(world.step_surface({-45, 40.0, -52}) == unknown_step_surface);
+}
+
+TEST_CASE("Bullet impacts resolve the material of the triangle that was hit")
+{
+    const auto glass = step_surface_from_name("Glass");
+    const auto metal = step_surface_from_name("Metal");
+    REQUIRE(glass != unknown_step_surface);
+    // A glass pane at x 5 and a metal wall behind it at x 9, both facing the shooter at the origin.
+    const std::vector<ProjectileTriangle> walls{
+        {Triangle{{{5, -2, -2}, {5, 2, -2}, {5, -2, 2}}}, ShotSurface::glass, false, glass},
+        {Triangle{{{5, 2, -2}, {5, 2, 2}, {5, -2, 2}}}, ShotSurface::glass, false, glass},
+        {Triangle{{{9, -2, -2}, {9, 2, -2}, {9, -2, 2}}}, ShotSurface::metal, false, metal},
+        {Triangle{{{9, 2, -2}, {9, 2, 2}, {9, -2, 2}}}, ShotSurface::metal, false, metal}};
+    const ProjectileWorld world(walls);
+
+    const auto pane = world.raycast_solid({0, 0, 0}, {1, 0, 0});
+    REQUIRE(pane);
+    CHECK(pane->material == glass);
+    const Vec3 point{5, 0, 0};
+    CHECK(world.material_at(point, pane->normal) == glass);
+    // The normal may face either way, and a hit point a few millimeters off the surface still counts.
+    CHECK(world.material_at(point, -pane->normal) == glass);
+    CHECK(world.material_at({5.004, 0.3, 0.1}, {-1, 0, 0}) == glass);
+    CHECK(world.material_at({9, 0, 0}, {-1, 0, 0}) == metal);
+    // Open air, a zero normal and a surface far from the point have no material.
+    CHECK(world.material_at({2, 0, 0}, {-1, 0, 0}) == unknown_step_surface);
+    CHECK(world.material_at(point, {0, 0, 0}) == unknown_step_surface);
+    CHECK(world.material_at({7, 0, 0}, {-1, 0, 0}) == unknown_step_surface);
+}
+
+TEST_CASE("Lotus shots into the C site water resolve Water and into stone resolve Concrete")
+{
+    // Real upstream Lotus collision and art: the world a bullet hits, with the material of each triangle.
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT)
+        / ".upstream/open-aim/app/site/aim-maps/jam.collision.json";
+    if (!std::filesystem::exists(path)) return;
+    const auto world = ProjectileWorld::load_map(path);
+    const auto water = step_surface_from_name("Water");
+    const auto concrete = step_surface_from_name("Concrete");
+
+    std::string log;
+    const auto shoot = [&](Vec3 origin, Vec3 direction) {
+        const auto hit = world.raycast_solid(origin, direction);
+        if (!hit) return unknown_step_surface;
+        const auto point = origin + direction * hit->distance;
+        const auto surface = world.material_at(point, hit->normal);
+        log += std::format(" ({:.1f},{:.1f},{:.1f})->{} hit.y={:.2f} direct={}", origin.x, origin.y,
+                           origin.z, step_surface_name(surface), point.y, step_surface_name(hit->material));
+        return surface;
+    };
+    // Straight down into the pool (the sheet is at y 1.0) and into the paved floor east of it.
+    CHECK(shoot({-45, 4, -52}, {0, -1, 0}) == water);
+    CHECK(shoot({-52, 4, -48}, {0, -1, 0}) == water);
+    CHECK(shoot({-33, 4, -52}, {0, -1, 0}) == concrete);
+    CHECK(shoot({-30, 4, -48}, {0, -1, 0}) == concrete);
+    // A slanted shot, as from a player standing at the pool edge.
+    CHECK(shoot({-33, 2.5, -52}, glm::normalize(Vec3{-1, -0.35, 0})) == water);
+    std::printf("Lotus impact rays:%s\n", log.c_str());
 }
