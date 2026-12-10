@@ -23,6 +23,21 @@ internal static class WwiseTree
         return names;
     }
 
+    // Property bundle of a hierarchy node (volume, pitch, filters), printed as id=value with ranges.
+    // Wwise property ids (v14x banks): 0 volume dB, 1 LFE, 2 pitch cents, 3 low pass, 4 high pass, 5 bus volume,
+    // 6 make-up gain, 7 priority. The ids are raw here; the names are only a reading aid.
+    static string Props(Hierarchy hierarchy)
+    {
+        var data = hierarchy.Data;
+        var node = data as BaseHierarchy ?? data?.GetType().GetField("BaseParams")?.GetValue(data) as BaseHierarchy;
+        if (node == null) return "";
+        var parts = new List<string>();
+        foreach (var prop in node.PropBundle.Props) parts.Add($"p{prop.Id}={prop.Value.Value}");
+        foreach (var range in node.PropBundle.PropRanges) parts.Add($"r{range.Id}=[{range.Min.Value}..{range.Max.Value}]");
+        parts.Add($"bus={node.OverrideBusId} parent={node.DirectParentId}");
+        return " {" + string.Join(" ", parts) + "}";
+    }
+
     public static string Dump(WwiseProvider wwise, uint eventId, Dictionary<uint, string> names)
     {
         var lookup = typeof(WwiseProvider).GetMethod("GetHierarchiesById", BindingFlags.NonPublic | BindingFlags.Instance)
@@ -55,7 +70,7 @@ internal static class WwiseTree
                         }
                         break;
                     case HierarchySwitchContainer s:
-                        text.AppendLine($"{pad}switch-container {id} group={Name(s.GroupId)} default={Name(s.DefaultSwitch)}");
+                        text.AppendLine($"{pad}switch-container {id} group={Name(s.GroupId)} default={Name(s.DefaultSwitch)}{Props(hierarchy)}");
                         foreach (var package in s.SwitchPackages)
                         {
                             text.AppendLine($"{pad}  value {Name(package.SwitchId)}");
@@ -63,18 +78,18 @@ internal static class WwiseTree
                         }
                         break;
                     case HierarchyRandomSequenceContainer r:
-                        text.AppendLine($"{pad}random-sequence {id}");
+                        text.AppendLine($"{pad}random-sequence {id}{Props(hierarchy)}");
                         foreach (var child in r.ChildIds) Walk(child, depth + 1);
                         break;
                     case HierarchyLayerContainer l:
-                        text.AppendLine($"{pad}layer {id}");
+                        text.AppendLine($"{pad}layer {id}{Props(hierarchy)}");
                         foreach (var child in l.ChildIds) Walk(child, depth + 1);
                         break;
                     case HierarchySoundSfxVoice sound:
-                        text.AppendLine($"{pad}sound {id} wem={sound.Source.SourceId}");
+                        text.AppendLine($"{pad}sound {id} wem={sound.Source.SourceId}{Props(hierarchy)}");
                         break;
                     default:
-                        text.AppendLine($"{pad}{hierarchy.Type} {id}");
+                        text.AppendLine($"{pad}{hierarchy.Type} {id}{Props(hierarchy)}");
                         break;
                 }
             }

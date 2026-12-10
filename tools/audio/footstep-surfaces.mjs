@@ -10,7 +10,7 @@
 //   mapsDir   upstream aim-maps folder, read for the material names each map GLB uses
 //   assets    assets-local root (git-ignored); wavs go to media/footsteps/<surface>/
 //   dataDir   data/ folder; writes audio/footstep-surfaces.json and footstep-materials.json
-import { execFileSync } from 'node:child_process';
+import { convertWem } from './wem-to-wav.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -176,7 +176,7 @@ for (const surface of ordered) {
       const relative = `media/footsteps/${surface.toLowerCase()}/${kind}_${wem}.wav`;
       const target = path.join(assets, relative);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      execFileSync(vgm, ['-o', target, path.join(treeDir, 'wem', `${wem}.wem`)], { stdio: 'ignore' });
+      convertWem(vgm, path.join(treeDir, 'wem', `${wem}.wem`), target);
       manifestSurfaces[surface][kind].push({ path: relative });
     }
   }
