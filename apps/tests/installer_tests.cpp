@@ -498,6 +498,33 @@ int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
     try {
         {
+            // zstd frame (checksum on) of 100 bytes of 'A', made with Node's zlib.zstdCompressSync.
+            constexpr unsigned char frame[] = {0x28, 0xb5, 0x2f, 0xfd, 0x24, 0x64, 0x45, 0x0, 0x0,
+                0x10, 0x41, 0x41, 0x1, 0x0, 0x3f, 0x1, 0x2c, 0xd3, 0x72, 0x47, 0x5e};
+            const auto base = fs::temp_directory_path() /
+                ("aimval-unpack-" + std::to_string(GetCurrentProcessId()));
+            fs::create_directories(base);
+            const auto write_bytes = [&](const fs::path& path, std::size_t count) {
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(frame), static_cast<std::streamsize>(count));
+            };
+            write_bytes(base / "ok.zst", sizeof frame);
+            unpack_zstd(base / "ok.zst", base / "ok.bin", 100);
+            require(read(base / "ok.bin") == std::string(100, 'A'), "Unpack output");
+            rejects([&] { unpack_zstd(base / "ok.zst", base / "size.bin", 99); }, "too large");
+            rejects([&] { unpack_zstd(base / "ok.zst", base / "size.bin", 101); }, "incomplete");
+            write_bytes(base / "cut.zst", sizeof frame - 6);
+            rejects([&] { unpack_zstd(base / "cut.zst", base / "cut.bin", 100); }, "incomplete");
+            write_bytes(base / "bad.zst", sizeof frame);
+            {
+                std::fstream flip(base / "bad.zst", std::ios::binary | std::ios::in | std::ios::out);
+                flip.seekp(11);
+                flip.put('B');
+            }
+            rejects([&] { unpack_zstd(base / "bad.zst", base / "bad.bin", 100); }, "");
+            fs::remove_all(base);
+        }
+        {
             const auto join = parse_aimval_uri(L"aimval://join/ABC123");
             require(join.kind == ProtocolRequest::Kind::join && join.value == "ABC123",
                     "Protocol join");
