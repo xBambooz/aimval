@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { open } from './signatures.mjs';
 
 export const channels = ['dev', 'live'];
@@ -42,7 +43,10 @@ export function checkReleaseFiles(doc) {
     }
 }
 
-function fromManifests(manifests, publicKey) {
+const packedName = /^[a-f0-9]{64}\.zst$/;
+
+// Returns digest to size; digests that the manifests also list as zstd copies are in `packed`.
+function fromManifests(manifests, publicKey, packed = new Set()) {
     const blobs = new Map();
     for (const envelope of manifests.filter(Boolean)) {
         const doc = open(envelope, publicKey);
@@ -55,6 +59,11 @@ function fromManifests(manifests, publicKey) {
             if (blobs.has(file.sha256) && blobs.get(file.sha256) !== file.size) {
                 throw new Error('Conflicting blob sizes');
             }
+            if (file.encoding !== undefined &&
+                (file.encoding !== 'zstd' || !Number.isSafeInteger(file.packedSize) || file.packedSize <= 0)) {
+                throw new Error('Invalid blob encoding');
+            }
+            if (file.encoding === 'zstd') packed.add(file.sha256);
             blobs.set(file.sha256, file.size);
         }
     }
@@ -67,6 +76,15 @@ function verifyBlob(path, digest, size) {
     }
 }
 
+// A zstd copy is valid when it decompresses to the raw blob's digest; launchers also compare the
+// listed packedSize and fall back to the raw blob when it differs.
+function verifyPacked(path, digest, size) {
+    const raw = zlib.zstdDecompressSync(readFileSync(path));
+    if (raw.length !== size || createHash('sha256').update(raw).digest('hex') !== digest) {
+        throw new Error(`Compressed blob failed verification: ${digest}`);
+    }
+}
+
 export function verifyRelease(root, publicKey) {
     const index = open(readFileSync(join(root, 'channels.json')), publicKey);
     for (const channel of channels) {
@@ -75,9 +93,11 @@ export function verifyRelease(root, publicKey) {
             throw new Error(`Channel index disagrees with ${channel} manifest`);
         }
     }
-    const blobs = fromManifests(metadata.slice(1).map(path => readOptional(root, path)), publicKey);
+    const packed = new Set();
+    const blobs = fromManifests(metadata.slice(1).map(path => readOptional(root, path)), publicKey, packed);
     for (const [digest, size] of blobs) {
         verifyBlob(join(root, 'blobs', digest), digest, size);
+        if (packed.has(digest)) verifyPacked(join(root, 'blobs', digest + '.zst'), digest, size);
     }
     console.log(`Verified signed channels and manifests, ${blobs.size} blobs`);
     return blobs;
@@ -102,8 +122,20 @@ export function deploy(root, stage, channel, publicKey) {
         }
     }
 
-    const blobs = fromManifests([...next.values()], publicKey);
+    const packed = new Set();
+    const blobs = fromManifests([...next.values()], publicKey, packed);
     for (const [digest, size] of blobs) {
+        if (packed.has(digest)) {
+            const zstSource = join(stage, 'blobs', digest + '.zst');
+            const zstDestination = join(root, 'blobs', digest + '.zst');
+            if (existsSync(zstSource)) {
+                verifyPacked(zstSource, digest, size);
+                if (!existsSync(zstDestination) || statSync(zstDestination).size !== statSync(zstSource).size) {
+                    atomic(zstDestination, path => copyFileSync(zstSource, path));
+                }
+            }
+            verifyPacked(zstDestination, digest, size);
+        }
         const source = join(stage, 'blobs', digest);
         const destination = join(root, 'blobs', digest);
         if (existsSync(source)) {
@@ -128,9 +160,9 @@ export function deploy(root, stage, channel, publicKey) {
     verifyRelease(root, publicKey);
     mkdirSync(join(root, 'blobs'), { recursive: true });
     for (const name of readdirSync(join(root, 'blobs'))) {
-        if (/^[a-f0-9]{64}$/.test(name) && !blobs.has(name)) {
-            rmSync(join(root, 'blobs', name));
-        }
+        const stale = /^[a-f0-9]{64}$/.test(name) ? !blobs.has(name)
+            : packedName.test(name) && !packed.has(name.slice(0, 64));
+        if (stale) rmSync(join(root, 'blobs', name));
     }
 }
 

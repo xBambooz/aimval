@@ -204,8 +204,6 @@ constexpr char minimap_shader[] = R"(
         if (r > 1.0) discard;
 
         const float edge_aa = smoothstep(1.0, 0.985, r);
-        float4 out_col = float4(0.095, 0.110, 0.105, 0.985);
-
         // Invert the canvas rotation into the unrotated map image UV.
         const float cos_y = player_uv.z;
         const float sin_y = player_uv.w;
@@ -214,16 +212,22 @@ constexpr char minimap_shader[] = R"(
         const float2 uv = player_uv.xy + float2(wx, wz) * scale_uv.x;
         const float4 map_col = map_tex.Sample(map_samp, uv);
 
-        // openVaim canvas: brightness(1.3), globalAlpha .9, image bounds 0..1.
+        // openVaim canvas: brightness(1.3), globalAlpha .9, image bounds 0..1. No dark fill:
+        // where the map is transparent the world behind shows.
         const float inside = all(uv >= 0) && all(uv <= 1) ? 1.0 : 0.0;
-        out_col.rgb = lerp(out_col.rgb, saturate(map_col.rgb * 1.3), map_col.a * .9 * inside);
+        float4 out_col = float4(saturate(map_col.rgb * 1.3), map_col.a * .9 * inside);
         // openVaim draws a 36 degree cone, 38 pixels long at 1080p.
         const float forward = dot(vertex.local, scale_uv.yz);
         const float side = vertex.local.x * scale_uv.z - vertex.local.y * scale_uv.y;
         if (r < scale_uv.w && forward > 0.0 && abs(side) < forward * 0.3249197) {
-            out_col.rgb = lerp(out_col.rgb, float3(0.506, 0.929, 0.878), 0.16);
+            // rgba(129, 237, 224, .16) over whatever is below, map or world.
+            const float cone_a = 0.16;
+            const float merged = out_col.a + cone_a * (1.0 - out_col.a);
+            out_col.rgb = (out_col.rgb * out_col.a +
+                           float3(0.506, 0.929, 0.878) * cone_a * (1.0 - out_col.a)) / merged;
+            out_col.a = merged;
         }
-        out_col.a = max(out_col.a, map_col.a * 0.95) * edge_aa;
+        out_col.a *= edge_aa;
         return out_col;
     }
 )";
