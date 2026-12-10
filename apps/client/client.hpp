@@ -31,6 +31,8 @@ struct Options {
     bool latency_report{};
     MapMode map_mode{};
     bool hold_bench_poses{};
+    // --verify-pvs eye probes sampled from baked PVS cells (24 when unset).
+    unsigned pvs_eyes{24};
     std::wstring map;
     unsigned pose{};
     std::wstring viewmodel;
