@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -220,7 +221,12 @@ const std::map<std::string, DecorExclusions, std::less<>>& decor_exclusions_map(
 {
     static const auto parsed = [] {
         std::map<std::string, DecorExclusions, std::less<>> out;
-        const auto root = json::parse(mapDecorCollisionJson);
+        // Dev aid: AIMVAL_DECOR_COLLISION_FILE swaps the compiled in rules for a json file, so one
+        // binary can compare two rule sets (aimval_tests --walk-spot).
+        const char* override_file = std::getenv("AIMVAL_DECOR_COLLISION_FILE");
+        std::ifstream override_stream(override_file && *override_file ? override_file : "");
+        const auto root = override_stream ? json::parse(override_stream)
+                                          : json::parse(mapDecorCollisionJson);
         for (const auto& [mapId, entry] : root.items()) {
             DecorExclusions rules;
             const auto fill = [&](const char* key, std::unordered_set<std::string>& dest) {
