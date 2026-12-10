@@ -135,7 +135,7 @@ struct GaitState {
     glm::vec3 velocity, bool has_velocity, bool grounded, float yaw, float crouch,
     std::string_view base_motion, std::string_view weapon, bool ads,
     bool snapshot_gait, std::uint64_t born, unsigned actor_id, double seconds,
-    const Rig& rig);
+    const Rig& rig, double gait_time = -1);
 [[nodiscard]] std::string_view resolve_weapon_pack(
     const std::set<std::string, std::less<>>& available,
     std::string_view weapon, std::string_view stock_weapon = {});

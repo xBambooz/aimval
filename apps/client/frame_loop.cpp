@@ -2943,9 +2943,22 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame.remote_view = remote->time;
                 const auto& p = remote->player;
                 const auto yaw = remote->yaw;
+                // Shapes and the 3P model sample the same snapshot tick, like the server's hit
+                // test samples its own tick.
+                const auto remote_seconds =
+                    static_cast<double>(remote->time.tick) * av::sim::tick_seconds;
+                const auto remote_weapon = remote->weapon.slot
+                    ? online->remote_slot_weapon(remote->weapon.slot - 1) : online->remote_start_weapon();
+                const bool remote_ads = remote->weapon.ads >= 32768 || remote->weapon.zoom > 0;
+                av::sim::ActorBody remote_body;
+                remote_body.weapon = std::string(remote_weapon);
+                if (remote_ads) remote_body.weaponPose = std::string("ads");
                 av::sim::DrillBodies::Shapes storage;
-                const auto pose = av::sim::DrillBodies::player_pose({p.x, p.y, p.z}, yaw, remote->crouch);
-                const auto shapes = online_bodies->place(av::sim::ActorBody{}, pose, storage);
+                const av::sim::DrillBodies::PlayerMotion motion{
+                    {p.x, p.y, p.z}, remote->velocity, yaw, remote->crouch, remote->grounded,
+                    remote_seconds};
+                const auto pose = av::sim::DrillBodies::player_pose(motion);
+                const auto shapes = online_bodies->place(remote_body, pose, storage);
                 if (!drill_draw->has_agents()) {
                     frame.shapes.assign(shapes.begin(), shapes.end());
                 }
@@ -2955,8 +2968,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     // The agent rig uses the drill actor's +Z forward convention.
                     const auto agent_yaw = static_cast<float>(yaw + std::numbers::pi);
                     const bool is_duel = snapshot.duel.has_value();
-                    const auto remote_weapon = remote->weapon.slot
-                        ? online->remote_slot_weapon(remote->weapon.slot - 1) : online->remote_start_weapon();
                     frame.remote_skins = online->client().remote_skins();
                     // A custom player model, when the opponent has one, replaces the agent look.
                     const std::string_view remote_model = frame.remote_skins[av::net::playerModelSlot];
@@ -2976,6 +2987,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                       float(remote->velocity.z)};
                     agent.has_velocity = true;
                     agent.grounded = remote->grounded;
+                    agent.gait_time = remote_seconds;
                     agent.pitch = static_cast<float>(remote->pitch);
                     agent.ads = remote->weapon.ads >= 32768;
                     agent.scoped = remote->weapon.zoom > 0;

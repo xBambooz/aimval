@@ -133,7 +133,8 @@ std::string advance(Animation& state, const Instance& actor, double seconds, con
 {
     return advance_gait(state.gait, actor.position, actor.velocity, actor.has_velocity,
         actor.grounded, actor.yaw, actor.crouch, actor.motion, weapon,
-        actor.ads || actor.scoped, actor.snapshot_gait, actor.born, actor.id, seconds, rig);
+        actor.ads || actor.scoped, actor.snapshot_gait, actor.born, actor.id, seconds, rig,
+        actor.gait_time);
 }
 
 // port: app/site/next/js/CnrSARj_.js (beautified 5630-5703, 5745-5780) @f74986c
