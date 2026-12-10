@@ -19,6 +19,8 @@
 - D4: player hit shapes use `DrillBodies::player_pose` (rig yaw = view yaw + pi) on the server duel hit test and the client. Gameplay change: game server redeploy, no protocol change.
 - D5: AV18 adds the player model id as 4th skin slot; server drops it unless `Peer.modelAllowed`; `tung.pack` built by `tools/agents/build-tung-sahur.cjs` and shipped by `tools/release/publish.mjs` (Dev and Live). Client Dev publish, game server and lobby redeploy together. Model license is unverified (no license file in the zip).
 
+- D5 polish (branch t3/tung-sahur-3p-polish): the gun is drawn for every look (`R_WeaponPoint`, shared rig); the Tung hand sat 6 cm back with unweighted fingers, now arm joints on the measured bends, hand sized to the rig palm and finger-weighted (`tools/agents/tung-sahur-skin.py`). The Classic and knife "tear" was 168 open edges on the mirrored right arm rim, now closed by a hole fill (0 open). `rig-skeleton.cjs` reads base poses stored as models.bin parts. No protocol or server change. Captures `build/validation/tung-sahur/`. Open: no observer capture of a remote Tung player yet (Duel spawns have no line of sight, validated by the server).
+
 ## Spec A menus, patch notes, launcher 2026-12-10 (worker)
 
 - A1 done: Enter in the Duel lobby chat sends once and keeps focus (RmlUi raises a change with linebreak; the generic commit path blurred the field, and the keydown path also sent, which doubled the message). Proof: loopback lobby plus PostMessage, one chat line per Enter, field cleared and focused, build/validation/lobby-chat-enter/after.png.
