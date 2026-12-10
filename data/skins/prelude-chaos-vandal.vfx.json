@@ -26,11 +26,8 @@
       "muzzle-light",
       "muzzle-arc",
       "reload-2-coneraymany",
-      "reload-elecstone",
-      "reload-debrishard",
       "reload-conesmoke",
       "reload-elecarcs",
-      "reload-debrishardburst",
       "reload-dust",
       "reload-coreoverlay",
       "reload-coreray",
@@ -41,7 +38,6 @@
       "inspect-core",
       "inspect-energystrikes",
       "inspect-energystrikesglow",
-      "inspect-elecstone",
       "inspect-coreoverlay",
       "inspect-backlight",
       "inspect-b-coreray",
@@ -1386,127 +1382,6 @@
       ],
       "lifetime": 0.4
     },
-    "reload-elecstone": {
-      "bone": "DS_Turbine",
-      "type": "sprite",
-      "extent": [
-        8,
-        8
-      ],
-      "alpha": 1,
-      "layers": [
-        {
-          "texture": "prelude-chaos-vandal-vfx-debugnumberstrip-orm.png",
-          "srgb": true
-        }
-      ],
-      "color": {
-        "standard": [
-          56,
-          6.259848,
-          4.030929
-        ],
-        "green": {
-          "rgb": [
-            7,
-            7,
-            7
-          ],
-          "gradient": "prelude-chaos-vandal-vfx-dstone-vfx-iridescence-grad3.png",
-          "gradientScale": 0.65,
-          "gradientOffset": 0,
-          "gradientV": 8,
-          "glowIntensity": 1,
-          "saturation": -1.8,
-          "saturationMultiplier": 1
-        },
-        "white": {
-          "rgb": [
-            56,
-            56,
-            56
-          ],
-          "lut": "prelude-chaos-vandal-vfx-lut-dstonev2-greenyellow-tex2.png",
-          "exponent": 1,
-          "saturation": -1,
-          "saturationMultiplier": 1,
-          "rampFloor": false
-        },
-        "blue": {
-          "rgb": [
-            56,
-            56,
-            56
-          ],
-          "lut": "prelude-chaos-vandal-vfx-lut-dstonev2-bluespectrum-tex-04.png",
-          "exponent": 1,
-          "saturation": -1,
-          "saturationMultiplier": 1,
-          "rampFloor": false
-        }
-      },
-      "on": [
-        "reload"
-      ],
-      "lifetime": 2.4,
-      "chroma": {
-        "white": {
-          "alpha": 0.3
-        }
-      }
-    },
-    "reload-debrishard": {
-      "bone": "DS_Turbine",
-      "type": "sprite",
-      "extent": [
-        2.5,
-        3.5
-      ],
-      "flipbook": [
-        4,
-        4
-      ],
-      "alpha": 1,
-      "layers": [
-        {
-          "texture": "prelude-chaos-vandal-vfx-debris-4x4-optimized-tex-orm.png",
-          "srgb": true
-        }
-      ],
-      "color": {
-        "standard": [
-          93.75,
-          0.6873,
-          0
-        ],
-        "green": {
-          "rgb": [
-            8,
-            8,
-            8
-          ],
-          "gradient": "prelude-chaos-vandal-vfx-dstone-vfx-iridescence-grad3.png",
-          "gradientScale": 0.65,
-          "gradientOffset": 0,
-          "gradientV": 0,
-          "glowIntensity": 0
-        },
-        "white": [
-          2,
-          2,
-          0
-        ],
-        "blue": [
-          1.531251,
-          6.125004,
-          6.125004
-        ]
-      },
-      "on": [
-        "reload"
-      ],
-      "lifetime": 2.4
-    },
     "reload-conesmoke": {
       "bone": "DS_Turbine",
       "type": "mesh",
@@ -1740,58 +1615,6 @@
           "pivot": 1
         }
       }
-    },
-    "reload-debrishardburst": {
-      "bone": "DS_Turbine",
-      "type": "sprite",
-      "extent": [
-        2.5,
-        3.5
-      ],
-      "flipbook": [
-        4,
-        4
-      ],
-      "alpha": 1,
-      "layers": [
-        {
-          "texture": "prelude-chaos-vandal-vfx-debris-4x4-optimized-tex-orm.png",
-          "srgb": true
-        }
-      ],
-      "color": {
-        "standard": [
-          93.75,
-          0.6873,
-          0
-        ],
-        "green": {
-          "rgb": [
-            8,
-            8,
-            8
-          ],
-          "gradient": "prelude-chaos-vandal-vfx-dstone-vfx-iridescence-grad3.png",
-          "gradientScale": 0.65,
-          "gradientOffset": 0,
-          "gradientV": 0,
-          "glowIntensity": 0
-        },
-        "white": [
-          2,
-          2,
-          0
-        ],
-        "blue": [
-          1.531251,
-          6.125004,
-          6.125004
-        ]
-      },
-      "on": [
-        "reload"
-      ],
-      "lifetime": 0.5
     },
     "reload-dust": {
       "bone": "DS_Turbine",
@@ -2694,75 +2517,6 @@
           "alpha": 0.75
         }
       }
-    },
-    "inspect-elecstone": {
-      "bone": "DS_Turbine",
-      "type": "sprite",
-      "location": [
-        -65,
-        0,
-        0
-      ],
-      "extent": [
-        5,
-        5
-      ],
-      "alpha": 1,
-      "layers": [
-        {
-          "texture": "prelude-chaos-vandal-vfx-debugnumberstrip-orm.png",
-          "srgb": true
-        }
-      ],
-      "color": {
-        "standard": [
-          240,
-          26.82792,
-          17.27541
-        ],
-        "green": {
-          "rgb": [
-            30,
-            30,
-            30
-          ],
-          "gradient": "prelude-chaos-vandal-vfx-dstone-vfx-iridescence-grad3.png",
-          "gradientScale": 0.65,
-          "gradientOffset": 0,
-          "gradientV": 8,
-          "glowIntensity": 1,
-          "saturation": -1.8,
-          "saturationMultiplier": 1
-        },
-        "white": {
-          "rgb": [
-            64,
-            64,
-            64
-          ],
-          "lut": "prelude-chaos-vandal-vfx-lut-dstonev2-greenyellow-tex2.png",
-          "exponent": 1,
-          "saturation": -1,
-          "saturationMultiplier": 1,
-          "rampFloor": false
-        },
-        "blue": {
-          "rgb": [
-            240,
-            240,
-            240
-          ],
-          "lut": "prelude-chaos-vandal-vfx-lut-dstonev2-bluespectrum-tex-04.png",
-          "exponent": 1,
-          "saturation": -1,
-          "saturationMultiplier": 1,
-          "rampFloor": false
-        }
-      },
-      "on": [
-        "inspect"
-      ],
-      "lifetime": 4.2
     },
     "inspect-coreoverlay": {
       "bone": "DS_Orb",
