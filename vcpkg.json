@@ -19,6 +19,7 @@
     "sqlite3",
     { "name": "stb", "platform": "windows" },
     { "name": "xxhash", "platform": "windows" },
+    "zlib",
     { "name": "zstd", "platform": "windows" }
   ]
 }
