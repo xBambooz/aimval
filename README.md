@@ -12,11 +12,11 @@
 
 <p align="center">
   <a href="https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe"><b>Download for Windows</b></a>
-  &nbsp;Â·&nbsp;
+  &nbsp;&middot;&nbsp;
   <a href="#duels">Duels</a>
-  &nbsp;Â·&nbsp;
+  &nbsp;&middot;&nbsp;
   <a href="#drills">Drills</a>
-  &nbsp;Â·&nbsp;
+  &nbsp;&middot;&nbsp;
   <a href="docs/BUILDING.md">Build from source</a>
 </p>
 
