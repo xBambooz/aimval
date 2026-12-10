@@ -7,7 +7,7 @@ Branch t3/render-stability-c (WIP, nothing merged to dev, nothing verified end t
 - Added render_ab switch `caster_cull` (default on) in static_map.cpp.
 - Next: reproduce live (--auto-walk, PrintWindow sequence), then A/B each switch.
 
-## C2 blur and jitter in third person
+## C2 blur and jitter in third person (DONE, see below)
 - Code fact, not a verified cause: devtools frame_loop builds the 3P self model from the latest tick state while the camera uses an interpolated pose.
 - Added MovementPose::crouch, MovementRules::interpolate fills it, OnlineSession::render_pose(alpha) and DrillSession::render_pose(alpha). The devtools frame_loop edit and the trace A/B are NOT done.
 - Added a MovementRules interpolation test for feet and crouch. This does not exercise the session accessors or establish the jitter cause. The before trace, devtools change, after trace and secondary-monitor capture remain required.
@@ -22,3 +22,13 @@ Branch t3/render-stability-c (WIP, nothing merged to dev, nothing verified end t
 
 ## C4 refocus hang
 - Evidence only: Application Hang events for aimval.exe including 2026-12-09 21:29 on 0.1.0-dev.de793c989f11 (after the earlier fix); installed logs have no watchdog lines, so the hang is outside the covered waits. Candidate untested: latency.configure on focus change in frame_loop.cpp. No repro or dump yet.
+
+## Update 2026-12-10
+
+C2 is finished and landed: render pose accessors on dev, the frame_loop self model change on the private devtools branch. Trace and frames: build/validation/blur-3p.
+
+C3: added `aimval_tests --scan-floor <collision.json> x0 z0 x1 z1 step` and `--walk-points <collision.json> <points> <ticks>` (sim_trace.cpp). Compare rule sets with `AIMVAL_DECOR_COLLISION_FILE=<origin/dev json>` for the before run. Results in build/validation/decor-collision (cmp.py). Whole map walks, 40 ticks, 4 headings: jam 300636 walks, 11156 rise >= 5 cm with dev rules, 536 of them below 2 cm with the new rules; triad 183220 walks, 12327 rises, 6 fixed. The named spots are NOT located: scenario coordinates do not map to map coordinates reliably, so no walk near the Lotus A tree rocks, the Lotus C long mound or the Haven C cable is proven fixed. Do not merge the data and generator change until each named spot has a located instance and a before and after walk, and the 536 jam changes are spot checked (rises up to 1.4 m changed, which may be legit geometry).
+Next for C3: from FModel exports find the actors by name near each spot (tools/fmodel_inspect.py on the level JSON, ISM transforms), put the pawn on them in map coordinates, run walk-points on a 3 m grid around each.
+
+C1: still no repro. Next: live repro with `--auto-walk strafe` on Lotus or Ascent, frame dump at 240 fps, luma diff over a shadow crop, then A/B caster_cull, cascade_reuse, depth_stream, far cache.
+C4: still no repro or dump. Next: PostMessage refocus sequence script on the secondary monitor after 10 minutes inactive, procdump -ma on a hang, read all thread stacks; first suspect latency.configure on the focus change in frame_loop.cpp.
