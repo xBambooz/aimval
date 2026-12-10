@@ -109,7 +109,11 @@ in `build/validation/md-install-full.json`. Both modes use a per-run folder unde
 Create `/var/www/aimval` writable by the deploy user and readable by nginx.
 The deploy user needs Node on the SSH path. Split the provided nginx snippet
 at its context comments, placing the map at HTTP scope and the location in the
-existing bambooz.dev HTTPS server.
+existing bambooz.dev HTTPS server. The download page at `/aimval/` is part of the
+site checkout (`VPS Website Bambooz.dev`), not the publisher: it lives in
+`/var/www/aimval/index.html` and `/var/www/aimval/images/`, reads the player count
+from `/aimval/lobby/online` and the release totals through the cached
+`/aimval/api/release.json` proxy. Publishing a channel never touches those files.
 
 ### Dev access code gate
 

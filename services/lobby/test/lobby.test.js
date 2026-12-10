@@ -968,3 +968,24 @@ test('private duel rooms keep working beside the arena', async t => {
     const [, directory] = await call('/party', { op: 'list' });
     assert.ok(directory.rooms.some(room => room.code === host.code && !room.arena));
 });
+
+test('reports a public player count with a short cache and no names or codes', async t => {
+    let clock = 1_000_000;
+    const entry = { id: '4152454e410000000000000000000000', map: 'ascent', mode: 'arena',
+        weapon: 'vandal', humans: 2, capacity: 8, bots: 0, ageSeconds: 0 };
+    const { base, call } = await fixture(t, { now: () => clock, listGameRooms: async () => [entry] });
+    const online = async () => {
+        const result = await fetch(`${base}/online`);
+        assert.equal(result.status, 200);
+        assert.equal(result.headers.get('cache-control'), 'public, max-age=10');
+        return result.text();
+    };
+    assert.equal(await online(), '{"players":2}');
+    const [, host] = await call('/party', { op: 'host', map: 'ascent', name: 'Host' });
+    assert.match(host.code, /^[2-9A-HJ-NP-Z]{6}$/);
+    // The 10 second cache keeps the number stable while a page polls.
+    assert.equal(await online(), '{"players":2}');
+    clock += 10_001;
+    assert.equal(await online(), '{"players":3}');
+    assert.equal((await fetch(`${base}/online`, { method: 'POST' })).status, 404);
+});
