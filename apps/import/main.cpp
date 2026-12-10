@@ -291,9 +291,9 @@ int run(int argc, char** argv)
     if ((!takes_id && !takes_dir && command != "--all" && command != "--agents" &&
             command != "--verify" && command != "--audio" && command != "--skins" &&
             command != "--sights" && command != "--cloudburst") ||
-        (!defer && argc != ((takes_id || takes_dir) ? 3 : 2))) {
+        (!defer && argc != ((takes_id || takes_dir) ? 3 : 2) && !(takes_dir && argc == 4))) {
         std::cerr << "Usage: aimval_import --all | --map <id> | --viewmodel <id> | "
-                     "--skins | --sights | --agents | --agent <id> | --agent-rig <dir> | "
+                     "--skins | --sights | --agents | --agent <id> | --agent-rig <dir> [id] | "
                      "--audio | --cloudburst | --verify\n";
         return 2;
     }
@@ -316,7 +316,8 @@ int run(int argc, char** argv)
     }
     if (command == "--agent-rig") {
         const fs::path folder(argv[2]);
-        import(sources.staged_agent(folder), pack_path(root / "assets-local/content", "agents", "kayo"));
+        const std::string id = argc > 3 ? argv[3] : "kayo";
+        import(sources.staged_agent(folder, id), pack_path(root / "assets-local/content", "agents", id));
         return 0;
     }
     if (command == "--skins") {

@@ -781,8 +781,17 @@ void PlayerScreens::update_settings()
         body += std::format(
             "<div class='st-row'><label for='minimap-zoom' class='st-row-label es-text'>{}</label>"
             "<div class='st-ctrl'><input id='minimap-zoom' field='minimap-zoom' type='range' "
-            "class='st-map-density' min='1' max='5' step='0.25' value='{}'/></div></div>",
+            "class='st-map-density' min='0.75' max='5' step='0.25' value='{}'/></div></div>",
             t("Minimap zoom"), menus_.settings_.minimap_zoom);
+        body += toggle_row("minimap-centered", "", "Minimap centered",
+                           menus_.settings_.minimap_centered);
+        body += std::format(
+            "<div class='st-row'><label for='minimap-size' class='st-row-label es-text'>{}</label>"
+            "<div class='st-ctrl'><input id='minimap-size' field='minimap-size' type='range' "
+            "class='st-map-density' min='0.8' max='1.2' step='0.1' value='{}'/></div></div>",
+            t("Minimap size"), menus_.settings_.minimap_size);
+        body += toggle_row("minimap-cones", "", "Minimap vision cones",
+                           menus_.settings_.minimap_vision_cones);
         body += toggle_row("vid-killbanner", "", "Kill banner",
                            menus_.settings_.killBanner);
         auto& tracers = menus_.settings_.tracers;
@@ -1290,6 +1299,16 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
+    if (action == "minimap-centered") {
+        s.minimap_centered = !s.minimap_centered;
+        menus_.save();
+        return true;
+    }
+    if (action == "minimap-cones") {
+        s.minimap_vision_cones = !s.minimap_vision_cones;
+        menus_.save();
+        return true;
+    }
     if (action == "vid-killbanner") {
         s.killBanner = !s.killBanner;
         menus_.save();
@@ -1432,7 +1451,15 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
     if (field == "minimap-zoom") {
         double value{};
         if (parse_double(raw, value)) {
-            menus_.settings_.minimap_zoom = static_cast<float>(std::clamp(value, 1.0, 5.0));
+            menus_.settings_.minimap_zoom = static_cast<float>(std::clamp(value, .75, 5.0));
+            menus_.save();
+        }
+        return;
+    }
+    if (field == "minimap-size") {
+        double value{};
+        if (parse_double(raw, value)) {
+            menus_.settings_.minimap_size = static_cast<float>(std::clamp(value, .8, 1.2));
             menus_.save();
         }
         return;
