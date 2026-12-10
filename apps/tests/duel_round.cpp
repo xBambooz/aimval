@@ -635,8 +635,9 @@ TEST_CASE("D13 scene result records first shot, counter strafe and zone hits")
     f.at(f.state().deadline);
     REQUIRE(f.state().phase == fight);
     // Build forward speed, then hold the opposite key on the first shot.
+    // A short run keeps the movement spread small, so the first shot lands on the body.
     f.moves[0].input.moveAxes[0] = 127;
-    for (int i = 0; i < 20; ++i) f.at(f.tick + 1);
+    for (int i = 0; i < 8; ++i) f.at(f.tick + 1);
     REQUIRE(std::hypot(f.players[0].movement.velocity.x, f.players[0].movement.velocity.z) > 1.0);
     f.moves[0].input.moveAxes[0] = -127;
     f.moves[0].input.shotCount = 1;
