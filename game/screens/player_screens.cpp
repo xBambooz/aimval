@@ -1276,6 +1276,12 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
             change_duel_panel_control(*target);
             return;
         }
+        if (screen_ == Screen::duel_lobby && target && target->GetId() == "duel-chat-input") {
+            // RmlUi reports Enter as a change with linebreak. Send here and keep the focus in
+            // the field like VALORANT; the generic path below would commit and blur it.
+            if (linebreak) send_lobby_chat();
+            return;
+        }
         if (handle_lobby_input(target, linebreak)) {
             if (linebreak && target && target->GetTagName() == "input") {
                 suppress_blur_commit_ = true;
