@@ -2,6 +2,7 @@
 
 #include "av/core/json.hpp"
 
+#include <glm/geometric.hpp>
 #include <algorithm>
 #include <cmath>
 
