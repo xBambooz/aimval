@@ -1215,13 +1215,14 @@ void StaticMap::Impl::render_shadow(ID3D11DeviceContext* context, const XMFLOAT4
     ID3D11RasterizerState* active_raster = nullptr;
     context->PSSetShader(nullptr, nullptr, 0);
     static const bool depth_stream = render_ab::enabled("depth_stream", true);
+    static const bool cull_casters = render_ab::enabled("caster_cull", true);
     // Solid casters read positions only. Cutouts keep the full vertex for their alpha test.
     for (unsigned group = 0; group < (depth_stream ? 2u : 1u); ++group) {
         if (depth_stream) {
             group == 0 ? bind_depth_stream(context) : bind_full_stream(context);
         }
         for (unsigned i = 0; i < batches.size(); ++i) {
-            if (casters && !casters->Intersects(cascade_batch_bounds[i])) {
+            if (casters && cull_casters && !casters->Intersects(cascade_batch_bounds[i])) {
                 continue;
             }
             const auto material = material_index(i);
