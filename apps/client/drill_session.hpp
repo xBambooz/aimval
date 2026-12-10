@@ -366,6 +366,8 @@ public:
     [[nodiscard]] std::span<const DrillKillEvent> kill_events() const { return kill_events_; }
     [[nodiscard]] av::InputSample scripted_input(const PlayerSettings&, const Settings&);
     [[nodiscard]] bool script_seeing_target() const { return script_target_since_.has_value(); }
+    static constexpr unsigned spray_shots = 15;
+    [[nodiscard]] unsigned script_shots() const { return static_cast<unsigned>(result().shots); }
 
     // port: app/site/local/weapon-loadout.mjs (select, held) @f74986c
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
@@ -459,7 +461,7 @@ private:
     bool crouch_last_pressed_{}, crouch_toggled_{};
     std::array<bool, 5> ability_edge_{}; // C, Q, E, X, weapon select.
     std::uint64_t previous_shots_{};
-    bool script_fire_{}, script_walk_{};
+    bool script_fire_{}, script_walk_{}, script_ads_{};
     std::optional<double> script_target_since_;
     std::unique_ptr<std::ofstream> walk_log_;
 };

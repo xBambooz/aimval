@@ -1088,6 +1088,7 @@ void set_viewmodel_fire(av::ViewmodelInput& view, const WeaponState& previous,
     view.fire_seconds = static_cast<float>((render_tick - shots.last_tick) * tick_seconds);
     view.fire_burst_span = static_cast<float>((shots.last_tick - shots.first_tick) * tick_seconds);
     view.fire_burst_index = shots.index;
+    view.fire_cycle_seconds = shots.cycle_seconds;
     view.fire_heavy = shots.heavy;
     view.muzzle_zoomed = shots.zoomed;
     view.muzzle_spread = shots.spread_degrees;
@@ -1149,6 +1150,14 @@ av::ViewmodelInput DrillSession::weapon_view(double a) const
         -std::lerp(previous_weapon_.shotRecoil.yaw, gun.shotRecoil.yaw, interp) / radians);
     model.recoil_pitch = static_cast<float>(
         std::lerp(previous_weapon_.shotRecoil.pitch, gun.shotRecoil.pitch, interp) / radians);
+    model.cam_recoil_yaw = static_cast<float>(
+        -std::lerp(previous_weapon_.cameraRecoil.yaw, gun.cameraRecoil.yaw, interp) / radians);
+    model.cam_recoil_pitch = static_cast<float>(
+        std::lerp(previous_weapon_.cameraRecoil.pitch, gun.cameraRecoil.pitch, interp) / radians);
+    model.cam_follow_yaw = static_cast<float>(weapon().camFollowYaw);
+    model.cam_follow_pitch = static_cast<float>(weapon().camFollowPitch);
+    model.zoom_scale = static_cast<float>(1.0 / std::max(1e-3,
+        std::lerp(previous_weapon_.zoomMagnification, gun.zoomMagnification, interp)));
     const auto& spray = gun.zoomLevel > 0 ? gun.zoom : gun.hip;
     const auto& spread = spray.spread;
     const double progress = spread.duration > 0 ? 1.0 - spread.remaining / spread.duration : 1.0;
@@ -1589,6 +1598,13 @@ av::InputSample DrillSession::scripted_input(const PlayerSettings& player,
             previous = down;
         }
     };
+    // Capture aid: AIMVAL_TEST_SPRAY=ads or hip holds the aim where it is and fires one spray of
+    // spray_shots shots (docs/PARITY_SPECS_2026-12-09.md, ADS spray).
+    if (const char* spray = std::getenv("AIMVAL_TEST_SPRAY"); spray && *spray) {
+        edge("ads", std::string_view(spray) == "ads" && result().time > .3, script_ads_);
+        edge("fire", result().time > 1.6 && result().shots < spray_shots, script_fire_);
+        return sample;
+    }
     const auto eye = round_.pose().eye;
     std::optional<Vec3> target;
     auto closest = std::numeric_limits<double>::infinity();

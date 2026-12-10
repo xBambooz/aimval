@@ -2461,6 +2461,13 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         gun_pivot - breath_q * gun_pivot + breath.translation_rig, 1.f);
     pose.mount = glm::scale(glm::mat4{1}, glm::vec3{input.left_handed ? -1.f : 1.f, 1, 1}) *
         melee_xform * breath_xform * offset * camera * rig_motion;
+    if (native_frame && ads > 1e-5f) {
+        // DXHU7cEs.js __aimPlacement: the gun turns toward where the bullet goes and kicks back.
+        pose.mount = ads_placement(tuning, {ads, input.recoil_pitch, input.recoil_yaw,
+            input.cam_recoil_pitch, input.cam_recoil_yaw, input.cam_follow_pitch,
+            input.cam_follow_yaw, input.zoom_scale, input.fire_seconds,
+            input.fire_cycle_seconds}) * pose.mount;
+    }
     const int gun_bone = native_frame ? ik.wgo : attach_bone;
     pose.gun_mount = pose.mount * pose.aw[static_cast<std::size_t>(gun_bone)] * attachment;
     pose.ads = ads;
