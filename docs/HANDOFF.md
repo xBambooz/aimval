@@ -40,6 +40,7 @@
 - 19:10 UTC: B done (dev b494f4f2, HQ posted; needs a Dev publish; B1 and B2 have no captures, the B3 capture the worker cited is missing). sccache worker started on DeepSeek. Running: A (Sonnet), D and sccache (DeepSeek). Queue: A7, A8, C8 and C9.
 - check-public-repo reports 235 findings that predate the round (tracked AGENTS.md, handoffs, specs); workers add none, they do not block pushes.
 - Lead deploys after the client change is on Dev: A3 (map data), A5 (game server), C2 (from devtools), D2 (lobby endpoint).
+- 20:20 UTC: A partly done (A3, A5, A6 merged; A1, A2, A4, A7, A8 open; HQ posted). Dev sync was blocked by dev into devtools conflicts (frame_loop.cpp, combat_loadout.hpp); worker merge devtools 58b97d56, then lead merge f3ee5c24 (dev 2f3243bc, clean, lobby tests 27 of 27). Dev sync building. D done (dev 9f5739cf, a0f1ca16, d52fedcb, HQ posted); lobby.mjs from f3ee5c24 deployed to minecraft-server, `/aimval/lobby/online` returns 200. Live publish gate fails on the two known test cases (melee 3P fallback, aimrush1.pack). C8 and C9 running on DeepSeek. Game server redeploy (A3, A5, A6, C2) waits for the Dev publish.
 
 ## Spec A maps and combat, 2026-12-10
 
