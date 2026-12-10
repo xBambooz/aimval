@@ -1,3 +1,4 @@
+#include "../client/kill_banner_math.hpp"
 #include "../client/minimap_math.hpp"
 #include <doctest/doctest.h>
 
@@ -42,4 +43,46 @@ TEST_CASE("Minimap north follows the upstream map image rotation")
                                   1.5f, false, 1.f, 1);
     CHECK(p.x == doctest::Approx(0).epsilon(.00001));
     CHECK(p.y == doctest::Approx(22.5));
+}
+
+TEST_CASE("Kill banner pips spread evenly with the newest at the top")
+{
+    const auto one = kill_pip_slots(1, 100.f);
+    REQUIRE(one.size() == 1);
+    CHECK(one[0].x == doctest::Approx(0).epsilon(1e-4).scale(100));
+    CHECK(one[0].y == doctest::Approx(-100));
+    CHECK(one[0].rotation == doctest::Approx(-2 * std::numbers::pi_v<float>));
+
+    const auto two = kill_pip_slots(2, 100.f);
+    REQUIRE(two.size() == 2);
+    CHECK(two[0].x == doctest::Approx(100));
+    CHECK(two[1].x == doctest::Approx(-100));
+    CHECK(two[0].y == doctest::Approx(0).epsilon(1e-4).scale(100));
+
+    for (unsigned n = 3; n <= 5; ++n) {
+        const auto slots = kill_pip_slots(n, 100.f);
+        REQUIRE(slots.size() == n);
+        CHECK(slots.back().x == doctest::Approx(0).epsilon(1e-4).scale(100));
+        CHECK(slots.back().y == doctest::Approx(-100));
+        float sum_x = 0, sum_y = 0;
+        for (const auto& slot : slots) {
+            CHECK(std::hypot(slot.x, slot.y) == doctest::Approx(100));
+            sum_x += slot.x;
+            sum_y += slot.y;
+        }
+        CHECK(sum_x == doctest::Approx(0).epsilon(1e-3).scale(100));
+        CHECK(sum_y == doctest::Approx(0).epsilon(1e-3).scale(100));
+    }
+}
+
+TEST_CASE("Kill banner shows each kill once even though the session lists every kill each frame")
+{
+    std::size_t seen = 0;
+    CHECK(first_unseen_kill(seen, 0) == 0);
+    CHECK(first_unseen_kill(seen, 1) == 0);
+    CHECK(first_unseen_kill(seen, 1) == 1);
+    CHECK(first_unseen_kill(seen, 3) == 1);
+    CHECK(first_unseen_kill(seen, 3) == 3);
+    CHECK(first_unseen_kill(seen, 0) == 0);
+    CHECK(first_unseen_kill(seen, 1) == 0);
 }
