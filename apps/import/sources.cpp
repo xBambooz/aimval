@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -496,6 +497,29 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                         throw std::runtime_error(file.name + ": PVS object bake has another grid");
                     }
                 }
+                // The bake splits each mesh into see-through peel copies named "node~1", "node~2".
+                // AimVal draws those parts under one source node, so every copy folds onto the
+                // copy without the suffix; otherwise a group takes only the peel-free bit and
+                // hides wherever the visible part is a peel copy.
+                const auto canonical = [](const std::string& name) -> std::string {
+                    const auto tilde = name.rfind('~');
+                    if (tilde == std::string::npos || tilde + 1 == name.size()) {
+                        return name;
+                    }
+                    for (std::size_t i = tilde + 1; i < name.size(); ++i) {
+                        if (name[i] < '0' || name[i] > '9') {
+                            return name;
+                        }
+                    }
+                    return name.substr(0, tilde);
+                };
+                std::vector<std::size_t> canonical_index(objects.size());
+                std::map<std::string, std::size_t> first_of;
+                for (std::size_t o = 0; o < objects.size(); ++o) {
+                    const auto key = canonical(objects.at(o).get<std::string>());
+                    const auto [entry, inserted] = first_of.try_emplace(key, o);
+                    canonical_index[o] = inserted ? o : entry->second;
+                }
                 const auto batch_bits = batches.size();
                 const auto cell_bits = batch_bits + objects.size();
                 const auto batch_bytes = (batch_bits + 7) / 8;
@@ -506,17 +530,56 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                     cell = decode_bits(text.get_ref<const std::string&>(), batch_bytes);
                     cell.resize(cell_bytes, 0);
                 }
+                // The object bake ships raw per-cell sets and expects the install to dilate them:
+                // its metadata names the radius that covers sub-cell geometry and eye jitter.
+                // Its extra cells only exist for its own bake; a cell without the merged batch
+                // bits would cull with object bits alone, so a dilated bit only lands on a cell
+                // that the merged bake already knows.
+                int dilate = 2;
+                int dilate_y = 2;
+                if (bake.contains("dilation") && bake.at("dilation").is_object()) {
+                    const auto& dilation = bake.at("dilation");
+                    if (dilation.contains("radius") && dilation.at("radius").is_number_integer()) {
+                        dilate = dilation.at("radius").get<int>();
+                    }
+                    if (dilation.contains("radiusY") && dilation.at("radiusY").is_number_integer()) {
+                        dilate_y = dilation.at("radiusY").get<int>();
+                    }
+                }
+                const auto or_into = [](std::map<std::string, std::vector<unsigned char>>& out,
+                                        const std::string& key,
+                                        const std::vector<unsigned char>& bits) {
+                    const auto found = out.find(key);
+                    if (found == out.end()) {
+                        return;
+                    }
+                    for (std::size_t byte = 0; byte < bits.size(); ++byte) {
+                        found->second[byte] |= bits[byte];
+                    }
+                };
                 for (const auto& [key, text] : bake.at("cells").items()) {
                     const auto object = decode_bits(text.get_ref<const std::string&>(),
                                                     (objects.size() + 7) / 8);
-                    auto& cell = merged[key];
-                    if (cell.empty()) {
-                        cell.assign(cell_bytes, 0);
-                    }
+                    std::vector<unsigned char> bits(cell_bytes, 0);
                     for (std::size_t bit = 0; bit < objects.size(); ++bit) {
                         if (object[bit >> 3] & (1u << (bit & 7))) {
-                            const auto at = batch_bits + bit;
-                            cell[at >> 3] |= static_cast<unsigned char>(1u << (at & 7));
+                            const auto at = batch_bits + canonical_index[bit];
+                            bits[at >> 3] |= static_cast<unsigned char>(1u << (at & 7));
+                        }
+                    }
+                    int cx = 0;
+                    int cy = 0;
+                    int cz = 0;
+                    if (std::sscanf(key.c_str(), "%d,%d,%d", &cx, &cy, &cz) != 3) {
+                        throw std::runtime_error(file.name + ": PVS cell key is not x,y,z: " + key);
+                    }
+                    for (int dy = -dilate_y; dy <= dilate_y; ++dy) {
+                        for (int dz = -dilate; dz <= dilate; ++dz) {
+                            for (int dx = -dilate; dx <= dilate; ++dx) {
+                                or_into(merged, std::to_string(cx + dx) + "," +
+                                                    std::to_string(cy + dy) + "," +
+                                                    std::to_string(cz + dz), bits);
+                            }
                         }
                     }
                 }
@@ -529,7 +592,8 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                     const auto start = lists.at(i).at(1).get<std::size_t>();
                     const auto count = lists.at(i).at(2).get<std::size_t>();
                     for (std::size_t o = start; o < start + count; ++o) {
-                        map[objects.at(o).get<std::string>()].push_back(static_cast<unsigned>(i));
+                        map[canonical(objects.at(o).get<std::string>())].push_back(
+                            static_cast<unsigned>(i));
                     }
                 }
                 auto names = json::array();
@@ -537,7 +601,7 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                     names.push_back(name);
                 }
                 for (const auto& name : objects) {
-                    names.push_back(name);
+                    names.push_back(canonical(name.get<std::string>()));
                 }
                 pvs["batches"] = std::move(names);
                 pvs["cells"] = std::move(cells);

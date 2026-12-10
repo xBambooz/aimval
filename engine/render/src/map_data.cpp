@@ -602,15 +602,25 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             indices = match->second;
         }
         // Object bits: the union is safe because the batch fold below adds the coarser merged
-        // masks, so a group is hidden only when neither bake saw any of its geometry.
+        // masks, so a group is hidden only when neither bake saw any of its geometry. Only the
+        // per-object bit is used: the bake's object to batch fold points at the merged texture
+        // array clusters, whose bits cover the whole map and would keep every group visible.
+        // The bake leaves some source nodes out, and a partial group would then cull on the
+        // nodes it does know while a missing node is the visible one, so a group takes object
+        // bits only when every instance in it is in the object bake.
+        std::vector<unsigned> object_indices;
+        bool object_complete = true;
         for (const auto& instance : instances) {
-            if (const auto found = pvs_objects.find(instance.name); found != pvs_objects.end()) {
-                indices.insert(indices.end(), found->second.begin(), found->second.end());
-            }
             if (const auto found = pvs_object_bits.find(instance.name);
                 found != pvs_object_bits.end()) {
-                indices.push_back(found->second);
+                object_indices.push_back(found->second);
+            } else {
+                object_complete = false;
+                break;
             }
+        }
+        if (object_complete) {
+            indices.insert(indices.end(), object_indices.begin(), object_indices.end());
         }
         std::ranges::sort(indices);
         indices.erase(std::unique(indices.begin(), indices.end()), indices.end());

@@ -5,6 +5,7 @@
 
 #include "av/assets/image.hpp"
 #include "av/assets/map_visual.hpp"
+#include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "agents/ground_shadows.hpp"
 #include "map_data.hpp"
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <cstring>
 #include <cmath>
+#include <fstream>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -1805,6 +1807,13 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
 
     m.transparent.clear();
     m.visible_opaque.clear();
+    // Dev aid for the A1b culling acceptance: AIMVAL_BATCH_DUMP writes the drawn opaque batches
+    // (label, bounds centre, triangles) of the last frame to that path.
+    const char* batch_dump = std::getenv("AIMVAL_BATCH_DUMP");
+    std::vector<unsigned> recorded;
+    std::vector<bool> recorded_seen = batch_dump && *batch_dump
+        ? std::vector<bool>(m.batches.size(), false)
+        : std::vector<bool>{};
     const auto mask = use_pvs ? m.pvs->mask(camera.eye) : std::span<const unsigned char>{};
     // The bake stores one mask per x,z column and repeats it on every y layer, and only the
     // reachable floor of a column was sampled, so the mask cannot describe a surface the eye
@@ -1838,6 +1847,10 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         if (!depth_only) {
             ++stats.drawn;
             stats.triangles += batch.count / 3;
+            if (!recorded_seen.empty() && !recorded_seen[i]) {
+                recorded_seen[i] = true;
+                recorded.push_back(i);
+            }
         }
     };
     static const bool depth_stream = render_ab::enabled("depth_stream", true);
@@ -2003,6 +2016,20 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     if (profiler) profiler->end_pass(context);
     if (owns_profile) {
         profiler->end_frame(context);
+    }
+    if (!recorded_seen.empty()) {
+        nlohmann::json list = nlohmann::json::array();
+        for (const auto index : recorded) {
+            const auto& batch = m.batches[index];
+            list.push_back({{"label", batch.label},
+                            {"center", {batch.box.Center.x, batch.box.Center.y,
+                                        batch.box.Center.z}},
+                            {"triangles", batch.count / 3}});
+        }
+        std::ofstream(batch_dump) << nlohmann::json{{"eye", {camera.eye[0], camera.eye[1],
+                                                           camera.eye[2]}},
+                                                   {"batches", std::move(list)}}
+                                         .dump(2);
     }
     return stats;
 }
