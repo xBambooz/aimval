@@ -3,6 +3,8 @@
 //   node tools/codemap.mjs                     subsystem table (dirs, files, lines, largest files)
 //   node tools/codemap.mjs <word> [word...]    files and definitions matching the words, as path:line
 //   node tools/codemap.mjs --outline <file>    every definition in one file, with line numbers
+//   node tools/codemap.mjs --scripts [word...] helper scripts under tools/ with their purpose line;
+//                                              check it before doing a multi-step procedure by hand
 //   --limit N                                  max definition lines (default 60)
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,10 +17,12 @@ const codeExt = new Set(['.cpp', '.hpp', '.h', '.inc', '.mjs', '.cjs', '.js', '.
 const args = process.argv.slice(2);
 let limit = 60;
 let outline = null;
+let scripts = false;
 const words = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--limit') limit = Number(args[++i]) || limit;
   else if (args[i] === '--outline') outline = args[++i];
+  else if (args[i] === '--scripts') scripts = true;
   else words.push(args[i].toLowerCase());
 }
 
@@ -73,8 +77,8 @@ function definitions(file, lines) {
 function purpose(lines) {
   for (const raw of lines.slice(0, 15)) {
     const text = raw.trim();
-    if (!text || text.startsWith('#!') || text.startsWith('#pragma') || text.startsWith('#include')) continue;
-    const m = /^(?:\/\/+|#|\/\*+|\*|<!--|--)\s*(.*?)\s*(?:\*\/|-->)?$/.exec(text);
+    if (!text || /^(#!|#pragma|#include|@echo off|setlocal|'use strict')/i.test(text)) continue;
+    const m = /^(?:\/\/+|#|\/\*+|\*|<!--|--|::|rem\b|"""|''')\s*(.*?)\s*(?:\*\/|-->|"""|''')?$/i.exec(text);
     if (m && m[1] && !/^(SPDX|Copyright|eslint|@ts-|requires)/i.test(m[1])) return m[1].slice(0, 90);
     if (!m) return '';
   }
@@ -89,6 +93,18 @@ function load(file) {
 function group(file) {
   const parts = file.split('/');
   return parts.length > 2 ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+if (scripts) {
+  const scriptExt = new Set(['.ps1', '.mjs', '.cjs', '.js', '.py', '.sh', '.bat', '.cmd', '']);
+  const files = execFileSync('git', ['ls-files', '-z', 'tools', '*.bat'], { cwd: root, encoding: 'utf8' })
+    .split('\0')
+    .filter((f) => f && scriptExt.has(path.extname(f).toLowerCase()) && !f.includes('/tests/'));
+  for (const file of files) {
+    const line = `${file}  ${purpose(load(file))}`;
+    if (words.every((w) => line.toLowerCase().includes(w))) console.log(line);
+  }
+  process.exit(0);
 }
 
 if (outline) {
@@ -109,7 +125,7 @@ if (words.length === 0) {
     g.top.push({ file, lines });
     groups.set(group(file), g);
   }
-  console.log('usage: node tools/codemap.mjs <words...> | --outline <file>');
+  console.log('usage: node tools/codemap.mjs <words...> | --outline <file> | --scripts [words...]');
   console.log('dir  files  lines  largest');
   for (const [name, g] of [...groups].sort((a, b) => b[1].lines - a[1].lines)) {
     const top = g.top.sort((a, b) => b.lines - a.lines).slice(0, 3)
