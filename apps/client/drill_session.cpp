@@ -334,11 +334,33 @@ void DrillShotEffects::clear()
 {
     tracers_.clear();
     tracer_counts_.clear();
+    tracer_cycles_.clear();
     decals_.clear();
     bursts_.clear();
     blood_impacts_.clear();
     damage_.reset();
     clear_epoch_ = next_effects_epoch.fetch_add(1);
+}
+
+void DrillShotEffects::load_tracer_data(const std::filesystem::path& root)
+{
+    tracers_data_ = TracerCatalog::load(root);
+}
+
+std::uint32_t DrillShotEffects::advance_cycle(std::string_view key, double seconds,
+                                               bool new_spray)
+{
+    // Same reset as the recoil spray: a new trigger pull or a gap longer than the spray
+    // recovery starts the cycle over. Enemy fire arrives as one event per shot, so the gap
+    // covers shooters whose spray state is not available here.
+    constexpr double spray_gap = .5;
+    auto& state = tracer_cycles_[std::string(key)];
+    if (new_spray || state.shots == 0 || seconds < state.last ||
+        seconds - state.last > spray_gap) {
+        state.shots = 0;
+    }
+    state.last = seconds;
+    return state.shots++;
 }
 
 void DrillShotEffects::set_tracer_settings(const TracerSettings& settings)
@@ -386,7 +408,8 @@ void DrillShotEffects::add_decal(const WallImpact& impact, const Vec3& origin, d
 
 void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim, double seconds,
                            bool predicted, std::span<const DrillBot> bots,
-                           std::string_view weapon, std::string_view skin, std::uint32_t shot_id)
+                           std::string_view weapon, std::string_view skin, std::uint32_t shot_id,
+                           bool new_spray)
 {
     const Vec3 right{std::cos(aim.yaw), 0, -std::sin(aim.yaw)};
     const auto view = av::map_forward(float(aim.yaw), float(aim.pitch));
@@ -408,9 +431,17 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
     const bool draw_tracer = weapon != "melee" && !pellets.empty() &&
         tracer_selected(false, std::string(weapon));
     std::optional<TracerLook> look;
+    TracerResolved resolved;
+    float intensity = 1.f;
     if (draw_tracer && tracer_settings_.custom) {
         look = weapon == "tourdeforce" ? TracerLook{true, "#ffd52a", 2.5, .045, 30, .18}
                                         : tracer_settings_.player_look(skin);
+    } else if (draw_tracer) {
+        resolved = tracers_data_.resolve(weapon, skin, 0, {}, false);
+        if (resolved.entry) {
+            const auto shot = advance_cycle(weapon, seconds, new_spray);
+            intensity = resolved.intensity(shot);
+        }
     }
     for (const auto& pellet : pellets) {
         const auto offset = forward * .42 + right * .17 - up * .18;
@@ -419,7 +450,8 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
         // Keep the start on the player's side of surfaces hit at point-blank range.
         const auto scale = std::min(1.0, glm::length(end - pellet.origin) / .6);
         if (draw_tracer)
-            add_tracer({next_tracer_id_++, pellet.origin + offset * scale, end, seconds, look});
+            add_tracer({next_tracer_id_++, pellet.origin + offset * scale, end, seconds, look, 0,
+                        resolved.entry, intensity});
         for (const auto& impact : pellet.holes) {
             add_decal(impact, pellets.front().origin, seconds, predicted ? std::optional{shot_id}
                                                                         : std::nullopt);
@@ -447,8 +479,17 @@ void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double 
                                      : "slot:" + std::to_string(shot.slot), shot.shot)) {
         const auto look = tracer_settings_.custom
             ? std::optional{enemy ? tracer_settings_.enemy : tracer_settings_.player} : std::nullopt;
+        TracerResolved resolved;
+        float intensity = 1.f;
+        if (!tracer_settings_.custom) {
+            resolved = tracers_data_.resolve({}, {}, 0, {}, enemy);
+            const auto shot_key = std::string(enemy ? "enemy:" : "slot:") +
+                std::to_string(enemy ? shot.shooter : shot.slot);
+            intensity = resolved.intensity(advance_cycle(shot_key, seconds, false));
+        }
         const auto end = shot.contact ? impact : origin + direction * (look ? 200.0 : 100.0);
-        add_tracer({next_tracer_id_++, origin, end, seconds, look, enemy ? remote_agent_id : 0});
+        add_tracer({next_tracer_id_++, origin, end, seconds, look, enemy ? remote_agent_id : 0,
+                    resolved.entry, intensity});
     }
     double born = seconds;
     if (own_prediction) {
@@ -467,9 +508,17 @@ void DrillShotEffects::add_remote(const PelletResult& shot, double seconds, std:
 {
     if (tracer_selected(true, "enemy:" + std::to_string(shooter))) {
         const auto look = tracer_settings_.custom ? std::optional{tracer_settings_.enemy} : std::nullopt;
+        TracerResolved resolved;
+        float intensity = 1.f;
+        if (!tracer_settings_.custom) {
+            resolved = tracers_data_.resolve({}, {}, 0, {}, true);
+            intensity = resolved.intensity(
+                advance_cycle("enemy:" + std::to_string(shooter), seconds, false));
+        }
         const auto end = shot.first ? shot.first->point :
             shot.origin + shot.direction * (look ? 200.0 : std::min(shot.range, 100.0));
-        add_tracer({next_tracer_id_++, shot.origin, end, seconds, look, shooter});
+        add_tracer({next_tracer_id_++, shot.origin, end, seconds, look, shooter,
+                    resolved.entry, intensity});
     }
 }
 
@@ -636,6 +685,7 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
             multikill_seconds_ = std::clamp(it->value("multikillSeconds", 3.), .1, 60.);
         }
     }
+    shot_effects_.load_tracer_data(root);
     armor_kind_ = buy_original().armor;
     view_.yaw = previous_.view.yaw / radians;
     view_.pitch = previous_.view.pitch / radians;
@@ -921,9 +971,12 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             }
         }
         if (const auto pellets = round_.pellets(); !pellets.empty()) {
+            const auto& spray_state = round_.weapon_state();
+            const auto& spray = spray_state.zoomLevel > 0 ? spray_state.zoom : spray_state.hip;
             shot_effects_.add(pellets, round_.player().view, result().time, false, round_.bots(),
                               weapon().id, weapon().id == loadout_.active_weapon()
-                                  ? std::string_view{tracer_skins_[loadout_.active()]} : std::string_view{});
+                                  ? std::string_view{tracer_skins_[loadout_.active()]} : std::string_view{},
+                              0, spray.progress.target <= 1.0);
             if (audio) {
                 // Each pellet that hits a wall first makes its own impact, up to four per shot.
                 unsigned impacts = 0;

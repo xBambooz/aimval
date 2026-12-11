@@ -800,6 +800,77 @@ TEST_CASE("Advanced tracer styles, cadence and fade")
     CHECK(segment.opacity == doctest::Approx(.25));
 }
 
+TEST_CASE("Default tracer data resolves weapons, skins and cycles")
+{
+    const auto catalog = TracerCatalog::load(source);
+    const auto* vandal = catalog.for_weapon("vandal");
+    REQUIRE(vandal);
+    CHECK(vandal->id == "tracer_1p");
+    CHECK(vandal->lifetime == doctest::Approx(.6));
+    CHECK(vandal->width_m == doctest::Approx(.02));
+    REQUIRE(vandal->color_scale_over_life.size() == 1);
+    CHECK(vandal->color_scale_over_life[0].from[0] == doctest::Approx(15.f));
+    CHECK(vandal->color_scale_over_life[0].from[1] == doctest::Approx(3.f));
+    CHECK(vandal->color_scale_over_life[0].from[2] == doctest::Approx(.3f));
+
+    // Five consecutive Vandal shots: 1, .1, .02, .02, then the cycle wraps to 1.
+    const auto resolved = catalog.resolve("vandal", "", 0, {}, false);
+    REQUIRE(resolved.entry);
+    const float cycle[]{1.f, .1f, .02f, .02f, 1.f};
+    for (std::uint32_t shot = 0; shot < 5; ++shot) {
+        CHECK(resolved.intensity(shot) == doctest::Approx(cycle[shot]));
+    }
+
+    // Semi automatics fire at full intensity every shot.
+    const auto classic = catalog.resolve("classic", "", 0, {}, false);
+    REQUIRE(classic.entry);
+    CHECK(classic.entry->id == "tracer_semi_1p");
+    for (std::uint32_t shot = 0; shot < 4; ++shot) {
+        CHECK(classic.intensity(shot) == doctest::Approx(1.f));
+    }
+
+    // Prelude to Chaos chroma v2 has its own tracer; the base Prelude uses the default.
+    const auto prelude = catalog.resolve("vandal", "prelude-chaos-vandal-green", 0, {}, false);
+    REQUIRE(prelude.entry);
+    CHECK(prelude.entry->id == "prelude_v2");
+    CHECK(prelude.entry->width_m == doctest::Approx(.015));
+    CHECK(prelude.entry->color_scale_over_life.size() == 2);
+    CHECK(prelude.intensity(0) == doctest::Approx(1.f));
+    const auto base = catalog.resolve("vandal", "prelude-chaos-vandal-standard", 0, {}, false);
+    REQUIRE(base.entry);
+    CHECK(base.entry->id == "tracer_1p");
+
+    // An enemy with the same Prelude skin always gets the 3P tracer with the weapon cycle.
+    const auto enemy = catalog.resolve("vandal", "prelude-chaos-vandal-green", 0, {}, true);
+    REQUIRE(enemy.entry);
+    CHECK(enemy.entry->id == "tracer_3p");
+    CHECK(enemy.entry->view == "3p");
+    CHECK(enemy.entry->lifetime == doctest::Approx(.05));
+    CHECK(enemy.entry->width_m == doctest::Approx(.08));
+    REQUIRE(enemy.cycle);
+    CHECK(enemy.intensity(1) == doctest::Approx(.1f));
+}
+
+TEST_CASE("Default tracer effects carry the resolved entry and the cycle intensity")
+{
+    DrillShotEffects effects;
+    effects.load_tracer_data(source);
+    std::array<PelletResult, 1> pellets{};
+    pellets[0].origin = {0, 1, 0};
+    pellets[0].direction = {0, 0, 1};
+    pellets[0].range = 10;
+    for (int shot = 0; shot < 6; ++shot) {
+        effects.add(pellets, {}, .1 * shot, false, {}, "vandal", "", 0, shot == 0 || shot == 5);
+    }
+    REQUIRE(effects.tracers().size() == 6);
+    const float cycle[]{1.f, .1f, .02f, .02f, 1.f, 1.f};
+    for (std::size_t shot = 0; shot < 6; ++shot) {
+        REQUIRE(effects.tracers()[shot].tracer);
+        CHECK(effects.tracers()[shot].tracer->id == "tracer_1p");
+        CHECK(effects.tracers()[shot].intensity == doctest::Approx(cycle[shot]));
+    }
+}
+
 TEST_CASE("Shooting error graph keeps the latest 30 shots and steps the scale")
 {
     ShotErrorGraph graph;
