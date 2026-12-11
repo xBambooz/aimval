@@ -11,6 +11,8 @@
 #include "combat_report.hpp"
 #include "crosshair.hpp"
 #include "ingame_hud.hpp"
+#include "tracer_catalog.hpp"
+#include "tracer_settings.hpp"
 #include "viewmodel/procedural.hpp"
 
 #include <algorithm>
@@ -105,6 +107,10 @@ struct DrillTracer {
     std::optional<TracerLook> look;
     // Agent whose third-person muzzle the tracer starts from, 0 for none.
     std::uint32_t shooter{};
+    // Default (non-custom) tracer entry from data/tracers/tracers.json, null in custom mode.
+    const TracerEntry* tracer{};
+    // Cycle value for this shot (IntensityCycleArray[shot % size]).
+    float intensity{1.f};
 };
 
 struct DrillDecal {
@@ -201,6 +207,9 @@ public:
 
     // The headshot atlas settings come from data/render/hit-fx.json.
     void configure(const nlohmann::json& headshot);
+    // Default tracer table, data/tracers/tracers.json. Custom mode ignores it.
+    void load_tracer_data(const std::filesystem::path& root);
+    [[nodiscard]] const TracerCatalog& tracer_catalog() const { return tracers_data_; }
     void set_headshot_effect(HeadshotEffect effect) { headshot_effect_ = effect; }
     void set_tracer_settings(const TracerSettings&);
     [[nodiscard]] HeadshotEffect headshot_effect() const { return headshot_effect_; }
@@ -209,7 +218,7 @@ public:
     void add(std::span<const av::sim::PelletResult>, av::sim::ViewAngles, double seconds,
              bool predicted = false, std::span<const av::sim::DrillBot> bots = {},
              std::string_view weapon = {}, std::string_view skin = {},
-             std::uint32_t shot_id = 0);
+             std::uint32_t shot_id = 0, bool new_spray = false);
     void add_authoritative(const av::net::ShotEvent&, double seconds, bool own_prediction,
                            bool enemy = true);
     void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0);
@@ -226,10 +235,19 @@ public:
     [[nodiscard]] std::uint64_t clear_epoch() const { return clear_epoch_; }
 
 private:
+    struct CycleState {
+        std::uint32_t shots{};
+        double last{-1e9};
+    };
+    // Consecutive shot counter per shooter and weapon, reset with the spray (new_spray at
+    // the recoil reset, or a gap longer than the spray recovery for remote shooters).
+    std::uint32_t advance_cycle(std::string_view key, double seconds, bool new_spray);
     bool tracer_selected(bool enemy, std::string key, std::optional<std::uint32_t> seed = {});
     void add_tracer(DrillTracer);
     void add_decal(const av::sim::WallImpact&, const av::sim::Vec3& origin, double seconds,
                    std::optional<std::uint32_t> prediction = {});
+    TracerCatalog tracers_data_;
+    std::unordered_map<std::string, CycleState> tracer_cycles_;
     TracerSettings tracer_settings_;
     std::unordered_map<std::string, std::uint32_t> tracer_counts_;
     std::vector<DrillTracer> tracers_;
