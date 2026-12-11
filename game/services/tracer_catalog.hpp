@@ -280,7 +280,10 @@ inline TracerCatalog TracerCatalog::parse(const nlohmann::json& doc)
             }
             entry.depth_test = value.value("depth_test", entry.depth_test);
             entry.system = value.value("system", std::string{});
-            entry.material = value.value("material", std::string{});
+            if (const auto material = value.find("material");
+                material != value.end() && material->is_string()) {
+                entry.material = material->get<std::string>();
+            }
             read_textures(value.value("textures", nlohmann::json::object()), entry);
             read_mi(value.value("mi", nlohmann::json{}), entry);
             catalog.add(std::move(entry));
@@ -328,6 +331,7 @@ inline TracerCatalog TracerCatalog::load(const std::filesystem::path& root)
     const auto path = root / "data/tracers/tracers.json";
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) return catalog;
+    // A malformed file keeps the built-in defaults so the game still draws a tracer.
     try {
         return parse(av::read_json(path));
     } catch (...) {
