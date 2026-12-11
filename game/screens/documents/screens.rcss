@@ -365,7 +365,6 @@ button.st-import {
 .xh-pick {
     max-width: 210px;
     overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
     text-align: left;
 }
