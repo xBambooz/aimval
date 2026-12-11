@@ -349,7 +349,7 @@ struct AbilityStep {
     AbilityState& state, const AbilityRules& rules, std::int64_t tick,
     const AbilityInput& input, const MovementInput& movement, PlayerState& player,
     bool previousGrounded, bool hitWall, Vec3 wallNormal, double floorDistance,
-    double weaponRunSpeed, Vec3 eye = {});
+    double weaponRunSpeed, Vec3 eye = {}, const ProjectileWorld* sight = nullptr);
 
 // Runs after movement and collision. Detects dash wall stops and glide blocks, and
 // advances phase timers that upstream applies after the movement step.

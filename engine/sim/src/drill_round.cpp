@@ -1015,7 +1015,7 @@ struct DrillRound::State {
         auto abilityStep = ability_before_movement(ability, abilityRules, tick, actions, move,
             player, previousGrounded, player.hitWall, player.wallNormal,
             glideFloorRay ? floor_distance() : std::numeric_limits<double>::infinity(),
-            weapon->runSpeed, abilityEye);
+            weapon->runSpeed, abilityEye, &projectiles);
         apply_ability_weapon(abilityStep.weapon);
         if (abilityStep.healthGain != 0 || ability.agent == AgentId::reyna) {
             const double cap = abilityStep.healthCap > 0 ? abilityStep.healthCap : tuning.health;
