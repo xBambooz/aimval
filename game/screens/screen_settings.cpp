@@ -286,6 +286,30 @@ void PlayerScreens::update_settings()
         auto& cfg = active_crosshair_node(root, xh_scope_);
         const bool is_sniper = xh_scope_ == "sniper";
 
+        if (!xh_local_loaded_) {
+            xh_local_loaded_ = true;
+            xh_local_status_.clear();
+            try {
+                xh_local_profiles_ = read_local_crosshair_profiles(valorant_config_root());
+            } catch (const std::exception& error) {
+                xh_local_profiles_.clear();
+                xh_local_status_ = error.what();
+            }
+            xh_local_selected_ = -1;
+            for (std::size_t i = 0; i < xh_local_profiles_.size(); ++i) {
+                if (xh_local_profiles_[i].profile.active) {
+                    xh_local_selected_ = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (xh_local_selected_ < 0 && !xh_local_profiles_.empty()) {
+                xh_local_selected_ = 0;
+            }
+        }
+        const int local_sel = xh_local_selected_ >= 0 &&
+            std::size_t(xh_local_selected_) < xh_local_profiles_.size()
+            ? xh_local_selected_ : -1;
+
         av::CrosshairInput preview_in;
         preview_in.stretch = 1.0f;
         preview_in.ads = (xh_scope_ == "ads");
@@ -324,6 +348,28 @@ void PlayerScreens::update_settings()
                     int(std::lround(r.color[2] * 255)), int(std::lround(r.color[3] * 255)));
             }
         }
+
+        // Preview of a saved VALORANT profile, drawn with the same crosshair renderer as the editor.
+        const auto profile_preview = [&](const nlohmann::json& config) {
+            av::CrosshairInput in;
+            in.stretch = 1.0f;
+            in.movement_error_px = xh_err_preview_ ? 8.0f : 0.0f;
+            in.firing_error_px = xh_err_preview_ ? 10.0f : 0.0f;
+            std::string out = std::format("<div class='xh-stage {}'>", stage_cls);
+            for (const auto& r : av::crosshair_rects(config, in)) {
+                const float x = cx + r.bounds[0] * zoom;
+                const float y = cy + r.bounds[1] * zoom;
+                const float w = std::max(1.0f, (r.bounds[2] - r.bounds[0]) * zoom);
+                const float h = std::max(1.0f, (r.bounds[3] - r.bounds[1]) * zoom);
+                out += std::format(
+                    "<div class='xh-rect' style='left:{:.1f}px;top:{:.1f}px;width:{:.1f}px;height:{:.1f}px;background-color:#{:02x}{:02x}{:02x}{:02x};'></div>",
+                    x, y, w, h,
+                    int(std::lround(r.color[0] * 255)), int(std::lround(r.color[1] * 255)),
+                    int(std::lround(r.color[2] * 255)), int(std::lround(r.color[3] * 255)));
+            }
+            out += "</div>";
+            return out;
+        };
 
         body += "<div class='st-columns'><div class='st-col-fixed'>";
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Preview"));
@@ -370,6 +416,15 @@ void PlayerScreens::update_settings()
                            root.value("fadeWithFiringError", true));
         body += toggle_row("xh-root-toggle", "showSpectatedCrosshair", "Show spectated crosshair",
                            root.value("showSpectatedCrosshair", true));
+
+        if (local_sel >= 0) {
+            body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
+                                t("Saved crosshair"));
+            body += profile_preview(xh_local_profiles_[local_sel].profile.crosshair);
+            body += std::format(
+                "<div class='es-muted' style='font-size:12px;'>{}</div>",
+                markup(xh_local_profiles_[local_sel].profile.name));
+        }
         body += "</div><div class='st-col'>";
 
         body += "<div class='st-row'><span class='st-row-label es-text'>" +
@@ -386,6 +441,51 @@ void PlayerScreens::update_settings()
                 "<button action='xh-preset' index='{}' class='es-control {}'>{}</button>",
                 i, selected ? "es-red-wash" : "", t(preset.name));
         }
+        body += "</div></div>";
+
+        bool multi_account = false;
+        for (std::size_t i = 1; i < xh_local_profiles_.size(); ++i) {
+            if (xh_local_profiles_[i].account != xh_local_profiles_[i - 1].account) {
+                multi_account = true;
+                break;
+            }
+        }
+        body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
+                            t("Saved VALORANT crosshairs"));
+        if (xh_local_profiles_.empty()) {
+            body += std::format("<p class='es-muted'>{}</p>",
+                                t("No saved crosshairs found. Play VALORANT once or import its settings."));
+        } else {
+            body += "<div class='xh-picker'>";
+            for (std::size_t i = 0; i < xh_local_profiles_.size(); ++i) {
+                const auto& entry = xh_local_profiles_[i];
+                std::string label = markup(entry.profile.name);
+                if (multi_account) {
+                    label += std::format("<span class='es-muted'> | {}</span>",
+                                         markup(entry.account.substr(0, 8)));
+                }
+                if (entry.profile.active) {
+                    label += std::format("<span class='es-red'> ({})</span>", t("active"));
+                }
+                body += std::format(
+                    "<button action='xh-local-pick' index='{}' class='xh-pick es-control {}'>{}</button>",
+                    i, int(i) == local_sel ? "es-red-wash" : "", label);
+            }
+            body += "</div>";
+            body += "<div class='st-row'><span class='st-row-label es-text'>" +
+                t("Selected profile") + "</span><div class='st-seg'>";
+            body += std::format(
+                "<button action='xh-local-apply' index='{}' class='es-primary' {}>{}</button>",
+                local_sel, local_sel < 0 ? "disabled" : "", t("Apply crosshair"));
+            body += "</div></div>";
+        }
+        if (!xh_local_status_.empty()) {
+            body += std::format("<p class='es-amber'>{}</p>", markup(xh_local_status_));
+        }
+        body += "<div class='st-row'><span class='st-row-label es-text'>" +
+            t("Local profiles") + "</span><div class='st-seg'>";
+        body += std::format("<button action='xh-local-refresh' class='es-control'>{}</button>",
+                            t("Refresh"));
         body += "</div></div>";
 
         if (is_sniper) {
@@ -1143,6 +1243,23 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "xh-err") {
         xh_err_preview_ = !xh_err_preview_;
+        return true;
+    }
+    if (action == "xh-local-pick" && index >= 0 &&
+        std::size_t(index) < xh_local_profiles_.size()) {
+        xh_local_selected_ = index;
+        return true;
+    }
+    if (action == "xh-local-refresh") {
+        xh_local_loaded_ = false;
+        return true;
+    }
+    if (action == "xh-local-apply" && index >= 0 &&
+        std::size_t(index) < xh_local_profiles_.size()) {
+        s.crosshair = xh_local_profiles_[index].profile.crosshair;
+        xh_scope_ = "primary";
+        num_edit_field_.clear();
+        menus_.save();
         return true;
     }
     if (action == "xh-preset" && index >= 0 && unsigned(index) < std::size(crosshair_presets)) {
