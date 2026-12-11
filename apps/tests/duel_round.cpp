@@ -2187,9 +2187,16 @@ TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
         return;
     }
     const auto rules = net::network_movement_rules();
+    const auto eye = [&](sim::Vec3 feet) {
+        sim::PlayerState p;
+        p.position = feet;
+        return rules.interpolate(p, p, 1).eye;
+    };
     const std::set<std::string, std::less<>> allowlist{};
     int total = 0;
     int passed = 0;
+    int blocked = 0;
+    int peeked = 0;
     std::vector<std::string> failures;
     for (const auto id : net::duel_map_ids()) {
         const auto draftFile = root / "data/duels" / (std::string(id) + ".draft.json");
@@ -2217,12 +2224,28 @@ TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
                     failures.push_back(msg);
                 }
             });
+        for (const auto& setup : list.scenes) {
+            for (int slot = 0; slot < 2; ++slot) {
+                const auto center = (setup.sides[slot].low + setup.sides[slot].high) * 0.5;
+                const auto other = (setup.sides[1 - slot].low + setup.sides[1 - slot].high) * 0.5;
+                if (net::duel_visible(movement.projectiles, eye(center), eye(other))) continue;
+                ++blocked;
+                if (net::duel_visible(movement.projectiles, eye(setup.sides[slot].peek),
+                                      eye(other))) {
+                    ++peeked;
+                }
+            }
+        }
         passed += static_cast<int>(list.scenes.size());
     }
     MESSAGE("Draft scenes passed: ", passed, " / ", total);
+    MESSAGE("Draft peeks see the enemy: ", peeked, " / ", blocked);
     CHECK(total == 143);
     CHECK(failures.empty());
     CHECK(passed == total);
+    // Most scenes are a short strafe. Keep the computed peek usable for at least 95 percent
+    // of the sides that spawn behind cover.
+    CHECK(peeked * 20 >= blocked * 19);
 }
 
 TEST_CASE("Duel survivor keeps moving through death and result until next freeze")
