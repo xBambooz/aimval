@@ -227,15 +227,24 @@ struct BatchProgress {
                 speed_bytes = net;
             }
             percent = total_bytes ? static_cast<int>(std::min<std::uint64_t>(100, (done * 100) / total_bytes)) : 100;
-            const double done_mb = static_cast<double>(done) / (1024.0 * 1024.0);
-            const double total_mb = static_cast<double>(total_bytes) / (1024.0 * 1024.0);
-            wchar_t buffer[160]{};
-            if (net > 0 && mb_per_sec >= 0.05) {
-                std::swprintf(buffer, std::size(buffer), L"%ls %d%% (%.1f / %.1f MB, %.1f MB/s)",
-                              label.c_str(), percent, done_mb, total_mb, mb_per_sec);
+            // Sizes use GB once the batch passes 1 GB so the line stays short.
+            const bool gigabytes = total_bytes >= (1ull << 30);
+            const double unit = gigabytes ? 1024.0 * 1024.0 * 1024.0 : 1024.0 * 1024.0;
+            const double done_size = static_cast<double>(done) / unit;
+            const double total_size = static_cast<double>(total_bytes) / unit;
+            const auto unit_name = gigabytes ? L"GB" : L"MB";
+            wchar_t buffer[200]{};
+            if (total_bytes > 0 && done >= total_bytes) {
+                // Every byte is in; workers are unpacking and checking the last files.
+                std::swprintf(buffer, std::size(buffer), L"Verifying files");
+            } else if (net > 0 && mb_per_sec >= 0.05) {
+                std::swprintf(buffer, std::size(buffer), L"%ls %d%%   %.*f of %.*f %ls   %.1f MB/s",
+                              label.c_str(), percent, gigabytes ? 2 : 0, done_size,
+                              gigabytes ? 2 : 0, total_size, unit_name, mb_per_sec);
             } else if (total_bytes > 0) {
-                std::swprintf(buffer, std::size(buffer), L"%ls %d%% (%.1f / %.1f MB)",
-                              label.c_str(), percent, done_mb, total_mb);
+                std::swprintf(buffer, std::size(buffer), L"%ls %d%%   %.*f of %.*f %ls",
+                              label.c_str(), percent, gigabytes ? 2 : 0, done_size,
+                              gigabytes ? 2 : 0, total_size, unit_name);
             } else {
                 std::swprintf(buffer, std::size(buffer), L"%ls %d%%", label.c_str(), percent);
             }
@@ -251,6 +260,8 @@ struct DownloadItem {
     fs::path reuse;
     std::string_view commit;
     bool shared_content{};
+    // The last item of its hash group moves the cached download into place instead of copying.
+    bool take_cache{};
 };
 
 void obtain_one(const Options& options, DownloadSession& session, const DownloadItem& item,
@@ -271,13 +282,20 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
         batch.emit();
         return;
     }
-    const auto install_copy = [&](const fs::path& source) {
+    // Returns true when the file was moved, which keeps the bytes that were just verified.
+    const auto install_copy = [&](const fs::path& source, bool move = false) {
         std::optional<InstalledFilesLock> lock;
         if (item.shared_content) {
             lock.emplace();
             lock_content(*lock, update, headless, {}, &cancel);
         }
+        if (move) {
+            std::error_code error;
+            fs::rename(source, item.target, error);
+            if (!error) return true;
+        }
         fs::copy_file(source, item.target, fs::copy_options::overwrite_existing);
+        return false;
     };
     const auto cache = options.root / L"downloads";
     const auto complete = cache / file.hash;
@@ -292,6 +310,10 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
     if (!matches(complete, file, blob)) {
         if (blob && !options.mirror.empty()) {
             fs::copy_file(options.mirror / file.path, partial, fs::copy_options::overwrite_existing);
+            if (!matches(partial, file, blob)) {
+                fs::remove(partial);
+                throw std::runtime_error("Hash mismatch for " + file.path + ". Retry the download.");
+            }
         } else if (!matches(partial, file, blob)) {
             std::error_code error;
             if (fs::file_size(partial, error) >= file.size && !error) fs::remove(partial);
@@ -339,15 +361,15 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
                 }
             }
             if (!unpacked) fetch(url, partial, file.size);
-        }
-        if (!matches(partial, file, blob)) {
-            fs::remove(partial);
-            throw std::runtime_error("Hash mismatch for " + file.path + ". Retry the download.");
+            // An unpacked copy was hashed right after unpacking; hashing it again only stalls.
+            if (!unpacked && !matches(partial, file, blob)) {
+                fs::remove(partial);
+                throw std::runtime_error("Hash mismatch for " + file.path + ". Retry the download.");
+            }
         }
         replace_file(partial, complete);
     }
-    install_copy(complete);
-    verify_file(item.target, file, blob);
+    if (!install_copy(complete, item.take_cache)) verify_file(item.target, file, blob);
     credit(file.size);
     batch.emit();
 }
@@ -371,7 +393,12 @@ void obtain_batch(const Options& options, const std::vector<DownloadItem>& items
     std::mutex error_mutex;
     std::exception_ptr first_error;
 
+    std::atomic<std::size_t> active{workers};
     auto run = [&] {
+        struct Leave {
+            std::atomic<std::size_t>& count;
+            ~Leave() { count.fetch_sub(1, std::memory_order_release); }
+        } leave{active};
         try {
             DownloadSession session;
             for (;;) {
@@ -383,7 +410,10 @@ void obtain_batch(const Options& options, const std::vector<DownloadItem>& items
                     if (cancel.load(std::memory_order_relaxed)) return;
                     try {
                         if (update.cancelled) throw std::runtime_error("Update cancelled.");
-                        obtain_one(options, session, *item, batch, cancel, pause, update, headless);
+                        session.background = update.override_wait.load();
+                        auto current = *item;
+                        current.take_cache = item == group.back();
+                        obtain_one(options, session, current, batch, cancel, pause, update, headless);
                     } catch (const HttpAccessDenied&) {
                         throw;
                     } catch (const std::exception& error) {
@@ -403,6 +433,12 @@ void obtain_batch(const Options& options, const std::vector<DownloadItem>& items
     std::vector<std::jthread> threads;
     threads.reserve(workers);
     for (std::size_t i = 0; i < workers; ++i) threads.emplace_back(run);
+    // Workers report only when bytes arrive. Unpacking and hashing a large file is silent, so
+    // this thread refreshes the line and lets the speed fall instead of freezing, then jumping.
+    while (active.load(std::memory_order_acquire) > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        batch.emit();
+    }
     for (auto& thread : threads) thread.join();
     batch.emit(true);
     if (first_error) std::rethrow_exception(first_error);
@@ -417,7 +453,8 @@ void obtain(const Options& options, const File& file, const fs::path& target,
     std::atomic<bool> cancel{false};
     fs::create_directories(options.root / L"downloads");
     fs::create_directories(target.parent_path());
-    obtain_one(options, session, DownloadItem{&file, target, {}, {}},
+    session.background = update.override_wait.load();
+    obtain_one(options, session, DownloadItem{&file, target, {}, {}, false, true},
                batch, cancel, pause, update, headless);
     std::error_code ignored;
     fs::remove(options.root / L"downloads" / file.hash, ignored);

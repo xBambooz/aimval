@@ -6,6 +6,7 @@
 
 #include <array>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 
@@ -112,7 +113,8 @@ void DownloadSession::download(std::wstring_view url, std::wstring_view access_k
                                const std::function<void(std::uint64_t, std::uint64_t)>& progress,
                                const std::atomic<bool>* cancel, const UpdatePause& pause,
                                std::wstring_view dev_access) {
-    const BackgroundThread background;
+    std::optional<BackgroundThread> background_mode;
+    if (background) background_mode.emplace();
     const auto check_cancel = [&] {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
             throw std::runtime_error("Download cancelled");

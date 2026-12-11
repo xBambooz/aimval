@@ -69,6 +69,10 @@ public:
                   const UpdatePause& pause = {},
                   std::wstring_view dev_access = {});
 
+    // Lowers CPU and disk priority. Set only while the player updates with VALORANT running:
+    // background I/O priority otherwise starves the writes and stalls the download.
+    bool background{};
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
