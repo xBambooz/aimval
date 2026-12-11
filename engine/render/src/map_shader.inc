@@ -197,9 +197,10 @@ float3 illuminate(Pixel input, float3 normal, float3 geometric) {
         LocalLight light = lights[i];
         float3 toLight = light.positionRadius.xyz - input.world;
         float d2 = dot(toLight, toLight);
-        float3 direction = toLight * rsqrt(max(d2, 1e-8));
         float ratio = d2 * light.positionRadius.w;
-        float attenuation = saturate(1 - ratio * ratio);
+        if (ratio >= 1.0) continue;
+        float3 direction = toLight * rsqrt(max(d2, 1e-8));
+        float attenuation = 1 - ratio * ratio;
         attenuation *= attenuation / max(d2, .01);
         if (light.directionOuter.w >= 0) {
             float cone = dot(direction, light.directionOuter.xyz);
@@ -259,9 +260,10 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
         LocalLight local = lights[i];
         float3 toLight = local.positionRadius.xyz - input.world;
         float d2 = dot(toLight, toLight);
-        float3 direction = toLight * rsqrt(max(d2, 1e-8));
         float ratio = d2 * local.positionRadius.w;
-        float attenuation = saturate(1 - ratio * ratio);
+        if (ratio >= 1.0) continue;
+        float3 direction = toLight * rsqrt(max(d2, 1e-8));
+        float attenuation = 1 - ratio * ratio;
         attenuation *= attenuation / max(d2, .01);
         if (local.directionOuter.w >= 0) {
             float cone = dot(direction, local.directionOuter.xyz);
