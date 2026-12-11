@@ -755,6 +755,10 @@ struct DrillRound::State {
         return window > 0 && lastKill >= 0 && tick >= lastKill && tick - lastKill <= window;
     }
 
+    // port: app/site/next/js/CnrSARj_.js (reynaProtected damage gate) @c47634e6.
+    // Dismiss is invulnerable: incoming damage reads zero while it is active.
+    [[nodiscard]] bool dismissing() const { return ability_protected(ability, tick); }
+
     // Armor first, then health; returns the damage dealt.
     double take_damage(double raw)
     {
@@ -828,7 +832,7 @@ struct DrillRound::State {
             } else if (post_kill_grace()) {
                 record_enemy_shot(traded_miss(std::move(held.shot), 2));
             } else {
-                held.shot.damage = take_damage(held.shot.damage);
+                held.shot.damage = take_damage(dismissing() ? 0.0 : held.shot.damage);
                 record_enemy_shot(std::move(held.shot));
             }
         }
@@ -902,7 +906,8 @@ struct DrillRound::State {
             if (!shot.trace) {
                 shot.trace = hitscan(projectiles, weapons, botWeapon, shot.origin, shot.direction, {});
             }
-            if (shot.hit && shot.damage > 0 && lethalGraceOn && health > 0 && !mimic(bot)) {
+            if (shot.hit && shot.damage > 0 && !dismissing() && lethalGraceOn && health > 0
+                && !mimic(bot)) {
                 const double absorbed = std::min(armor, shot.damage * armorAbsorb);
                 if (shot.damage - absorbed >= health) {
                     if (post_kill_grace()) {
@@ -914,7 +919,7 @@ struct DrillRound::State {
                 }
             }
             if (shot.hit) {
-                shot.damage = take_damage(shot.damage);
+                shot.damage = take_damage(dismissing() ? 0.0 : shot.damage);
             }
             record_enemy_shot(std::move(shot));
         }

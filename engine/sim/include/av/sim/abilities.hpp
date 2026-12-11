@@ -370,6 +370,10 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
 [[nodiscard]] AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
                                        std::int64_t tick);
 
+// port: app/site/local/reyna-kit.mjs (reynaProtected) @c47634e6
+// Dismiss makes the player immune to every damage instance while it is active.
+[[nodiscard]] bool ability_protected(const AbilityState& state, std::int64_t tick);
+
 // Convenience for a player simulation driven by a button bitfield (Duel bot). Ability
 // bits sit above the movement bits so a Duel bot can emit them without a new protocol.
 inline constexpr std::uint32_t abilityButtonC = 1u << 8;
