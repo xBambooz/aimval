@@ -400,9 +400,9 @@ TEST_CASE("Playfix wall impact normals and round-scoped effects follow a resolve
     REQUIRE(effects.tracers().size() == 1);
     CHECK(effects.tracers().front().start.x > 0);
     CHECK(effects.tracers().front().end == pellet.first->point);
-    effects.expire(1.05);
+    effects.expire(1.55);
     CHECK(effects.tracers().size() == 1);
-    effects.expire(1.11);
+    effects.expire(1.61);
     CHECK(effects.tracers().empty());
     REQUIRE(effects.decals().size() == 1);
 
@@ -494,9 +494,10 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
                               "arena-fresh.ppm");
     const auto impact = render({}, effects.decals(), session.result().time, nullptr);
     session.advance(.2, nullptr);
-    const auto persistent = render(effects.tracers(), effects.decals(), session.result().time,
+    const auto persistent = render({}, effects.decals(), session.result().time,
                                    "arena-persistent.ppm");
-    REQUIRE(effects.tracers().empty());
+    // The data tracer lives 0.6 s, so it is still alive here; the decal outlives the frame.
+    CHECK(effects.tracers().size() == 1);
     CHECK(std::ranges::count_if(fresh, [&, i = std::size_t{}](auto channel) mutable {
         return channel > impact[i++] + 30;
     }) > 10);
@@ -798,6 +799,65 @@ TEST_CASE("Advanced tracer styles, cadence and fade")
     CHECK(segment.head == doctest::Approx(20));
     CHECK(segment.tail == doctest::Approx(8));
     CHECK(segment.opacity == doctest::Approx(.25));
+}
+
+TEST_CASE("Default tracers load the Valorant data look")
+{
+    const auto catalog = TracerCatalog::load(source / "data/tracers/tracers.json");
+    const auto* vandal = catalog.weapon_style("vandal");
+    REQUIRE(vandal);
+    CHECK(vandal->id == "tracer-1p");
+    CHECK(vandal->lifetime == doctest::Approx(.6));
+    CHECK(vandal->width == doctest::Approx(.02));
+    CHECK(vandal->start_alpha[0] == doctest::Approx(.8));
+    CHECK(vandal->start_alpha[1] == doctest::Approx(1));
+    const auto first = tracer_color_at(*vandal, 0);
+    CHECK(first[0] == doctest::Approx(15));
+    CHECK(first[1] == doctest::Approx(3));
+    CHECK(first[2] == doctest::Approx(.3));
+    const std::array<double, 5> cycle{1, .1, .02, .02, 1};
+    for (unsigned shot = 0; shot < cycle.size(); ++shot)
+        CHECK(TracerCatalog::intensity(*vandal, shot) == doctest::Approx(cycle[shot]));
+    const auto* semi = catalog.weapon_style("classic");
+    REQUIRE(semi);
+    for (unsigned shot = 0; shot < 6; ++shot)
+        CHECK(TracerCatalog::intensity(*semi, shot) == 1);
+    const auto* prelude = catalog.skin_style("prelude-chaos-vandal-white", "vandal");
+    REQUIRE(prelude);
+    CHECK(prelude->id == "prelude-v2-1p");
+    CHECK(prelude->lifetime == doctest::Approx(.6));
+    CHECK(prelude->width == doctest::Approx(.015));
+    const auto* enemy = catalog.enemy_style();
+    REQUIRE(enemy);
+    CHECK(enemy->view_3p);
+    CHECK(enemy->lifetime == doctest::Approx(.05));
+    CHECK(enemy->width == doctest::Approx(.08));
+    CHECK(enemy->start_alpha[0] == doctest::Approx(.5));
+    CHECK(enemy->start_alpha[1] == doctest::Approx(.8));
+}
+
+TEST_CASE("Default tracers give enemies the 3P look whatever the local skin")
+{
+    DrillShotEffects effects;
+    effects.load_tracers(source / "data/tracers/tracers.json");
+    PelletResult pellet;
+    pellet.direction = {0, 0, -1};
+    pellet.range = 40;
+    effects.add(std::span(&pellet, 1), {}, .5, false, {}, "vandal",
+                "prelude-chaos-vandal-white", 0, 0);
+    REQUIRE(effects.tracers().size() == 1);
+    REQUIRE(effects.tracers().front().style);
+    CHECK(effects.tracers().front().style->id == "prelude-v2-1p");
+    effects.add_remote(pellet, .6, 3);
+    REQUIRE(effects.tracers().size() == 2);
+    const auto& remote = effects.tracers().back();
+    REQUIRE(remote.style);
+    CHECK(remote.style->view_3p);
+    CHECK(remote.style->lifetime == doctest::Approx(.05));
+    effects.expire(.7);
+    CHECK(effects.tracers().size() == 1);
+    effects.expire(1.2);
+    CHECK(effects.tracers().empty());
 }
 
 TEST_CASE("Shooting error graph keeps the latest 30 shots and steps the scale")

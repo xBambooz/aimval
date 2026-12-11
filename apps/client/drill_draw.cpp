@@ -836,13 +836,32 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
             ribbon(line, cyan * b_start, cyan * b_end, .95f, side, 2.5);
         }
     }
+    tracer_mesh_.clear();
+    const auto tracer_vertex = [&](const Vec3& p, const Vec3& color, float alpha) {
+        tracer_mesh_.push_back({{float(p.x), float(p.y), float(p.z)},
+                                {float(color.x), float(color.y), float(color.z), alpha}});
+    };
     for (const auto& tracer : tracers) {
         auto start = tracer.start;
         auto end = tracer.end;
         Vec3 color{1, .72, .35};
         double half_width = .009;
         const double age = seconds - tracer.seconds;
-        float opacity = float(std::clamp(1 - age / DrillShotEffects::tracer_lifetime, 0., 1.));
+        double lifetime = DrillShotEffects::tracer_lifetime;
+        float opacity = float(std::clamp(1 - age / lifetime, 0., 1.));
+        const bool profiled = tracer.style && !tracer.look;
+        if (profiled) {
+            const auto& style = *tracer.style;
+            lifetime = style.lifetime;
+            if (age < 0 || age >= lifetime) continue;
+            const auto delta = end - start;
+            if (glm::length(delta) < .001) continue;
+            const auto scale = tracer_color_at(style, age);
+            color = Vec3(style.start_color[0] * scale[0], style.start_color[1] * scale[1],
+                         style.start_color[2] * scale[2]) * std::max(style.multiplier, .0001);
+            half_width = style.width * .5;
+            opacity = std::clamp(tracer.alpha_scale * float(tracer_alpha_at(style, age)), 0.f, 1.f);
+        }
         if (tracer.look) {
             const auto& look = *tracer.look;
             const auto delta = end - start;
@@ -887,6 +906,30 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                     sample(along[u], across[v]);
                     sample(along[u], across[v - 1]);
                 }
+            }
+            continue;
+        }
+        if (profiled) {
+            // GradientDouble profile: soft edges across the beam, no taper along it.
+            constexpr int columns = 6;
+            const auto normal = glm::normalize(side);
+            const auto weight = [](double v) {
+                return float(std::pow(std::cos(v * std::numbers::pi / 2), .6));
+            };
+            for (int i = 0; i < columns; ++i) {
+                const double a = (double(i) / columns) * 2 - 1;
+                const double b = (double(i + 1) / columns) * 2 - 1;
+                const Vec3 p0 = start + normal * (half_width * a);
+                const Vec3 p1 = start + normal * (half_width * b);
+                const Vec3 p2 = end + normal * (half_width * b);
+                const Vec3 p3 = end + normal * (half_width * a);
+                const float a0 = opacity * weight(a), a1 = opacity * weight(b);
+                tracer_vertex(p0, color, a0);
+                tracer_vertex(p1, color, a1);
+                tracer_vertex(p2, color, a1);
+                tracer_vertex(p0, color, a0);
+                tracer_vertex(p2, color, a1);
+                tracer_vertex(p3, color, a0);
             }
             continue;
         }
@@ -978,6 +1021,12 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     (void)blind;
     if (!mesh_.empty()) {
         draw_geometry(context, target, depth, width, height, camera, true);
+    }
+    // Default tracers match bDisableDepthTest: after the other translucents, depth ignored.
+    if (!tracer_mesh_.empty()) {
+        draw_geometry(context, target, depth, width, height, camera, true, false,
+                      &tracer_mesh_, true);
+        tracer_mesh_.clear();
     }
     draw_impact_sprites(context, target, depth, width, height, camera, seconds, decals,
                         active_bursts);
@@ -1366,10 +1415,12 @@ void DrillDraw::draw_impact_sprites(ID3D11DeviceContext* context, ID3D11RenderTa
 
 void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                               ID3D11DepthStencilView* depth, unsigned width, unsigned height,
-                              const av::MapCamera& camera, bool effects, bool ssao)
+                              const av::MapCamera& camera, bool effects, bool ssao,
+                              const std::vector<Vertex>* mesh, bool no_depth)
 {
-    if (mesh_.size() > vertex_capacity_) {
-        vertex_capacity_ = static_cast<unsigned>(mesh_.size() * 2);
+    const auto& geometry = mesh ? *mesh : mesh_;
+    if (geometry.size() > vertex_capacity_) {
+        vertex_capacity_ = static_cast<unsigned>(geometry.size() * 2);
         const D3D11_BUFFER_DESC desc{vertex_capacity_ * static_cast<UINT>(sizeof(Vertex)),
             D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE};
         require(device_->CreateBuffer(&desc, nullptr, vertices_.ReleaseAndGetAddressOf()),
@@ -1378,7 +1429,7 @@ void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetVi
     D3D11_MAPPED_SUBRESOURCE mapping{};
     require(context->Map(vertices_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapping),
             "Map drill vertices");
-    std::memcpy(mapping.pData, mesh_.data(), mesh_.size() * sizeof(Vertex));
+    std::memcpy(mapping.pData, geometry.data(), geometry.size() * sizeof(Vertex));
     context->Unmap(vertices_.Get(), 0);
 
     const auto direction = av::map_forward(camera.yaw, camera.pitch);
@@ -1411,7 +1462,7 @@ void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetVi
     context->VSSetShader(vs_.Get(), nullptr, 0);
     context->VSSetConstantBuffers(0, 1, transform_.GetAddressOf());
     context->PSSetConstantBuffers(0, 1, transform_.GetAddressOf());
-    const auto count = static_cast<UINT>(mesh_.size());
+    const auto count = static_cast<UINT>(geometry.size());
     ID3D11ShaderResourceView* views[3]{};
     if (ssao) {
         const D3D11_VIEWPORT half_viewport{0, 0, float(arena_ao_.width), float(arena_ao_.height), 0, 1};
@@ -1438,7 +1489,7 @@ void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetVi
     const D3D11_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
     context->RSSetViewports(1, &viewport);
     context->OMSetRenderTargets(1, &target, depth);
-    context->OMSetDepthStencilState(effects ? effect_depth_.Get() : nullptr, 0);
+    context->OMSetDepthStencilState(effects ? (no_depth ? nullptr : effect_depth_.Get()) : nullptr, 0);
     context->PSSetShader(ps_.Get(), nullptr, 0);
     views[2] = constants.shadows.count ? ground_shadows_.view() : nullptr;
     context->PSSetShaderResources(12, 3, views);

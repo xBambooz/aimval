@@ -76,9 +76,14 @@ public:
     }
 
 private:
+    struct Vertex {
+        std::array<float, 3> position;
+        std::array<float, 4> color;
+    };
     void draw_geometry(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
                        unsigned width, unsigned height, const av::MapCamera&, bool effects,
-                       bool ssao = false);
+                       bool ssao = false, const std::vector<Vertex>* mesh = nullptr,
+                       bool no_depth = false);
     void draw_impact_sprites(ID3D11DeviceContext*, ID3D11RenderTargetView*,
                              ID3D11DepthStencilView*, unsigned width, unsigned height,
                              const av::MapCamera&, double seconds, std::span<const DrillDecal>,
@@ -91,10 +96,6 @@ private:
                              const av::MapCamera&);
     void draw_clouds(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
                      unsigned, unsigned, const av::MapCamera&, std::span<const CloudburstVisual>);
-    struct Vertex {
-        std::array<float, 3> position;
-        std::array<float, 4> color;
-    };
     struct SpriteVertex {
         std::array<float, 3> position;
         std::array<float, 2> uv;
@@ -156,6 +157,7 @@ private:
     unsigned cloud_vertex_count_{};
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> arena_depth_;
     std::vector<Vertex> mesh_;
+    std::vector<Vertex> tracer_mesh_;
     std::unordered_map<std::uint64_t, av::sim::Vec3> resolved_tracers_;
     std::vector<av::sim::Vec3> cloud_trail_;
     unsigned vertex_capacity_{}, arena_width_{}, arena_height_{};
