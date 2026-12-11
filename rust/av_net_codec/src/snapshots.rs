@@ -6,7 +6,7 @@ use crate::transport::{Tick, MAX_SEALED_BODY};
 use bytes::{Buf, BufMut, BytesMut};
 
 pub const ROOM_CAPACITY: usize = 2;
-pub const PLAYER_FIELD_COUNT: usize = 32;
+pub const PLAYER_FIELD_COUNT: usize = 40;
 pub const MISSING_REACTION: u32 = 0xffff_ffff;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,6 +43,14 @@ pub struct PlayerState {
     pub hit_tag_type: i8,
     pub hit_tag_elapsed: f64,
     pub in_kill_volume: bool,
+    pub rope_index: i16,
+    pub rope_t: f64,
+    pub rope_ticks: u32,
+    pub rope_offset_x: f64,
+    pub rope_offset_y: f64,
+    pub rope_offset_z: f64,
+    pub rope_speed: f64,
+    pub rope_pull: f64,
     pub weapon: WeaponSnapshot,
 }
 
@@ -64,6 +72,14 @@ impl Default for PlayerState {
             hit_tag_type: -1,
             hit_tag_elapsed: 0.0,
             in_kill_volume: false,
+            rope_index: -1,
+            rope_t: 0.0,
+            rope_ticks: 1 << 24,
+            rope_offset_x: 0.0,
+            rope_offset_y: 0.0,
+            rope_offset_z: 0.0,
+            rope_speed: 0.0,
+            rope_pull: 0.0,
             weapon: WeaponSnapshot::default(),
         }
     }
@@ -198,144 +214,178 @@ fn put_f64_if_changed(
     buf: &mut BytesMut,
     val: f64,
     prev: f64,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_u64_le(val.to_bits());
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
 }
 
 fn put_u64_if_changed(
     buf: &mut BytesMut,
     val: u64,
     prev: u64,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_u64_le(val);
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
 }
 
 fn put_u32_if_changed(
     buf: &mut BytesMut,
     val: u32,
     prev: u32,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_u32_le(val);
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
 }
 
 fn put_u16_if_changed(
     buf: &mut BytesMut,
     val: u16,
     prev: u16,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_u16_le(val);
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
 }
 
 fn put_u8_if_changed(
     buf: &mut BytesMut,
     val: u8,
     prev: u8,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_u8(val);
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
 }
 
 fn put_i8_if_changed(
     buf: &mut BytesMut,
     val: i8,
     prev: i8,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_i8(val);
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
+}
+
+fn put_i16_if_changed(
+    buf: &mut BytesMut,
+    val: i16,
+    prev: i16,
+    mask: &mut Mask,
+) {
+    if val != prev {
+        buf.put_i16_le(val);
+        mask.set();
+    }
+    mask.bit += 1;
 }
 
 fn put_bool_if_changed(
     buf: &mut BytesMut,
     val: bool,
     prev: bool,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
     if val != prev {
         buf.put_u8(u8::from(val));
-        *mask |= *bit;
+        mask.set();
     }
-    *bit <<= 1;
+    mask.bit += 1;
+}
+
+/// Two mask words cover ROOM_CAPACITY players at PLAYER_FIELD_COUNT fields each.
+struct Mask {
+    words: [u64; 2],
+    bit: usize,
+}
+
+impl Mask {
+    fn new() -> Self {
+        Self { words: [0; 2], bit: 0 }
+    }
+
+    fn set(&mut self) {
+        self.words[self.bit / 64] |= 1u64 << (self.bit % 64);
+    }
+
+    fn take(&mut self) -> bool {
+        let set = (self.words[self.bit / 64] & (1u64 << (self.bit % 64))) != 0;
+        self.bit += 1;
+        set
+    }
 }
 
 fn encode_player_delta(
     buf: &mut BytesMut,
     p: &PlayerState,
     prev: &PlayerState,
-    mask: &mut u64,
-    bit: &mut u64,
+    mask: &mut Mask,
 ) {
-    put_u64_if_changed(buf, p.id, prev.id, mask, bit);
-    put_f64_if_changed(buf, p.pos[0], prev.pos[0], mask, bit);
-    put_f64_if_changed(buf, p.pos[1], prev.pos[1], mask, bit);
-    put_f64_if_changed(buf, p.pos[2], prev.pos[2], mask, bit);
-    put_f64_if_changed(buf, p.vel[0], prev.vel[0], mask, bit);
-    put_f64_if_changed(buf, p.vel[1], prev.vel[1], mask, bit);
-    put_f64_if_changed(buf, p.vel[2], prev.vel[2], mask, bit);
-    put_f64_if_changed(buf, p.yaw, prev.yaw, mask, bit);
-    put_f64_if_changed(buf, p.pitch, prev.pitch, mask, bit);
-    put_f64_if_changed(buf, p.crouch_amount, prev.crouch_amount, mask, bit);
-    put_bool_if_changed(buf, p.grounded, prev.grounded, mask, bit);
-    put_u64_if_changed(buf, p.stationary_ticks, prev.stationary_ticks, mask, bit);
-    put_f64_if_changed(buf, p.jump_start_y, prev.jump_start_y, mask, bit);
-    put_f64_if_changed(buf, p.jump_high_y, prev.jump_high_y, mask, bit);
-    put_f64_if_changed(buf, p.land_slow_elapsed, prev.land_slow_elapsed, mask, bit);
-    put_f64_if_changed(buf, p.land_slow_intensity, prev.land_slow_intensity, mask, bit);
-    put_i8_if_changed(buf, p.hit_tag_type, prev.hit_tag_type, mask, bit);
-    put_f64_if_changed(buf, p.hit_tag_elapsed, prev.hit_tag_elapsed, mask, bit);
-    put_bool_if_changed(buf, p.in_kill_volume, prev.in_kill_volume, mask, bit);
-    put_u8_if_changed(buf, p.weapon.stance, prev.weapon.stance, mask, bit);
-    put_u8_if_changed(buf, p.weapon.slot, prev.weapon.slot, mask, bit);
-    put_u8_if_changed(buf, p.weapon.zoom, prev.weapon.zoom, mask, bit);
-    put_u8_if_changed(buf, p.weapon.burst, prev.weapon.burst, mask, bit);
-    put_u16_if_changed(buf, p.weapon.magazine, prev.weapon.magazine, mask, bit);
-    put_u16_if_changed(buf, p.weapon.ads, prev.weapon.ads, mask, bit);
-    put_u16_if_changed(buf, p.weapon.reload, prev.weapon.reload, mask, bit);
-    put_u16_if_changed(buf, p.weapon.equip, prev.weapon.equip, mask, bit);
-    put_u16_if_changed(buf, p.weapon.zoom_lock, prev.weapon.zoom_lock, mask, bit);
-    put_u16_if_changed(buf, p.weapon.health, prev.weapon.health, mask, bit);
-    put_u16_if_changed(buf, p.weapon.armor, prev.weapon.armor, mask, bit);
-    put_u32_if_changed(buf, p.weapon.magazines, prev.weapon.magazines, mask, bit);
-    put_u16_if_changed(buf, p.weapon.fire_age, prev.weapon.fire_age, mask, bit);
+    put_u64_if_changed(buf, p.id, prev.id, mask);
+    put_f64_if_changed(buf, p.pos[0], prev.pos[0], mask);
+    put_f64_if_changed(buf, p.pos[1], prev.pos[1], mask);
+    put_f64_if_changed(buf, p.pos[2], prev.pos[2], mask);
+    put_f64_if_changed(buf, p.vel[0], prev.vel[0], mask);
+    put_f64_if_changed(buf, p.vel[1], prev.vel[1], mask);
+    put_f64_if_changed(buf, p.vel[2], prev.vel[2], mask);
+    put_f64_if_changed(buf, p.yaw, prev.yaw, mask);
+    put_f64_if_changed(buf, p.pitch, prev.pitch, mask);
+    put_f64_if_changed(buf, p.crouch_amount, prev.crouch_amount, mask);
+    put_bool_if_changed(buf, p.grounded, prev.grounded, mask);
+    put_u64_if_changed(buf, p.stationary_ticks, prev.stationary_ticks, mask);
+    put_f64_if_changed(buf, p.jump_start_y, prev.jump_start_y, mask);
+    put_f64_if_changed(buf, p.jump_high_y, prev.jump_high_y, mask);
+    put_f64_if_changed(buf, p.land_slow_elapsed, prev.land_slow_elapsed, mask);
+    put_f64_if_changed(buf, p.land_slow_intensity, prev.land_slow_intensity, mask);
+    put_i8_if_changed(buf, p.hit_tag_type, prev.hit_tag_type, mask);
+    put_f64_if_changed(buf, p.hit_tag_elapsed, prev.hit_tag_elapsed, mask);
+    put_bool_if_changed(buf, p.in_kill_volume, prev.in_kill_volume, mask);
+    put_i16_if_changed(buf, p.rope_index, prev.rope_index, mask);
+    put_f64_if_changed(buf, p.rope_t, prev.rope_t, mask);
+    put_u32_if_changed(buf, p.rope_ticks, prev.rope_ticks, mask);
+    put_f64_if_changed(buf, p.rope_offset_x, prev.rope_offset_x, mask);
+    put_f64_if_changed(buf, p.rope_offset_y, prev.rope_offset_y, mask);
+    put_f64_if_changed(buf, p.rope_offset_z, prev.rope_offset_z, mask);
+    put_f64_if_changed(buf, p.rope_speed, prev.rope_speed, mask);
+    put_f64_if_changed(buf, p.rope_pull, prev.rope_pull, mask);
+    put_u8_if_changed(buf, p.weapon.stance, prev.weapon.stance, mask);
+    put_u8_if_changed(buf, p.weapon.slot, prev.weapon.slot, mask);
+    put_u8_if_changed(buf, p.weapon.zoom, prev.weapon.zoom, mask);
+    put_u8_if_changed(buf, p.weapon.burst, prev.weapon.burst, mask);
+    put_u16_if_changed(buf, p.weapon.magazine, prev.weapon.magazine, mask);
+    put_u16_if_changed(buf, p.weapon.ads, prev.weapon.ads, mask);
+    put_u16_if_changed(buf, p.weapon.reload, prev.weapon.reload, mask);
+    put_u16_if_changed(buf, p.weapon.equip, prev.weapon.equip, mask);
+    put_u16_if_changed(buf, p.weapon.zoom_lock, prev.weapon.zoom_lock, mask);
+    put_u16_if_changed(buf, p.weapon.health, prev.weapon.health, mask);
+    put_u16_if_changed(buf, p.weapon.armor, prev.weapon.armor, mask);
+    put_u32_if_changed(buf, p.weapon.magazines, prev.weapon.magazines, mask);
+    put_u16_if_changed(buf, p.weapon.fire_age, prev.weapon.fire_age, mask);
 }
 
-fn get_f64_if_set(rest: &mut &[u8], val: &mut f64, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_f64_if_set(rest: &mut &[u8], val: &mut f64, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -350,9 +400,8 @@ fn get_f64_if_set(rest: &mut &[u8], val: &mut f64, mask: &mut u64) -> bool {
     true
 }
 
-fn get_u64_if_set(rest: &mut &[u8], val: &mut u64, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_u64_if_set(rest: &mut &[u8], val: &mut u64, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -363,9 +412,8 @@ fn get_u64_if_set(rest: &mut &[u8], val: &mut u64, mask: &mut u64) -> bool {
     true
 }
 
-fn get_u32_if_set(rest: &mut &[u8], val: &mut u32, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_u32_if_set(rest: &mut &[u8], val: &mut u32, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -376,9 +424,8 @@ fn get_u32_if_set(rest: &mut &[u8], val: &mut u32, mask: &mut u64) -> bool {
     true
 }
 
-fn get_u16_if_set(rest: &mut &[u8], val: &mut u16, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_u16_if_set(rest: &mut &[u8], val: &mut u16, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -389,9 +436,8 @@ fn get_u16_if_set(rest: &mut &[u8], val: &mut u16, mask: &mut u64) -> bool {
     true
 }
 
-fn get_u8_if_set(rest: &mut &[u8], val: &mut u8, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_u8_if_set(rest: &mut &[u8], val: &mut u8, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -402,9 +448,8 @@ fn get_u8_if_set(rest: &mut &[u8], val: &mut u8, mask: &mut u64) -> bool {
     true
 }
 
-fn get_i8_if_set(rest: &mut &[u8], val: &mut i8, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_i8_if_set(rest: &mut &[u8], val: &mut i8, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -415,9 +460,20 @@ fn get_i8_if_set(rest: &mut &[u8], val: &mut i8, mask: &mut u64) -> bool {
     true
 }
 
-fn get_bool_if_set(rest: &mut &[u8], val: &mut bool, mask: &mut u64) -> bool {
-    let set = (*mask & 1) != 0;
-    *mask >>= 1;
+fn get_i16_if_set(rest: &mut &[u8], val: &mut i16, mask: &mut Mask) -> bool {
+    let set = mask.take();
+    if !set {
+        return true;
+    }
+    if rest.len() < 2 {
+        return false;
+    }
+    *val = rest.get_i16_le();
+    true
+}
+
+fn get_bool_if_set(rest: &mut &[u8], val: &mut bool, mask: &mut Mask) -> bool {
+    let set = mask.take();
     if !set {
         return true;
     }
@@ -432,7 +488,7 @@ fn get_bool_if_set(rest: &mut &[u8], val: &mut bool, mask: &mut u64) -> bool {
     true
 }
 
-fn decode_player_delta(rest: &mut &[u8], p: &mut PlayerState, mask: &mut u64) -> bool {
+fn decode_player_delta(rest: &mut &[u8], p: &mut PlayerState, mask: &mut Mask) -> bool {
     let ok = get_u64_if_set(rest, &mut p.id, mask)
         && get_f64_if_set(rest, &mut p.pos[0], mask)
         && get_f64_if_set(rest, &mut p.pos[1], mask)
@@ -452,6 +508,14 @@ fn decode_player_delta(rest: &mut &[u8], p: &mut PlayerState, mask: &mut u64) ->
         && get_i8_if_set(rest, &mut p.hit_tag_type, mask)
         && get_f64_if_set(rest, &mut p.hit_tag_elapsed, mask)
         && get_bool_if_set(rest, &mut p.in_kill_volume, mask)
+        && get_i16_if_set(rest, &mut p.rope_index, mask)
+        && get_f64_if_set(rest, &mut p.rope_t, mask)
+        && get_u32_if_set(rest, &mut p.rope_ticks, mask)
+        && get_f64_if_set(rest, &mut p.rope_offset_x, mask)
+        && get_f64_if_set(rest, &mut p.rope_offset_y, mask)
+        && get_f64_if_set(rest, &mut p.rope_offset_z, mask)
+        && get_f64_if_set(rest, &mut p.rope_speed, mask)
+        && get_f64_if_set(rest, &mut p.rope_pull, mask)
         && get_u8_if_set(rest, &mut p.weapon.stance, mask)
         && get_u8_if_set(rest, &mut p.weapon.slot, mask)
         && get_u8_if_set(rest, &mut p.weapon.zoom, mask)
@@ -488,19 +552,19 @@ pub fn encode_snapshot(
     let mut body = BytesMut::with_capacity(512);
     let mask_index = body.len();
     body.put_u64_le(0);
+    body.put_u64_le(0);
 
-    let mut mask = 0u64;
-    let mut bit = 1u64;
+    let mut mask = Mask::new();
     for i in 0..ROOM_CAPACITY {
         encode_player_delta(
             &mut body,
             &snapshot.players[i],
             &prior_ref.players[i],
             &mut mask,
-            &mut bit,
         );
     }
-    body[mask_index..mask_index + 8].copy_from_slice(&mask.to_le_bytes());
+    body[mask_index..mask_index + 8].copy_from_slice(&mask.words[0].to_le_bytes());
+    body[mask_index + 8..mask_index + 16].copy_from_slice(&mask.words[1].to_le_bytes());
 
     if let Some(d) = &snapshot.duel {
         body.put_u8(d.phase as u8);
@@ -625,12 +689,18 @@ where
         return None;
     }
     let events = read_events(&mut rest, tick, generation)?;
-    if rest.len() < 8 {
+    if rest.len() < 16 {
         return None;
     }
-    let mut mask = rest.get_u64_le();
+    let mut mask = Mask::new();
+    mask.words[0] = rest.get_u64_le();
+    mask.words[1] = rest.get_u64_le();
     let total_bits = (PLAYER_FIELD_COUNT * ROOM_CAPACITY) as u32;
-    if total_bits < 64 && (mask >> total_bits) != 0 {
+    let used = total_bits.min(128) as usize;
+    if used >= 64 && (mask.words[1] >> (used - 64)) != 0 {
+        return None;
+    }
+    if used < 64 && (mask.words[0] >> used) != 0 {
         return None;
     }
     let prior = if baseline == 0 {
