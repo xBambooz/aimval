@@ -449,6 +449,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     overflow: hidden;
 }
 .loading-art img {
+    flex: none;
     height: 100%;
     width: auto;
 }

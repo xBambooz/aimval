@@ -187,6 +187,223 @@ TEST_CASE("Network movement rules match upstream for client and server")
     CHECK(ramp_speed(network) == doctest::Approx(ramp_speed(upstream)));
 }
 
+TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch holds")
+{
+    const auto profiles =
+        std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const std::array ranks{"iron", "bronze", "silver", "gold", "platinum", "diamond",
+                           "ascendant", "immortal", "radiant"};
+    int spray = 100;
+    double strafe = 0;
+    double crouch = 0;
+    double crouchHold = 10;
+    double strafeTime = 0;
+    for (const auto rank : ranks) {
+        CAPTURE(rank);
+        const auto profile = BotProfile::load(profiles, rank);
+        CHECK(profile.spray <= spray);
+        CHECK(profile.strafe >= strafe);
+        CHECK(profile.crouch >= crouch);
+        CHECK(profile.crouchHold.mean <= crouchHold);
+        CHECK(profile.strafeTime.mean >= strafeTime);
+        spray = profile.spray;
+        strafe = profile.strafe;
+        crouch = profile.crouch;
+        crouchHold = profile.crouchHold.mean;
+        strafeTime = profile.strafeTime.mean;
+    }
+    CHECK(spray == 3);
+    CHECK(strafe == 0.9);
+    CHECK(crouch == 0.36);
+}
+
+TEST_CASE("Duel bot walks a wide peek around a wall and fires")
+{
+    const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    const std::vector<sim::Triangle> collisionTriangles{
+        {{{-20, 0, -20}, {-20, 0, 20}, {20, 0, -20}}},
+        {{{-20, 0, 20}, {20, 0, 20}, {20, 0, -20}}},
+        {{{0, 0, -20}, {0, 4, -20}, {0, 0, 0}}},
+        {{{0, 4, -20}, {0, 4, 0}, {0, 0, 0}}},
+        // The wall faces both lanes so neither spawn can see through its back face.
+        {{{0, 0, -20}, {0, 0, 0}, {0, 4, -20}}},
+        {{{0, 4, -20}, {0, 0, 0}, {0, 4, 0}}},
+    };
+    std::vector<sim::ProjectileTriangle> projectileTriangles;
+    projectileTriangles.reserve(collisionTriangles.size());
+    for (const auto& tri : collisionTriangles) {
+        projectileTriangles.push_back({tri, sim::ShotSurface::concrete});
+    }
+    const auto map = std::make_shared<const MovementMap>(MovementMap{
+        sim::CollisionWorld(collisionTriangles), {}, sim::ProjectileWorld(projectileTriangles)});
+    auto rules = std::make_shared<DuelRules>(data / "rulesets");
+    const auto movement = network_movement_rules();
+    const sim::Vec3 attackerPos{-3.0, 0.0, -1.5};
+    const sim::Vec3 botPos{3.0, 0.0, -2.5};
+    const double attackerYaw =
+        std::atan2(-(botPos.x - attackerPos.x), -(botPos.z - attackerPos.z));
+    const double botYaw =
+        std::atan2(-(attackerPos.x - botPos.x), -(attackerPos.z - botPos.z));
+    auto setups = std::make_shared<std::vector<DuelSetup>>();
+    const sim::Vec3 half{0.45, 0.0, 0.45};
+    setups->push_back({"wall-peek",
+        {{{attackerPos - half, attackerPos + half, attackerYaw, attackerYaw, attackerPos},
+          {botPos - half, botPos + half, botYaw, botYaw, botPos}}},
+        tickRate / 4, tickRate * 10, 1, true});
+    find_duel_peeks(*setups, *map, movement);
+    const auto eye = [&](sim::Vec3 feet) {
+        sim::PlayerState p;
+        p.position = feet;
+        return movement.interpolate(p, p, 1).eye;
+    };
+    REQUIRE(setups->front().sides[1].peek.z > 1.5);
+    REQUIRE(duel_visible(map->projectiles, eye(setups->front().sides[0].peek),
+                         eye(botPos)));
+    REQUIRE(duel_visible(map->projectiles, eye(setups->front().sides[1].peek),
+                         eye(attackerPos)));
+
+    const auto secret = random_secret();
+    Rooms rooms(1, secret, [&](std::string_view, std::string_view) {
+        return make_duel_simulation(map, movement, rules, setups, 105, "vandal", 1);
+    });
+    const auto room = create_test_room(rooms, secret);
+    const auto noPrediction = [](PlayerState p, const sim::PlayerInput&) { return p; };
+    std::array clients{Client(issue_token(secret, room, 1030), noPrediction),
+                       Client(issue_token(secret, room, 1030), noPrediction)};
+    auto bot = DuelBot(BotProfile::load(data / "duels/bot-ranks.json", "radiant"), 488);
+    constexpr std::array<UdpEndpoint, 2> endpoints{{{10, 9000}, {10, 9001}}};
+    netbot::SimulatedLink link(40'000);
+    const auto attackerYawUnits = static_cast<std::uint16_t>(
+        std::lround(std::fmod(attackerYaw + 2 * std::numbers::pi, 2 * std::numbers::pi)
+                    * 65536.0 / (2 * std::numbers::pi)));
+    unsigned shots = 0;
+    bool fightSeen = false;
+    double maxZ = botPos.z;
+    for (Tick now = 0; now <= tickRate * 8; ++now) {
+        const SendPacket serverSend = [&](UdpEndpoint to, std::string_view packet) {
+            REQUIRE((to == endpoints[0] || to == endpoints[1]));
+            link.send(now, to == endpoints[1] ? 1 : 0, false, packet);
+        };
+        const auto receive = [&](const netbot::Delivery& delivery) {
+            if (delivery.toServer) {
+                rooms.receive(endpoints[delivery.player], delivery.packet, now, 1000, serverSend);
+            } else {
+                clients[delivery.player].receive(delivery.packet, now);
+            }
+        };
+        link.deliver(now, receive);
+        const auto& duel = clients[1].latest().duel;
+        if (duel && duel->phase == DuelPhase::fight) fightSeen = true;
+        sim::PlayerInput attackerInput;
+        attackerInput.yaw = attackerYawUnits;
+        const auto attackerPacket = clients[0].step(now, attackerInput);
+        const auto botPacket = clients[1].step(now, bot.input(clients[1], now, &map->projectiles));
+        if (!attackerPacket.empty()) link.send(now, 0, true, attackerPacket);
+        if (!botPacket.empty()) link.send(now, 1, true, botPacket);
+        link.deliver(now, receive);
+        rooms.step(now, serverSend);
+        link.deliver(now, receive);
+        for (const auto& event : clients[1].take_events(now)) {
+            if (std::get_if<ShotEvent>(&event.payload)) ++shots;
+        }
+        maxZ = std::max(maxZ, clients[1].predicted().movement.position.z);
+        if (duel && duel->phase == DuelPhase::complete) break;
+    }
+    CHECK(fightSeen);
+    CHECK(maxZ > 1.5);
+    CHECK(shots > 0);
+}
+
+TEST_CASE("Duel bot holds the spawn when no peek has line of sight")
+{
+    const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    const std::vector<sim::Triangle> collisionTriangles{
+        {{{-40, 0, -40}, {-40, 0, 40}, {40, 0, -40}}},
+        {{{-40, 0, 40}, {40, 0, 40}, {40, 0, -40}}},
+        // The wall is longer than the 15 m peek search on both sides.
+        {{{0, 0, -30}, {0, 4, -30}, {0, 0, 30}}},
+        {{{0, 4, -30}, {0, 4, 30}, {0, 0, 30}}},
+        {{{0, 0, -30}, {0, 0, 30}, {0, 4, -30}}},
+        {{{0, 4, -30}, {0, 0, 30}, {0, 4, 30}}},
+    };
+    std::vector<sim::ProjectileTriangle> projectileTriangles;
+    projectileTriangles.reserve(collisionTriangles.size());
+    for (const auto& tri : collisionTriangles) {
+        projectileTriangles.push_back({tri, sim::ShotSurface::concrete});
+    }
+    const auto map = std::make_shared<const MovementMap>(MovementMap{
+        sim::CollisionWorld(collisionTriangles), {}, sim::ProjectileWorld(projectileTriangles)});
+    auto rules = std::make_shared<DuelRules>(data / "rulesets");
+    const auto movement = network_movement_rules();
+    const sim::Vec3 attackerPos{-3.0, 0.0, 0.0};
+    const sim::Vec3 botPos{3.0, 0.0, 0.0};
+    const sim::Vec3 half{0.45, 0.0, 0.45};
+    const double attackerYaw =
+        std::atan2(-(botPos.x - attackerPos.x), -(botPos.z - attackerPos.z));
+    const double botYaw =
+        std::atan2(-(attackerPos.x - botPos.x), -(attackerPos.z - botPos.z));
+    auto setups = std::make_shared<std::vector<DuelSetup>>();
+    setups->push_back({"no-peek",
+        {{{attackerPos - half, attackerPos + half, attackerYaw, attackerYaw, attackerPos},
+          {botPos - half, botPos + half, botYaw, botYaw, botPos}}},
+        tickRate / 4, tickRate * 8, 1, true});
+    find_duel_peeks(*setups, *map, movement);
+    CHECK(setups->front().sides[0].peek == sim::Vec3{});
+    CHECK(setups->front().sides[1].peek == sim::Vec3{});
+
+    const auto secret = random_secret();
+    Rooms rooms(1, secret, [&](std::string_view, std::string_view) {
+        return make_duel_simulation(map, movement, rules, setups, 105, "vandal", 1);
+    });
+    const auto room = create_test_room(rooms, secret);
+    const auto noPrediction = [](PlayerState p, const sim::PlayerInput&) { return p; };
+    std::array clients{Client(issue_token(secret, room, 1030), noPrediction),
+                       Client(issue_token(secret, room, 1030), noPrediction)};
+    auto bot = DuelBot(BotProfile::load(data / "duels/bot-ranks.json", "radiant"), 488);
+    constexpr std::array<UdpEndpoint, 2> endpoints{{{10, 9000}, {10, 9001}}};
+    netbot::SimulatedLink link(40'000);
+    const auto attackerYawUnits = static_cast<std::uint16_t>(
+        std::lround(std::fmod(attackerYaw + 2 * std::numbers::pi, 2 * std::numbers::pi)
+                    * 65536.0 / (2 * std::numbers::pi)));
+    unsigned shots = 0;
+    double maxDistance = 0;
+    for (Tick now = 0; now <= tickRate * 6; ++now) {
+        const SendPacket serverSend = [&](UdpEndpoint to, std::string_view packet) {
+            REQUIRE((to == endpoints[0] || to == endpoints[1]));
+            link.send(now, to == endpoints[1] ? 1 : 0, false, packet);
+        };
+        const auto receive = [&](const netbot::Delivery& delivery) {
+            if (delivery.toServer) {
+                rooms.receive(endpoints[delivery.player], delivery.packet, now, 1000, serverSend);
+            } else {
+                clients[delivery.player].receive(delivery.packet, now);
+            }
+        };
+        link.deliver(now, receive);
+        const auto& duel = clients[1].latest().duel;
+        sim::PlayerInput attackerInput;
+        attackerInput.yaw = attackerYawUnits;
+        const auto attackerPacket = clients[0].step(now, attackerInput);
+        const auto botPacket = clients[1].step(now, bot.input(clients[1], now, &map->projectiles));
+        if (!attackerPacket.empty()) link.send(now, 0, true, attackerPacket);
+        if (!botPacket.empty()) link.send(now, 1, true, botPacket);
+        link.deliver(now, receive);
+        rooms.step(now, serverSend);
+        link.deliver(now, receive);
+        for (const auto& event : clients[1].take_events(now)) {
+            if (std::get_if<ShotEvent>(&event.payload)) ++shots;
+        }
+        if (duel && duel->round != 0) {
+            const auto& position = clients[1].predicted().movement.position;
+            maxDistance = std::max(maxDistance,
+                std::hypot(position.x - botPos.x, position.z - botPos.z));
+        }
+        if (duel && duel->phase == DuelPhase::complete) break;
+    }
+    CHECK(maxDistance < 0.9);
+    CHECK(shots == 0);
+}
+
 TEST_CASE("Duel wide and jiggle peek stay smooth without jumps and match shared LOS minimap")
 {
     const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";

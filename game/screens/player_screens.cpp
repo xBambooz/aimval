@@ -477,7 +477,8 @@ void PlayerScreens::update_loading()
         : map.starts_with("aimrush") ? "aimrush" : map == "fastreflex" ? "fastaim" : "";
     std::string image;
     if (!special.empty()) {
-        const auto key = "local/loading/maps/" + special + ".cover.webp";
+        const auto key = "local/loading/maps/" + special
+            + (room ? ".loading.webp" : ".cover.webp");
         if (has_asset(key)) image = "/" + key;
     }
     if (image.empty()) image = cover(map);
