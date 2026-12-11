@@ -11,6 +11,7 @@
 #include "combat_report.hpp"
 #include "crosshair.hpp"
 #include "ingame_hud.hpp"
+#include "tracers.hpp"
 #include "viewmodel/procedural.hpp"
 
 #include <algorithm>
@@ -103,6 +104,10 @@ struct DrillTracer {
     av::sim::Vec3 start, end;
     double seconds;
     std::optional<TracerLook> look;
+    // Default look from data/tracers/tracers.json, null in custom tracer mode.
+    const TracerStyle* style{};
+    // Random start alpha times the intensity cycle value for this shot.
+    float alpha_scale{1};
     // Agent whose third-person muzzle the tracer starts from, 0 for none.
     std::uint32_t shooter{};
 };
@@ -203,13 +208,16 @@ public:
     void configure(const nlohmann::json& headshot);
     void set_headshot_effect(HeadshotEffect effect) { headshot_effect_ = effect; }
     void set_tracer_settings(const TracerSettings&);
+    // Default lookup tables from data/tracers/tracers.json. Missing data keeps the built-ins.
+    void load_tracers(const std::filesystem::path& file) { tracer_catalog_ = TracerCatalog::load(file); }
+    [[nodiscard]] const TracerCatalog& tracer_catalog() const { return tracer_catalog_; }
     [[nodiscard]] HeadshotEffect headshot_effect() const { return headshot_effect_; }
     void clear();
     void expire(double seconds);
     void add(std::span<const av::sim::PelletResult>, av::sim::ViewAngles, double seconds,
              bool predicted = false, std::span<const av::sim::DrillBot> bots = {},
              std::string_view weapon = {}, std::string_view skin = {},
-             std::uint32_t shot_id = 0);
+             std::uint32_t shot_id = 0, std::uint32_t shot_index = 0);
     void add_authoritative(const av::net::ShotEvent&, double seconds, bool own_prediction,
                            bool enemy = true);
     void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0);
@@ -227,10 +235,13 @@ public:
 
 private:
     bool tracer_selected(bool enemy, std::string key, std::optional<std::uint32_t> seed = {});
+    std::uint32_t cycle_index(std::string key, double seconds);
     void add_tracer(DrillTracer);
     void add_decal(const av::sim::WallImpact&, const av::sim::Vec3& origin, double seconds,
                    std::optional<std::uint32_t> prediction = {});
     TracerSettings tracer_settings_;
+    TracerCatalog tracer_catalog_;
+    std::unordered_map<std::string, std::pair<std::uint32_t, double>> cycle_counts_;
     std::unordered_map<std::string, std::uint32_t> tracer_counts_;
     std::vector<DrillTracer> tracers_;
     std::vector<DrillDecal> decals_;
