@@ -454,7 +454,7 @@ struct SceneRules {
     std::optional<double> shieldAmount;
     std::optional<bool> limitedAmmo;
     std::optional<SceneMoment> moment;
-    std::optional<std::string> agent; // "jett", "neon" or "chamber" scene override.
+    std::optional<std::string> agent; // "jett", "neon", "chamber", "reyna" or "iso" scene override.
     std::optional<bool> abilities; // false disables the selected kit in this scene.
     nlohmann::json extras = nlohmann::json::object();
 };

@@ -688,13 +688,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 if (options.play_test) {
                     defaults.rank = 1;
                 }
-                // Play-test captures start from defaults so they stay deterministic. A capture
-                // that needs a non default player setting (tracers, shooting error, angle aids)
-                // points AIMVAL_PLAYER_SETTINGS at its own settings file.
-                const auto* capture_settings = options.play_test || options.auto_walk
-                    ? _wgetenv(L"AIMVAL_PLAYER_SETTINGS") : nullptr;
-                options.player = capture_settings && *capture_settings
-                    ? aimval::load_player_settings(capture_settings, defaults) : defaults;
+                // Captures start from defaults so they stay deterministic. A capture that
+                // needs a non default player or UI setting (tracers, shooting error, angle
+                // aids, agent) points AIMVAL_PLAYER_SETTINGS at its own settings file.
+                const auto* capture_settings = _wgetenv(L"AIMVAL_PLAYER_SETTINGS");
+                if (capture_settings && *capture_settings) {
+                    options.settings_file = capture_settings;
+                    options.player = aimval::load_player_settings(capture_settings, defaults);
+                } else {
+                    options.player = defaults;
+                }
             } else {
                 options.settings_file = aimval::player_settings_path();
                 try {

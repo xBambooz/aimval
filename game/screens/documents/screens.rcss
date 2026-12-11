@@ -631,7 +631,7 @@ button.st-import {
     height: 100%;
 }
 .ap-panel {
-    width: 880px;
+    width: 1180px;
     max-width: 94%;
     box-sizing: border-box;
     padding: 22px 24px;
