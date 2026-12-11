@@ -28,6 +28,7 @@ cbuffer Model : register(b0) {
     ViewmodelLocalLight locals[4];
     float4 armTint;
     float4 armMaskInfo; // x = channel (0..3), y = mask strength (0 = off)
+    float4 albedo;      // x = albedo lift, y = albedo floor (0 lift = off)
 };
 Texture2D colorMap : register(t0);
 Texture2D normalMap : register(t1);
@@ -188,10 +189,17 @@ float3 kuronami_water(float3 base, float3 aem, float2 uv) {
     return base + crystal * 1.75 * float3(.15, .65, 1.20) + base * .46 + grad * smoke;
 }
 
+)HLSL" R"HLSL(
+// Skin body pass.
 float4 ps_main(Pixel i) : SV_Target {
     float4 color = colorMap.Sample(materialSampler, i.uv) * tint;
     clip(color.a - emissive.w);
-    color.rgb = pow(max(color.rgb, 0), surface.x);
+    if (albedo.x > 0) {
+        // Upstream albedoLift/albedoFloor: floor + (1 - floor) * pow(albedo, lift).
+        color.rgb = albedo.y + (1 - albedo.y) * pow(max(color.rgb, 0), albedo.x);
+    } else {
+        color.rgb = pow(max(color.rgb, 0), surface.x);
+    }
     float mask = sample_arm_mask(i.uv);
     if (armTint.w > 0 && armMaskInfo.y <= 0) {
         color.rgb = lerp(color.rgb, color.rgb * armTint.rgb * 1.4, .45);
@@ -199,6 +207,12 @@ float4 ps_main(Pixel i) : SV_Target {
     float3 n = sample_normal(i);
     float3 orm = ormMap.Sample(materialSampler, i.uv).rgb;
     float3 glow = glowMap.Sample(materialSampler, i.uv).rgb;
+    // three.js alphaMap multiplies diffuseColor.a (sampled from green) before blending, so the
+    // additive Edge overlays fade their whole outgoing color by the mask.
+    float alpha_out = color.a;
+    if (albedo.z > .5) {
+        alpha_out *= glow.g;
+    }
     if (surface.w > .5) {
         orm = float3(glow.r, orm.g, orm.r);
         glow = color.rgb * glow.g;
@@ -271,6 +285,11 @@ float4 ps_main(Pixel i) : SV_Target {
                 float m = glowMask.x < 1.5 ? glow.g : color.a;
                 emitMask = m.xxx;
             }
+            // The alpha map already scales the whole outgoing color through alpha_out, so the
+            // additive overlay's constant emissive must not be masked a second time.
+            if (albedo.z > .5) {
+                emitMask = float3(1, 1, 1);
+            }
             rgb += display_emission(emitTint, emitMask);
         }
         if (armTint.w > 0 && armMaskInfo.y <= 0) {
@@ -284,7 +303,7 @@ float4 ps_main(Pixel i) : SV_Target {
         rgb = aces(rgb);
         float gray = dot(rgb, luminance);
         rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));
-        return float4(srgb(rgb), color.a);
+        return float4(srgb(rgb), alpha_out);
     }
     float3 l = normalize(float3(.6, 1, .8));
     float3 h = normalize(l - normalize(i.p));
@@ -314,6 +333,9 @@ float4 ps_main(Pixel i) : SV_Target {
             float m = glowMask.x < 1.5 ? glow.g : color.a;
             emitMask = m.xxx;
         }
+        if (albedo.z > .5) {
+            emitMask = float3(1, 1, 1);
+        }
         lit += display_emission(emitTint, emitMask);
     }
     if (armTint.w > 0 && armMaskInfo.y <= 0) {
@@ -329,7 +351,7 @@ float4 ps_main(Pixel i) : SV_Target {
         float2 wuv = i.uv + float2(.030, .050) * viewTime.x;
         lit = kuronami_water(lit, glowMap.Sample(materialSampler, wuv).rgb, i.uv);
     }
-    return float4(srgb(lit), color.a);
+    return float4(srgb(lit), alpha_out);
 }
 
 float4 ps_emissive(Pixel i) : SV_Target {

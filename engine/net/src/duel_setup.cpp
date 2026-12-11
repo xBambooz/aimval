@@ -563,38 +563,78 @@ void find_duel_peeks(std::span<DuelSetup> setups, const MovementMap& map,
         p.position = feet;
         return rules.interpolate(p, p, 1).eye;
     };
-    // Match the setup draft tool's 5 m straight-path search, using the real movement capsule.
-    constexpr double radius = 5;
-    constexpr int directions = 32;
+    // Most scenes only need a short strafe. A wide peek can need a longer walk, so the second
+    // stage searches farther before giving up. A side with no line of sight keeps its spawn
+    // centre, which makes the bot hold the angle instead of walking off in a random direction.
+    struct Stage {
+        double radius;
+        int directions;
+    };
+    constexpr std::array stages{Stage{5, 32}, Stage{15, 64}};
+    // Move a little past the first visible point so the eye is not exactly on the corner.
+    constexpr int marginSteps = 2;
+    const auto step_for = [&](double yaw) {
+        return sim::Vec3(std::cos(yaw) * capsule.radius, 0, std::sin(yaw) * capsule.radius);
+    };
+    const auto advance = [&](sim::Vec3 from, sim::Vec3 step, sim::Vec3& out) {
+        const auto moved = map.collision.move(from + lift, step, capsule, true);
+        if (!moved.grounded || moved.hitWall || map.collision.in_kill_volume(moved.center - lift)) {
+            return false;
+        }
+        out = moved.center - lift;
+        return true;
+    };
     for (auto& setup : setups) {
         const std::array centers{setup.sides[0].peek, setup.sides[1].peek};
         for (std::size_t slot = 0; slot < centers.size(); ++slot) {
             const auto start = centers[slot];
             const auto target = eye(centers[1 - slot]);
             if (duel_visible(map.projectiles, eye(start), target)) continue;
-            double best = radius + capsule.radius;
-            double farthest = 0;
-            for (int i = 0; i < directions; ++i) {
-                const double yaw = i * 2 * std::numbers::pi / directions;
-                const sim::Vec3 step(std::cos(yaw) * capsule.radius, 0,
-                                     std::sin(yaw) * capsule.radius);
-                auto p = start;
-                for (double distance = capsule.radius; distance < best; distance += capsule.radius) {
-                    const auto moved = map.collision.move(p + lift, step, capsule, true);
-                    if (!moved.grounded || moved.hitWall
-                        || map.collision.in_kill_volume(moved.center - lift)) break;
-                    p = moved.center - lift;
-                    if (duel_visible(map.projectiles, eye(p), target)) {
-                        best = distance;
-                        setup.sides[slot].peek = p;
-                        break;
-                    }
-                    if (best > radius && distance > farthest) {
-                        farthest = distance;
-                        setup.sides[slot].peek = p;
+            bool foundAny = false;
+            for (const auto& stage : stages) {
+                double best = stage.radius + capsule.radius;
+                double bestYaw = 0;
+                bool found = false;
+                for (int i = 0; i < stage.directions; ++i) {
+                    const double yaw = i * 2 * std::numbers::pi / stage.directions;
+                    const auto step = step_for(yaw);
+                    auto p = start;
+                    for (double distance = capsule.radius; distance < best;
+                         distance += capsule.radius) {
+                        sim::Vec3 next;
+                        if (!advance(p, step, next)) break;
+                        p = next;
+                        if (duel_visible(map.projectiles, eye(p), target)) {
+                            best = distance;
+                            bestYaw = yaw;
+                            found = true;
+                            break;
+                        }
                     }
                 }
+                if (!found) continue;
+                auto p = start;
+                const auto step = step_for(bestYaw);
+                for (double distance = capsule.radius; distance <= best;
+                     distance += capsule.radius) {
+                    sim::Vec3 next;
+                    if (!advance(p, step, next)) break;
+                    p = next;
+                }
+                for (int extra = 0; extra < marginSteps; ++extra) {
+                    sim::Vec3 next;
+                    if (!advance(p, step, next)
+                        || !duel_visible(map.projectiles, eye(next), target)) {
+                        break;
+                    }
+                    p = next;
+                }
+                setup.sides[slot].peek = p;
+                foundAny = true;
+                break;
             }
+            // The bot reads a zero waypoint as no peek and holds the spawn angle.
+            if (!foundAny) setup.sides[slot].peek = {};
         }
     }
 }
