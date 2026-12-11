@@ -127,6 +127,8 @@ void PlayerScreens::update_import_wizard()
     if (!document) {
         return;
     }
+    float scroll = 0.0f;
+    if (auto* body = document->GetElementById("vi-body")) scroll = body->GetScrollTop();
     set_text(document, "vi-title", t("Import VALORANT settings"));
     const auto button = [&](std::string_view action, std::string_view label,
                             std::string_view style, bool enabled = true) {
@@ -227,7 +229,7 @@ void PlayerScreens::update_import_wizard()
                             t("Restart AimVal to apply VSync."));
     }
     if (!import_.status.empty()) {
-        body += std::format("<p class='es-red-2 vi-note'>{}</p>", markup(import_.status));
+        body += std::format("<p class='es-red-2 vi-note vi-ask'>{}</p>", markup(import_.status));
     }
     body += std::format(
         "<button action='vi-hide' class='vi-hide es-quiet'>"
@@ -235,6 +237,9 @@ void PlayerScreens::update_import_wizard()
         menus_.ui_prefs_.hide_startup_import ? "es-red-bg es-red-line" : "",
         t("Don't show this on startup again"));
     set_text(document, "vi-body", body);
+    if (auto* body_element = document->GetElementById("vi-body")) {
+        body_element->SetScrollTop(scroll);
+    }
 }
 
 void PlayerScreens::handle_import_event(Rml::Event& event)
