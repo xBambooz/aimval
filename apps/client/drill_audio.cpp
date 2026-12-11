@@ -355,6 +355,31 @@ void DrillAudio::step_abilities(AbilityTracker& tracker, const av::sim::AbilityS
         }
         tracker.sprinting = view.sprinting;
         tracker.sliding = view.sliding;
+    } else if (state.enabled && state.agent == AgentId::reyna) {
+        // port: aim-audio/reyna.mjs (devour and dismiss one-shots plus their loops).
+        for (const auto& event : events) {
+            if (event.type == AbilityEventType::start && event.reason == "devour")
+                play_ability(25, .42f, 0, oneshot_group, false, spatial, Cue::step);
+            if (event.type == AbilityEventType::end
+                && (event.reason == "devour" || event.reason == "lineOfSight"))
+                play_ability(27, .42f, 0, oneshot_group, false, spatial, Cue::step);
+            if (event.type == AbilityEventType::start && event.reason == "dismiss")
+                play_ability(28, .42f, 0, oneshot_group, false, spatial, Cue::step);
+            if (event.type == AbilityEventType::end
+                && (event.reason == "dismiss" || event.reason == "release"))
+                play_ability(30, .42f, 0, oneshot_group, false, spatial, Cue::step);
+        }
+        // Devour ends when Dismiss starts, so the two loops can share one voice group.
+        const bool devouring = state.reyna.devourAt >= 0 && state.reyna.healUntil > 0;
+        if (devouring)
+            play_ability(26, .18f, 0, loop_group, true, spatial, Cue::step);
+        else if (tracker.reyna_devour) mixer.fade(loop_group, 150);
+        tracker.reyna_devour = devouring;
+        const bool dismissing = view.reynaDismissing;
+        if (dismissing)
+            play_ability(29, .18f, 0, loop_group, true, spatial, Cue::step);
+        else if (tracker.reyna_dismiss) mixer.fade(loop_group, 150);
+        tracker.reyna_dismiss = dismissing;
     } else if (tracker.sprinting || tracker.sliding) {
         mixer.stop(loop_group);
         mixer.stop(slide_group);
