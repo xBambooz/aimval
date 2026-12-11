@@ -98,11 +98,15 @@ TEST_CASE("Headshot effect setting defaults parses and persists")
     PlayerSettings settings;
     CHECK(settings.headshot_effect == HeadshotEffect::flash);
     CHECK(parse_headshot_effect("blood") == HeadshotEffect::blood);
+    CHECK(parse_headshot_effect("sparks") == HeadshotEffect::sparks);
     CHECK(parse_headshot_effect("Blood") == HeadshotEffect::flash);
     CHECK(parse_headshot_effect("") == HeadshotEffect::flash);
     settings.headshot_effect = HeadshotEffect::blood;
     save_player_settings(path, settings);
     CHECK(load_player_settings(path, {}).headshot_effect == HeadshotEffect::blood);
+    settings.headshot_effect = HeadshotEffect::sparks;
+    save_player_settings(path, settings);
+    CHECK(load_player_settings(path, {}).headshot_effect == HeadshotEffect::sparks);
     settings.headshot_effect = HeadshotEffect::flash;
     save_player_settings(path, settings);
     CHECK(load_player_settings(path, {}).headshot_effect == HeadshotEffect::flash);

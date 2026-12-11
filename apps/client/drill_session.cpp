@@ -553,6 +553,14 @@ void DrillShotEffects::confirm_hit(Vec3 point, HitZone zone, std::optional<Vec3>
                                    bool human, double seconds, std::uint32_t actor)
 {
     const ImpactRoute route = route_impact_effect(headshot_effect_, zone, human);
+    if (route == ImpactRoute::spark) {
+        if (blood_impacts_.size() >= 128) {
+            blood_impacts_.erase(blood_impacts_.begin());
+        }
+        blood_impacts_.push_back(
+            {next_blood_impact_id_++, point, direction, zone, seconds, actor, true});
+        return;
+    }
     if (route == ImpactRoute::blood_headshot || route == ImpactRoute::blood_body ||
         route == ImpactRoute::blood_leg) {
         if (blood_impacts_.size() >= 128) {

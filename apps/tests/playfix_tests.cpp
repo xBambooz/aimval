@@ -40,6 +40,12 @@ TEST_CASE("Blood impact routing follows setting for heads and bleeds on human bo
               (human ? ImpactRoute::blood_body : ImpactRoute::native_burst));
         CHECK(route_impact_effect(HeadshotEffect::blood, HitZone::legs, human) ==
               (human ? ImpactRoute::blood_leg : ImpactRoute::native_burst));
+        // Sparks is the VALORANT headshot set; body and leg hits keep bleeding on a person.
+        CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::head, human) == ImpactRoute::spark);
+        CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::body, human) ==
+              (human ? ImpactRoute::blood_body : ImpactRoute::native_burst));
+        CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::legs, human) ==
+              (human ? ImpactRoute::blood_leg : ImpactRoute::native_burst));
     }
     CHECK(seconds_to_impact_tick(1.5) == 192.0);
     DrillShotEffects first;
@@ -64,6 +70,17 @@ TEST_CASE("Blood impact routing follows setting for heads and bleeds on human bo
     CHECK(first.blood_impacts().front().zone == HitZone::body);
     REQUIRE(first.blood_impacts().front().direction.has_value());
     CHECK(*first.blood_impacts().front().direction == pellet.direction);
+
+    // Sparks marks a head impact for the VALORANT spark set; body hits stay blood.
+    first.clear();
+    first.set_headshot_effect(HeadshotEffect::sparks);
+    first.confirm_hit({0, 1, -2}, HitZone::head, pellet.direction, true, 2.0, 42);
+    first.confirm_hit({0, 1, -2}, HitZone::body, pellet.direction, true, 2.1, 42);
+    REQUIRE(first.blood_impacts().size() == 2);
+    CHECK(first.blood_impacts()[0].spark);
+    CHECK(first.blood_impacts()[0].zone == HitZone::head);
+    CHECK_FALSE(first.blood_impacts()[1].spark);
+    CHECK(first.blood_impacts()[1].zone == HitZone::body);
 }
 
 TEST_CASE("Playfix drill loading resolves the selected chroma and its audio and VFX")
