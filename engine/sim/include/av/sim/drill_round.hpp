@@ -29,6 +29,9 @@ struct DrillBot {
     double walkTime = 0;
     Vec3 walkVelocity{};
     bool hasWalkVelocity = false;
+    // Kill Contract: Iso's Double Tap shield absorbs the first hit.
+    bool isoShield = false;
+    std::uint64_t isoShieldBreakTick = 0;
     int airPhase = 0;
     double airTime = 0;
     std::optional<std::uint64_t> deathTick;
@@ -242,6 +245,25 @@ struct DrillWaves {
     bool first = true;
 };
 
+// Read-only Kill Contract and Counter Raze state for the HUD and tests.
+struct DrillSpecialView {
+    bool isoDuel = false;
+    double isoDropAt = 0, isoTimeout = 0, isoSeconds = 0;
+    bool isoDropped = false;
+    bool isoShield = false;
+    bool razeIntercept = false;
+    bool razeHolding = false;
+    bool razeOnDot = false;
+    bool razeGreen = false;
+    int razeAttempt = 0;
+    bool razeRocket = false;
+    Vec3 razeRocketPosition{};
+    Vec3 holdPoint{};
+    double holdDeg = 0;
+    std::string razeResult;
+    int holdDotState = 0; // 0 none, 1 red, 2 green.
+};
+
 struct DrillOptions {
     std::optional<std::uint32_t> seed;
     std::optional<std::string> rank;
@@ -292,6 +314,7 @@ public:
     [[nodiscard]] const AbilityState& ability_state() const;
     [[nodiscard]] const CloudburstRules& cloudburst_rules() const;
     [[nodiscard]] std::span<const AbilityEvent> ability_events() const;
+    [[nodiscard]] DrillSpecialView special() const;
 
 private:
     struct State;
@@ -304,7 +327,10 @@ struct DrillMapWorlds {
     ProjectileWorld ground;
 };
 
-[[nodiscard]] std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles);
+// includeDropped false leaves out blocks that carry a positive dropAt (the Kill
+// Contract covers), so a caller can rebuild the bullet world when they drop.
+[[nodiscard]] std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles,
+                                                 bool includeDropped = true);
 [[nodiscard]] std::vector<Triangle> drill_render_blocks(const SceneDoc& doc);
 [[nodiscard]] ProjectileWorld drill_ground(const std::filesystem::path& collision,
                                            std::span<const Triangle> blocks,
