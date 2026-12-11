@@ -1185,8 +1185,9 @@ SceneRules parse_rules(const json& value, std::string_view drill)
     }
     if (const auto* agent = optional_member(object, "agent")) {
         const auto value = require_string(*agent, drill, path + ".agent");
-        if (value != "jett" && value != "neon" && value != "chamber") {
-            fail(drill, path + ".agent", "unknown agent (jett, neon or chamber)");
+        if (value != "jett" && value != "neon" && value != "chamber" && value != "reyna" &&
+            value != "iso") {
+            fail(drill, path + ".agent", "unknown agent (jett, neon, chamber, reyna or iso)");
         }
         rules.agent = value;
     }
