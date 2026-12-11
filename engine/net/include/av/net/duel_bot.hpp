@@ -50,6 +50,7 @@ private:
     Tick crouchUntil_ = 0, strafeUntil_ = 0;
     int spray_ = 0, strafeDirection_ = 0;
     double overshoot_ = 0, miss_ = 0, peekDistance_ = 0;
+    double preAimYaw_ = 0, preAimPitch_ = 0;
     bool fighting_ = false, tracking_ = false, jiggle_ = false;
     bool sawEnemy_ = false;
 };

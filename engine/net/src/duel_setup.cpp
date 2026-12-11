@@ -590,6 +590,7 @@ void find_duel_peeks(std::span<DuelSetup> setups, const MovementMap& map,
             const auto start = centers[slot];
             const auto target = eye(centers[1 - slot]);
             if (duel_visible(map.projectiles, eye(start), target)) continue;
+            bool foundAny = false;
             for (const auto& stage : stages) {
                 double best = stage.radius + capsule.radius;
                 double bestYaw = 0;
@@ -629,8 +630,11 @@ void find_duel_peeks(std::span<DuelSetup> setups, const MovementMap& map,
                     p = next;
                 }
                 setup.sides[slot].peek = p;
+                foundAny = true;
                 break;
             }
+            // The bot reads a zero waypoint as no peek and holds the spawn angle.
+            if (!foundAny) setup.sides[slot].peek = {};
         }
     }
 }
