@@ -5,9 +5,17 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#include <objidl.h>
 #include "theme.hpp"
 
 #include <algorithm>
+#include <cmath>
+// gdiplus.h calls unqualified min and max, which NOMINMAX removes.
+namespace Gdiplus {
+using std::max;
+using std::min;
+}
+#include <gdiplus.h>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -20,6 +28,7 @@ namespace {
 constexpr UINT refresh = WM_APP + 1;
 constexpr UINT complete = WM_APP + 2;
 enum Id { channel = 101, primary, repair, folder, key, desktop, notes, version, status, dev_check };
+constexpr wchar_t notes_class[] = L"AimValNotes";
 
 struct Result {
     std::wstring error;
@@ -49,6 +58,140 @@ std::wstring trim_whitespace(std::wstring_view text) {
     if (first == text.npos) return {};
     const auto last = text.find_last_not_of(L" \t\r\n");
     return std::wstring(text.substr(first, last - first + 1));
+}
+
+Gdiplus::Color gdi_color(COLORREF color) {
+    return Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+void fill_round(HDC dc, const RECT& rect, int radius, COLORREF color) {
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    const auto x = static_cast<Gdiplus::REAL>(rect.left);
+    const auto y = static_cast<Gdiplus::REAL>(rect.top);
+    const auto w = static_cast<Gdiplus::REAL>(rect.right - rect.left);
+    const auto h = static_cast<Gdiplus::REAL>(rect.bottom - rect.top);
+    const auto d = static_cast<Gdiplus::REAL>(std::min<LONG>({2L * radius, rect.right - rect.left,
+                                                        rect.bottom - rect.top}));
+    Gdiplus::GraphicsPath path;
+    path.AddArc(x, y, d, d, 180, 90);
+    path.AddArc(x + w - d, y, d, d, 270, 90);
+    path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+    path.AddArc(x, y + h - d, d, d, 90, 90);
+    path.CloseFigure();
+    const Gdiplus::SolidBrush brush(gdi_color(color));
+    graphics.FillPath(&brush, &path);
+}
+
+// Logo art from Ryan's aimval-logo.svg (512 unit box, every arc centred on 256,256) and
+// aimval-text-logo.svg (640 x 140 box, letters skewed 14 degrees).
+void add_mark(Gdiplus::GraphicsPath& reticle, Gdiplus::GraphicsPath& v_shape) {
+    using Gdiplus::PointF;
+    constexpr float centre = 256;
+    constexpr float degrees = 57.29578f;
+    struct Step { char kind; float x, y, radius; bool clockwise; };
+    const auto figure = [&](std::initializer_list<Step> steps) {
+        PointF at{};
+        reticle.StartFigure();
+        for (const auto& step : steps) {
+            const PointF to{step.x, step.y};
+            if (step.kind == 'L') {
+                reticle.AddLine(at, to);
+            } else if (step.kind == 'A') {
+                const float from = std::atan2(at.Y - centre, at.X - centre) * degrees;
+                float sweep = std::atan2(to.Y - centre, to.X - centre) * degrees - from;
+                if (step.clockwise && sweep < 0) sweep += 360;
+                if (!step.clockwise && sweep > 0) sweep -= 360;
+                reticle.AddArc(centre - step.radius, centre - step.radius, 2 * step.radius,
+                               2 * step.radius, from, sweep);
+            }
+            at = to;
+        }
+        reticle.CloseFigure();
+    };
+    figure({{'M', 158.7f, 124}, {'A', 214, 97.5f, 164, true}, {'L', 214, 126.6f},
+            {'A', 187.6f, 138.5f, 136, false}});
+    figure({{'M', 298, 97.5f}, {'A', 353.3f, 124, 164, true}, {'L', 324.4f, 138.5f},
+            {'A', 298, 126.6f, 136, false}});
+    figure({{'M', 189.5f, 405.9f}, {'A', 97.5f, 298, 164, true}, {'L', 126.6f, 298},
+            {'A', 162.5f, 354.8f, 136, false}});
+    figure({{'M', 414.5f, 298}, {'A', 322.5f, 405.9f, 164, true}, {'L', 349.5f, 354.8f},
+            {'A', 385.4f, 298, 136, false}});
+    const auto polygon = [&](Gdiplus::GraphicsPath& path, std::initializer_list<PointF> points) {
+        path.AddPolygon(points.begin(), static_cast<INT>(points.size()));
+    };
+    polygon(reticle, {{242, 40}, {270, 40}, {270, 204}, {242, 204}});
+    polygon(reticle, {{40, 242}, {103, 242}, {117.8f, 270}, {40, 270}});
+    polygon(reticle, {{472, 242}, {409, 242}, {394.2f, 270}, {472, 270}});
+    reticle.AddEllipse(232.0f, 232.0f, 48.0f, 48.0f);
+    polygon(v_shape, {{64, 108}, {196, 174}, {212, 218}, {167, 200}, {256, 368}, {345, 200},
+                      {300, 218}, {316, 174}, {448, 108}, {256, 472}});
+}
+
+// Draws the red reticle with white V mark at (x, y), size px square, then the white wordmark
+// beside it with letters letter px tall. Returns the right edge of the wordmark.
+int draw_logo(HDC dc, int x, int y, int size, int letter, int gap) {
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    {
+        // The mark's artwork spans 40 to 472 in its 512 unit box.
+        Gdiplus::GraphicsPath reticle(Gdiplus::FillModeWinding);
+        Gdiplus::GraphicsPath v_shape(Gdiplus::FillModeWinding);
+        add_mark(reticle, v_shape);
+        Gdiplus::Matrix place;
+        place.Translate(static_cast<float>(x), static_cast<float>(y));
+        place.Scale(size / 432.0f, size / 432.0f);
+        place.Translate(-40, -40);
+        reticle.Transform(&place);
+        v_shape.Transform(&place);
+        const Gdiplus::SolidBrush red(gdi_color(theme::accent));
+        const Gdiplus::SolidBrush white(gdi_color(theme::text));
+        graphics.FillPath(&red, &reticle);
+        graphics.FillPath(&white, &v_shape);
+    }
+    using Letter = std::vector<Gdiplus::PointF>;
+    const std::vector<Letter> letters{
+        {{0, 120}, {38, 20}, {62, 20}, {100, 120}, {76, 120}, {68, 98}, {44, 98}, {51, 78},
+         {61, 78}, {50, 48}, {24, 120}},
+        {{118, 20}, {140, 20}, {140, 120}, {118, 120}},
+        {{162, 120}, {162, 20}, {190, 20}, {217, 74}, {244, 20}, {272, 20}, {272, 120},
+         {250, 120}, {250, 54}, {225, 102}, {209, 102}, {184, 54}, {184, 120}},
+        {{286, 20}, {310, 20}, {336, 92}, {362, 20}, {386, 20}, {348, 120}, {324, 120}},
+        {{382, 120}, {420, 20}, {444, 20}, {482, 120}, {458, 120}, {450, 98}, {426, 98},
+         {433, 78}, {443, 78}, {432, 48}, {406, 120}},
+        {{496, 20}, {518, 20}, {518, 98}, {568, 98}, {568, 120}, {496, 120}},
+    };
+    const float slant = std::tan(14.0f / 57.29578f);
+    float left = 1e9f, right = -1e9f;
+    for (const auto& points : letters) {
+        for (const auto& point : points) {
+            left = std::min(left, point.X - slant * point.Y);
+            right = std::max(right, point.X - slant * point.Y);
+        }
+    }
+    const float scale = letter / 100.0f;
+    const float origin_x = static_cast<float>(x + size + gap);
+    const float origin_y = static_cast<float>(y) + (size - letter) / 2.0f;
+    Gdiplus::GraphicsPath word(Gdiplus::FillModeWinding);
+    for (const auto& points : letters) {
+        Letter placed;
+        for (const auto& point : points) {
+            placed.push_back({origin_x + (point.X - slant * point.Y - left) * scale,
+                              origin_y + (point.Y - 20) * scale});
+        }
+        word.AddPolygon(placed.data(), static_cast<INT>(placed.size()));
+    }
+    const Gdiplus::SolidBrush white(gdi_color(theme::text));
+    graphics.FillPath(&white, &word);
+    return static_cast<int>(origin_x + (right - left) * scale + 0.5f);
+}
+
+// Focus rings follow the keyboard: Windows hides them after mouse input until Tab is used.
+bool focus_visible(HWND item) {
+    return GetFocus() == item &&
+           (SendMessageW(item, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0;
 }
 
 struct PromptState {
@@ -140,21 +283,25 @@ LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lp);
         auto rect = item.rcItem;
         const auto dc = item.hDC;
-        const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        const bool focused = (item.itemState & ODS_FOCUS) != 0 &&
+                             (item.itemState & ODS_NOFOCUSRECT) == 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        const bool accent = item.CtlID == IDOK;
         POINT cursor{};
         bool hovered = false;
         if (GetCursorPos(&cursor)) {
             ScreenToClient(item.hwndItem, &cursor);
             hovered = PtInRect(&rect, cursor) != 0;
         }
-        const auto color = pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent;
-        fill(dc, rect, focused ? theme::accent_hover : theme::border);
+        const auto color = accent ?
+            (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
+            (pressed ? theme::border : hovered ? theme::hover : theme::raised);
+        fill(dc, rect, focused ? theme::accent_hover : accent ? color : theme::border);
         InflateRect(&rect, -1, -1);
         fill(dc, rect, color);
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, state->body);
-        SetTextColor(dc, pressed ? theme::text : theme::background);
+        SetTextColor(dc, accent && !pressed ? theme::background : theme::text);
         const auto caption = value(item.hwndItem);
         DrawTextW(dc, caption.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_CENTER);
         return TRUE;
@@ -221,8 +368,12 @@ std::wstring prompt_dev_access_code(HWND parent, UINT dpi) {
     state.ok = CreateWindowExW(0, L"BUTTON", L"OK",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | BS_DEFPUSHBUTTON,
         0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), instance, nullptr);
+    const auto cancel = CreateWindowExW(0, L"BUTTON", L"Cancel",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance, nullptr);
     SendMessageW(state.edit, WM_SETFONT, WPARAM(state.body), 1);
     SendMessageW(state.ok, WM_SETFONT, WPARAM(state.body), 1);
+    SendMessageW(cancel, WM_SETFONT, WPARAM(state.body), 1);
     const auto dc = GetDC(hwnd);
     const auto previous = SelectObject(dc, state.body);
     TEXTMETRICW metrics{};
@@ -232,8 +383,11 @@ std::wstring prompt_dev_access_code(HWND parent, UINT dpi) {
     const int inset = (state.px(38) - metrics.tmHeight) / 2;
     MoveWindow(state.edit, state.px(31), state.px(44) + inset, state.px(298), metrics.tmHeight, TRUE);
     MoveWindow(state.ok, state.px(244), state.px(96), state.px(96), state.px(34), TRUE);
+    MoveWindow(cancel, state.px(140), state.px(96), state.px(96), state.px(34), TRUE);
     SetWindowSubclass(state.edit, prompt_edit_proc, 1, reinterpret_cast<DWORD_PTR>(&state));
     SetWindowSubclass(state.ok, prompt_button_proc, 1, reinterpret_cast<DWORD_PTR>(&state));
+    SetWindowSubclass(cancel, prompt_button_proc, 1, reinterpret_cast<DWORD_PTR>(&state));
+    SendMessageW(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL), 0);
     EnableWindow(parent, FALSE);
     ShowWindow(hwnd, SW_SHOW);
     SetFocus(state.edit);
@@ -270,12 +424,19 @@ struct Window {
     bool error{};
     bool pending_join{};
     bool shortcut{true};
+    bool dev_play_check{true};
+    HFONT strong{};
+    // Patch notes view: scroll offset in pixels and scrollbar thumb interaction.
+    int notes_scroll{};
+    int notes_drag{-1};
+    bool notes_thumb_hot{};
     std::thread worker;
 
     ~Window() {
         if (worker.joinable()) worker.join();
         if (body) DeleteObject(body);
         if (heading) DeleteObject(heading);
+        if (strong) DeleteObject(strong);
         DeleteObject(panel);
         DeleteObject(raised);
         DeleteObject(background);
@@ -286,6 +447,7 @@ struct Window {
     static constexpr int label_to_panel = 23;
     static constexpr int folder_top = 78 + label_to_panel;
     static constexpr int field_height = 38;
+    static constexpr int notes_pad = 14;
 
     void add(Id id, PCWSTR kind, PCWSTR caption, DWORD style) {
         controls[id - channel] = CreateWindowExW(0, kind, caption, WS_CHILD | WS_VISIBLE | style,
@@ -304,9 +466,13 @@ struct Window {
                            DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
         heading = CreateFontW(-px(theme::heading), 0, 0, 0, FW_BOLD, 0, 0, 0,
                               DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
+        const auto previous_strong = strong;
+        strong = CreateFontW(-px(theme::body), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0,
+                             DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
         for (const auto item : controls) if (item) SendMessageW(item, WM_SETFONT, WPARAM(body), 1);
         if (previous_body) DeleteObject(previous_body);
         if (previous_heading) DeleteObject(previous_heading);
+        if (previous_strong) DeleteObject(previous_strong);
         SendMessageW(control(channel), CB_SETITEMHEIGHT, -1, px(28));
         SendMessageW(control(channel), CB_SETITEMHEIGHT, 0, px(28));
         place(channel, 388, 28, 118, 114);
@@ -324,7 +490,7 @@ struct Window {
             place(primary, 374, 270, 132, 38);
         } else {
             place(version, 230, 102, 276, 20);
-            place(notes, 34, 134, 460, 109);
+            place(notes, 24, 102 + label_to_panel, 482, 252 - 102 - label_to_panel);
             place(dev_check, 24, 270, 218, 38);
             place(repair, 254, 270, 108, 38);
             place(primary, 374, 270, 132, 38);
@@ -448,19 +614,119 @@ struct Window {
             add(desktop, L"BUTTON", L"Desktop shortcut", WS_TABSTOP | BS_OWNERDRAW);
         } else {
             add(version, L"STATIC", L"", SS_RIGHT);
-            add(notes, L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
-            SetWindowTheme(control(notes), L"DarkMode_Explorer", nullptr);
+            add(notes, notes_class, L"", WS_TABSTOP);
+            SetWindowLongPtrW(control(notes), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             add(repair, L"BUTTON", L"Repair", WS_TABSTOP | BS_OWNERDRAW);
-            add(dev_check, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_AUTOCHECKBOX);
-            SendMessageW(control(dev_check), BM_SETCHECK,
-                std::filesystem::exists(options.root / L".skip-dev-play-check") ?
-                    BST_UNCHECKED : BST_CHECKED, 0);
+            add(dev_check, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_OWNERDRAW);
+            dev_play_check = !std::filesystem::exists(options.root / L".skip-dev-play-check");
         }
         add(primary, L"BUTTON", setup ? L"Install" : L"Play", WS_TABSTOP | BS_OWNERDRAW);
         add(status, L"STATIC", L"", SS_NOPREFIX);
         ShowWindow(control(status), SW_HIDE);
         layout();
         display();
+        SendMessageW(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL), 0);
+    }
+
+    // Patch notes: "- " lines become bullets with a hanging indent, "## " lines a bold line.
+    // Returns the content height; draws only when draw is set.
+    int render_notes(HDC dc, int width, int offset, bool draw) const {
+        const auto text = value(control(notes));
+        SetBkMode(dc, TRANSPARENT);
+        SelectObject(dc, body);
+        TEXTMETRICW metrics{};
+        GetTextMetricsW(dc, &metrics);
+        const int pad = px(notes_pad);
+        const int indent = px(16);
+        int y = px(12) - offset;
+        bool first = true;
+        for (size_t start = 0; start <= text.size();) {
+            auto end = text.find(L'\n', start);
+            if (end == text.npos) end = text.size();
+            auto line = trim_whitespace(std::wstring_view(text).substr(start, end - start));
+            start = end + 1;
+            if (line.empty()) continue;
+            const bool bullet = line.starts_with(L"- ") || line.starts_with(L"* ");
+            const bool title = line.starts_with(L"## ") || line.starts_with(L"# ");
+            if (bullet) line = trim_whitespace(std::wstring_view(line).substr(2));
+            if (title) line = trim_whitespace(std::wstring_view(line).substr(line.find(L' ')));
+            if (!first) y += px(title ? 14 : 8);
+            first = false;
+            SelectObject(dc, title ? strong : body);
+            RECT box{pad + (bullet ? indent : 0), y, width - pad, y};
+            DrawTextW(dc, line.c_str(), -1, &box, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+            if (draw && box.bottom > 0) {
+                if (bullet) {
+                    const int dot = px(5);
+                    const int top = y + (metrics.tmHeight - dot) / 2;
+                    fill_round(dc, {pad + px(2), top, pad + px(2) + dot, top + dot}, dot, theme::accent);
+                }
+                RECT target{box.left, y, width - pad, box.bottom};
+                SetTextColor(dc, theme::text);
+                DrawTextW(dc, line.c_str(), -1, &target, DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+            }
+            y = box.bottom;
+        }
+        if (first && draw) {
+            RECT target{pad, y, width - pad, y + metrics.tmHeight};
+            SetTextColor(dc, theme::muted);
+            DrawTextW(dc, L"No patch notes for this version.", -1, &target, DT_SINGLELINE | DT_NOPREFIX);
+        }
+        return y + offset + px(12);
+    }
+
+    struct NotesBar { int view, content, max_scroll; RECT track, thumb; };
+
+    NotesBar notes_bar(HWND item) const {
+        RECT client{};
+        GetClientRect(item, &client);
+        NotesBar bar{client.bottom, client.bottom, 0, {}, {}};
+        const auto dc = GetDC(item);
+        bar.content = render_notes(dc, client.right, 0, false);
+        ReleaseDC(item, dc);
+        bar.max_scroll = std::max(0, bar.content - bar.view);
+        // The bar sits inside the right text gap, so both gaps stay equal.
+        bar.track = {client.right - px(9), px(6), client.right - px(5), client.bottom - px(6)};
+        const int length = bar.track.bottom - bar.track.top;
+        const int thumb = bar.max_scroll ? std::max(px(24), length * bar.view / bar.content) : length;
+        const int top = bar.max_scroll ? (length - thumb) * std::clamp(notes_scroll, 0, bar.max_scroll) /
+                                             bar.max_scroll : 0;
+        bar.thumb = {bar.track.left, bar.track.top + top, bar.track.right, bar.track.top + top + thumb};
+        return bar;
+    }
+
+    void scroll_notes(HWND item, int to) {
+        const auto bar = notes_bar(item);
+        const int clamped = std::clamp(to, 0, bar.max_scroll);
+        if (clamped == notes_scroll) return;
+        notes_scroll = clamped;
+        InvalidateRect(item, nullptr, FALSE);
+    }
+
+    void paint_notes(HWND item, HDC target) {
+        RECT client{};
+        GetClientRect(item, &client);
+        const auto bar = notes_bar(item);
+        notes_scroll = std::clamp(notes_scroll, 0, bar.max_scroll);
+        const auto buffer = CreateCompatibleDC(target);
+        const auto bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
+        const auto old = SelectObject(buffer, bitmap);
+        fill(buffer, client, theme::panel);
+        render_notes(buffer, client.right, notes_scroll, true);
+        if (bar.max_scroll) {
+            fill_round(buffer, bar.track, px(2), theme::raised);
+            fill_round(buffer, bar.thumb, px(2), notes_drag >= 0 ? theme::muted :
+                       notes_thumb_hot ? theme::dim : theme::border);
+        }
+        if (focus_visible(item)) {
+            const auto frame = CreateSolidBrush(theme::accent_hover);
+            FrameRect(buffer, &client, frame);
+            DeleteObject(frame);
+        }
+        BitBlt(target, 0, 0, client.right, client.bottom, buffer, 0, 0, SRCCOPY);
+        SelectObject(buffer, old);
+        DeleteObject(bitmap);
+        DeleteDC(buffer);
     }
 
     void start(bool fix, bool play_after = false) {
@@ -597,9 +863,16 @@ struct Window {
             SetTextColor(dc, color);
             TextOutW(dc, px(x), px(y), text, lstrlenW(text));
         };
-        SelectObject(dc, heading);
-        label(24, 24, setup ? L"AimVal Setup" : L"AimVal", theme::text);
+        // Mark centred on the channel box row (28 to 62), wordmark letters 24 px tall.
+        const int word_right = draw_logo(dc, px(24), px(25), px(40), px(24), px(12));
         SelectObject(dc, body);
+        if (setup) {
+            TEXTMETRICW metrics{};
+            GetTextMetricsW(dc, &metrics);
+            SetTextColor(dc, theme::muted);
+            // Baseline on the wordmark's bottom edge (25 + 8 + 24).
+            TextOutW(dc, word_right + px(10), px(57) - metrics.tmAscent, L"Setup", 5);
+        }
         if (setup) {
             label(24, 78, L"Install folder", theme::muted);
             fill(dc, {px(24), px(folder_top), px(506), px(folder_top + field_height)},
@@ -630,7 +903,8 @@ struct Window {
     void draw(const DRAWITEMSTRUCT& item) const {
         auto rect = item.rcItem;
         const auto dc = item.hDC;
-        const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        const bool focused = (item.itemState & ODS_FOCUS) != 0 &&
+                             (item.itemState & ODS_NOFOCUSRECT) == 0;
         const bool disabled = !IsWindowEnabled(item.hwndItem);
         bool hovered = (item.itemState & ODS_HOTLIGHT) != 0;
         if (item.CtlType == ODT_BUTTON) {
@@ -649,7 +923,8 @@ struct Window {
         const auto color = disabled ? theme::panel : accent ?
             (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
             (pressed ? theme::border : hovered ? theme::hover : theme::raised);
-        if (item.CtlID == desktop) {
+        const bool box = item.CtlID == desktop || item.CtlID == dev_check;
+        if (box) {
             fill(dc, rect, theme::background);
         } else {
             fill(dc, rect, focused ? theme::accent_hover : theme::border);
@@ -663,24 +938,44 @@ struct Window {
         std::wstring caption;
         if (item.CtlID == channel) {
             caption = item.itemID == 1 ? L"Dev" : L"Live";
-        } else if (item.CtlID == desktop) {
-            caption = L"Desktop shortcut";
-            const int top = (rect.bottom - rect.top - px(15)) / 2;
-            RECT check{rect.left, rect.top + top, rect.left + px(15), rect.top + top + px(15)};
-            fill(dc, check, focused || hovered ? theme::accent_hover :
-                 shortcut && !disabled ? theme::accent : theme::border);
-            InflateRect(&check, -1, -1);
-            if (!shortcut) fill(dc, check, color);
-            if (shortcut) {
-                const auto pen = CreatePen(PS_SOLID, px(2), theme::background);
-                const auto old = SelectObject(dc, pen);
-                MoveToEx(dc, check.left + px(2), check.top + px(6), nullptr);
-                LineTo(dc, check.left + px(5), check.top + px(9));
-                LineTo(dc, check.left + px(11), check.top + px(3));
-                SelectObject(dc, old);
-                DeleteObject(pen);
+        } else if (box) {
+            // One checkbox style for both options: an 18 px square, red when checked.
+            const bool checked = item.CtlID == desktop ? shortcut : dev_play_check;
+            caption = value(item.hwndItem);
+            const int size = px(18);
+            const int top = (rect.bottom - rect.top - size) / 2;
+            RECT check{rect.left + px(1), rect.top + top, rect.left + px(1) + size, rect.top + top + size};
+            if (focused) {
+                RECT ring = check;
+                InflateRect(&ring, px(2), px(2));
+                fill_round(dc, ring, px(5), theme::accent_hover);
+                InflateRect(&ring, -px(1), -px(1));
+                fill_round(dc, ring, px(4), theme::background);
             }
-            rect.left += px(15);
+            if (checked) {
+                fill_round(dc, check, px(3), disabled ? theme::border :
+                           pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent);
+                Gdiplus::Graphics graphics(dc);
+                graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                Gdiplus::Pen pen(gdi_color(disabled ? theme::muted : theme::background),
+                                 static_cast<Gdiplus::REAL>(px(2)));
+                pen.SetStartCap(Gdiplus::LineCapRound);
+                pen.SetEndCap(Gdiplus::LineCapRound);
+                pen.SetLineJoin(Gdiplus::LineJoinRound);
+                const auto x = static_cast<Gdiplus::REAL>(check.left);
+                const auto y = static_cast<Gdiplus::REAL>(check.top);
+                const auto s = static_cast<Gdiplus::REAL>(size) / 18;
+                const Gdiplus::PointF tick[] = {{x + 4.5f * s, y + 9.5f * s},
+                                                {x + 7.5f * s, y + 12.5f * s},
+                                                {x + 13.5f * s, y + 5.5f * s}};
+                graphics.DrawLines(&pen, tick, 3);
+            } else {
+                fill_round(dc, check, px(3), hovered && !disabled ? theme::dim : theme::border);
+                InflateRect(&check, -px(1), -px(1));
+                fill_round(dc, check, px(2), disabled ? theme::panel :
+                           hovered ? theme::hover : theme::raised);
+            }
+            rect.left += px(1) + size;
         } else {
             caption = value(item.hwndItem);
         }
@@ -688,7 +983,7 @@ struct Window {
         rect.right -= px(10);
         DrawTextW(dc, caption.c_str(), -1, &rect,
                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX |
-                  (item.CtlID == channel || item.CtlID == desktop ? DT_LEFT : DT_CENTER));
+                  (item.CtlID == channel || box ? DT_LEFT : DT_CENTER));
     }
 
     void draw_channel(HWND item, HDC dc) const {
@@ -700,7 +995,7 @@ struct Window {
         ScreenToClient(item, &cursor);
         const bool hover = PtInRect(&rect, cursor);
         const bool open = SendMessageW(item, CB_GETDROPPEDSTATE, 0, 0) != 0;
-        fill(dc, rect, GetFocus() == item ? theme::accent_hover : theme::border);
+        fill(dc, rect, focus_visible(item) ? theme::accent_hover : theme::border);
         InflateRect(&rect, -1, -1);
         fill(dc, rect, !enabled ? theme::panel :
              open ? theme::border : hover ? theme::hover : theme::raised);
@@ -766,6 +1061,105 @@ LRESULT CALLBACK child(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
 
+LRESULT CALLBACK notes_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* window = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!window) return DefWindowProcW(hwnd, msg, wp, lp);
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        window->paint_notes(hwnd, BeginPaint(hwnd, &paint));
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    case WM_PRINTCLIENT:
+        window->paint_notes(hwnd, reinterpret_cast<HDC>(wp));
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_SETTEXT: {
+        const auto result = DefWindowProcW(hwnd, msg, wp, lp);
+        window->notes_scroll = 0;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return result;
+    }
+    case WM_SIZE:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_MOUSEWHEEL:
+        window->scroll_notes(hwnd, window->notes_scroll -
+            GET_WHEEL_DELTA_WPARAM(wp) * window->px(54) / WHEEL_DELTA);
+        return 0;
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
+    case WM_KEYDOWN: {
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        const int page = std::max<int>(window->px(24), client.bottom - window->px(32));
+        const int step = wp == VK_UP ? -window->px(24) : wp == VK_DOWN ? window->px(24) :
+                         wp == VK_PRIOR ? -page : wp == VK_NEXT ? page :
+                         wp == VK_HOME ? -(1 << 24) : wp == VK_END ? (1 << 24) : 0;
+        if (step) window->scroll_notes(hwnd, window->notes_scroll + step);
+        return 0;
+    }
+    case WM_LBUTTONDOWN: {
+        SetFocus(hwnd);
+        const auto bar = window->notes_bar(hwnd);
+        if (!bar.max_scroll) return 0;
+        const POINT at{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+        // A generous hit strip: the whole right gap, not just the 4 px bar.
+        if (at.x < bar.track.left - window->px(5)) return 0;
+        if (at.y >= bar.thumb.top && at.y < bar.thumb.bottom) {
+            window->notes_drag = at.y - bar.thumb.top;
+            SetCapture(hwnd);
+        } else {
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int page = client.bottom - window->px(32);
+            window->scroll_notes(hwnd, window->notes_scroll + (at.y < bar.thumb.top ? -page : page));
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd};
+        TrackMouseEvent(&tracking);
+        const auto bar = window->notes_bar(hwnd);
+        const POINT at{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+        if (window->notes_drag >= 0 && bar.max_scroll) {
+            const int length = bar.track.bottom - bar.track.top;
+            const int thumb = bar.thumb.bottom - bar.thumb.top;
+            const int top = at.y - window->notes_drag - bar.track.top;
+            window->scroll_notes(hwnd, length > thumb ?
+                top * bar.max_scroll / (length - thumb) : 0);
+            return 0;
+        }
+        const bool hot = bar.max_scroll && at.x >= bar.track.left - window->px(5) &&
+                         at.y >= bar.thumb.top && at.y < bar.thumb.bottom;
+        if (hot != window->notes_thumb_hot) {
+            window->notes_thumb_hot = hot;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP:
+        if (GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        window->notes_drag = -1;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_MOUSELEAVE:
+        window->notes_thumb_hot = false;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCCREATE) {
         auto* window = static_cast<Window*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
@@ -817,13 +1211,10 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto dc = reinterpret_cast<HDC>(wp);
         const auto item = reinterpret_cast<HWND>(lp);
         const bool edit = item == window->control(folder);
-        const bool boxed = edit || item == window->control(notes);
-        const auto background = edit ? theme::raised : boxed ? theme::panel : theme::background;
-        SetBkColor(dc, background);
+        SetBkColor(dc, edit ? theme::raised : theme::background);
         SetTextColor(dc, item == window->control(status) && window->error ?
                      theme::accent_hover : theme::text);
-        if (boxed) return reinterpret_cast<LRESULT>(edit ? window->raised : window->panel);
-        return reinterpret_cast<LRESULT>(window->background);
+        return reinterpret_cast<LRESULT>(edit ? window->raised : window->background);
     }
     case WM_COMMAND:
         if (LOWORD(wp) == channel && HIWORD(wp) == CBN_SELCHANGE && !window->setup) {
@@ -838,7 +1229,8 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(window->control(desktop), nullptr, FALSE);
         } else if (LOWORD(wp) == dev_check && HIWORD(wp) == BN_CLICKED && !window->busy) {
             const auto item = window->control(dev_check);
-            const auto checked = SendMessageW(item, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            const auto checked = window->dev_play_check = !window->dev_play_check;
+            InvalidateRect(item, nullptr, FALSE);
             const auto marker = window->options.root / L".skip-dev-play-check";
             std::error_code failure;
             if (checked) std::filesystem::remove(marker, failure);
@@ -848,7 +1240,8 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!output) failure = std::make_error_code(std::errc::io_error);
             }
             if (failure) {
-                SendMessageW(item, BM_SETCHECK, checked ? BST_UNCHECKED : BST_CHECKED, 0);
+                window->dev_play_check = !checked;
+                InvalidateRect(item, nullptr, FALSE);
                 window->error = true;
                 SetWindowTextW(window->control(status), L"Could not save the Dev update setting.");
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -856,8 +1249,7 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (LOWORD(wp) == primary) {
             if (window->setup) {
                 if (!window->busy) window->start(false);
-            } else if (!window->busy && window->options.channel == "dev" &&
-                     SendMessageW(window->control(dev_check), BM_GETCHECK, 0, 0) == BST_CHECKED) {
+            } else if (!window->busy && window->options.channel == "dev" && window->dev_play_check) {
                 window->start(false, true);
             }
             else if (window->playable && !window->update_control.shared_import) {
@@ -916,8 +1308,27 @@ BOOL CALLBACK secondary(HMONITOR monitor, HDC, LPRECT, LPARAM output) {
 
 bool run_window(Options& options, bool setup, std::string_view verification_key) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // GDI+ draws the logo, checkboxes and scrollbar with anti-aliasing.
+    struct GdiPlus {
+        ULONG_PTR token{};
+        GdiPlus() {
+            const Gdiplus::GdiplusStartupInput input;
+            Gdiplus::GdiplusStartup(&token, &input, nullptr);
+        }
+        ~GdiPlus() { if (token) Gdiplus::GdiplusShutdown(token); }
+    } gdiplus;
     Window window{std::move(options), setup, verification_key};
     const auto instance = GetModuleHandleW(nullptr);
+    WNDCLASSW notes_style{};
+    if (!GetClassInfoW(instance, notes_class, &notes_style)) {
+        notes_style.hInstance = instance;
+        notes_style.lpszClassName = notes_class;
+        notes_style.lpfnWndProc = notes_proc;
+        notes_style.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        if (!RegisterClassW(&notes_style)) {
+            throw std::runtime_error("Could not register the patch notes view.");
+        }
+    }
     WNDCLASSW style{};
     style.hInstance = instance;
     style.lpszClassName = setup ? L"AimValDistributionSetup" : L"AimValDistribution";

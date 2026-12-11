@@ -32,7 +32,7 @@ set_property(TARGET av_distribution PROPERTY MSVC_RUNTIME_LIBRARY
 target_compile_definitions(av_distribution PRIVATE UNICODE _UNICODE)
 target_link_libraries(av_distribution PUBLIC av_installer_common
     PRIVATE av_platform nlohmann_json::nlohmann_json ole32 shell32 advapi32 uuid comctl32 dwmapi uxtheme
-    user32 gdi32)
+    user32 gdi32 gdiplus)
 if(AIMVAL_TEST_PUBLIC_KEY)
     set(AIMVAL_LOCAL_REVISION "0" CACHE STRING "Local distribution build revision")
     target_compile_definitions(av_distribution PRIVATE AIMVAL_DISTRIBUTION_TEST
