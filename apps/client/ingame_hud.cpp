@@ -480,8 +480,8 @@ void IngameHud::load_sprites()
     (void)load_sprite("ui/hud/frames/armor_shield_fill.png", armor_shield_fill_);
     (void)load_sprite("ui/hud/frames/healthbar.png", healthbar_);
     (void)load_sprite("ui/hud/frames/armor_icon.png", armor_icon_);
-    static constexpr std::array<const char*, 5> portrait_names{
-        "jett", "neon", "chamber", "kayo", "bot"};
+    static constexpr std::array<const char*, 6> portrait_names{
+        "jett", "neon", "chamber", "reyna", "kayo", "bot"};
     for (std::size_t i = 0; i < portrait_names.size(); ++i) {
         (void)load_sprite(
             std::format("ui/hud/portraits/{}.png", portrait_names[i]),
@@ -515,7 +515,7 @@ void IngameHud::load_sprites()
                 charge_segs_[n - 1][k - 1]);
         }
     }
-    static constexpr std::array<const char*, 3> agents{"jett", "neon", "chamber"};
+    static constexpr std::array<const char*, 4> agents{"jett", "neon", "chamber", "reyna"};
     static constexpr std::array<const char*, 4> slots{"c", "q", "e", "x"};
     for (std::size_t a = 0; a < agents.size(); ++a) {
         for (std::size_t s = 0; s < slots.size(); ++s) {
@@ -1061,6 +1061,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     if (!data.dead) {
         int agent_idx = -1;
         if (data.agent == av::sim::AgentId::jett) agent_idx = 0;
+        else if (data.agent == av::sim::AgentId::reyna) agent_idx = 3;
         else if (data.agent == av::sim::AgentId::neon) agent_idx = 1;
         else if (data.agent == av::sim::AgentId::chamber) agent_idx = 2;
 
@@ -1341,6 +1342,22 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             draw_right_text(dl, f_big, 36.f * scale, {cx - 320.f * scale, readout_y},
                             *data.health <= 25 ? IM_COL32(255, 86, 98, 255) : IM_COL32(246, 248, 250, 250),
                             hp_str.c_str());
+        }
+        // Reyna overheal: health above 100, drawn as a magenta bonus beside the HP value
+        // (reyna-hud.mjs .rh-hp b uses #ecc4ff on the same readout).
+        if (data.overheal > 0.5f) {
+            const auto oh_str = std::format("+{}", static_cast<int>(std::lround(data.overheal)));
+            draw_right_text(dl, f_med, 22.f * scale, {cx - 372.f * scale, readout_y},
+                            IM_COL32(236, 196, 255, 245), oh_str.c_str());
+        }
+        // Soul orb count and the soonest expiry, above the ability bar.
+        if (data.soul_orbs > 0) {
+            const auto orbs = std::format("{} SOUL ORB{}, {:.1f}s", data.soul_orbs,
+                                          data.soul_orbs == 1 ? "" : "S",
+                                          data.soul_soonest_seconds);
+            draw_centered_text(dl, f_small, 12.f * scale,
+                               {cx, abilities.charge_top - 26.f * scale},
+                               IM_COL32(236, 196, 255, 245), orbs.c_str());
         }
         if (data.health || data.armor) {
             const int armor_val = data.armor.value_or(0);
