@@ -737,6 +737,11 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
     }
 }
 
+bool ability_protected(const AbilityState& state, std::int64_t tick)
+{
+    return state.enabled && state.agent == AgentId::reyna && state.reyna.dismissUntil > tick;
+}
+
 AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
                          std::int64_t tick)
 {
