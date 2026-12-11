@@ -201,6 +201,9 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
             };
         }
         settings.sun_shadows = false;
+        settings.shadow_cascades = false;
+        settings.ssao = false;
+        settings.map_vfx = false;
         settings.anti_aliasing = 0;
         settings.few_map_lamps = true;
         settings.map_culling = true;
@@ -210,7 +213,11 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
     }
     if (preset == GraphicsPreset::performance || preset == GraphicsPreset::balanced ||
         preset == GraphicsPreset::quality) {
-        settings.sun_shadows = (preset != GraphicsPreset::performance);
+        const bool high = (preset != GraphicsPreset::performance);
+        settings.sun_shadows = high;
+        settings.shadow_cascades = high;
+        settings.ssao = high;
+        settings.map_vfx = high;
         if (settings.compat_prev) {
             const auto prev = *settings.compat_prev;
             settings.compat_prev.reset();
