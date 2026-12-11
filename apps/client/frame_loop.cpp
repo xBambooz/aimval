@@ -83,6 +83,8 @@ struct Frame {
     std::vector<DrillDecal> decals;
     std::vector<av::sim::DrillFlashThrow> flash_throws;
     std::vector<CloudburstVisual> clouds;
+    // Map ropes deformed by the players hanging on them, built once per frame.
+    std::vector<RopeVisual> ropes;
     av::sim::DrillBlind blind;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
@@ -128,6 +130,58 @@ void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitS
                                   float(shape.radius), float(shape.halfLength)};
         }
     }
+}
+
+// A map rope resampled into short pieces, bent toward each climber's hands and given a slow
+// idle sway that is zero at both anchors. A rider leaning off the cable pulls only the nearby
+// section, so the far end stays on its anchor.
+RopeVisual build_rope_visual(const av::sim::MapRope& rope, std::span<const av::sim::Vec3> hands,
+                             double seconds)
+{
+    RopeVisual out;
+    if (rope.points.size() < 2) return out;
+    constexpr double piece = .4;
+    std::vector<av::sim::Vec3> base;
+    base.push_back(rope.points.front());
+    for (std::size_t i = 0; i + 1 < rope.points.size(); ++i) {
+        const av::sim::Vec3 a = rope.points[i], b = rope.points[i + 1];
+        const double length = glm::length(b - a);
+        if (length < 1e-6) continue;
+        const auto count = std::max<std::size_t>(1, std::size_t(std::ceil(length / piece)));
+        for (std::size_t k = 1; k <= count; ++k) {
+            base.push_back(a + (b - a) * (static_cast<double>(k) / static_cast<double>(count)));
+        }
+    }
+    if (base.size() < 2) return out;
+    std::vector<double> along(base.size());
+    for (std::size_t i = 1; i < base.size(); ++i) {
+        along[i] = along[i - 1] + glm::length(base[i] - base[i - 1]);
+    }
+    const double total = std::max(along.back(), 1e-6);
+    out.points.reserve(base.size());
+    for (std::size_t i = 0; i < base.size(); ++i) {
+        av::sim::Vec3 point = base[i];
+        const auto previous = base[i > 0 ? i - 1 : 0];
+        const auto next = base[i + 1 < base.size() ? i + 1 : base.size() - 1];
+        auto tangent = next - previous;
+        tangent = glm::length(tangent) > 1e-9 ? glm::normalize(tangent) : av::sim::Vec3{0, 1, 0};
+        auto side = glm::cross(tangent, av::sim::Vec3{0, 1, 0});
+        side = glm::length(side) > 1e-9 ? glm::normalize(side) : av::sim::Vec3{1, 0, 0};
+        const double u = along[i] / total;
+        const double anchored = std::sin(std::numbers::pi * u);
+        point += side * (std::sin(seconds * 1.7 + u * 5.3) * .05 * anchored);
+        point += av::sim::Vec3{0, 1, 0} * (std::sin(seconds * 1.3 + u * 3.1) * .035 * anchored);
+        for (const auto& hand : hands) {
+            constexpr double reach = 1.8;
+            const double distance = glm::length(point - hand);
+            if (distance >= reach) continue;
+            const double x = 1 - distance / reach;
+            const double weight = x * x * (3 - 2 * x) * .85;
+            point += (hand - point) * weight;
+        }
+        out.points.push_back(point);
+    }
+    return out;
 }
 
 struct Results {
@@ -649,6 +703,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::mutex displayed_mutex;
     std::optional<av::net::ShotView> displayed;
     std::optional<DrillAudio> audio;
+    // Rope audio edges: attach and detach once per change, slide on a speed scaled cadence.
+    bool rope_attached_audio = false;
+    double rope_slide_audio = 0, rope_audio_seconds = 0;
     const bool playback = std::getenv("AIMVAL_AUDIO_BUS") ||
         (options.capture && !options.smoke && !options.play_test &&
          !options.menu_capture && !options.menu_flow && !options.latency_report);
@@ -867,7 +924,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.blood_impacts, frame.effects_epoch,
                              frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
                                                    : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds, frame.agent_seconds);
+                             frame.player_floor, frame.clouds, frame.agent_seconds,
+                             frame.ropes);
         };
         if (map) {
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
@@ -3367,6 +3425,75 @@ nlohmann::json run(const Options& options, const Settings& settings,
             last_death_frame_ns = 0;
         }
         if (presentation) frame.fade = static_cast<float>(presentation->fade);
+        {
+            // Ropes: deform each map cable toward the hands of the players hanging on it, and
+            // show the bound Use key while a grab or drop is available.
+            const av::sim::CollisionWorld* rope_world = nullptr;
+            const av::sim::PlayerState* local_player = nullptr;
+            if (drill) {
+                rope_world = &drill->collision();
+                local_player = &drill->round().player();
+            } else if (online && online->terrain()) {
+                rope_world = &online->terrain()->collision;
+                local_player = &online->client().predicted();
+            }
+            std::vector<av::sim::Vec3> hands;
+            if (local_player && local_player->ropeIndex >= 0) {
+                hands.push_back(local_player->position);
+            }
+            if (online) {
+                if (const auto grip = online->rope_grip()) hands.push_back(*grip);
+            }
+            const double rope_seconds = drill ? frame.drill_seconds
+                : online ? online->seconds() : 0.0;
+            if (rope_world && !rope_world->ropes().empty()) {
+                for (const auto& rope : rope_world->ropes()) {
+                    auto visual = build_rope_visual(rope, hands, rope_seconds);
+                    if (visual.points.size() >= 2) frame.ropes.push_back(std::move(visual));
+                }
+            }
+            const bool riding = local_player && local_player->ropeIndex >= 0;
+            if (audio && local_player && riding != rope_attached_audio) {
+                if (riding) audio->rope_attach(local_player->position);
+                else audio->rope_detach(local_player->position);
+            }
+            rope_attached_audio = riding;
+            if (audio && local_player) {
+                const double delta = std::clamp(rope_seconds - rope_audio_seconds, 0.0, .1);
+                rope_audio_seconds = rope_seconds;
+                const double speed = std::abs(local_player->ropeSpeed);
+                if (riding && speed > .15) {
+                    rope_slide_audio += delta;
+                    if (rope_slide_audio >= std::clamp(2.2 / speed, .09, .6)) {
+                        audio->rope_slide(local_player->position);
+                        rope_slide_audio = 0;
+                    }
+                } else {
+                    rope_slide_audio = 0;
+                }
+            }
+            if (frame.ingame_hud.active && rope_world && local_player && menus) {
+                const av::sim::MovementRules* rules = drill ? &drill->movement()
+                    : online ? &online->rules() : nullptr;
+                av::sim::MovementInput hint_input;
+                hint_input.view = {frame.map_camera.yaw, frame.map_camera.pitch};
+                const auto hint = rules ? rules->rope_hint(*local_player, *rope_world, hint_input)
+                                        : av::sim::RopeHint{};
+                if (hint.available) {
+                    const auto& binds = menus->settings().binds;
+                    unsigned use_key = 0;
+                    if (const auto it = binds.find("use");
+                        it != binds.end() && it->is_array() && !it->empty()
+                        && it->front().is_number_integer()) {
+                        use_key = static_cast<unsigned>(it->front().get<int>());
+                    }
+                    frame.ingame_hud.rope_key = key_name(use_key);
+                    frame.ingame_hud.rope_action = hint.attached
+                        ? (hint.canDetach ? "Drop rope" : "Riding rope")
+                        : "Grab rope";
+                }
+            }
+        }
         if (audio && (drill || online || free_camera)) {
             const auto forward = av::map_forward(frame.map_camera.yaw,
                                                  frame.map_camera.pitch);
