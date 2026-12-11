@@ -1432,6 +1432,11 @@ std::vector<unsigned> StaticMap::pvs_hidden_batches(const std::array<float, 3>& 
 
 std::string StaticMap::batch_label(unsigned batch) const { return impl_->batches.at(batch).label; }
 
+std::vector<unsigned> StaticMap::batch_pvs_bits(unsigned batch) const
+{
+    return impl_->batches.at(batch).pvs_bits;
+}
+
 std::array<float, 6> StaticMap::batch_bounds(unsigned batch) const
 {
     const auto& box = impl_->batches.at(batch).box;

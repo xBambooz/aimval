@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 #include <map>
 #include <set>
 #include <numbers>
@@ -453,6 +455,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     using SourceKey = std::tuple<unsigned, unsigned, int, bool>;
     std::vector<std::pair<SourceKey, Instance>> instances;
     std::map<SourceKey, std::vector<Instance>> source_batches;
+    std::unordered_map<std::string, unsigned> name_uses;
     std::vector<unsigned> children(scene.nodes.size());
     for (const auto& node : scene.nodes) {
         if (node.parent < children.size()) {
@@ -472,6 +475,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             continue;
         }
         const auto& mesh = scene.meshes[node.mesh];
+        const auto name = batch_name(scene, id);
         for (unsigned i = 0; i < mesh.primitives.size(); ++i) {
             const auto& primitive = mesh.primitives[i];
             if (primitive.mode != 4 || primitive.indices.empty() || primitive.vertices.empty()) {
@@ -484,14 +488,14 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                 })) {
                 continue;
             }
+            ++name_uses[name];
             if (remove_details && !(mesh.primitives.size() == 1 && children[id]) &&
                 disposable_name(detail_name(scene, mesh, id, mesh.primitives.size() > 1)) &&
                 world_sphere_radius(primitive, matrix) <= 2.5f) {
                 continue;
             }
             instances.emplace_back(SourceKey{node.mesh, i, lm.atlas, determinant < 0},
-                                   Instance{&primitive, matrix, lm, batch_name(scene, id),
-                                            determinant,
+                                   Instance{&primitive, matrix, lm, name, determinant,
                                             static_cast<std::uint64_t>(dfs[id]) * 4096 + i});
         }
     }
@@ -507,11 +511,10 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     // The importer appends the per-object bake after those merged bits ("batchBits" splits the
     // two sets). Upstream merges instances into texture array clusters and adds material variant
     // suffixes, so only 163 of 357 merged names match an AimVal group and 88.7 percent of map
-    // triangles never received bits. Use object bits for fully covered groups, and keep the
-    // merged batch bits as a fallback for groups with missing source nodes.
+    // triangles never received bits. Use object bits for modern packs and retain the merged
+    // batch lookup for older packs.
     std::unordered_map<std::string, std::vector<unsigned>> pvs_indices;
     std::unordered_map<std::string, unsigned> pvs_object_bits;
-    std::unordered_map<std::string, std::vector<unsigned>> pvs_objects;
     unsigned pvs_batch_count = 0;
     unsigned pvs_batch_bits = 0;
     if (!pvs.is_null()) {
@@ -525,21 +528,27 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         for (unsigned i = pvs_batch_bits; i < pvs_batch_count; ++i) {
             pvs_object_bits.emplace(pvs_batches[i].get<std::string>(), i);
         }
-        if (pvs.contains("objects") && pvs.at("objects").is_object()) {
-            for (const auto& [name, list] : pvs.at("objects").items()) {
-                std::vector<unsigned> indices;
-                indices.reserve(list.size());
-                for (const auto& value : list) {
-                    indices.push_back(value.get<unsigned>());
-                }
-                pvs_objects.emplace(name, std::move(indices));
-            }
-        }
     }
     std::vector<bool> pvs_used(pvs_batch_bits, false);
 
+    bool deep_grid = false;
+    if (!pvs_object_bits.empty() && pvs.contains("cells")) {
+        int low = std::numeric_limits<int>::max();
+        int high = std::numeric_limits<int>::lowest();
+        for (const auto& cell : pvs.at("cells").items()) {
+            int layer = 0;
+            if (std::sscanf(cell.key().c_str(), "%*d,%d,%*d", &layer) == 1) {
+                low = std::min(low, layer);
+                high = std::max(high, layer);
+            }
+        }
+        // Small props can drop out of the bake when seen across many floors.
+        deep_grid = static_cast<double>(high) - low > 12;
+    }
+
     // Keep material draws local enough that frustum culling can reject offscreen geometry.
     constexpr float batch_cell = 18;
+    constexpr float pvs_min_object_radius = 3;
     // Object-backed groups can share a local draw if it carries the union of their bits.
     // Keep fallback and untracked groups separate so they cannot widen that union.
     using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned>;
@@ -572,7 +581,6 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         return index < scene.materials.size() ? scene.materials[index] : assets::Material{};
     };
     std::map<const Group*, std::string> pvs_names;
-    std::map<const Group*, std::vector<unsigned>> group_indices;
     std::map<std::pair<unsigned, int>, std::vector<const Group*>> singles;
     for (const auto& group : groups) {
         const auto& primitive = *group.first->primitive;
@@ -599,45 +607,27 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     }
     for (const auto& group : groups) {
         const auto& instances = *group.instances;
-        std::vector<unsigned> indices;
+        // Repeated names can hide unbaked primitives. Check size before batching because
+        // a draw of scattered small props can have a large bounding box.
+        const bool object_complete = std::ranges::all_of(instances, [&](const Instance& instance) {
+            return pvs_object_bits.contains(instance.name) && name_uses.at(instance.name) == 1 &&
+                (!deep_grid ||
+                 world_sphere_radius(*instance.primitive, instance.world) >= pvs_min_object_radius);
+        });
+        unsigned bit = object_complete ? object_tracked : untracked;
         if (const auto match = pvs_indices.find(pvs_names.at(&group));
             match != pvs_indices.end()) {
-            indices = match->second;
-        }
-        // A partial object list could hide a visible instance omitted from the bake.
-        std::vector<unsigned> object_indices;
-        bool object_complete = true;
-        for (const auto& instance : instances) {
-            if (const auto found = pvs_object_bits.find(instance.name);
-                found != pvs_object_bits.end()) {
-                object_indices.push_back(found->second);
-            } else {
-                object_complete = false;
-                break;
-            }
-        }
-        if (object_complete) {
-            indices = std::move(object_indices);
-        }
-        std::ranges::sort(indices);
-        indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-        for (const auto index : indices) {
-            if (index < pvs_used.size()) {
+            const auto& indices = match->second;
+            for (const auto index : indices) {
                 pvs_used[index] = true;
             }
-        }
-        auto& stored = group_indices[&group] = std::move(indices);
-        unsigned bit = untracked;
-        if (object_complete) {
-            bit = object_tracked;
-        } else if (!stored.empty()) {
-            // Groups with the same set share one id so they still merge into one draw; groups
-            // with different sets never share an id even when their first index is equal.
-            const auto [entry, inserted] = list_ids.try_emplace(stored, index_lists.size());
-            if (inserted) {
-                index_lists.push_back(&stored);
+            if (pvs_object_bits.empty()) {
+                const auto [entry, inserted] = list_ids.try_emplace(indices, index_lists.size());
+                if (inserted) {
+                    index_lists.push_back(&indices);
+                }
+                bit = static_cast<unsigned>(entry->second);
             }
-            bit = static_cast<unsigned>(entry->second);
         }
         const auto& primitive = *group.first->primitive;
         const auto material = primitive.material;
@@ -693,11 +683,13 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             }
         }
     }
-    for (const auto& [group, name] : pvs_names) {
-        if (group_indices.at(group).empty()) group_only.insert(name);
+    for (const auto& name : pvs_names | std::views::values) {
+        if (!pvs_indices.contains(name)) {
+            group_only.insert(name);
+        }
     }
     // Object bits: an unused baked object is a node this scene no longer draws, so the batch
-    // names that no group used are what --verify-pvs reports.
+    // names that no group matched are what --verify-pvs reports.
     result.pvs_unmatched = static_cast<unsigned>(baked_only.size());
     result.pvs_baked_only.assign(baked_only.begin(), baked_only.end());
     result.pvs_group_only.assign(group_only.begin(), group_only.end());

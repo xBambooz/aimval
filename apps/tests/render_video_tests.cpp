@@ -5,6 +5,7 @@
 #include "av/core/file_layers.hpp"
 #include "agents/ground_shadows.hpp"
 #include "../client/drill_draw.hpp"
+#include "../../engine/render/src/map_data.hpp"
 #include "../../engine/render/src/map_depth_layer.hpp"
 #include "../../engine/render/src/map_pvs.hpp"
 #include "../../engine/render/src/map_vfx.hpp"
@@ -179,6 +180,49 @@ assets::Pack map_fixture(std::string_view id)
     fixture_blob(pack, id, "lights.json", R"({"lights":[],"fogs":[]})");
     return pack;
 }
+}
+
+TEST_CASE("map PVS keeps distinct primitives with the same baked name visible")
+{
+    auto pack = map_fixture("pvs-name-fixture");
+    const auto lightmaps = av::map_detail::map_json(pack, "pvs-name-fixture.lightmaps.json");
+    const auto pvs = nlohmann::json{{"batchBits", 0}, {"batches", {"panel"}}};
+    const auto single = av::map_detail::build_geometry(pack.scene, lightmaps, pvs);
+    REQUIRE(single.batches.size() == 1);
+    CHECK(single.batches.front().pvs_bits == std::vector<unsigned>{0});
+
+    auto duplicate = pack.scene.nodes.front();
+    duplicate.local[12] = duplicate.world[12] = 36;
+    pack.scene.nodes.push_back(std::move(duplicate));
+    pack.scene.roots.push_back(1);
+    const auto repeated = av::map_detail::build_geometry(pack.scene, lightmaps, pvs);
+    REQUIRE(repeated.batches.size() == 2);
+    for (const auto& batch : repeated.batches) {
+        CHECK(batch.pvs_bits.empty());
+    }
+}
+
+TEST_CASE("map PVS keeps small primitives visible within a wide draw")
+{
+    auto pack = map_fixture("pvs-small-fixture");
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        for (auto& value : vertex.position) {
+            value *= 0.1f;
+        }
+    }
+    auto second = pack.scene.nodes.front();
+    second.name = "second";
+    second.local[12] = second.world[12] = 12;
+    pack.scene.nodes.push_back(std::move(second));
+    pack.scene.roots.push_back(1);
+
+    const auto lightmaps = av::map_detail::map_json(pack, "pvs-small-fixture.lightmaps.json");
+    const auto pvs = nlohmann::json{{"batchBits", 0}, {"batches", {"panel", "second"}},
+                                    {"cells", {{"0,0,0", "AA=="}, {"0,13,0", "AA=="}}}};
+    const auto geometry = av::map_detail::build_geometry(pack.scene, lightmaps, pvs);
+    REQUIRE(geometry.batches.size() == 1);
+    CHECK(geometry.batches.front().box.Extents.x > 6);
+    CHECK(geometry.batches.front().pvs_bits.empty());
 }
 
 TEST_CASE("map culling keeps a batch within one PVS cell of the eye")

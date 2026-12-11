@@ -463,44 +463,26 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
         auto bytes = assets::read_asset_bytes(file.source.path);
         if (!file.usage) {
             if (pvs_objects && file.name.ends_with(".pvs.json")) {
-                // Keep the upstream merged batch bits and add a per-object bit and cell set.
-                // The merged bake matches only 163 of 357 AimVal group names and merges single
-                // instances into clusters, so 88.7 percent of map triangles never received bits;
-                // its coarser masks still catch far geometry that the object bake misses. The
-                // object bake is per source node, which is exactly what a group or instance is,
-                // but it skips thin and see-through parts. Neither bake is complete, so each
-                // group takes the union of both.
+                // The two masks share a grid. Their batch layouts can differ because the
+                // renderer matches merged batches and source objects by independent names.
                 const auto* pvs_bytes = reinterpret_cast<const char*>(bytes.data());
                 auto pvs = json::parse(pvs_bytes, pvs_bytes + bytes.size());
                 const auto bake = json::parse(gunzip(
                     assets::read_asset_bytes(pvs_objects->path)));
-                const auto& batches = pvs.at("batches");
-                const auto& lists = bake.at("batchObjects");
-                const auto& objects = bake.at("objects");
                 if (pvs.is_null()) {
                     throw std::runtime_error(file.name + ": object bake without a merged bake");
                 }
-                if (!batches.is_array() || !objects.is_array() || lists.size() != batches.size()) {
-                    throw std::runtime_error(file.name + ": PVS object bake has another batch count");
+                const auto& batches = pvs.at("batches");
+                const auto& objects = bake.at("objects");
+                if (!batches.is_array() || !objects.is_array()) {
+                    throw std::runtime_error(file.name + ": invalid PVS bit names");
                 }
-                for (std::size_t i = 0; i < lists.size(); ++i) {
-                    if (lists.at(i).at(0).get<std::string>() != batches.at(i).get<std::string>()) {
-                        throw std::runtime_error(file.name + ": PVS object bake batch order differs");
-                    }
-                    if (lists.at(i).at(1).get<std::size_t>() + lists.at(i).at(2).get<std::size_t>() >
-                        objects.size()) {
-                        throw std::runtime_error(file.name + ": PVS object bake range is out of bounds");
-                    }
+                if (bake.at("cell") != pvs.at("cell") || bake.at("layer") != pvs.at("layer") ||
+                    bake.value("eyeOffset", 0.0) != pvs.value("eyeOffset", 0.0)) {
+                    throw std::runtime_error(file.name + ": PVS object bake has another grid");
                 }
-                for (const auto* key : {"cell", "layer", "eyeOffset"}) {
-                    if (bake.contains(key) && pvs.contains(key) && bake.at(key) != pvs.at(key)) {
-                        throw std::runtime_error(file.name + ": PVS object bake has another grid");
-                    }
-                }
-                // The bake splits each mesh into see-through peel copies named "node~1", "node~2".
-                // AimVal draws those parts under one source node, so every copy folds onto the
-                // copy without the suffix; otherwise a group takes only the peel-free bit and
-                // hides wherever the visible part is a peel copy.
+                // The bake adds "~n" to repeated names. Union their visibility so a source
+                // object also stays visible from cells that saw only a suffixed copy.
                 const auto canonical = [](const std::string& name) -> std::string {
                     const auto tilde = name.rfind('~');
                     if (tilde == std::string::npos || tilde + 1 == name.size()) {
@@ -546,9 +528,10 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                         dilate_y = dilation.at("radiusY").get<int>();
                     }
                 }
-                // The 384 px ID bake misses thin floor and roof edges that survive in the
-                // client at full resolution. Keep two extra horizontal rings for those views.
-                dilate += 2;
+                // Thin edges can appear farther from baked viewpoints than solid surfaces.
+                // Preserve those views across horizontal gaps and between floors.
+                dilate += 7;
+                dilate_y += 4;
                 const auto or_into = [](std::map<std::string, std::vector<unsigned char>>& out,
                                         const std::string& key,
                                         const std::vector<unsigned char>& bits) {
@@ -590,15 +573,6 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                 for (const auto& [key, bits] : merged) {
                     cells[key] = encode_bits(bits);
                 }
-                json map = json::object();
-                for (std::size_t i = 0; i < lists.size(); ++i) {
-                    const auto start = lists.at(i).at(1).get<std::size_t>();
-                    const auto count = lists.at(i).at(2).get<std::size_t>();
-                    for (std::size_t o = start; o < start + count; ++o) {
-                        map[canonical(objects.at(o).get<std::string>())].push_back(
-                            static_cast<unsigned>(i));
-                    }
-                }
                 auto names = json::array();
                 for (const auto& name : batches) {
                     names.push_back(name);
@@ -608,7 +582,6 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                 }
                 pvs["batches"] = std::move(names);
                 pvs["cells"] = std::move(cells);
-                pvs["objects"] = std::move(map);
                 pvs["batchBits"] = batch_bits;
                 const auto text = pvs.dump();
                 pack.blobs.push_back({file.name,
@@ -746,7 +719,8 @@ Inputs Sources::map(const std::string& id) const
     // The object-level bake is folded into the packed pvs.json, so it is hashed but never
     // packed on its own.
     if (auto objects = resolve(prefix + ".pvsobj.json.gz")) {
-        inputs.dependencies.push_back(*objects);
+        // Include the merge and dilation revision in the source key used by cached packs.
+        inputs.dependencies.push_back({objects->name + ":object-pvs-v3", objects->path});
         inputs.pvs_objects = std::move(objects);
     }
     for (const auto* suffix : {".json", ".surfaces.json", ".ropes.json", ".minimap.json"}) {
