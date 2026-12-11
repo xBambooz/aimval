@@ -102,6 +102,7 @@ Window::Window(const WindowOptions& options)
     WNDCLASSW cls{};
     cls.lpfnWndProc = procedure;
     cls.hInstance = instance;
+    cls.hIcon = LoadIconW(instance, L"IDI_AIMVAL");
     cls.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     cls.lpszClassName = window_class;
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
