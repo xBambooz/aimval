@@ -213,6 +213,7 @@ struct DrillRound::State {
             abilityRules.chamber.headhunterWeapon).magazineSize;
         ability.tourdeforceAmmo = weapons.weapon(
             abilityRules.chamber.tourdeforceWeapon).magazineSize;
+        ability.reyna.charges = abilityRules.reyna.devourCharges;
         apply_rank(drill, rules, options, result);
         // port: app/drill-shuffle.js (v1.5.0) Creator-to-lobby scene shuffle @f74986c
         const std::string* share = drill.item.shareCode.empty() ? nullptr : &drill.item.shareCode;
@@ -763,6 +764,12 @@ struct DrillRound::State {
         health -= lost;
         if (absorbed + lost > 0) {
             lastHurt = tick;
+            if (ability.agent == AgentId::reyna) {
+                ability.reyna.overheal = std::max(0.0, health - 100.0);
+                ability.reyna.overhealUntil =
+                    tick + std::max(1, static_cast<int>(
+                        std::llround(abilityRules.reyna.overhealSustainSeconds * tick_rate)));
+            }
             if (health > 0) {
                 apply_hit_tag(player, 0);
             }
@@ -1004,10 +1011,17 @@ struct DrillRound::State {
         // distance is unlimited that tick.
         const bool glideFloorRay = actions.glideHeld && !player.grounded
             && player.velocity.y < 0;
+        const Vec3 abilityEye = movement.interpolate(player, player, 1).eye;
         auto abilityStep = ability_before_movement(ability, abilityRules, tick, actions, move,
             player, previousGrounded, player.hitWall, player.wallNormal,
             glideFloorRay ? floor_distance() : std::numeric_limits<double>::infinity(),
-            weapon->runSpeed);
+            weapon->runSpeed, abilityEye);
+        apply_ability_weapon(abilityStep.weapon);
+        if (abilityStep.healthGain != 0 || ability.agent == AgentId::reyna) {
+            const double cap = abilityStep.healthCap > 0 ? abilityStep.healthCap : tuning.health;
+            health = std::clamp(health + abilityStep.healthGain, 0.0, std::max(cap, health));
+            ability.reyna.overheal = std::max(0.0, health - 100.0);
+        }
         apply_ability_weapon(abilityStep.weapon);
         for (const auto& event : abilityStep.events) {
             abilityEvents.push_back(event);
@@ -1249,7 +1263,19 @@ struct DrillRound::State {
         }
         const int tickKills = static_cast<int>(result.kills - killsBefore);
         if (tickKills > 0) {
-            ability_on_kill(ability, abilityRules, tickKills, abilityEvents);
+            std::vector<AbilityKill> killed;
+            if (ability.agent == AgentId::reyna) {
+                for (std::size_t i = static_cast<std::size_t>(killsBefore);
+                     i < result.killLog.size(); ++i) {
+                    const auto id = result.killLog[i].id;
+                    const auto found = std::ranges::find_if(
+                        actors, [&](const Bot& bot) { return bot.view.id == id; });
+                    if (found != actors.end()) {
+                        killed.push_back({id, found->view.position + found->view.offset});
+                    }
+                }
+            }
+            ability_on_kill(ability, abilityRules, tick, tickKills, abilityEvents, killed);
             if (ability.bladestormActive && shot && !shot->knifeBurst) {
                 abilityEvents.push_back({AbilityEventType::refill, AbilitySlot::x,
                                          ability.blades, "kill"});
