@@ -42,7 +42,8 @@ auto movement_fields(auto& player)
     return std::tie(player.id, m.position.x, m.position.y, m.position.z, m.velocity.x,
         m.velocity.y, m.velocity.z, m.view.yaw, m.view.pitch, m.crouchAmount, m.grounded,
         m.stationaryTicks, m.jumpStartY, m.jumpHighY, m.landSlowElapsed, m.landSlowIntensity,
-        m.hitTagType, m.hitTagElapsed, m.inKillVolume);
+        m.hitTagType, m.hitTagElapsed, m.inKillVolume, m.ropeIndex, m.ropeT, m.ropeTicks,
+        m.ropeOffsetX, m.ropeOffsetY, m.ropeOffsetZ, m.ropeSpeed, m.ropePull);
 }
 
 auto fields(auto& player)
@@ -90,6 +91,14 @@ AvPlayerState to_av_player(const PlayerState& p)
     out.hit_tag_type = p.movement.hitTagType;
     out.hit_tag_elapsed = p.movement.hitTagElapsed;
     out.in_kill_volume = p.movement.inKillVolume;
+    out.rope_index = static_cast<std::int16_t>(p.movement.ropeIndex);
+    out.rope_t = p.movement.ropeT;
+    out.rope_ticks = static_cast<std::uint32_t>(p.movement.ropeTicks);
+    out.rope_offset_x = p.movement.ropeOffsetX;
+    out.rope_offset_y = p.movement.ropeOffsetY;
+    out.rope_offset_z = p.movement.ropeOffsetZ;
+    out.rope_speed = p.movement.ropeSpeed;
+    out.rope_pull = p.movement.ropePull;
     out.weapon.stance = p.weapon.stance;
     out.weapon.slot = p.weapon.slot;
     out.weapon.zoom = p.weapon.zoom;
@@ -123,6 +132,14 @@ PlayerState from_av_player(const AvPlayerState& p)
     out.movement.hitTagType = p.hit_tag_type;
     out.movement.hitTagElapsed = p.hit_tag_elapsed;
     out.movement.inKillVolume = p.in_kill_volume;
+    out.movement.ropeIndex = p.rope_index;
+    out.movement.ropeT = p.rope_t;
+    out.movement.ropeTicks = static_cast<int>(p.rope_ticks);
+    out.movement.ropeOffsetX = p.rope_offset_x;
+    out.movement.ropeOffsetY = p.rope_offset_y;
+    out.movement.ropeOffsetZ = p.rope_offset_z;
+    out.movement.ropeSpeed = p.rope_speed;
+    out.movement.ropePull = p.rope_pull;
     out.weapon.stance = p.weapon.stance;
     out.weapon.slot = p.weapon.slot;
     out.weapon.zoom = p.weapon.zoom;
