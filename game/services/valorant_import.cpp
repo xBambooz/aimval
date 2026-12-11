@@ -584,4 +584,66 @@ bool import_valorant(const std::vector<fs::path>& files, PlayerSettings& setting
     return !result.changes.empty() || !result.profiles.empty();
 }
 
+std::vector<LocalValorantProfile> read_local_crosshair_profiles(const fs::path& config_root)
+{
+    std::vector<LocalValorantProfile> result;
+    std::error_code ec;
+    if (config_root.empty() || !fs::is_directory(config_root, ec)) {
+        return result;
+    }
+    std::vector<std::pair<fs::file_time_type, fs::path>> accounts;
+    for (const auto& entry : fs::directory_iterator(config_root, ec)) {
+        if (ec) {
+            break;
+        }
+        if (!entry.is_directory(ec)) {
+            continue;
+        }
+        const auto file = entry.path() / "Windows" / "RiotUserSettings.ini";
+        if (!fs::is_regular_file(file, ec)) {
+            continue;
+        }
+        const auto mtime = fs::last_write_time(file, ec);
+        accounts.emplace_back(ec ? fs::file_time_type{} : mtime, entry.path());
+    }
+    std::ranges::sort(accounts, [](const auto& a, const auto& b) { return a.first > b.first; });
+    constexpr auto max_size = 2 * 1024 * 1024;
+    for (const auto& [mtime, folder] : accounts) {
+        try {
+            std::string text(max_size + 1, '\0');
+            DWORD count{};
+            {
+                const std::unique_ptr<void, decltype(&CloseHandle)> handle(
+                    open_valorant_settings(folder / "Windows" / "RiotUserSettings.ini"),
+                    CloseHandle);
+                if (GetFileType(handle.get()) != FILE_TYPE_DISK ||
+                    !ReadFile(handle.get(), text.data(), static_cast<DWORD>(text.size()), &count,
+                              nullptr)) {
+                    continue;
+                }
+            }
+            if (count == 0 || count > max_size) {
+                continue;
+            }
+            text.resize(count);
+            if (text.starts_with("\xef\xbb\xbf")) {
+                text.erase(0, 3);
+            }
+            Ini ini(text);
+            const auto raw = ini.setting("SavedCrosshairProfileData");
+            if (!raw) {
+                continue;
+            }
+            ValorantImport parsed;
+            crosshair_profiles(*raw, parsed);
+            for (auto& profile : parsed.profiles) {
+                result.push_back({folder.filename().string(), std::move(profile)});
+            }
+        } catch (const std::exception&) {
+            // A locked or unreadable account is skipped; the picker lists what it could read.
+        }
+    }
+    return result;
+}
+
 }

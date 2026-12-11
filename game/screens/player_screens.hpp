@@ -222,6 +222,11 @@ private:
     std::string xh_scope_{"primary"};
     int xh_bg_{};
     bool xh_err_preview_{};
+    // Saved local VALORANT crosshairs (read only, loaded on demand)
+    std::vector<LocalValorantProfile> xh_local_profiles_;
+    bool xh_local_loaded_{};
+    int xh_local_selected_{-1};
+    std::string xh_local_status_;
 
     // VALORANT import wizard (screen_import.cpp)
     struct ImportWizard {
