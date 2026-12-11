@@ -1,0 +1,1027 @@
+{
+  "generatedBy": "tools/tracers/extract_tracers.py",
+  "schemaVersion": 1,
+  "skin_evidence": {
+    "kuronami-vandal-black-red": "Chroma v3 overrides Tracer_1P with Tracer_Ninja_1P_V3",
+    "kuronami-vandal-purple": "Chroma v1 overrides Tracer_1P with Tracer_Ninja_1P_V1",
+    "kuronami-vandal-standard": "Lv2 and up override Tracer_1P with Tracer_Ninja_1P",
+    "kuronami-vandal-white": "Chroma v2 overrides Tracer_1P with Tracer_Ninja_1P_V2",
+    "prelude-chaos-vandal-blue": "Variant 3 blue is chroma v3 with Tracer_1P_DemonStone_v3",
+    "prelude-chaos-vandal-green": "Variant 1 green ships no tracer override in the export index",
+    "prelude-chaos-vandal-standard": "Lv3 skin has no tracer override, so the weapon default applies",
+    "prelude-chaos-vandal-white": "Variant 2 white is chroma v2 with Tracer_1P_DemonStone_V2"
+  },
+  "skins": {
+    "kuronami-vandal-black-red": "kuronami-v3-1p",
+    "kuronami-vandal-purple": "kuronami-v1-1p",
+    "kuronami-vandal-standard": "kuronami-1p",
+    "kuronami-vandal-white": "kuronami-v2-1p",
+    "prelude-chaos-vandal-blue": "prelude-v3-1p",
+    "prelude-chaos-vandal-green": "tracer-1p",
+    "prelude-chaos-vandal-standard": "tracer-1p",
+    "prelude-chaos-vandal-white": "prelude-v2-1p"
+  },
+  "source": "FModel JSON exports for VALORANT 13.09",
+  "tracers": {
+    "kuronami-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_Ninja_1P.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Tracer_Ninja_1P defaults, Ninja_AK_Tracer system, and Ninja_AK_Tracer_1p_Mat",
+      "id": "kuronami-1p",
+      "intensity_cycle": [
+        1.0,
+        0.2,
+        0.05,
+        0.05
+      ],
+      "lifetime": 0.6,
+      "lut": "Ninja_AK_LUT_06_Tex",
+      "mi": {
+        "exp": 2.5,
+        "mult": 21.71564,
+        "param": [
+          5.946833,
+          5.27905,
+          30.0
+        ],
+        "power": 1.0
+      },
+      "note": null,
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        1.0,
+        1.0
+      ],
+      "start_color": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "system": "Equippables/Guns/Rifles/AK/Ninja/VFX/Particle/MF_VFX/Ninja_AK_Tracer.json",
+      "view": "1p",
+      "width_m": 0.013999999999999999
+    },
+    "kuronami-v1-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_Ninja_1P_V1.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Tracer_Ninja_1P_V1 and its chroma system export",
+      "id": "kuronami-v1-1p",
+      "intensity_cycle": [
+        1.0,
+        0.2,
+        0.05,
+        0.05
+      ],
+      "lifetime": 0.6,
+      "lut": "Ninja_AK_LUT_06_Tex",
+      "mi": {
+        "exp": 2.5,
+        "mult": 21.71564,
+        "param": [
+          5.946833,
+          5.27905,
+          30.0
+        ],
+        "power": 1.0
+      },
+      "note": "Chroma v1 reuses the standard Kuronami material instance.",
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        10.0,
+        10.0
+      ],
+      "start_color": [
+        0.023571,
+        0.008351,
+        0.054167
+      ],
+      "system": "Equippables/Guns/Rifles/AK/Ninja/VFX/Chroma/v1/MF/Particles/Ninja_AK_Tracer_1P_VFX.json",
+      "view": "1p",
+      "width_m": 0.013999999999999999
+    },
+    "kuronami-v2-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_Ninja_1P_V2.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Tracer_Ninja_1P_V2, its system, and Ninja_AK_Tracer_1P_MI",
+      "id": "kuronami-v2-1p",
+      "intensity_cycle": [
+        1.0,
+        0.2,
+        0.05,
+        0.05
+      ],
+      "lifetime": 0.6,
+      "lut": "Ninja_AK_TEX_LUT_Tex",
+      "mi": {
+        "exp": 1.0,
+        "mult": 10.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": null,
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        1.0,
+        1.0
+      ],
+      "start_color": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "system": "Equippables/Guns/Rifles/AK/Ninja/VFX/Chroma/v2/Particles/Fire/Ninja_AK_Tracer_1P_VFX.json",
+      "view": "1p",
+      "width_m": 0.013999999999999999
+    },
+    "kuronami-v3-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_Ninja_1P_V3.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Tracer_Ninja_1P_V3, its system, and Ninja_AK_Tracer_Ninja_1P_MI_V3",
+      "id": "kuronami-v3-1p",
+      "intensity_cycle": [
+        1.0,
+        0.2,
+        0.05,
+        0.05
+      ],
+      "lifetime": 0.6,
+      "lut": "Ninja_AK_LUT_TEX_Ninja_TracerJA",
+      "mi": {
+        "exp": 2.5,
+        "mult": 10.0,
+        "param": [
+          12.000003,
+          13.885016,
+          30.0
+        ],
+        "power": 1.0
+      },
+      "note": null,
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        15.0,
+        15.0
+      ],
+      "start_color": [
+        0.048148,
+        0.044462,
+        0.054167
+      ],
+      "system": "Equippables/Guns/Rifles/AK/Ninja/VFX/Chroma/v3/MF/Ninja_AK_Tracer_1P_VFX.json",
+      "view": "1p",
+      "width_m": 0.013999999999999999
+    },
+    "prelude-v2-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/Rifles/AK/DemonStone/FXC/Chromas/v2/Tracer_1P_DemonStone_V2.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            15.0,
+            3.000002,
+            0.3
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.0,
+            15.0,
+            15.0,
+            15.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Prelude v2 chroma EffectContainerOverrides plus its system and material deps",
+      "id": "prelude-v2-1p",
+      "intensity_cycle": [
+        1.0,
+        0.5,
+        0.1,
+        0.05
+      ],
+      "lifetime": 0.6,
+      "lut": "LUT_DStonev2_GreenYellow_TEX",
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": null,
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        0.8,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "Equippables/Guns/Rifles/AK/DemonStone/Chromas/v2/VFX/Tracer_1P_Demonstone_V2_VFX.json",
+      "view": "1p",
+      "width_m": 0.015
+    },
+    "prelude-v3-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/Rifles/AK/DemonStone/FXC/Chromas/v3/Tracer_1P_DemonStone_v3.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            15.0,
+            3.000002,
+            0.3
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.0,
+            15.0,
+            15.0,
+            15.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Prelude v3 system and DStone_v3_Tracer_1P_MI exports",
+      "id": "prelude-v3-1p",
+      "intensity_cycle": [
+        1.0,
+        0.5,
+        0.1,
+        0.05
+      ],
+      "lifetime": 0.6,
+      "lut": "LUT_DStonev2_BlueSpectrum_TEX_04",
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": null,
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        0.8,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "Equippables/Guns/Rifles/AK/DemonStone/Chromas/v3/VFX/Tracer_1P_Demonstone_V3_VFX.json",
+      "view": "1p",
+      "width_m": 0.015
+    },
+    "prelude-v4-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_1P_Demonstone.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            15.0,
+            3.000002,
+            0.3
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        [
+          [
+            0.0,
+            15.0,
+            15.0,
+            15.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Prelude chroma v4 tracer class, its system, and the material texture deps",
+      "id": "prelude-v4-1p",
+      "intensity_cycle": [
+        1.0,
+        0.1,
+        0.02,
+        0.02
+      ],
+      "lifetime": 0.6,
+      "lut": "DStone_Tracer_LUT",
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": "Not used by our four shipped variants; kept for the skin map.",
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        0.8,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "Equippables/Guns/Rifles/AK/DemonStone/VFX/Tracer_1P_Demonstone_VFX.json",
+      "view": "1p",
+      "width_m": 0.015
+    },
+    "sniper-bolt-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            0.2
+          ],
+          [
+            1.0,
+            0.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/SniperTracerTrailBolt.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            3000.0,
+            5.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "SniperTracerTrailBolt -> Trail_TracerSniperBlot_VFX per asset index refs",
+      "id": "sniper-bolt-1p",
+      "intensity_cycle": [
+        1.0
+      ],
+      "lifetime": 1.5,
+      "lut": null,
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": "Beam trail with SizeMultiplyLife and ColorOverLife; keys are an approximation.",
+      "profile_texture": null,
+      "start_alpha": [
+        1.0,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "VFX/1PSmokes_Tracers/Trail_TracerSniperBlot_VFX.json",
+      "view": "1p",
+      "width_m": 0.15
+    },
+    "sniper-lever-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            0.2
+          ],
+          [
+            1.0,
+            0.0
+          ]
+        ]
+      ],
+      "approximate": true,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/SniperTracerTrailLever.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            3000.0,
+            5.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "SniperTracerTrailLever -> Trail_TracerSniperLever_VFX per asset index refs",
+      "id": "sniper-lever-1p",
+      "intensity_cycle": [
+        1.0
+      ],
+      "lifetime": 1.5,
+      "lut": null,
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": "Trail_TracerSniperLever_VFX is not exported; mirrors the Bolt trail values.",
+      "profile_texture": null,
+      "start_alpha": [
+        1.0,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": null,
+      "view": "1p",
+      "width_m": 0.15
+    },
+    "tracer-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_1P.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            15.0,
+            3.000002,
+            0.3
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Tracer_1P defaults and Tracer_1P_VFX system exports",
+      "id": "tracer-1p",
+      "intensity_cycle": [
+        1.0,
+        0.1,
+        0.02,
+        0.02
+      ],
+      "lifetime": 0.6,
+      "lut": "0_LUT_Variant_TEMPLATE_TEX",
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": "Material graph not exported; profile and LUT are the system material deps.",
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        0.8,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "VFX/1PSmokes_Tracers/Tracer_1P_VFX.json",
+      "view": "1p",
+      "width_m": 0.02
+    },
+    "tracer-3p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            0.5
+          ],
+          [
+            1.0,
+            0.5
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": null,
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "Tracer_3P_VFX system and Tracer3P_MI exports",
+      "id": "tracer-3p",
+      "intensity_cycle": [
+        1.0
+      ],
+      "lifetime": 0.05,
+      "lut": "LUT_FireSmokeRainbow_TEX",
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": null,
+      "profile_texture": "ColorGradientTracer",
+      "start_alpha": [
+        0.5,
+        0.8
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "VFX/1PSmokes_Tracers/Tracer_3P_VFX.json",
+      "view": "3p",
+      "width_m": 0.08
+    },
+    "tracer-semi-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/TracerSemi_1P.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            15.0,
+            3.000002,
+            0.3
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "TracerSemi_1P defaults and Tracer_1P_VFX system exports",
+      "id": "tracer-semi-1p",
+      "intensity_cycle": [
+        1.0
+      ],
+      "lifetime": 0.6,
+      "lut": "0_LUT_Variant_TEMPLATE_TEX",
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": "Semi classes force an intensity cycle of one.",
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        0.8,
+        1.0
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "VFX/1PSmokes_Tracers/Tracer_1P_VFX.json",
+      "view": "1p",
+      "width_m": 0.02
+    },
+    "tracer-silent-1p": {
+      "alpha_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "approximate": false,
+      "beam_speed": 0.0,
+      "class": "Equippables/Guns/_Core/Tracers/TracerSilent_1P.json",
+      "color_scale_over_life": [
+        [
+          [
+            0.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        ]
+      ],
+      "depth_test": false,
+      "evidence": "TracerSilent_1P defaults and Tracer_Silencer_1P_VFX system exports",
+      "id": "tracer-silent-1p",
+      "intensity_cycle": [
+        1.0,
+        0.35,
+        0.15,
+        0.1
+      ],
+      "lifetime": 0.06,
+      "lut": null,
+      "mi": {
+        "exp": 1.0,
+        "mult": 1.0,
+        "param": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "power": 1.0
+      },
+      "note": "Material instance is not exported; fall back to the procedural profile.",
+      "profile_texture": "GradientDouble_TEX",
+      "start_alpha": [
+        0.4,
+        0.6
+      ],
+      "start_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "system": "VFX/1PSmokes_Tracers/Tracer_Silencer_1P_VFX.json",
+      "view": "1p",
+      "width_m": 0.02
+    }
+  },
+  "units": {
+    "lifetime": "seconds",
+    "width_m": "meters"
+  },
+  "weapon_evidence": {
+    "ares": "LMG level assets -> Tracer_1P",
+    "bandit": "Compact level assets -> Tracer_1P",
+    "bladestorm": "Melee style ability, Projectile_Gun default",
+    "bucky": "PumpShotgun Lv1 skins -> TracerSemi_1P",
+    "bulldog": "Burst level assets -> Tracer_1P",
+    "classic": "BasePistol level assets -> TracerSemi_1P",
+    "frenzy": "AutoPistol level assets -> Tracer_1P",
+    "ghost": "Luger level assets -> TracerSilent_Luger_1P, mapped to the silent look",
+    "guardian": "DMR level assets -> Tracer_1P",
+    "headhunter": "Deadeye ability pistol uses the semi pistol class",
+    "judge": "AutoShotgun level assets -> Tracer_1P",
+    "marshal": "Leversniper level assets -> SniperTracerTrailLever",
+    "melee": "No tracer is drawn for melee",
+    "odin": "HMG level assets -> Tracer_1P",
+    "operator": "Boltsniper level assets -> SniperTracerTrailBolt",
+    "outlaw": "Doublesniper DS_Gun_Tracer -> Trail_TracerSniperLever_VFX",
+    "phantom": "Carbine level assets -> TracerSilent_1P",
+    "sheriff": "Revolver level assets -> Tracer_1P",
+    "shorty": "Slim level assets -> Tracer_1P",
+    "spectre": "MP5 level assets -> TracerSilent_1P",
+    "stinger": "Vector level assets -> Tracer_1P",
+    "tourdeforce": "Chamber ultimate uses the bolt sniper trail",
+    "vandal": "AK level assets -> Tracer_1P",
+    "warden": "BattleRifle level assets -> Tracer_1P"
+  },
+  "weapons": {
+    "ares": "tracer-1p",
+    "bandit": "tracer-1p",
+    "bladestorm": "tracer-1p",
+    "bucky": "tracer-semi-1p",
+    "bulldog": "tracer-1p",
+    "classic": "tracer-semi-1p",
+    "frenzy": "tracer-1p",
+    "ghost": "tracer-silent-1p",
+    "guardian": "tracer-1p",
+    "headhunter": "tracer-semi-1p",
+    "judge": "tracer-1p",
+    "marshal": "sniper-lever-1p",
+    "melee": "tracer-1p",
+    "odin": "tracer-1p",
+    "operator": "sniper-bolt-1p",
+    "outlaw": "sniper-lever-1p",
+    "phantom": "tracer-silent-1p",
+    "sheriff": "tracer-1p",
+    "shorty": "tracer-1p",
+    "spectre": "tracer-silent-1p",
+    "stinger": "tracer-1p",
+    "tourdeforce": "sniper-bolt-1p",
+    "vandal": "tracer-1p",
+    "warden": "tracer-1p"
+  }
+}
