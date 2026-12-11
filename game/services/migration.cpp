@@ -643,7 +643,8 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
             continue;
         }
         if (key == "aim-agent") {
-            if (entry.value == "jett" || entry.value == "neon" || entry.value == "chamber") {
+            if (entry.value == "jett" || entry.value == "neon" || entry.value == "chamber" ||
+                entry.value == "reyna" || entry.value == "iso") {
                 preview.ui["agent"] = entry.value;
                 ++preview.recognized;
             } else {

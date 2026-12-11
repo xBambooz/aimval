@@ -684,7 +684,12 @@ void initialize(Bot& bot, const Frame& frame)
         if (const auto* cross = behavior.as<CrossBehavior>()) {
             restart_cross(bot, *cross, frame);
         } else if (const auto* replay = behavior.as<ReplayBehavior>()) {
-            restart_replay(bot, *replay);
+            if (replay->live == 3) {
+                bot.view.isoShield = frame.isoDuel && frame.isoDuel->botShield;
+                iso_duel_restart(bot, frame);
+            } else {
+                restart_replay(bot, *replay);
+            }
         } else if (const auto* strafe = behavior.as<StrafeBehavior>()) {
             bot.strafeDirection = bot.rng.next() < 0.5 ? -1 : 1;
             bot.duelBurst = 0;
@@ -734,6 +739,14 @@ void update_bot(Bot& bot, const Frame& frame)
                 update_hunter(bot, *replay, frame);
                 continue;
             }
+            if (replay->live == 3) {
+                if (bot.replayBorn != bot.view.bornTick) {
+                    bot.replayBorn = bot.view.bornTick;
+                    iso_duel_restart(bot, frame);
+                }
+                iso_duel_update(bot, frame);
+                continue;
+            }
             place_replay(bot, *replay);
             replay_smokes(bot, *replay, frame);
             bot.replayPrevious = bot.replayClock;
@@ -741,6 +754,12 @@ void update_bot(Bot& bot, const Frame& frame)
                 bot.replayClock += tick_seconds * replay->speed.value_or(1) * bot.speedScale;
             }
         }
+    }
+    // Counter Raze Ult runs outside the behavior list: the scene carries only a
+    // respawn behavior and the flight is rules.razeIntercept.
+    if (frame.raze && frame.raze->present
+        && bot.view.templateId == frame.raze->templateId) {
+        raze_intercept_update(bot, frame);
     }
     const bool airborne = bot.path.airborne || bot.cross.airborne || bot.replayAir || bot.jumpStart >= 0;
     if (bot.airBorn != bot.view.bornTick) {
