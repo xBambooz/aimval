@@ -156,8 +156,17 @@ TEST_CASE("map PVS never culls a visible batch at sampled positions" * doctest::
                         return !std::equal(with_pvs.begin() + i * 4, with_pvs.begin() + i * 4 + 4,
                                            without_pvs.begin() + i * 4);
                     });
-                FAIL_CHECK("PVS changed " << changed << " pixels at eye " << camera.eye[0] << ' '
-                           << camera.eye[1] << ' ' << camera.eye[2] << " yaw " << camera.yaw);
+                FAIL_CHECK("PVS changed " << static_cast<unsigned>(changed) << " pixels at eye "
+                           << camera.eye[0] << ", " << camera.eye[1] << ", " << camera.eye[2]
+                           << " yaw " << camera.yaw);
+                for (const auto batch : map.pvs_hidden_batches(camera.eye)) {
+                    (void)map.draw(output.context.Get(), output.target.Get(), width, height,
+                                   camera, environment, video, true, static_cast<int>(batch));
+                    if (output.pixels() != with_pvs) {
+                        MESSAGE("Culprit " << map.batch_label(batch)
+                                << " bits " << nlohmann::json(map.batch_pvs_bits(batch)).dump());
+                    }
+                }
             }
         }
         CHECK(compared >= 10 + sampled_eyes / 2 * 4);

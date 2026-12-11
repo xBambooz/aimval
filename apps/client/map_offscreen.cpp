@@ -408,7 +408,8 @@ json verify_pvs(const Offscreen& output, av::StaticMap& map, const std::vector<M
                     const float gy = gap_axis(box[1], box[4], pose.camera.eye[1]);
                     const float gz = gap_axis(box[2], box[5], pose.camera.eye[2]);
                     const auto gap = std::sqrt(gx * gx + gy * gy + gz * gz);
-                    culprits.push_back({{"label", map.batch_label(index)}, {"gap", gap}});
+                    culprits.push_back({{"label", map.batch_label(index)}, {"gap", gap},
+                                        {"bits", map.batch_pvs_bits(index)}});
                 }
             }
         }
