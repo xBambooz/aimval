@@ -127,7 +127,11 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         round_ = duel.round;
         spawn_ = self.position;
         aim_ = self.view;
-        aim_.yaw += (uniform() * 2 - 1) * profile_.preAim * radians;
+        // Keep this error while pre-aiming so rank placement still differs at first contact.
+        preAimYaw_ = (uniform() * 2 - 1) * profile_.preAim * radians;
+        preAimPitch_ = (uniform() * 2 - 1) * profile_.preAim * 0.5 * radians;
+        aim_.yaw += preAimYaw_;
+        aim_.pitch += preAimPitch_;
         const bool hasPeek = duel.peek[0] != 0 || duel.peek[1] != 0;
         peekGoal_ = hasPeek
             ? sim::Vec3(duel.peek[0] / 1000.0, self.position.y, duel.peek[1] / 1000.0)
@@ -156,6 +160,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                                   snapshot_smokes(snapshot.duel, profile_.smokes, now));
         }
         const auto eye = rules.interpolate(self, self, 1).eye;
+        const double speed = std::hypot(self.velocity.x, self.velocity.z);
         if (canSee) {
             sawEnemy_ = true;
             lastSeen_ = opponent.position;
@@ -183,7 +188,11 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 const auto angle = std::remainder(wanted.yaw - flickFrom_.yaw, 2 * pi);
                 aim_.yaw = flickFrom_.yaw + angle * fraction + std::sin(fraction * pi) * overshoot_;
                 aim_.pitch = std::lerp(flickFrom_.pitch, wanted.pitch, fraction);
-                if (now >= ready_ && now >= nextBurst_) {
+                // Do not fire while a strafe is still sliding; the server applies movement
+                // inaccuracy. A short fallback keeps a ramp slide from stalling the bot.
+                const bool settled = speed < 1.5
+                    || (now >= ready_ && now - ready_ > ticks(0.6));
+                if (now >= ready_ && now >= nextBurst_ && settled) {
                     const double error = profile_.tracking * radians * (uniform() * 2 - 1);
                     aim_.yaw += error + (spray_ == 0 ? miss_ : 0);
                     aim_.pitch += profile_.tracking * radians * (uniform() * 2 - 1);
@@ -199,6 +208,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                         // Plan the recovery: higher ranks strafe between bursts, and the
                         // outward side keeps them off the cover edge most of the time.
                         strafeUntil_ = 0;
+                        strafeDirection_ = 0;
                         if (uniform() < profile_.strafe) {
                             strafeUntil_ = now + ticks(sample(profile_.strafeTime));
                             int direction = uniform() < 0.5 ? -1 : 1;
@@ -216,13 +226,18 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 } else if (now >= ready_ && now < strafeUntil_
                            && nextBurst_ > now + ticks(profile_.shotInterval)) {
                     input.moveAxes[1] = static_cast<std::int8_t>(strafeDirection_ * 127);
+                } else if (now >= ready_ && speed >= 1.5 && strafeDirection_ != 0) {
+                    // Counter-strafe the last direction so the next burst starts accurate.
+                    input.moveAxes[1] = static_cast<std::int8_t>(-strafeDirection_ * 127);
                 }
             }
         } else {
             tracking_ = false;
             spray_ = 0;
+            crouchUntil_ = 0;
             // Pre-aim the angle while walking the peek. Until the enemy has been seen this
-            // round, use the enemy spawn pulse, then the last seen spot.
+            // round, use the enemy spawn pulse, then the last seen spot. The sampled pre-aim
+            // error stays in the target so rank placement still differs at first contact.
             const double eyeHeight = eye.y - self.position.y;
             const bool hasPulse = duel.enemyPulse[0] != 0 || duel.enemyPulse[1] != 0;
             if (sawEnemy_ || hasPulse) {
@@ -230,10 +245,17 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                     ? lastSeen_
                     : sim::Vec3(duel.enemyPulse[0] / 1000.0, self.position.y,
                                 duel.enemyPulse[1] / 1000.0);
-                const auto wanted = look(sim::Vec3(feet.x, feet.y + eyeHeight - profile_.headBelowEye,
-                                                   feet.z) - eye);
-                aim_.yaw += std::clamp(std::remainder(wanted.yaw - aim_.yaw, 2 * pi), -0.12, 0.12);
-                aim_.pitch += std::clamp(wanted.pitch - aim_.pitch, -0.05, 0.05);
+                auto wanted = look(sim::Vec3(feet.x,
+                                             feet.y + eyeHeight - profile_.headBelowEye, feet.z)
+                                   - eye);
+                wanted.yaw += preAimYaw_;
+                if (sawEnemy_) wanted.pitch += preAimPitch_;
+                const double turn =
+                    0.05 + 0.07 * (1 - std::clamp(profile_.preAim / 10.0, 0.0, 1.0));
+                aim_.yaw += std::clamp(std::remainder(wanted.yaw - aim_.yaw, 2 * pi), -turn, turn);
+                if (sawEnemy_) {
+                    aim_.pitch += std::clamp(wanted.pitch - aim_.pitch, -turn * 0.4, turn * 0.4);
+                }
             }
             // Attackers swing first. Defenders hold the spawn angle, then clear the corner.
             const auto elapsed = now - fightStart_;
@@ -248,15 +270,6 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                     const auto offset = elapsed < hold + ticks(profile_.jiggleOut)
                         ? profile_.jiggleOutFraction : profile_.jiggleBackFraction;
                     goal = spawn_ + (goal - spawn_) * offset;
-                } else if (peekDistance_ > profile_.waypointTolerance) {
-                    // If the waypoint does not reveal the enemy, step a little further so a
-                    // moving target or a corner does not leave the bot standing behind cover.
-                    const auto remaining = goal - self.position;
-                    if (std::hypot(remaining.x, remaining.z) <= profile_.waypointTolerance) {
-                        const sim::Vec3 direction{(peekGoal_.x - spawn_.x) / peekDistance_, 0,
-                                                  (peekGoal_.z - spawn_.z) / peekDistance_};
-                        goal = peekGoal_ + direction * 1.2;
-                    }
                 }
                 move_toward(input, goal - self.position, aim_.yaw);
             }
