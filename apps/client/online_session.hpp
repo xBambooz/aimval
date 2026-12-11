@@ -70,6 +70,8 @@ public:
     [[nodiscard]] av::ViewmodelInput weapon_view() const;
     [[nodiscard]] av::ViewmodelInput weapon_view(double alpha) const;
     [[nodiscard]] std::optional<av::net::RemoteView> remote_view() const;
+    // The opponent's hand grip on a map rope, when the latest snapshot has them attached.
+    [[nodiscard]] std::optional<av::sim::Vec3> rope_grip() const;
     [[nodiscard]] SessionPresentation presentation(
         const av::MapCamera&, const std::optional<av::net::RemoteView>&) const;
     [[nodiscard]] double seconds() const { return tick_ * av::sim::tick_seconds; }

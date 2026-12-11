@@ -1182,6 +1182,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     draw_shot_error(*dl, f_small, data, static_cast<float>(width), scale);
     draw_angle_aids(*dl, data, {width * .5f, height * .5f}, scale);
     draw_killfeed(dl, f_small, data, width, height, scale);
+    if (!data.rope_action.empty()) {
+        const ImVec2 prompt_at{static_cast<float>(width) * .5f, static_cast<float>(height) * .58f};
+        const std::string text = data.rope_key.empty() ? data.rope_action
+            : "[" + data.rope_key + "]  " + data.rope_action;
+        draw_centered_text(dl, f_small, 15.f * scale, prompt_at,
+                           hud_color(theme::text), text.c_str());
+    }
 
     // Minimap enemy dots.
     if (has_map_) {

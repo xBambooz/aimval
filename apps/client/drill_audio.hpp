@@ -38,6 +38,11 @@ public:
     bool ui_sound(std::string_view event);
     void listen(const av::sim::MovementPose&);
     void positioned(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source, bool occluded = false);
+    // Map rope foley: grab, let go and a slide tick while riding. The local bank's equip, jump
+    // and step clips stand in until rope specific media is supplied.
+    void rope_attach(av::sim::Vec3 source) { positioned(av::audio::Cue::equip, {}, source); }
+    void rope_detach(av::sim::Vec3 source) { positioned(av::audio::Cue::jump, {}, source); }
+    void rope_slide(av::sim::Vec3 source) { positioned(av::audio::Cue::step, {}, source); }
     // Footstep and landing at a pawn's feet: the surface there picks the clip set.
     void positioned_step(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source,
                          av::StepSurface surface, bool occluded = false);
