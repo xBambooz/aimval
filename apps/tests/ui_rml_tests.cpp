@@ -161,6 +161,15 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     REQUIRE(loading->GetElementById("loading-track"));
     REQUIRE(loading->GetElementById("cover"));
     REQUIRE(loading->GetElementById("cover-fallback"));
+    if (ui.has_asset("/local/loading/maps/duel.loading.webp")) {
+        // The art must keep its 16:9 shape at any window size, never squeeze.
+        loading->GetElementById("cover")->SetAttribute("src", "/local/loading/maps/duel.loading.webp");
+        for (const auto [w, h] : {std::pair{1280, 720}, std::pair{1920, 1080}, std::pair{1000, 800}}) {
+            ui.render(w, h);
+            const auto size = loading->GetElementById("cover")->GetBox().GetSize(Rml::BoxArea::Border);
+            CHECK(size.x / size.y == doctest::Approx(16.f / 9.f).epsilon(0.02));
+        }
+    }
     loading->Close();
 
     auto* pause = open("ui/screens/pause.rml");
