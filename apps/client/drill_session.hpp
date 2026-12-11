@@ -219,8 +219,9 @@ public:
              std::string_view weapon = {}, std::string_view skin = {},
              std::uint32_t shot_id = 0, std::uint32_t shot_index = 0);
     void add_authoritative(const av::net::ShotEvent&, double seconds, bool own_prediction,
-                           bool enemy = true);
-    void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0);
+                           bool enemy = true, std::string_view weapon = {});
+    void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0,
+                    std::string_view weapon = {});
     void confirm_hit(av::sim::Vec3 point, bool headshot, double seconds);
     void confirm_hit(av::sim::Vec3 point, av::sim::HitZone zone,
                      std::optional<av::sim::Vec3> direction, bool human, double seconds,

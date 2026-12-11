@@ -147,6 +147,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> decal_texture_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> effect_blend_;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> effect_depth_;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> tracer_depth_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> vertices_, transform_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> cloud_vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> cloud_ps_;

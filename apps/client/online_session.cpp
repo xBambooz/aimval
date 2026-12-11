@@ -1072,7 +1072,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             const auto resolved = av::sim::resolve_weapon_shot(connection_.terrain->projectiles,
                 weapons_, loadout_.weapon(), *predicted_shot_, {});
             shot_effects_.add(resolved.pellets, state.view, seconds(), true, {},
-                              loadout_.weapon().id, tracer_skins_[active_slot()], predicted_shot_id_);
+                              loadout_.weapon().id, tracer_skins_[active_slot()], predicted_shot_id_,
+                              loadout_.gun().viewmodel_burst.index);
             predicted_ids_[predicted_shot_id_ % predicted_ids_.size()] = predicted_shot_id_;
             if (audio) {
                 // The own shot sounds now. The server event of a predicted shot stays silent.
@@ -1269,7 +1270,11 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
             if (shot->slot == 3) continue;
             const bool predicted = shot->shooter == seat &&
                 predicted_ids_[shot->shot % predicted_ids_.size()] == shot->shot;
-            shot_effects_.add_authoritative(*shot, seconds(), predicted, shot->shooter != seat);
+            const std::string_view weapon = shot->shooter == seat
+                ? std::string_view(loadout_.weapon().id)
+                : (shot->slot ? remote_slot_weapon(shot->slot - 1) : remote_start_weapon());
+            shot_effects_.add_authoritative(*shot, seconds(), predicted, shot->shooter != seat,
+                                            weapon);
             if (audio && !predicted && shot->contact && !shot->contactOnly && connection_.terrain) {
                 const auto point = vector(shot->impact);
                 const auto normal = vector(shot->normal);

@@ -448,6 +448,11 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
     depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     depth.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
     require(device->CreateDepthStencilState(&depth, &effect_depth_), "Create drill effects depth");
+    // Valorant default tracers set bDisableDepthTest, so the tracer pass ignores depth entirely.
+    D3D11_DEPTH_STENCIL_DESC tracer_depth{};
+    tracer_depth.DepthEnable = FALSE;
+    require(device->CreateDepthStencilState(&tracer_depth, &tracer_depth_),
+            "Create drill tracer depth");
     const D3D11_BUFFER_DESC constants{sizeof(GeometryConstants), D3D11_USAGE_DEFAULT,
                                       D3D11_BIND_CONSTANT_BUFFER};
     require(device->CreateBuffer(&constants, nullptr, &transform_), "Create drill transform");
@@ -622,6 +627,17 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
         burst_atlases_.push_back(load_sprite(device, *file));
     }
 }
+
+namespace {
+
+// engine/render/viewmodel/muzzle_shader.inc:88 ACES fit. The Cascade tracer color is HDR
+// (up to 15x) but the scene target is R8G8B8A8_UNORM, so tonemap before the vertex color.
+double tonemap_tracer(double x)
+{
+    return std::clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.);
+}
+
+}  // namespace
 
 av::sim::Vec3 tracer_world_start(const av::MapCamera& camera, float viewmodel_fov_degrees,
                                  const std::array<float, 3>& muzzle_view, const av::sim::Vec3& end)
@@ -859,6 +875,8 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
             const auto scale = tracer_color_at(style, age);
             color = Vec3(style.start_color[0] * scale[0], style.start_color[1] * scale[1],
                          style.start_color[2] * scale[2]) * std::max(style.multiplier, .0001);
+            color = Vec3(tonemap_tracer(color.x), tonemap_tracer(color.y),
+                         tonemap_tracer(color.z));
             half_width = style.width * .5;
             opacity = std::clamp(tracer.alpha_scale * float(tracer_alpha_at(style, age)), 0.f, 1.f);
         }
@@ -1489,7 +1507,7 @@ void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetVi
     const D3D11_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
     context->RSSetViewports(1, &viewport);
     context->OMSetRenderTargets(1, &target, depth);
-    context->OMSetDepthStencilState(effects ? (no_depth ? nullptr : effect_depth_.Get()) : nullptr, 0);
+    context->OMSetDepthStencilState(effects ? (no_depth ? tracer_depth_.Get() : effect_depth_.Get()) : nullptr, 0);
     context->PSSetShader(ps_.Get(), nullptr, 0);
     views[2] = constants.shadows.count ? ground_shadows_.view() : nullptr;
     context->PSSetShaderResources(12, 3, views);
