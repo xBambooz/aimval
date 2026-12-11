@@ -632,6 +632,25 @@ TEST_CASE("Playfix ADS defaults to toggle and supports switching to hold")
         session.advance(tick_seconds, nullptr);
     };
 
+    // A pack can include an ADS pose even when gameplay has no zoom levels.
+    for (bool toggle : {true, false}) {
+        auto sheriff_player = player;
+        sheriff_player.ads_toggle = toggle;
+        DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+        REQUIRE(session.buy_weapon("sheriff"));
+        REQUIRE(session.active_weapon() == "sheriff");
+        REQUIRE(session.weapon().levels.empty());
+        for (bool pressed : {true, false}) {
+            av::InputSample input;
+            input.edges.push_back({ads_key, pressed, 0});
+            session.apply_input(input, sheriff_player, settings);
+            session.advance(tick_seconds, nullptr);
+            CHECK_FALSE(session.crosshair(1).ads);
+            CHECK_FALSE(session.weapon_view(1).zoomable);
+            CHECK(session.weapon_view(1).ads == 0.f);
+        }
+    }
+
     // Toggle mode on 1-level weapon (Vandal): click+release stays ADS'd until next click.
     {
         DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
