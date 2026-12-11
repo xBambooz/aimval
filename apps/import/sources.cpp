@@ -7,6 +7,7 @@
 #include "av/core/sight.hpp"
 
 #include <algorithm>
+#include <iostream>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -480,22 +481,26 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                 if (pvs.is_null()) {
                     throw std::runtime_error(file.name + ": object bake without a merged bake");
                 }
-                if (!batches.is_array() || !objects.is_array() || lists.size() != batches.size()) {
-                    throw std::runtime_error(file.name + ": PVS object bake has another batch count");
-                }
-                for (std::size_t i = 0; i < lists.size(); ++i) {
-                    if (lists.at(i).at(0).get<std::string>() != batches.at(i).get<std::string>()) {
-                        throw std::runtime_error(file.name + ": PVS object bake batch order differs");
-                    }
-                    if (lists.at(i).at(1).get<std::size_t>() + lists.at(i).at(2).get<std::size_t>() >
-                        objects.size()) {
-                        throw std::runtime_error(file.name + ": PVS object bake range is out of bounds");
-                    }
+                // Upstream does not rebake both files together (1.5.1 Infinity: 662 merged
+                // batches, 328 object lists). A bake that does not line up is left out, so the
+                // map keeps the merged bits instead of failing the whole content import.
+                bool matched = batches.is_array() && objects.is_array() &&
+                               lists.is_array() && lists.size() == batches.size();
+                for (std::size_t i = 0; matched && i < lists.size(); ++i) {
+                    matched = lists.at(i).at(0).get<std::string>() == batches.at(i).get<std::string>() &&
+                              lists.at(i).at(1).get<std::size_t>() +
+                                      lists.at(i).at(2).get<std::size_t>() <= objects.size();
                 }
                 for (const auto* key : {"cell", "layer", "eyeOffset"}) {
                     if (bake.contains(key) && pvs.contains(key) && bake.at(key) != pvs.at(key)) {
-                        throw std::runtime_error(file.name + ": PVS object bake has another grid");
+                        matched = false;
                     }
+                }
+                if (!matched) {
+                    std::cerr << "warning: " << file.name
+                              << ": object PVS bake does not match, using the merged bake\n";
+                    pack.blobs.push_back({file.name, std::move(bytes)});
+                    continue;
                 }
                 // The bake splits each mesh into see-through peel copies named "node~1", "node~2".
                 // AimVal draws those parts under one source node, so every copy folds onto the
