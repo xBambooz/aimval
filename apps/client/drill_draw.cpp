@@ -371,7 +371,8 @@ XMFLOAT4X4 camera_view_projection(const av::MapCamera& camera, unsigned width, u
 }
 
 DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
-    : device_(device), agents_(device, root), corpse_puck_(device, root), ground_shadows_(root)
+    : device_(device), smoke_draw_(device, av::pack_root(root)), agents_(device, root),
+      corpse_puck_(device, root), ground_shadows_(root)
 {
     const auto vs = compile("vs", "vs_5_0");
     const auto ps = compile("ps", "ps_5_0");
@@ -1055,7 +1056,18 @@ void DrillDraw::draw_clouds(ID3D11DeviceContext* context, ID3D11RenderTargetView
                             ID3D11DepthStencilView* depth, unsigned width, unsigned height,
                             const av::MapCamera& camera, std::span<const CloudburstVisual> clouds)
 {
-    if (clouds.empty() || !cloud_textures_[0] || !cloud_textures_[1]) return;
+    if (clouds.empty()) return;
+    std::vector<CloudburstVisual> smokes;
+    std::vector<CloudburstVisual> spheres;
+    for (const auto& cloud : clouds) {
+        const int agent = int(cloud.tint) - 1;
+        if (agent >= 0 && smoke_draw_.available(agent)) smokes.push_back(cloud);
+        else spheres.push_back(cloud);
+    }
+    if (!smokes.empty()) {
+        smoke_draw_.draw(context, target, depth, width, height, camera, smokes);
+    }
+    if (spheres.empty() || !cloud_textures_[0] || !cloud_textures_[1]) return;
     struct Constants {
         XMFLOAT4X4 camera;
         std::array<float, 4> center_radius, eye_time, params;
@@ -1080,7 +1092,7 @@ void DrillDraw::draw_clouds(ID3D11DeviceContext* context, ID3D11RenderTargetView
     context->PSSetShaderResources(0, 2, textures);
     context->VSSetSamplers(0, 1, cloud_sampler_.GetAddressOf());
     context->PSSetSamplers(0, 1, cloud_sampler_.GetAddressOf());
-    for (const auto& cloud : clouds) {
+    for (const auto& cloud : spheres) {
         constants.center_radius = {float(cloud.position.x), float(cloud.position.y),
                                    float(cloud.position.z), float(cloud.radius)};
         constants.eye_time = {camera.eye[0], camera.eye[1], camera.eye[2], float(cloud.age)};

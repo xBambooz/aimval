@@ -1,7 +1,9 @@
 #include "client.hpp"
 #include "av/render/scene_target.hpp"
 #include "map_offscreen.hpp"
+#include "smoke_capture.hpp"
 
+#include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "player_data.hpp"
@@ -149,6 +151,8 @@ Options parse(int argc, wchar_t** argv)
             result.output = std::filesystem::path(arg());
         } else if (flag == L"--death-shot") {
             result.death_shot = std::filesystem::path(arg());
+        } else if (flag == L"--smoke-vfx-capture") {
+            result.smoke_vfx_capture = std::filesystem::path(arg());
         } else if (flag == L"--aa") {
             const auto value = arg();
             if (value == L"none") result.anti_aliasing = 0;
@@ -665,6 +669,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             settings.duel_capture_pose = {options.weapon_view.fire_seconds,
                                           options.weapon_view.reload_seconds,
                                           options.weapon_view.ads};
+        }
+        if (options.smoke_vfx_capture) {
+            aimval::run_smoke_vfx_capture(*options.smoke_vfx_capture, av::pack_root(root));
+            return 0;
         }
         if (options.map_mode != aimval::MapMode::none &&
             options.map_mode != aimval::MapMode::free_camera) {
