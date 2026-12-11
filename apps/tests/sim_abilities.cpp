@@ -579,3 +579,64 @@ TEST_CASE("Duel bot ability buttons expose press edges")
     CHECK(input.glideHeld);
     CHECK_FALSE(input.xPressed);
 }
+
+TEST_CASE("Reyna spawns a soul orb on a kill and Devour heals from it")
+{
+    const auto rules = loaded_rules();
+    CHECK(rules.reyna.devourCharges == 2);
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = rules.reyna.devourCharges;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{7, {1.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 10, 1, events, {&kill, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+    CHECK(state.reyna.orbs[0].id == 7);
+    CHECK(state.reyna.orbs[0].position.y
+          == doctest::Approx(rules.reyna.orbHeightMeters));
+    CHECK(state.reyna.orbs[0].until == 10 + 384);
+
+    AbilityInput input;
+    input.qPressed = true;
+    PlayerState player;
+    auto step = ability_before_movement(state, rules, 11, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, {0, 1.6, 0});
+    CHECK(state.reyna.charges == 1);
+    CHECK(state.reyna.orbs.empty());
+    CHECK(step.healthGain > 0);
+    CHECK(step.healthCap == doctest::Approx(150));
+    input = {};
+    double gain = step.healthGain;
+    for (std::int64_t tick = 12; tick < 11 + 384; ++tick) {
+        gain += ability_before_movement(state, rules, tick, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, {0, 1.6, 0}).healthGain;
+    }
+    CHECK(gain == doctest::Approx(rules.reyna.devourHeal));
+    // The 3 s Devour window is over, so the next tick heals nothing.
+    CHECK(ability_before_movement(state, rules, 11 + 384, input, {}, player, true, false,
+                                  {}, 1e9, 5.4, {0, 1.6, 0}).healthGain
+          == doctest::Approx(0));
+}
+
+TEST_CASE("Reyna Dismiss consumes a soul orb and grants its speed boost")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = rules.reyna.devourCharges;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{9, {2.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 20, 1, events, {&kill, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+    AbilityInput input;
+    input.ePressed = true;
+    PlayerState player;
+    auto step = ability_before_movement(state, rules, 21, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, {0, 1.6, 0});
+    CHECK(state.reyna.orbs.empty());
+    CHECK(state.reyna.dismissUntil > 21);
+    CHECK(step.runSpeedMultiplier == doctest::Approx(2.0));
+    CHECK(step.blockFire);
+}
