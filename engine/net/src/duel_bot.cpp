@@ -32,6 +32,17 @@ BotProfile::Range read_range(const nlohmann::json& json)
     return {read_knob(json, "mean", 60), read_knob(json, "spread", 60)};
 }
 
+double read_knob_or(const nlohmann::json& json, std::string_view key, double fallback, double max)
+{
+    return json.contains(key) ? read_knob(json, key, max) : fallback;
+}
+
+BotProfile::Range read_range_or(const nlohmann::json& json, std::string_view key,
+                                BotProfile::Range fallback)
+{
+    return json.contains(key) ? read_range(json.at(key)) : fallback;
+}
+
 sim::ViewAngles look(sim::Vec3 delta)
 {
     return {std::atan2(-delta.x, -delta.z), std::atan2(delta.y, std::hypot(delta.x, delta.z))};
@@ -62,7 +73,10 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
             read_knob(flick, "secondsPerRadian", 10), read_knob(flick, "overshootChance", 1),
             read_knob(r, "trackingErrorDegrees", 90), read_knob(r, "firstShotAccuracy", 1),
             read_knob(r, "crouchChance", 1), read_knob(r, "jigglePeekChance", 1),
-            read_knob(r, "preAimErrorDegrees", 90), static_cast<int>(spray),
+            read_knob(r, "preAimErrorDegrees", 90),
+            read_knob_or(r, "strafeChance", 0, 1),
+            read_range_or(r, "strafeSeconds", {0.2, 0.06}),
+            read_range_or(r, "crouchHoldSeconds", {0.5, 0.2}), static_cast<int>(spray),
             read_knob(tuning, "headBelowEyeMeters", 1),
             read_knob(tuning, "waypointToleranceMeters", 5),
             read_knob(tuning, "defenderHoldSeconds", 10), read_knob(tuning, "jiggleSeconds", 10),
@@ -114,10 +128,16 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         spawn_ = self.position;
         aim_ = self.view;
         aim_.yaw += (uniform() * 2 - 1) * profile_.preAim * radians;
-        tracking_ = fighting_ = false;
+        const bool hasPeek = duel.peek[0] != 0 || duel.peek[1] != 0;
+        peekGoal_ = hasPeek
+            ? sim::Vec3(duel.peek[0] / 1000.0, self.position.y, duel.peek[1] / 1000.0)
+            : spawn_;
+        peekDistance_ = std::hypot(peekGoal_.x - spawn_.x, peekGoal_.z - spawn_.z);
+        tracking_ = fighting_ = sawEnemy_ = false;
         spray_ = 0;
         nextBurst_ = 0;
-        crouch_ = uniform() < profile_.crouch;
+        crouchUntil_ = strafeUntil_ = 0;
+        strafeDirection_ = 0;
         jiggle_ = uniform() < profile_.jiggle;
     }
     if (duel.phase == DuelPhase::fight) {
@@ -135,10 +155,13 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             canSee = duel_can_see(world, rules, self, opponent, defaultSightConfig,
                                   snapshot_smokes(snapshot.duel, profile_.smokes, now));
         }
+        const auto eye = rules.interpolate(self, self, 1).eye;
         if (canSee) {
+            sawEnemy_ = true;
+            lastSeen_ = opponent.position;
             auto target = rules.interpolate(opponent, opponent, 1).eye;
             target.y -= profile_.headBelowEye;
-            const auto wanted = look(target - rules.interpolate(self, self, 1).eye);
+            const auto wanted = look(target - eye);
             if (!tracking_) {
                 tracking_ = true;
                 seen_ = now;
@@ -164,33 +187,82 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                     const double error = profile_.tracking * radians * (uniform() * 2 - 1);
                     aim_.yaw += error + (spray_ == 0 ? miss_ : 0);
                     aim_.pitch += profile_.tracking * radians * (uniform() * 2 - 1);
-                    if (crouch_) input.buttons = static_cast<std::uint32_t>(sim::MoveButton::crouch);
+                    if (spray_ == 0 && uniform() < profile_.crouch) {
+                        crouchUntil_ = now + ticks(sample(profile_.crouchHold));
+                    }
                     input.shotCount = 1;
                     // Rifle cadence is enforced by the server. Leave room for its 128 Hz rounding.
                     nextBurst_ = now + ticks(profile_.shotInterval);
                     if (++spray_ >= profile_.spray) {
                         spray_ = 0;
                         nextBurst_ = now + ticks(profile_.burstRecovery);
+                        // Plan the recovery: higher ranks strafe between bursts, and the
+                        // outward side keeps them off the cover edge most of the time.
+                        strafeUntil_ = 0;
+                        if (uniform() < profile_.strafe) {
+                            strafeUntil_ = now + ticks(sample(profile_.strafeTime));
+                            int direction = uniform() < 0.5 ? -1 : 1;
+                            if (peekDistance_ > profile_.waypointTolerance) {
+                                const double dx = (peekGoal_.x - spawn_.x) / peekDistance_;
+                                const double dz = (peekGoal_.z - spawn_.z) / peekDistance_;
+                                const double outward =
+                                    dx * std::cos(aim_.yaw) - dz * std::sin(aim_.yaw);
+                                direction = outward >= 0 ? 1 : -1;
+                                if (uniform() >= 0.75) direction = -direction;
+                            }
+                            strafeDirection_ = direction;
+                        }
                     }
-                } else if (now >= ready_ && nextBurst_ > now + ticks(profile_.shotInterval)) {
-                    move_toward(input, spawn_ - self.position, aim_.yaw);
+                } else if (now >= ready_ && now < strafeUntil_
+                           && nextBurst_ > now + ticks(profile_.shotInterval)) {
+                    input.moveAxes[1] = static_cast<std::int8_t>(strafeDirection_ * 127);
                 }
             }
         } else {
             tracking_ = false;
             spray_ = 0;
+            // Pre-aim the angle while walking the peek. Until the enemy has been seen this
+            // round, use the enemy spawn pulse, then the last seen spot.
+            const double eyeHeight = eye.y - self.position.y;
+            const bool hasPulse = duel.enemyPulse[0] != 0 || duel.enemyPulse[1] != 0;
+            if (sawEnemy_ || hasPulse) {
+                const sim::Vec3 feet = sawEnemy_
+                    ? lastSeen_
+                    : sim::Vec3(duel.enemyPulse[0] / 1000.0, self.position.y,
+                                duel.enemyPulse[1] / 1000.0);
+                const auto wanted = look(sim::Vec3(feet.x, feet.y + eyeHeight - profile_.headBelowEye,
+                                                   feet.z) - eye);
+                aim_.yaw += std::clamp(std::remainder(wanted.yaw - aim_.yaw, 2 * pi), -0.12, 0.12);
+                aim_.pitch += std::clamp(wanted.pitch - aim_.pitch, -0.05, 0.05);
+            }
             // Attackers swing first. Defenders hold the spawn angle, then clear the corner.
             const auto elapsed = now - fightStart_;
             const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
             if (elapsed >= hold) {
-                sim::Vec3 goal(duel.peek[0] / 1000.0, self.position.y, duel.peek[1] / 1000.0);
-                if (jiggle_ && elapsed < hold + ticks(profile_.jiggleTime)) {
+                sim::Vec3 goal = peekGoal_;
+                // A jiggle only makes sense when the out step can clear the corner in its
+                // short window. Longer peeks are walked in one go.
+                const bool jigglePhase = jiggle_ && peekDistance_ <= 1.5
+                    && elapsed < hold + ticks(profile_.jiggleTime);
+                if (jigglePhase) {
                     const auto offset = elapsed < hold + ticks(profile_.jiggleOut)
                         ? profile_.jiggleOutFraction : profile_.jiggleBackFraction;
                     goal = spawn_ + (goal - spawn_) * offset;
+                } else if (peekDistance_ > profile_.waypointTolerance) {
+                    // If the waypoint does not reveal the enemy, step a little further so a
+                    // moving target or a corner does not leave the bot standing behind cover.
+                    const auto remaining = goal - self.position;
+                    if (std::hypot(remaining.x, remaining.z) <= profile_.waypointTolerance) {
+                        const sim::Vec3 direction{(peekGoal_.x - spawn_.x) / peekDistance_, 0,
+                                                  (peekGoal_.z - spawn_.z) / peekDistance_};
+                        goal = peekGoal_ + direction * 1.2;
+                    }
                 }
                 move_toward(input, goal - self.position, aim_.yaw);
             }
+        }
+        if (now < crouchUntil_) {
+            input.buttons |= static_cast<std::uint32_t>(sim::MoveButton::crouch);
         }
     } else if ((duel.phase == DuelPhase::death
                 || (duel.phase == DuelPhase::result && duel.result.reason == DuelEnd::elimination))
