@@ -32,6 +32,7 @@
 .duel-seat-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .duel-seat-state { flex-shrink: 0; }
 .duel-swatch { display: inline-block; width: 12px; height: 12px; flex-shrink: 0; }
+.duel-seat-kayo { width: 28px; height: 28px; flex-shrink: 0; border-radius: 3px; }
 .duel-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .duel-color-btn { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; font-size: 12px; }
 .duel-color-kayo { height: 56px; padding: 0 10px 0 6px; }
