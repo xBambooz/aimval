@@ -232,6 +232,16 @@ void DrillAudio::play_ability(unsigned group, float gain, unsigned variant,
     }
 }
 
+// Scene smokes reuse the Jett smoke cues until agent smoke audio exists. The loop clip is
+// played once from the smoke's age, which covers its hold without a group to stop.
+void DrillAudio::scene_smoke(av::sim::Vec3 source, double age_seconds)
+{
+    const AbilitySpatial spatial{glm::vec3(source.x, source.y, source.z), false, false};
+    play_ability(23, .3f, 0, av::audio::VoiceGroup::general, false, &spatial, av::audio::Cue::step);
+    play_ability(24, .16f, 0, av::audio::VoiceGroup::general, false, &spatial, av::audio::Cue::step,
+                 std::max(0.0, age_seconds));
+}
+
 // Upstream jett.mjs:59-72 and neon.mjs:63-76 @ 91eb5be.
 void DrillAudio::step_abilities(AbilityTracker& tracker, const av::sim::AbilityState& state,
                                 const av::sim::AbilityView& view,
