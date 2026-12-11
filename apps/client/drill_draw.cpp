@@ -571,7 +571,8 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
     for (const auto& [set, dir] : {
              std::pair{&blood_headshot_, "aim-impact/val-headshot-blood"},
              std::pair{&blood_body_, "aim-impact/val-bodyshot-blood"},
-             std::pair{&blood_leg_, "aim-impact/val-legshot-blood"}}) {
+             std::pair{&blood_leg_, "aim-impact/val-legshot-blood"},
+             std::pair{&spark_, "aim-impact/val-headshot"}}) {
         const auto json_file = layers.resolve(std::string(dir) + "/emitters.json");
         if (!json_file) {
             continue;
@@ -1145,7 +1146,7 @@ void DrillDraw::draw_clouds(ID3D11DeviceContext* context, ID3D11RenderTargetView
 std::size_t DrillDraw::blood_live_count() const
 {
     std::size_t total = 0;
-    for (const auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+    for (const auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
         if (set->sim) {
             total += set->sim->live();
         }
@@ -1155,7 +1156,7 @@ std::size_t DrillDraw::blood_live_count() const
 
 void DrillDraw::clear_blood_emitters()
 {
-    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
         if (set->sim) {
             set->sim->clear();
         }
@@ -1175,7 +1176,7 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
 {
     if (effects_epoch != 0 && effects_epoch != last_effects_epoch_) {
         if (last_effects_epoch_ != 0) {
-            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
                 if (set->sim) {
                     set->sim->clear();
                 }
@@ -1195,11 +1196,13 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
             continue;
         }
         last_blood_impact_id_ = impact.id;
-        auto* set = impact.zone == HitZone::head ? &blood_headshot_
+        auto* set = impact.spark ? &spark_
+                  : impact.zone == HitZone::head ? &blood_headshot_
                   : impact.zone == HitZone::legs ? &blood_leg_
                                                  : &blood_body_;
         const double spawn_tick = seconds_to_impact_tick(impact.seconds);
-        const auto key = blood_anchor_key(impact.actor, impact.zone);
+        // The spark set is world-anchored, like openVaim's valHeadshot spawn.
+        const auto key = impact.spark ? 0 : blood_anchor_key(impact.actor, impact.zone);
         if (key) {
             const auto pose = std::ranges::find(blood_anchors_, impact.actor, &BloodAnchorPose::actor);
             if (pose != blood_anchors_.end()) {
@@ -1242,7 +1245,7 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
         const auto pose = std::ranges::find(blood_anchors_, actor, &BloodAnchorPose::actor);
         if (pose != blood_anchors_.end() && zone < pose->zone.size()) {
             auto& last = it->second;
-            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
                 if (set->sim) {
                     set->sim->follow(key, last.origin, pose->zone[zone], pose->yaw - last.yaw);
                 }
@@ -1258,7 +1261,7 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
     });
 
     const double tick = seconds_to_impact_tick(seconds);
-    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
         if (set->sim) {
             set->sim->update(tick, camera);
         }
@@ -1277,7 +1280,7 @@ void DrillDraw::draw_blood_emitters(ID3D11DeviceContext* context, ID3D11RenderTa
     constexpr std::array<std::array<float, 2>, 4> corners{{
         {-0.5f, -0.5f}, {0.5f, -0.5f}, {-0.5f, 0.5f}, {0.5f, 0.5f}
     }};
-    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
         set->cpu_vertices.clear();
         if (!set->sim || !set->vertex_buffer) {
             continue;
@@ -1334,7 +1337,7 @@ void DrillDraw::draw_blood_emitters(ID3D11DeviceContext* context, ID3D11RenderTa
 
     constexpr UINT stride = sizeof(EmitterBatchVertex);
     constexpr UINT offset = 0;
-    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_}) {
+    for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
         if (set->cpu_vertices.empty()) {
             continue;
         }

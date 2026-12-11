@@ -7,6 +7,7 @@
 #include "av/audio/bank.hpp"
 #include "av/core/json.hpp"
 #include "crosshair_presets.hpp"
+#include "ui_preferences.hpp"
 #include "vfx/descriptor.hpp"
 
 #include <doctest/doctest.h>
@@ -40,6 +41,12 @@ TEST_CASE("Blood impact routing follows setting for heads and bleeds on human bo
               (human ? ImpactRoute::blood_body : ImpactRoute::native_burst));
         CHECK(route_impact_effect(HeadshotEffect::blood, HitZone::legs, human) ==
               (human ? ImpactRoute::blood_leg : ImpactRoute::native_burst));
+        // Sparks is the VALORANT headshot set; body and leg hits keep bleeding on a person.
+        CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::head, human) == ImpactRoute::spark);
+        CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::body, human) ==
+              (human ? ImpactRoute::blood_body : ImpactRoute::native_burst));
+        CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::legs, human) ==
+              (human ? ImpactRoute::blood_leg : ImpactRoute::native_burst));
     }
     CHECK(seconds_to_impact_tick(1.5) == 192.0);
     DrillShotEffects first;
@@ -64,6 +71,17 @@ TEST_CASE("Blood impact routing follows setting for heads and bleeds on human bo
     CHECK(first.blood_impacts().front().zone == HitZone::body);
     REQUIRE(first.blood_impacts().front().direction.has_value());
     CHECK(*first.blood_impacts().front().direction == pellet.direction);
+
+    // Sparks marks a head impact for the VALORANT spark set; body hits stay blood.
+    first.clear();
+    first.set_headshot_effect(HeadshotEffect::sparks);
+    first.confirm_hit({0, 1, -2}, HitZone::head, pellet.direction, true, 2.0, 42);
+    first.confirm_hit({0, 1, -2}, HitZone::body, pellet.direction, true, 2.1, 42);
+    REQUIRE(first.blood_impacts().size() == 2);
+    CHECK(first.blood_impacts()[0].spark);
+    CHECK(first.blood_impacts()[0].zone == HitZone::head);
+    CHECK_FALSE(first.blood_impacts()[1].spark);
+    CHECK(first.blood_impacts()[1].zone == HitZone::body);
 }
 
 TEST_CASE("Playfix drill loading resolves the selected chroma and its audio and VFX")
@@ -1951,5 +1969,25 @@ TEST_CASE("Drill buy of every gun keeps the player able to move")
         }
         const auto after = session.local_feet();
         CHECK(std::hypot(after[0] - before[0], after[2] - before[2]) > 1.0f);
+    }
+}
+
+TEST_CASE("Iso and Reyna selections reach the drill sim")
+{
+    const auto prefs_path = ui_preferences_path(
+        fs::path(AV_TEST_SCRATCH) / "agent-selection" / "settings.json");
+    std::error_code ignored;
+    fs::remove(prefs_path, ignored);
+    for (const std::string agent : {"reyna", "iso"}) {
+        CAPTURE(agent);
+        UiPreferences prefs;
+        prefs.agent = agent;
+        save_ui_preferences(prefs_path, prefs);
+        const auto loaded = load_ui_preferences(prefs_path);
+        REQUIRE(loaded.agent == agent);
+
+        DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1,
+                             loaded.agent);
+        CHECK(session.round().ability_state().agent == agent_from_string(agent));
     }
 }

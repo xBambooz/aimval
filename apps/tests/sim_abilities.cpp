@@ -579,3 +579,184 @@ TEST_CASE("Duel bot ability buttons expose press edges")
     CHECK(input.glideHeld);
     CHECK_FALSE(input.xPressed);
 }
+
+TEST_CASE("Reyna spawns a soul orb on a kill and Devour heals from it")
+{
+    const auto rules = loaded_rules();
+    CHECK(rules.reyna.devourCharges == 2);
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = rules.reyna.devourCharges;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{7, {1.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 10, 1, events, {&kill, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+    CHECK(state.reyna.orbs[0].id == 7);
+    CHECK(state.reyna.orbs[0].position.y
+          == doctest::Approx(rules.reyna.orbHeightMeters));
+    CHECK(state.reyna.orbs[0].until == 10 + 384);
+
+    AbilityInput input;
+    input.qPressed = true;
+    PlayerState player;
+    auto step = ability_before_movement(state, rules, 11, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, {0, 1.6, 0});
+    CHECK(state.reyna.charges == 1);
+    CHECK(state.reyna.orbs.empty());
+    CHECK(step.healthGain > 0);
+    CHECK(step.healthCap == doctest::Approx(150));
+    input = {};
+    double gain = step.healthGain;
+    for (std::int64_t tick = 12; tick < 11 + 384; ++tick) {
+        gain += ability_before_movement(state, rules, tick, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, {0, 1.6, 0}).healthGain;
+    }
+    CHECK(gain == doctest::Approx(rules.reyna.devourHeal));
+    // The 3 s Devour window is over, so the next tick heals nothing.
+    CHECK(ability_before_movement(state, rules, 11 + 384, input, {}, player, true, false,
+                                  {}, 1e9, 5.4, {0, 1.6, 0}).healthGain
+          == doctest::Approx(0));
+}
+
+TEST_CASE("Reyna Dismiss consumes a soul orb and grants its speed boost")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = rules.reyna.devourCharges;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{9, {2.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 20, 1, events, {&kill, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+    AbilityInput input;
+    input.ePressed = true;
+    PlayerState player;
+    auto step = ability_before_movement(state, rules, 21, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, {0, 1.6, 0});
+    CHECK(state.reyna.orbs.empty());
+    CHECK(state.reyna.dismissUntil > 21);
+    CHECK(step.runSpeedMultiplier == doctest::Approx(2.0));
+    CHECK(step.blockFire);
+}
+
+TEST_CASE("Reyna soul orbs need line of sight and keep a 0.6 s Devour grace")
+{
+    const auto rules = loaded_rules();
+    const std::array<ProjectileTriangle, 2> wall{{
+        {{{{2, -2, -2}, {2, 3, -2}, {2, 3, 2}}}, ShotSurface::concrete},
+        {{{{2, -2, -2}, {2, 3, 2}, {2, -2, 2}}}, ShotSurface::concrete},
+    }};
+    const ProjectileWorld blocked(wall);
+    const ProjectileWorld clear;
+    const Vec3 eye{0, 1.6, 0};
+    PlayerState player;
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = rules.reyna.devourCharges;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{3, {4.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 10, 1, events, {&kill, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+
+    AbilityInput input;
+    input.qPressed = true;
+    auto step = ability_before_movement(state, rules, 11, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, eye, &blocked);
+    CHECK(state.reyna.charges == rules.reyna.devourCharges);
+    CHECK(state.reyna.orbs.size() == 1);
+    CHECK(step.healthGain == doctest::Approx(0));
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "noOrb");
+
+    input = {};
+    step = ability_before_movement(state, rules, 12, input, {}, player, true, false,
+                                   {}, 1e9, 5.4, eye, &clear);
+    input.qPressed = true;
+    step = ability_before_movement(state, rules, 13, input, {}, player, true, false,
+                                   {}, 1e9, 5.4, eye, &clear);
+    CHECK(state.reyna.charges == rules.reyna.devourCharges - 1);
+    CHECK(state.reyna.orbs.empty());
+    CHECK(step.healthGain > 0);
+
+    // Break line of sight: the blocked orb keeps healing for 0.6 s, then ends.
+    input = {};
+    const std::int64_t lost = 14;
+    for (std::int64_t tick = lost; tick < lost + 77; ++tick) {
+        const auto grace = ability_before_movement(state, rules, tick, input, {}, player,
+                                                   true, false, {}, 1e9, 5.4, eye, &blocked);
+        CHECK(grace.healthGain == doctest::Approx(0));
+        CHECK(state.reyna.healUntil > 0);
+    }
+    const auto ended = ability_before_movement(state, rules, lost + 77, input, {}, player,
+                                               true, false, {}, 1e9, 5.4, eye, &blocked);
+    CHECK(state.reyna.healUntil == 0);
+    REQUIRE_FALSE(ended.events.empty());
+    CHECK(ended.events.back().reason == "lineOfSight");
+}
+
+TEST_CASE("Reyna Dismiss is protected only while the ability runs")
+{    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.dismissAt = 100;
+    state.reyna.dismissUntil = 100 + 192;
+    CHECK(ability_protected(state, 100));
+    CHECK(ability_protected(state, 291));
+    CHECK_FALSE(ability_protected(state, 292));
+    state.enabled = false;
+    CHECK_FALSE(ability_protected(state, 150));
+    state.enabled = true;
+    state.agent = AgentId::jett;
+    CHECK_FALSE(ability_protected(state, 150));
+}
+
+TEST_CASE("Iso Double Tap casts Focus, a one hit shield and recharges on two kills")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::iso;
+    state.enabled = true;
+    state.iso.charges = rules.iso.charges;
+    CHECK(rules.iso.focusSeconds == doctest::Approx(12));
+    CHECK(rules.iso.castSeconds == doctest::Approx(1));
+    CHECK(rules.iso.killsToRecharge == 2);
+
+    AbilityInput input;
+    input.ePressed = true;
+    PlayerState player;
+    auto step = ability_before_movement(state, rules, 100, input, {}, player, true, false,
+                                        {}, 1e9, 5.4);
+    CHECK(state.iso.charges == 0);
+    CHECK(state.iso.shield);
+    CHECK(state.iso.castUntil == 100 + 128);
+    CHECK(state.iso.focusUntil == 100 + 1536);
+    CHECK(step.blockFire);
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "focus");
+
+    // A second press while Focus is up does nothing, and the cast keeps the hands busy 1 s.
+    input = {};
+    step = ability_before_movement(state, rules, 101, input, {}, player, true, false, {}, 1e9,
+                                   5.4);
+    CHECK(step.blockFire);
+    step = ability_before_movement(state, rules, 228, input, {}, player, true, false, {}, 1e9,
+                                   5.4);
+    CHECK_FALSE(step.blockFire);
+
+    // Two kills bring the charge back.
+    std::vector<AbilityEvent> events;
+    ability_on_kill(state, rules, 120, 1, events);
+    CHECK(state.iso.charges == 0);
+    ability_on_kill(state, rules, 121, 1, events);
+    CHECK(state.iso.charges == 1);
+
+    // Focus ends and takes an unbroken shield with it.
+    step = ability_before_movement(state, rules, state.iso.focusUntil, {}, {}, player, true,
+                                   false, {}, 1e9, 5.4);
+    CHECK_FALSE(state.iso.shield);
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "isoShieldTimeout");
+}

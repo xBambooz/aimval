@@ -126,6 +126,8 @@ struct DrillRound::State {
     Settings tuning;
     json rules;
     AbilityRules abilityRules;
+    IsoDuelConfig isoDuelConfig;
+    RazeConfig razeConfig;
     const WeaponDefinition* weapon;
     WeaponState gun;
     const WeaponDefinition* baseWeapon;
@@ -188,6 +190,8 @@ struct DrillRound::State {
           gun(equip_weapon(*weapon)), baseWeapon(weapon), baseGun(gun), random(seed(options))
     {
         tuning = settings(rules, movementRules.document());
+        drill_detail::parse_special_rules(drill.doc, isoDuelConfig, razeConfig);
+        drill_detail::ensure_special_actors(drill.doc, isoDuelConfig, razeConfig);
         const auto scene = drill.doc.rules;
         const auto chosen = scene.agent ? agent_from_string(*scene.agent)
             : options.agent.value_or(AgentId::jett);
@@ -209,6 +213,7 @@ struct DrillRound::State {
             abilityRules.chamber.headhunterWeapon).magazineSize;
         ability.tourdeforceAmmo = weapons.weapon(
             abilityRules.chamber.tourdeforceWeapon).magazineSize;
+        ability.reyna.charges = abilityRules.reyna.devourCharges;
         apply_rank(drill, rules, options, result);
         // port: app/drill-shuffle.js (v1.5.0) Creator-to-lobby scene shuffle @f74986c
         const std::string* share = drill.item.shareCode.empty() ? nullptr : &drill.item.shareCode;
@@ -684,6 +689,12 @@ struct DrillRound::State {
                 if (bot == actors.end() || !bot->view.alive || invincible) {
                     return;
                 }
+                // iso-bot-shield-v1: the first hit breaks the shield, no damage.
+                if (bot->view.isoShield) {
+                    bot->view.isoShield = false;
+                    bot->view.isoShieldBreakTick = static_cast<std::uint64_t>(tick);
+                    return;
+                }
                 bot->view.health -= dealt;
                 if (bot->view.health <= 0) {
                     bot->view.deathTick = tick;
@@ -744,6 +755,25 @@ struct DrillRound::State {
         return window > 0 && lastKill >= 0 && tick >= lastKill && tick - lastKill <= window;
     }
 
+    // port: app/site/next/js/CnrSARj_.js (reynaProtected damage gate) @c47634e6.
+    // Dismiss is invulnerable: incoming damage reads zero while it is active.
+    [[nodiscard]] bool dismissing() const { return ability_protected(ability, tick); }
+
+    // port: app/site/local/iso-kit.mjs (isoAbsorb) @c47634e6.
+    // Double Tap consumes its shield on one damage instance and blocks it entirely.
+    double iso_absorb(double raw)
+    {
+        if (!(raw > 0) || !ability.enabled || ability.agent != AgentId::iso
+            || !ability.iso.shield) {
+            return raw;
+        }
+        ability.iso.shield = false;
+        ability.iso.breakAt = tick;
+        pendingAbilityEvents.push_back({AbilityEventType::end, AbilitySlot::e, 0,
+                                        "isoShieldBreak"});
+        return 0.0;
+    }
+
     // Armor first, then health; returns the damage dealt.
     double take_damage(double raw)
     {
@@ -753,6 +783,12 @@ struct DrillRound::State {
         health -= lost;
         if (absorbed + lost > 0) {
             lastHurt = tick;
+            if (ability.agent == AgentId::reyna) {
+                ability.reyna.overheal = std::max(0.0, health - 100.0);
+                ability.reyna.overhealUntil =
+                    tick + std::max(1, static_cast<int>(
+                        std::llround(abilityRules.reyna.overhealSustainSeconds * tick_rate)));
+            }
             if (health > 0) {
                 apply_hit_tag(player, 0);
             }
@@ -811,7 +847,7 @@ struct DrillRound::State {
             } else if (post_kill_grace()) {
                 record_enemy_shot(traded_miss(std::move(held.shot), 2));
             } else {
-                held.shot.damage = take_damage(held.shot.damage);
+                held.shot.damage = take_damage(iso_absorb(dismissing() ? 0.0 : held.shot.damage));
                 record_enemy_shot(std::move(held.shot));
             }
         }
@@ -885,7 +921,11 @@ struct DrillRound::State {
             if (!shot.trace) {
                 shot.trace = hitscan(projectiles, weapons, botWeapon, shot.origin, shot.direction, {});
             }
-            if (shot.hit && shot.damage > 0 && lethalGraceOn && health > 0 && !mimic(bot)) {
+            if (shot.hit) {
+                shot.damage = iso_absorb(shot.damage);
+            }
+            if (shot.hit && shot.damage > 0 && !dismissing() && lethalGraceOn && health > 0
+                && !mimic(bot)) {
                 const double absorbed = std::min(armor, shot.damage * armorAbsorb);
                 if (shot.damage - absorbed >= health) {
                     if (post_kill_grace()) {
@@ -897,7 +937,7 @@ struct DrillRound::State {
                 }
             }
             if (shot.hit) {
-                shot.damage = take_damage(shot.damage);
+                shot.damage = take_damage(dismissing() ? 0.0 : shot.damage);
             }
             record_enemy_shot(std::move(shot));
         }
@@ -994,10 +1034,17 @@ struct DrillRound::State {
         // distance is unlimited that tick.
         const bool glideFloorRay = actions.glideHeld && !player.grounded
             && player.velocity.y < 0;
+        const Vec3 abilityEye = movement.interpolate(player, player, 1).eye;
         auto abilityStep = ability_before_movement(ability, abilityRules, tick, actions, move,
             player, previousGrounded, player.hitWall, player.wallNormal,
             glideFloorRay ? floor_distance() : std::numeric_limits<double>::infinity(),
-            weapon->runSpeed);
+            weapon->runSpeed, abilityEye, &projectiles);
+        apply_ability_weapon(abilityStep.weapon);
+        if (abilityStep.healthGain != 0 || ability.agent == AgentId::reyna) {
+            const double cap = abilityStep.healthCap > 0 ? abilityStep.healthCap : tuning.health;
+            health = std::clamp(health + abilityStep.healthGain, 0.0, std::max(cap, health));
+            ability.reyna.overheal = std::max(0.0, health - 100.0);
+        }
         apply_ability_weapon(abilityStep.weapon);
         for (const auto& event : abilityStep.events) {
             abilityEvents.push_back(event);
@@ -1080,7 +1127,17 @@ struct DrillRound::State {
         mirrorHistory.write(player, tick);
         Frame frame{tick, tick * tick_seconds, eye, tuning, collision,
                     projectiles, botGround, weapons, {}, hasSmokes, propSmokes,
-                    &mirrorHistory, player.view.yaw, &hunterState};
+                    &mirrorHistory, player.view.yaw, player.view.pitch, &hunterState,
+                    isoDuelConfig.present ? &isoDuelConfig : nullptr,
+                    razeConfig.present ? &razeConfig : nullptr};
+        if (razeConfig.present) {
+            for (const auto& bot : actors) {
+                if (bot.view.templateId == razeConfig.templateId) {
+                    frame.holdDotState = bot.raze.holding ? 1 : 2;
+                    break;
+                }
+            }
+        }
 
         spawns.clear();
         enemyShots.clear();
@@ -1229,7 +1286,19 @@ struct DrillRound::State {
         }
         const int tickKills = static_cast<int>(result.kills - killsBefore);
         if (tickKills > 0) {
-            ability_on_kill(ability, abilityRules, tickKills, abilityEvents);
+            std::vector<AbilityKill> killed;
+            if (ability.agent == AgentId::reyna) {
+                for (std::size_t i = static_cast<std::size_t>(killsBefore);
+                     i < result.killLog.size(); ++i) {
+                    const auto id = result.killLog[i].id;
+                    const auto found = std::ranges::find_if(
+                        actors, [&](const Bot& bot) { return bot.view.id == id; });
+                    if (found != actors.end()) {
+                        killed.push_back({id, found->view.position + found->view.offset});
+                    }
+                }
+            }
+            ability_on_kill(ability, abilityRules, tick, tickKills, abilityEvents, killed);
             if (ability.bladestormActive && shot && !shot->knifeBurst) {
                 abilityEvents.push_back({AbilityEventType::refill, AbilitySlot::x,
                                          ability.blades, "kill"});
@@ -1349,6 +1418,42 @@ const CloudburstRules& DrillRound::cloudburst_rules() const { return state_->abi
 std::span<const AbilityEvent> DrillRound::ability_events() const
 {
     return state_->abilityEvents;
+}
+
+DrillSpecialView DrillRound::special() const
+{
+    const auto& s = *state_;
+    DrillSpecialView view;
+    view.isoDuel = s.isoDuelConfig.present;
+    view.isoDropAt = s.isoDuelConfig.dropAt;
+    view.isoTimeout = s.isoDuelConfig.timeout;
+    for (const auto& bot : s.actors) {
+        if (bot.iso.active) {
+            view.isoSeconds = bot.iso.t;
+            view.isoDropped = bot.iso.t >= s.isoDuelConfig.dropAt;
+            view.isoShield = bot.view.isoShield;
+            break;
+        }
+    }
+    view.razeIntercept = s.razeConfig.present;
+    // razeHold centre from raze-intercept.mjs, drawn as the red/green hold dot.
+    view.holdPoint = {s.razeConfig.holdX, s.razeConfig.holdY, s.razeConfig.holdZ};
+    view.holdDeg = s.razeConfig.holdDeg;
+    for (const auto& bot : s.actors) {
+        if (bot.view.templateId != s.razeConfig.templateId) {
+            continue;
+        }
+        view.razeHolding = bot.raze.holding;
+        view.razeOnDot = bot.raze.holdOn;
+        view.razeGreen = bot.raze.holdGreen;
+        view.razeAttempt = bot.raze.attempt;
+        view.razeRocket = bot.raze.rocketLive;
+        view.razeRocketPosition = bot.raze.rocketPosition;
+        view.razeResult = bot.raze.result;
+        break;
+    }
+    view.holdDotState = view.razeIntercept ? (view.razeGreen ? 2 : 1) : 0;
+    return view;
 }
 
 }

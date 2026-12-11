@@ -261,10 +261,12 @@ void Menus::settings_page(double fov, bool reflex_available)
                 changed = true;
             }
             changed |= ImGui::Checkbox("KAY/O arms in Duels", &settings_.kayo_arms);
-            int headshot_fx = settings_.headshot_effect == HeadshotEffect::blood ? 1 : 0;
+            int headshot_fx = settings_.headshot_effect == HeadshotEffect::blood ? 1
+                : settings_.headshot_effect == HeadshotEffect::sparks ? 2 : 0;
             ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("Headshot effect", &headshot_fx, "Flash\0Blood\0")) {
-                settings_.headshot_effect = headshot_fx == 1 ? HeadshotEffect::blood : HeadshotEffect::flash;
+            if (ImGui::Combo("Headshot effect", &headshot_fx, "Flash\0Blood\0Sparks\0")) {
+                settings_.headshot_effect = headshot_fx == 1 ? HeadshotEffect::blood
+                    : headshot_fx == 2 ? HeadshotEffect::sparks : HeadshotEffect::flash;
                 changed = true;
             }
             changed |= ImGui::Checkbox("Cascaded sun shadows", &settings_.shadow_cascades);

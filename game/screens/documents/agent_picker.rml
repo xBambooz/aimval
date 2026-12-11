@@ -14,7 +14,7 @@
             <div id="error" class="error-banner es-red-2"></div>
             <div id="ap-list" class="ap-list"></div>
             <div id="ap-foot" class="ap-foot es-muted">
-                <span id="ap-hint">1 / 2 / 3 or click to pick, N or Esc to close</span>
+                <span id="ap-hint">1 / 2 / 3 / 4 / 5 or click to pick, N or Esc to close</span>
             </div>
         </div>
     </div>

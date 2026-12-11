@@ -168,6 +168,79 @@ TEST_CASE("VALORANT import preview computes diff and automatic backup supports o
     CHECK(reloaded.sensitivity == doctest::Approx(0.5));
 }
 
+TEST_CASE("Local VALORANT crosshair picker reads every saved profile per account without writing")
+{
+    const auto root = fs::path(AV_TEST_SCRATCH) / "local-crosshair-profiles";
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+    const auto account_a = root / "account-a" / "Windows";
+    const auto account_b = root / "account-b" / "Windows";
+    fs::create_directories(account_a);
+    fs::create_directories(account_b);
+    fs::create_directories(root / "account-empty" / "Windows");
+    const auto ini_a = account_a / "RiotUserSettings.ini";
+    const auto ini_b = account_b / "RiotUserSettings.ini";
+    {
+        std::ofstream out(ini_a, std::ios::binary);
+        out << "[Settings]\n"
+               "EAresStringSettingName::SavedCrosshairProfileData="
+               "{\"profiles\":["
+               "{\"profileName\":\"Alpha\",\"primary\":{\"bHasOutline\":true,"
+               "\"innerLines\":{\"bShowLines\":true,\"lineLength\":4}}},"
+               "{\"profileName\":\"Beta\",\"primary\":{\"innerLines\":"
+               "{\"bShowLines\":true,\"lineLength\":7}}}],"
+               "\"currentProfile\":1}\n";
+    }
+    {
+        std::ofstream out(ini_b, std::ios::binary);
+        out << "[Settings]\n"
+               "EAresStringSettingName::SavedCrosshairProfileData="
+               "{\"profiles\":[{\"profileName\":\"Gamma\",\"primary\":{\"color\":"
+               "{\"r\":18,\"g\":201,\"b\":255},\"innerLines\":{\"bShowLines\":true,"
+               "\"lineLength\":2}}}],\"currentProfile\":0}\n";
+    }
+    const auto read_a = [&] {
+        std::ifstream in(ini_a, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    };
+    const auto before = read_a();
+    const auto profiles = aimval::read_local_crosshair_profiles(root);
+    REQUIRE(profiles.size() == 3);
+    std::vector<std::string> names;
+    std::vector<std::string> accounts;
+    for (const auto& entry : profiles) {
+        names.push_back(entry.profile.name);
+        accounts.push_back(entry.account);
+    }
+    CHECK(std::ranges::find(names, "Alpha") != names.end());
+    CHECK(std::ranges::find(names, "Beta") != names.end());
+    CHECK(std::ranges::find(names, "Gamma") != names.end());
+    CHECK(std::ranges::find(accounts, "account-a") != accounts.end());
+    CHECK(std::ranges::find(accounts, "account-b") != accounts.end());
+    for (const auto& entry : profiles) {
+        CAPTURE(entry.account);
+        CAPTURE(entry.profile.name);
+        if (entry.profile.name == "Alpha") {
+            CHECK(entry.account == "account-a");
+            CHECK_FALSE(entry.profile.active);
+            CHECK(entry.profile.crosshair.at("innerLength").get<int>() == 4);
+            CHECK(entry.profile.crosshair.at("outlines").get<bool>());
+        } else if (entry.profile.name == "Beta") {
+            CHECK(entry.account == "account-a");
+            CHECK(entry.profile.active);
+            CHECK(entry.profile.crosshair.at("innerLength").get<int>() == 7);
+        } else if (entry.profile.name == "Gamma") {
+            CHECK(entry.account == "account-b");
+            CHECK(entry.profile.active);
+            CHECK(entry.profile.crosshair.at("color").get<std::string>() == "#12c9ff");
+        }
+    }
+    CHECK(read_a() == before);
+    CHECK(aimval::read_local_crosshair_profiles(root / "missing").empty());
+    CHECK(aimval::read_local_crosshair_profiles({}).empty());
+}
+
 TEST_CASE("Collection catalog includes registry skins, melee, agents and UI prefs persist")
 {
     const auto source_data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
@@ -179,10 +252,10 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK_FALSE(std::ranges::any_of(vandal->skins, [](const aimval::SkinItem& s) {
         return s.id == "prelude-vandal";
     }));
-    CHECK(catalog.agents.size() == 3);
-    CHECK(catalog.find_agent("jett") != nullptr);
-    CHECK(catalog.find_agent("neon") != nullptr);
-    CHECK(catalog.find_agent("chamber") != nullptr);
+    CHECK(catalog.agents.size() == 5);
+    for (const char* id : {"jett", "neon", "chamber", "reyna", "iso"}) {
+        CHECK(catalog.find_agent(id) != nullptr);
+    }
 
     const bool has_prelude_standard = std::ranges::any_of(
         vandal->skins, [](const aimval::SkinItem& s) {
@@ -220,6 +293,21 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK(loaded.agent == "chamber");
     CHECK(loaded.equipped_skin("vandal") == "prelude-chaos-vandal-green");
     CHECK(loaded.equipped_skin("melee") == "kuronami");
+}
+
+TEST_CASE("Iso and Reyna survive a UI preferences reload")
+{
+    const auto prefs_path = aimval::ui_preferences_path(
+        fs::path(AV_TEST_SCRATCH) / "prefs-agents" / "settings.json");
+    std::error_code ignored;
+    fs::remove(prefs_path, ignored);
+    for (const std::string agent : {"jett", "neon", "chamber", "reyna", "iso"}) {
+        aimval::UiPreferences prefs;
+        prefs.agent = agent;
+        aimval::save_ui_preferences(prefs_path, prefs);
+        const auto loaded = aimval::load_ui_preferences(prefs_path);
+        CHECK(loaded.agent == agent);
+    }
 }
 
 TEST_CASE("Collection catalog hides registry skins whose local pack is missing")

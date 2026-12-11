@@ -70,6 +70,14 @@ bool tailwind_blocking(const AbilityState& state)
     return state.tailwindPhase == 3;
 }
 
+// port: reyna-kit.mjs (Source ForceModule curve) @1a902e97
+double reyna_curve(double a, double b, double u, double outTangent, double inTangent, double span)
+{
+    const double u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * outTangent * span
+        + (-2 * u3 + 3 * u2) * b + (u3 - u2) * inTangent * span;
+}
+
 } // namespace
 
 AgentId agent_from_string(std::string_view id)
@@ -77,6 +85,8 @@ AgentId agent_from_string(std::string_view id)
     if (id == "jett") return AgentId::jett;
     if (id == "neon") return AgentId::neon;
     if (id == "chamber") return AgentId::chamber;
+    if (id == "reyna") return AgentId::reyna;
+    if (id == "iso") return AgentId::iso;
     return AgentId::none;
 }
 
@@ -86,6 +96,8 @@ std::string_view agent_name(AgentId id)
     case AgentId::jett: return "jett";
     case AgentId::neon: return "neon";
     case AgentId::chamber: return "chamber";
+    case AgentId::reyna: return "reyna";
+    case AgentId::iso: return "iso";
     default: return "none";
     }
 }
@@ -203,6 +215,45 @@ AbilityRules AbilityRules::load(const json& ruleset)
         out.headhunterWeapon = chamber.at("headhunterWeapon").get<std::string>();
         out.tourdeforceWeapon = chamber.at("tourdeforceWeapon").get<std::string>();
     }
+    {
+        const auto& reyna = doc.at("reyna");
+        auto& out = rules.reyna;
+        out.devour = reyna.at("devour").get<bool>();
+        out.dismiss = reyna.at("dismiss").get<bool>();
+        out.orbSeconds = reyna.at("orbSeconds").get<double>();
+        out.orbSearchMeters = reyna.at("orbSearchMeters").get<double>();
+        out.orbHeightMeters = reyna.at("orbHeightMeters").get<double>();
+        out.devourCharges = reyna.at("devourCharges").get<int>();
+        out.devourHeal = reyna.at("devourHeal").get<double>();
+        out.devourSeconds = reyna.at("devourSeconds").get<double>();
+        out.losGraceSeconds = reyna.at("losGraceSeconds").get<double>();
+        out.overhealMax = reyna.at("overhealMax").get<double>();
+        out.overhealSustainSeconds = reyna.at("overhealSustainSeconds").get<double>();
+        out.overhealDecayPerSecond = reyna.at("overhealDecayPerSecond").get<double>();
+        out.dismissSeconds = reyna.at("dismissSeconds").get<double>();
+        out.dismissRecoverySeconds = reyna.at("dismissRecoverySeconds").get<double>();
+        out.dismissReleaseAfterSeconds = reyna.at("dismissReleaseAfterSeconds").get<double>();
+        out.fastEquipRatio = reyna.at("fastEquipRatio").get<double>();
+        out.gunBackSeconds = reyna.at("gunBackSeconds").get<double>();
+    }
+    {
+        const auto& iso = doc.at("iso");
+        auto& out = rules.iso;
+        out.focusSeconds = iso.at("focusSeconds").get<double>();
+        out.castSeconds = iso.at("castSeconds").get<double>();
+        out.orbSeconds = iso.at("orbSeconds").get<double>();
+        out.orbHitRadius = iso.at("orbHitRadius").get<double>();
+        out.orbSize = iso.at("orbSize").get<double>();
+        out.orbMinMeters = iso.at("orbMinMeters").get<double>();
+        out.orbMaxMeters = iso.at("orbMaxMeters").get<double>();
+        out.victimHeight = iso.at("victimHeight").get<double>();
+        out.angleRange = iso.at("angleRange").get<double>();
+        out.extraAngles = iso.at("extraAngles").get<int>();
+        out.angleInterval = iso.at("angleInterval").get<double>();
+        out.centerProbability = iso.at("centerProbability").get<double>();
+        out.charges = iso.at("charges").get<int>();
+        out.killsToRecharge = iso.at("killsToRecharge").get<int>();
+    }
     return rules;
 }
 
@@ -291,7 +342,8 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
                                     std::int64_t tick, const AbilityInput& input,
                                     const MovementInput& movement, PlayerState& player,
                                     bool previousGrounded, bool hitWall, Vec3 wallNormal,
-                                    double floorDistance, double weaponRunSpeed)
+                                    double floorDistance, double weaponRunSpeed, Vec3 eye,
+                                    const ProjectileWorld* sight)
 {
     AbilityStep step;
     if (!state.enabled || state.agent == AgentId::none) {
@@ -516,6 +568,134 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
             step.weapon = input.xPressed ? AbilityWeaponRequest::chamberTourdeForce
                                          : AbilityWeaponRequest::chamberHeadhunter;
         }
+    } else if (state.agent == AgentId::iso) {
+        // port: app/site/local/iso-kit.mjs (stepIso) @c47634e6
+        const auto& iso = rules.iso;
+        auto& i = state.iso;
+        for (const auto& orb : i.orbs) {
+            if (orb.until <= tick) {
+                event(AbilityEventType::end, AbilitySlot::e, orb.id, "isoOrbTimeout");
+            }
+        }
+        std::erase_if(i.orbs, [&](const IsoOrb& orb) { return orb.until <= tick; });
+        if (i.focusUntil == tick) {
+            event(AbilityEventType::end, AbilitySlot::e, 0, "isoFocusEnd");
+            if (i.shield) {
+                i.shield = false;
+                event(AbilityEventType::end, AbilitySlot::e, 0, "isoShieldTimeout");
+            }
+        }
+        const bool focused = i.focusUntil > tick;
+        const bool hands_busy = i.castUntil > tick;
+        if (input.ePressed && !focused && !hands_busy && i.charges > 0) {
+            i.charges -= 1;
+            i.focusAt = tick;
+            i.castUntil = tick + ticks_for(iso.castSeconds);
+            i.focusUntil = tick + ticks_for(iso.focusSeconds);
+            i.shield = true;
+            i.shieldAt = tick;
+            event(AbilityEventType::start, AbilitySlot::e, i.charges, "focus");
+        }
+        if (i.castUntil > tick) {
+            step.blockFire = true;
+        }
+    } else if (state.agent == AgentId::reyna) {
+        // port: app/site/local/reyna-kit.mjs (stepReyna) @1a902e97
+        const auto& reyna = rules.reyna;
+        auto& r = state.reyna;
+        std::erase_if(r.orbs, [&](const ReynaOrb& orb) { return orb.until <= tick; });
+        const auto hands_busy = [&] {
+            return r.dismissUntil > tick || r.recoveryUntil > tick;
+        };
+        if (r.dismissAt >= 0 && r.dismissUntil <= tick && r.dismissUntil > tick - 1) {
+            r.recoveryUntil = tick + ticks_for(reyna.dismissRecoverySeconds);
+            r.equipPending = true;
+            event(AbilityEventType::end, AbilitySlot::e, 0, "dismiss");
+        }
+        if (r.equipPending && !hands_busy()) {
+            r.equipPending = false;
+            r.equipFastAt = tick;
+            event(AbilityEventType::end, AbilitySlot::e, 0, "reequip");
+        }
+        const auto visible = [&](const Vec3& point) {
+            return !sight || sight->sight_clear(eye, point);
+        };
+        const auto nearest = [&]() -> const ReynaOrb* {
+            const ReynaOrb* found = nullptr;
+            double closest = reyna.orbSearchMeters * reyna.orbSearchMeters;
+            for (const auto& orb : r.orbs) {
+                const Vec3 delta = orb.position - eye;
+                const double d2 = glm::dot(delta, delta);
+                if (d2 <= closest && visible(orb.position)) {
+                    closest = d2;
+                    found = &orb;
+                }
+            }
+            return found;
+        };
+        if (reyna.dismiss && input.ePressed && r.dismissUntil > tick
+            && (tick - r.dismissAt) * tick_seconds >= reyna.dismissReleaseAfterSeconds) {
+            r.dismissUntil = tick;
+            r.recoveryUntil = tick + ticks_for(reyna.dismissRecoverySeconds);
+            r.equipPending = true;
+            event(AbilityEventType::end, AbilitySlot::e, 0, "release");
+        } else if (reyna.dismiss && input.ePressed && !hands_busy()) {
+            if (const auto* orb = nearest()) {
+                const auto id = orb->id;
+                std::erase_if(r.orbs, [&](const ReynaOrb& other) { return other.id == id; });
+                r.dismissAt = tick;
+                r.dismissUntil = tick + ticks_for(reyna.dismissSeconds);
+                event(AbilityEventType::start, AbilitySlot::e, 0, "dismiss");
+            } else {
+                event(AbilityEventType::rejected, AbilitySlot::e, 0, "noOrb");
+            }
+        }
+        if (reyna.devour && input.qPressed && !hands_busy() && r.charges > 0) {
+            if (const auto* orb = nearest()) {
+                const auto id = orb->id;
+                r.healPoint = orb->position;
+                std::erase_if(r.orbs, [&](const ReynaOrb& other) { return other.id == id; });
+                --r.charges;
+                r.devourAt = tick;
+                r.healUntil = tick + ticks_for(reyna.devourSeconds);
+                r.healLostAt = -1;
+                event(AbilityEventType::start, AbilitySlot::q, r.charges, "devour");
+            } else {
+                event(AbilityEventType::rejected, AbilitySlot::q, r.charges, "noOrb");
+            }
+        }
+        if (r.devourAt >= 0 && r.healUntil > 0) {
+            if (tick >= r.healUntil || r.dismissUntil > tick) {
+                r.devourAt = -1;
+                r.healUntil = 0;
+                r.healLostAt = -1;
+                event(AbilityEventType::end, AbilitySlot::q, r.charges, "devour");
+            } else if (!visible(r.healPoint)) {
+                // reynaLosGrace-v1: a blocked orb keeps healing for losGraceSeconds.
+                if (r.healLostAt < 0) r.healLostAt = tick;
+                if ((tick - r.healLostAt) * tick_seconds >= reyna.losGraceSeconds) {
+                    r.devourAt = -1;
+                    r.healUntil = 0;
+                    r.healLostAt = -1;
+                    event(AbilityEventType::end, AbilitySlot::q, r.charges, "lineOfSight");
+                }
+            } else {
+                r.healLostAt = -1;
+                step.healthGain += reyna.devourHeal / reyna.devourSeconds * tick_seconds;
+                step.healthCap = 100 + reyna.overhealMax;
+                r.overhealUntil = tick + ticks_for(reyna.overhealSustainSeconds);
+            }
+        } else if (r.overheal > 0 && tick > r.overhealUntil) {
+            step.healthGain -= reyna.overhealDecayPerSecond * tick_seconds;
+        }
+        // Dismiss is a 2x speed boost that decays back to 1 over its tail.
+        if (r.dismissUntil > tick) {
+            const double u = std::clamp(
+                (tick - r.dismissAt) * tick_seconds / reyna.dismissSeconds, 0.0, 1.0);
+            step.runSpeedMultiplier = u <= .6 ? 2.0 : std::clamp(
+                reyna_curve(2, 1, (u - .6) / .4, -.12323897, -2.9888504, .4), 1.0, 2.0);
+        }
+        step.blockFire = hands_busy();
     }
 
     if (state.agent == AgentId::jett) {
@@ -570,10 +750,44 @@ void ability_after_movement(AbilityState& state, const AbilityRules& rules, std:
     }
 }
 
-void ability_on_kill(AbilityState& state, const AbilityRules& rules, int kills,
-                     std::vector<AbilityEvent>& events)
+void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_t tick,
+                     int kills, std::vector<AbilityEvent>& events,
+                     std::span<const AbilityKill> killed)
 {
-    if (!state.enabled || kills <= 0 || state.agent != AgentId::jett) {
+    if (!state.enabled || kills <= 0) {
+        return;
+    }
+    if (state.agent == AgentId::reyna) {
+        // port: app/site/local/reyna-kit.mjs (reynaOnKill) @1a902e97
+        const auto& reyna = rules.reyna;
+        for (const auto& kill : killed) {
+            ReynaOrb orb;
+            orb.id = kill.id;
+            orb.position = {kill.position.x, kill.position.y + reyna.orbHeightMeters,
+                            kill.position.z};
+            orb.until = tick + ticks_for(reyna.orbSeconds);
+            std::erase_if(state.reyna.orbs,
+                          [&](const ReynaOrb& other) { return other.id == orb.id; });
+            state.reyna.orbs.push_back(orb);
+        }
+        return;
+    }
+    if (state.agent == AgentId::iso) {
+        // port: app/site/local/iso-kit.mjs (isoAfterTick: kills toward the next charge) @c47634e6
+        const auto& iso = rules.iso;
+        auto& i = state.iso;
+        i.kills += kills;
+        while (i.kills >= iso.killsToRecharge) {
+            i.kills -= iso.killsToRecharge;
+            if (i.charges < iso.charges) {
+                i.charges += 1;
+                events.push_back({AbilityEventType::refill, AbilitySlot::e, i.charges,
+                                  "isoReady"});
+            }
+        }
+        return;
+    }
+    if (state.agent != AgentId::jett) {
         return;
     }
     const auto& tailwind = rules.jett.tailwind;
@@ -587,6 +801,11 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, int kills,
         events.push_back({AbilityEventType::refill, AbilitySlot::e, state.tailwindCharges,
                           "kills"});
     }
+}
+
+bool ability_protected(const AbilityState& state, std::int64_t tick)
+{
+    return state.enabled && state.agent == AgentId::reyna && state.reyna.dismissUntil > tick;
 }
 
 AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
@@ -610,7 +829,38 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
     view.chamberActive = state.chamberActive;
     view.headhunterAmmo = state.headhunterAmmo;
     view.tourdeforceAmmo = state.tourdeforceAmmo;
-    view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered;
+    if (state.agent == AgentId::reyna) {
+        const auto& r = state.reyna;
+        view.reynaCharges = r.charges;
+        for (const auto& orb : r.orbs) {
+            if (orb.until > tick) {
+                view.reynaOrbs.push_back(orb);
+            }
+        }
+        view.reynaDismissing = r.dismissUntil > tick;
+        view.reynaDismissSeconds = view.reynaDismissing
+            ? (r.dismissUntil - tick) * tick_seconds : 0.0;
+        view.reynaOverheal = r.overheal;
+        view.reynaHandsBusy = r.dismissUntil > tick || r.recoveryUntil > tick;
+        view.reynaRecoverySeconds = r.recoveryUntil > tick
+            ? (r.recoveryUntil - tick) * tick_seconds : 0.0;
+    }
+    if (state.agent == AgentId::iso) {
+        const auto& i = state.iso;
+        view.isoCharges = i.charges;
+        view.isoFocused = i.focusUntil > tick;
+        view.isoShield = i.shield;
+        view.isoHandsBusy = i.castUntil > tick;
+        view.isoFocusSeconds = view.isoFocused ? (i.focusUntil - tick) * tick_seconds : 0.0;
+        view.isoCastSeconds = view.isoHandsBusy ? (i.castUntil - tick) * tick_seconds : 0.0;
+        for (const auto& orb : i.orbs) {
+            if (orb.until > tick) {
+                view.isoOrbs.push_back(orb);
+            }
+        }
+    }
+    view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered
+        || view.isoHandsBusy;
     return view;
 }
 

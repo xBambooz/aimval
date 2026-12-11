@@ -11,7 +11,7 @@
 
 namespace aimval {
 
-enum class HeadshotEffect { flash, blood };
+enum class HeadshotEffect { flash, blood, sparks };
 enum class ShotGraphMode { off, graph, numbers };
 inline constexpr std::array shot_graph_mode_names{"off", "graph", "numbers"};
 // openVaim 1.5.0 Performance counter modes (app/frame-meter.js:29-32 @91eb5be).
@@ -46,12 +46,16 @@ struct AngleAidPresets {
 
 [[nodiscard]] inline constexpr HeadshotEffect parse_headshot_effect(std::string_view value) noexcept
 {
-    return value == "blood" ? HeadshotEffect::blood : HeadshotEffect::flash;
+    if (value == "blood") return HeadshotEffect::blood;
+    if (value == "sparks") return HeadshotEffect::sparks;
+    return HeadshotEffect::flash;
 }
 
 [[nodiscard]] inline constexpr const char* headshot_effect_name(HeadshotEffect effect) noexcept
 {
-    return effect == HeadshotEffect::blood ? "blood" : "flash";
+    if (effect == HeadshotEffect::blood) return "blood";
+    if (effect == HeadshotEffect::sparks) return "sparks";
+    return "flash";
 }
 
 struct PlayerSettings {
