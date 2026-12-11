@@ -393,8 +393,16 @@ TEST_CASE("vfx every registered skin descriptor parses for every chroma")
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
     const auto registry = av::read_json(root / "data/skins/registry.json");
     for (const auto& skin : registry.at("skins")) {
-        const auto file = root / skin.at("vfx").get<std::string>();
         CAPTURE(skin.at("family").get<std::string>());
+        if (!skin.contains("vfx")) {
+            // Only this family currently supplies all its effects in the pack.
+            CHECK(skin.at("family") == "singularity-sheriff");
+            CHECK(skin.at("weapon") == "sheriff");
+            CHECK(skin.at("variants").at(0).at("id") == "singularity-sheriff");
+            continue;
+        }
+        REQUIRE(skin.at("vfx").is_string());
+        const auto file = root / skin.at("vfx").get<std::string>();
         REQUIRE(std::filesystem::is_regular_file(file));
         const auto document = av::read_json(file);
         for (const auto& variant : skin.at("variants")) {

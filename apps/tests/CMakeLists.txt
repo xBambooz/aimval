@@ -103,7 +103,7 @@ target_compile_definitions(aimval_tests PRIVATE
     AV_TEST_SOURCE="${PROJECT_SOURCE_DIR}"
     AV_UPSTREAM_DIR="${PROJECT_SOURCE_DIR}/.upstream/open-aim"
 )
-add_test(NAME aimval_tests COMMAND aimval_tests)
+add_test(NAME aimval_tests COMMAND aimval_tests --duration)
 add_test(NAME aimval_playlist_fixture COMMAND aimval_tests "--test-case=Playlist capture fixture")
 set_tests_properties(aimval_tests aimval_playlist_fixture PROPERTIES RESOURCE_LOCK playlist_fixture)
 if(NOT AIMVAL_HEADLESS)
