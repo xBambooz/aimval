@@ -886,6 +886,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         : int(pressed("moveRight")) - int(pressed("moveLeft"));
     intent_.movement.walk = pressed("walk") != player.default_to_walk;
     intent_.movement.crouch = pressed("crouch");
+    intent_.movement.use = pressed("use");
     intent_.fire = auto_fire_ || pressed("fire");
     intent_.inspectHeld = pressed("inspect");
     intent_.glide = pressed("jump");
