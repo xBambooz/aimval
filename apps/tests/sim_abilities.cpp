@@ -640,3 +640,59 @@ TEST_CASE("Reyna Dismiss consumes a soul orb and grants its speed boost")
     CHECK(step.runSpeedMultiplier == doctest::Approx(2.0));
     CHECK(step.blockFire);
 }
+
+TEST_CASE("Reyna soul orbs need line of sight and keep a 0.6 s Devour grace")
+{
+    const auto rules = loaded_rules();
+    const std::array<ProjectileTriangle, 2> wall{{
+        {{{{2, -2, -2}, {2, 3, -2}, {2, 3, 2}}}, ShotSurface::concrete},
+        {{{{2, -2, -2}, {2, 3, 2}, {2, -2, 2}}}, ShotSurface::concrete},
+    }};
+    const ProjectileWorld blocked(wall);
+    const ProjectileWorld clear;
+    const Vec3 eye{0, 1.6, 0};
+    PlayerState player;
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = rules.reyna.devourCharges;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{3, {4.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 10, 1, events, {&kill, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+
+    AbilityInput input;
+    input.qPressed = true;
+    auto step = ability_before_movement(state, rules, 11, input, {}, player, true, false,
+                                        {}, 1e9, 5.4, eye, &blocked);
+    CHECK(state.reyna.charges == rules.reyna.devourCharges);
+    CHECK(state.reyna.orbs.size() == 1);
+    CHECK(step.healthGain == doctest::Approx(0));
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "noOrb");
+
+    input = {};
+    step = ability_before_movement(state, rules, 12, input, {}, player, true, false,
+                                   {}, 1e9, 5.4, eye, &clear);
+    input.qPressed = true;
+    step = ability_before_movement(state, rules, 13, input, {}, player, true, false,
+                                   {}, 1e9, 5.4, eye, &clear);
+    CHECK(state.reyna.charges == rules.reyna.devourCharges - 1);
+    CHECK(state.reyna.orbs.empty());
+    CHECK(step.healthGain > 0);
+
+    // Break line of sight: the blocked orb keeps healing for 0.6 s, then ends.
+    input = {};
+    const std::int64_t lost = 14;
+    for (std::int64_t tick = lost; tick < lost + 77; ++tick) {
+        const auto grace = ability_before_movement(state, rules, tick, input, {}, player,
+                                                   true, false, {}, 1e9, 5.4, eye, &blocked);
+        CHECK(grace.healthGain == doctest::Approx(0));
+        CHECK(state.reyna.healUntil > 0);
+    }
+    const auto ended = ability_before_movement(state, rules, lost + 77, input, {}, player,
+                                               true, false, {}, 1e9, 5.4, eye, &blocked);
+    CHECK(state.reyna.healUntil == 0);
+    REQUIRE_FALSE(ended.events.empty());
+    CHECK(ended.events.back().reason == "lineOfSight");
+}

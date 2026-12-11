@@ -322,7 +322,8 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
                                     std::int64_t tick, const AbilityInput& input,
                                     const MovementInput& movement, PlayerState& player,
                                     bool previousGrounded, bool hitWall, Vec3 wallNormal,
-                                    double floorDistance, double weaponRunSpeed, Vec3 eye)
+                                    double floorDistance, double weaponRunSpeed, Vec3 eye,
+                                    const ProjectileWorld* sight)
 {
     AbilityStep step;
     if (!state.enabled || state.agent == AgentId::none) {
@@ -565,13 +566,16 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
             r.equipFastAt = tick;
             event(AbilityEventType::end, AbilitySlot::e, 0, "reequip");
         }
+        const auto visible = [&](const Vec3& point) {
+            return !sight || sight->sight_clear(eye, point);
+        };
         const auto nearest = [&]() -> const ReynaOrb* {
             const ReynaOrb* found = nullptr;
             double closest = reyna.orbSearchMeters * reyna.orbSearchMeters;
             for (const auto& orb : r.orbs) {
                 const Vec3 delta = orb.position - eye;
                 const double d2 = glm::dot(delta, delta);
-                if (d2 <= closest) {
+                if (d2 <= closest && visible(orb.position)) {
                     closest = d2;
                     found = &orb;
                 }
@@ -615,7 +619,17 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
                 r.healUntil = 0;
                 r.healLostAt = -1;
                 event(AbilityEventType::end, AbilitySlot::q, r.charges, "devour");
+            } else if (!visible(r.healPoint)) {
+                // reynaLosGrace-v1: a blocked orb keeps healing for losGraceSeconds.
+                if (r.healLostAt < 0) r.healLostAt = tick;
+                if ((tick - r.healLostAt) * tick_seconds >= reyna.losGraceSeconds) {
+                    r.devourAt = -1;
+                    r.healUntil = 0;
+                    r.healLostAt = -1;
+                    event(AbilityEventType::end, AbilitySlot::q, r.charges, "lineOfSight");
+                }
             } else {
+                r.healLostAt = -1;
                 step.healthGain += reyna.devourHeal / reyna.devourSeconds * tick_seconds;
                 step.healthCap = 100 + reyna.overhealMax;
                 r.overhealUntil = tick + ticks_for(reyna.overhealSustainSeconds);
