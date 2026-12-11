@@ -86,6 +86,7 @@ AgentId agent_from_string(std::string_view id)
     if (id == "neon") return AgentId::neon;
     if (id == "chamber") return AgentId::chamber;
     if (id == "reyna") return AgentId::reyna;
+    if (id == "iso") return AgentId::iso;
     return AgentId::none;
 }
 
@@ -96,6 +97,7 @@ std::string_view agent_name(AgentId id)
     case AgentId::neon: return "neon";
     case AgentId::chamber: return "chamber";
     case AgentId::reyna: return "reyna";
+    case AgentId::iso: return "iso";
     default: return "none";
     }
 }
@@ -233,6 +235,24 @@ AbilityRules AbilityRules::load(const json& ruleset)
         out.dismissReleaseAfterSeconds = reyna.at("dismissReleaseAfterSeconds").get<double>();
         out.fastEquipRatio = reyna.at("fastEquipRatio").get<double>();
         out.gunBackSeconds = reyna.at("gunBackSeconds").get<double>();
+    }
+    {
+        const auto& iso = doc.at("iso");
+        auto& out = rules.iso;
+        out.focusSeconds = iso.at("focusSeconds").get<double>();
+        out.castSeconds = iso.at("castSeconds").get<double>();
+        out.orbSeconds = iso.at("orbSeconds").get<double>();
+        out.orbHitRadius = iso.at("orbHitRadius").get<double>();
+        out.orbSize = iso.at("orbSize").get<double>();
+        out.orbMinMeters = iso.at("orbMinMeters").get<double>();
+        out.orbMaxMeters = iso.at("orbMaxMeters").get<double>();
+        out.victimHeight = iso.at("victimHeight").get<double>();
+        out.angleRange = iso.at("angleRange").get<double>();
+        out.extraAngles = iso.at("extraAngles").get<int>();
+        out.angleInterval = iso.at("angleInterval").get<double>();
+        out.centerProbability = iso.at("centerProbability").get<double>();
+        out.charges = iso.at("charges").get<int>();
+        out.killsToRecharge = iso.at("killsToRecharge").get<int>();
     }
     return rules;
 }
@@ -548,6 +568,37 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
             step.weapon = input.xPressed ? AbilityWeaponRequest::chamberTourdeForce
                                          : AbilityWeaponRequest::chamberHeadhunter;
         }
+    } else if (state.agent == AgentId::iso) {
+        // port: app/site/local/iso-kit.mjs (stepIso) @c47634e6
+        const auto& iso = rules.iso;
+        auto& i = state.iso;
+        for (const auto& orb : i.orbs) {
+            if (orb.until <= tick) {
+                event(AbilityEventType::end, AbilitySlot::e, orb.id, "isoOrbTimeout");
+            }
+        }
+        std::erase_if(i.orbs, [&](const IsoOrb& orb) { return orb.until <= tick; });
+        if (i.focusUntil == tick) {
+            event(AbilityEventType::end, AbilitySlot::e, 0, "isoFocusEnd");
+            if (i.shield) {
+                i.shield = false;
+                event(AbilityEventType::end, AbilitySlot::e, 0, "isoShieldTimeout");
+            }
+        }
+        const bool focused = i.focusUntil > tick;
+        const bool hands_busy = i.castUntil > tick;
+        if (input.ePressed && !focused && !hands_busy && i.charges > 0) {
+            i.charges -= 1;
+            i.focusAt = tick;
+            i.castUntil = tick + ticks_for(iso.castSeconds);
+            i.focusUntil = tick + ticks_for(iso.focusSeconds);
+            i.shield = true;
+            i.shieldAt = tick;
+            event(AbilityEventType::start, AbilitySlot::e, i.charges, "focus");
+        }
+        if (i.castUntil > tick) {
+            step.blockFire = true;
+        }
     } else if (state.agent == AgentId::reyna) {
         // port: app/site/local/reyna-kit.mjs (stepReyna) @1a902e97
         const auto& reyna = rules.reyna;
@@ -721,6 +772,21 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
         }
         return;
     }
+    if (state.agent == AgentId::iso) {
+        // port: app/site/local/iso-kit.mjs (isoAfterTick: kills toward the next charge) @c47634e6
+        const auto& iso = rules.iso;
+        auto& i = state.iso;
+        i.kills += kills;
+        while (i.kills >= iso.killsToRecharge) {
+            i.kills -= iso.killsToRecharge;
+            if (i.charges < iso.charges) {
+                i.charges += 1;
+                events.push_back({AbilityEventType::refill, AbilitySlot::e, i.charges,
+                                  "isoReady"});
+            }
+        }
+        return;
+    }
     if (state.agent != AgentId::jett) {
         return;
     }
@@ -779,7 +845,22 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
         view.reynaRecoverySeconds = r.recoveryUntil > tick
             ? (r.recoveryUntil - tick) * tick_seconds : 0.0;
     }
-    view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered;
+    if (state.agent == AgentId::iso) {
+        const auto& i = state.iso;
+        view.isoCharges = i.charges;
+        view.isoFocused = i.focusUntil > tick;
+        view.isoShield = i.shield;
+        view.isoHandsBusy = i.castUntil > tick;
+        view.isoFocusSeconds = view.isoFocused ? (i.focusUntil - tick) * tick_seconds : 0.0;
+        view.isoCastSeconds = view.isoHandsBusy ? (i.castUntil - tick) * tick_seconds : 0.0;
+        for (const auto& orb : i.orbs) {
+            if (orb.until > tick) {
+                view.isoOrbs.push_back(orb);
+            }
+        }
+    }
+    view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered
+        || view.isoHandsBusy;
     return view;
 }
 

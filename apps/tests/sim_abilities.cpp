@@ -698,8 +698,7 @@ TEST_CASE("Reyna soul orbs need line of sight and keep a 0.6 s Devour grace")
 }
 
 TEST_CASE("Reyna Dismiss is protected only while the ability runs")
-{
-    AbilityState state;
+{    AbilityState state;
     state.agent = AgentId::reyna;
     state.enabled = true;
     state.reyna.dismissAt = 100;
@@ -712,4 +711,52 @@ TEST_CASE("Reyna Dismiss is protected only while the ability runs")
     state.enabled = true;
     state.agent = AgentId::jett;
     CHECK_FALSE(ability_protected(state, 150));
+}
+
+TEST_CASE("Iso Double Tap casts Focus, a one hit shield and recharges on two kills")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::iso;
+    state.enabled = true;
+    state.iso.charges = rules.iso.charges;
+    CHECK(rules.iso.focusSeconds == doctest::Approx(12));
+    CHECK(rules.iso.castSeconds == doctest::Approx(1));
+    CHECK(rules.iso.killsToRecharge == 2);
+
+    AbilityInput input;
+    input.ePressed = true;
+    PlayerState player;
+    auto step = ability_before_movement(state, rules, 100, input, {}, player, true, false,
+                                        {}, 1e9, 5.4);
+    CHECK(state.iso.charges == 0);
+    CHECK(state.iso.shield);
+    CHECK(state.iso.castUntil == 100 + 128);
+    CHECK(state.iso.focusUntil == 100 + 1536);
+    CHECK(step.blockFire);
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "focus");
+
+    // A second press while Focus is up does nothing, and the cast keeps the hands busy 1 s.
+    input = {};
+    step = ability_before_movement(state, rules, 101, input, {}, player, true, false, {}, 1e9,
+                                   5.4);
+    CHECK(step.blockFire);
+    step = ability_before_movement(state, rules, 228, input, {}, player, true, false, {}, 1e9,
+                                   5.4);
+    CHECK_FALSE(step.blockFire);
+
+    // Two kills bring the charge back.
+    std::vector<AbilityEvent> events;
+    ability_on_kill(state, rules, 120, 1, events);
+    CHECK(state.iso.charges == 0);
+    ability_on_kill(state, rules, 121, 1, events);
+    CHECK(state.iso.charges == 1);
+
+    // Focus ends and takes an unbroken shield with it.
+    step = ability_before_movement(state, rules, state.iso.focusUntil, {}, {}, player, true,
+                                   false, {}, 1e9, 5.4);
+    CHECK_FALSE(state.iso.shield);
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "isoShieldTimeout");
 }

@@ -759,6 +759,21 @@ struct DrillRound::State {
     // Dismiss is invulnerable: incoming damage reads zero while it is active.
     [[nodiscard]] bool dismissing() const { return ability_protected(ability, tick); }
 
+    // port: app/site/local/iso-kit.mjs (isoAbsorb) @c47634e6.
+    // Double Tap consumes its shield on one damage instance and blocks it entirely.
+    double iso_absorb(double raw)
+    {
+        if (!(raw > 0) || !ability.enabled || ability.agent != AgentId::iso
+            || !ability.iso.shield) {
+            return raw;
+        }
+        ability.iso.shield = false;
+        ability.iso.breakAt = tick;
+        pendingAbilityEvents.push_back({AbilityEventType::end, AbilitySlot::e, 0,
+                                        "isoShieldBreak"});
+        return 0.0;
+    }
+
     // Armor first, then health; returns the damage dealt.
     double take_damage(double raw)
     {
@@ -832,7 +847,7 @@ struct DrillRound::State {
             } else if (post_kill_grace()) {
                 record_enemy_shot(traded_miss(std::move(held.shot), 2));
             } else {
-                held.shot.damage = take_damage(dismissing() ? 0.0 : held.shot.damage);
+                held.shot.damage = take_damage(iso_absorb(dismissing() ? 0.0 : held.shot.damage));
                 record_enemy_shot(std::move(held.shot));
             }
         }
@@ -905,6 +920,9 @@ struct DrillRound::State {
             }
             if (!shot.trace) {
                 shot.trace = hitscan(projectiles, weapons, botWeapon, shot.origin, shot.direction, {});
+            }
+            if (shot.hit) {
+                shot.damage = iso_absorb(shot.damage);
             }
             if (shot.hit && shot.damage > 0 && !dismissing() && lethalGraceOn && health > 0
                 && !mimic(bot)) {

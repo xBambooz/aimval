@@ -1709,6 +1709,14 @@ SessionPresentation DrillSession::presentation() const
             h.soul_soonest_seconds = std::max(0.0, soonest);
         }
         h.overheal = static_cast<float>(av.reynaOverheal);
+    } else if (av.agent == av::sim::AgentId::iso) {
+        // port: app/site/local/iso-hud.mjs (Double Tap E, Focus and shield).
+        // C, Q and X stay empty; Double Tap is Iso's only kit slot in the trainer.
+        h.abilities[0] = {0, 1, false, false, false, "C"};
+        h.abilities[1] = {0, 1, false, false, false, "Q"};
+        h.abilities[2] = {as.iso.charges, 1, av.enabled && as.iso.charges > 0,
+                          av.isoFocused || av.isoShield, false, "E"};
+        h.abilities[3] = {0, 1, false, false, false, "X"};
     }
     const bool show_minimap_order = route_session_ && route_session_->ready() &&
         angle_aids_.kill_order && !result().complete && !result().playerDied;
