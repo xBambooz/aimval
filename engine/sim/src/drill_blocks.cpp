@@ -14,11 +14,17 @@ enum class BlockUse { pawn, projectile, render };
 // Build tray shape (app/studio/drill.js gameBlock @f74986c). Upstream's mt()
 // expands each shape into collision parts: rooms are six walls, openings and
 // arches are cut boxes, pillars are 16-sided cylinders and stairs are steps.
-std::vector<Triangle> collect_blocks(const SceneDoc& doc, BlockUse use)
+std::vector<Triangle> collect_blocks(const SceneDoc& doc, BlockUse use, bool includeDropped)
 {
     constexpr double pi = 3.14159265358979323846;
     std::vector<Triangle> triangles;
     for (const auto& block : doc.blocks) {
+        if (!includeDropped) {
+            const auto it = block.extras.find("dropAt");
+            if (it != block.extras.end() && it->is_number() && it->get<double>() > 0) {
+                continue;
+            }
+        }
         const bool include = use == BlockUse::projectile ? block.stops_bullets()
             : block.collidable && (use == BlockUse::pawn || !block.transparent.value_or(false));
         if (!include) {
@@ -204,14 +210,15 @@ std::vector<Triangle> collect_blocks(const SceneDoc& doc, BlockUse use)
 
 } // namespace
 
-std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles)
+std::vector<Triangle> drill_blocks(const SceneDoc& doc, bool projectiles, bool includeDropped)
 {
-    return collect_blocks(doc, projectiles ? BlockUse::projectile : BlockUse::pawn);
+    return collect_blocks(doc, projectiles ? BlockUse::projectile : BlockUse::pawn,
+                          includeDropped);
 }
 
 std::vector<Triangle> drill_render_blocks(const SceneDoc& doc)
 {
-    return collect_blocks(doc, BlockUse::render);
+    return collect_blocks(doc, BlockUse::render, true);
 }
 
 } // namespace av::sim

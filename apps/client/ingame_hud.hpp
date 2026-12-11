@@ -159,6 +159,10 @@ struct IngameHudData {
     bool is_melee{};
 
     double timer_seconds{};
+    // Kill Contract and Counter Raze overlays (special drills only).
+    std::optional<av::sim::DrillSpecialView> special;
+    std::array<float, 2> hold_offset{}; // Hold dot NDC in half-height units.
+    float hold_radius{}; // Hold dot radius in half-height units, 0 when hidden.
     std::optional<av::sim::DrillWaves> waves;
     int left_score{};
     int right_score{};

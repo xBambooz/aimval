@@ -142,8 +142,39 @@ void draw_angle_aids(ImDrawList& draw, const IngameHudData& data, ImVec2 center,
     }
 }
 
-constexpr char sprite_shader[] = R"(
-    cbuffer Sprite : register(b0) {
+void draw_centered_text(ImDrawList* dl, ImFont* font, float size, ImVec2 center,
+                        ImU32 color, const char* text);
+
+// Kill Contract countdown and the Counter Raze hold dot, ported from
+// iso-duel-hud.mjs and hold-dot-display.mjs.
+void draw_special(ImDrawList& draw, ImFont* clock_font, ImFont* label_font,
+                  const IngameHudData& data, ImVec2 center, float scale)
+{
+    if (!data.special) return;
+    const auto& s = *data.special;
+    if (s.isoDuel) {
+        const bool pre = s.isoSeconds < s.isoDropAt;
+        const double secs = pre ? s.isoDropAt - s.isoSeconds
+                                : std::max(0.0, s.isoTimeout - s.isoSeconds);
+        draw_centered_text(&draw, label_font, 12.f * scale, {center.x, 104.f * scale},
+                           hud_color(theme::muted, 235), pre ? "Covers drop" : "Duel");
+        const auto clock = std::format("{:.1f}", secs);
+        draw_centered_text(&draw, clock_font, 34.f * scale, {center.x, 128.f * scale},
+                           hud_color(theme::text), clock.c_str());
+    }
+    // hold-dot-display.mjs: a world dot whose edge is the allowed angle, red
+    // while holding and green once the run starts.
+    if (s.razeIntercept && s.holdDotState != 0 && data.hold_radius > 0.f) {
+        const ImVec2 at{center.x + data.hold_offset[0] * center.y,
+                        center.y - data.hold_offset[1] * center.y};
+        const float radius = data.hold_radius * center.y;
+        const ImU32 fill = s.holdDotState == 2 ? IM_COL32(57, 255, 136, 217)
+                                               : IM_COL32(255, 59, 48, 217);
+        draw.AddCircleFilled(at, radius, fill, 64);
+    }
+}
+
+constexpr char sprite_shader[] = R"(    cbuffer Sprite : register(b0) {
         float4 rect;
         float4 tint;
         float4 xform; // x = cos(angle), y = sin(angle), z = flip_x (-1 or +1)
@@ -1181,6 +1212,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     auto* f_small = font_small_ ? font_small_ : ImGui::GetFont();
     draw_shot_error(*dl, f_small, data, static_cast<float>(width), scale);
     draw_angle_aids(*dl, data, {width * .5f, height * .5f}, scale);
+    draw_special(*dl, f_big, f_small, data, {width * .5f, height * .5f}, scale);
     draw_killfeed(dl, f_small, data, width, height, scale);
 
     // Minimap enemy dots.

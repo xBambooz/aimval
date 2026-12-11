@@ -126,6 +126,8 @@ struct DrillRound::State {
     Settings tuning;
     json rules;
     AbilityRules abilityRules;
+    IsoDuelConfig isoDuelConfig;
+    RazeConfig razeConfig;
     const WeaponDefinition* weapon;
     WeaponState gun;
     const WeaponDefinition* baseWeapon;
@@ -188,6 +190,8 @@ struct DrillRound::State {
           gun(equip_weapon(*weapon)), baseWeapon(weapon), baseGun(gun), random(seed(options))
     {
         tuning = settings(rules, movementRules.document());
+        drill_detail::parse_special_rules(drill.doc, isoDuelConfig, razeConfig);
+        drill_detail::ensure_special_actors(drill.doc, isoDuelConfig, razeConfig);
         const auto scene = drill.doc.rules;
         const auto chosen = scene.agent ? agent_from_string(*scene.agent)
             : options.agent.value_or(AgentId::jett);
@@ -684,6 +688,12 @@ struct DrillRound::State {
                 if (bot == actors.end() || !bot->view.alive || invincible) {
                     return;
                 }
+                // iso-bot-shield-v1: the first hit breaks the shield, no damage.
+                if (bot->view.isoShield) {
+                    bot->view.isoShield = false;
+                    bot->view.isoShieldBreakTick = static_cast<std::uint64_t>(tick);
+                    return;
+                }
                 bot->view.health -= dealt;
                 if (bot->view.health <= 0) {
                     bot->view.deathTick = tick;
@@ -1080,7 +1090,17 @@ struct DrillRound::State {
         mirrorHistory.write(player, tick);
         Frame frame{tick, tick * tick_seconds, eye, tuning, collision,
                     projectiles, botGround, weapons, {}, hasSmokes, propSmokes,
-                    &mirrorHistory, player.view.yaw, &hunterState};
+                    &mirrorHistory, player.view.yaw, player.view.pitch, &hunterState,
+                    isoDuelConfig.present ? &isoDuelConfig : nullptr,
+                    razeConfig.present ? &razeConfig : nullptr};
+        if (razeConfig.present) {
+            for (const auto& bot : actors) {
+                if (bot.view.templateId == razeConfig.templateId) {
+                    frame.holdDotState = bot.raze.holding ? 1 : 2;
+                    break;
+                }
+            }
+        }
 
         spawns.clear();
         enemyShots.clear();
@@ -1349,6 +1369,42 @@ const CloudburstRules& DrillRound::cloudburst_rules() const { return state_->abi
 std::span<const AbilityEvent> DrillRound::ability_events() const
 {
     return state_->abilityEvents;
+}
+
+DrillSpecialView DrillRound::special() const
+{
+    const auto& s = *state_;
+    DrillSpecialView view;
+    view.isoDuel = s.isoDuelConfig.present;
+    view.isoDropAt = s.isoDuelConfig.dropAt;
+    view.isoTimeout = s.isoDuelConfig.timeout;
+    for (const auto& bot : s.actors) {
+        if (bot.iso.active) {
+            view.isoSeconds = bot.iso.t;
+            view.isoDropped = bot.iso.t >= s.isoDuelConfig.dropAt;
+            view.isoShield = bot.view.isoShield;
+            break;
+        }
+    }
+    view.razeIntercept = s.razeConfig.present;
+    // razeHold centre from raze-intercept.mjs, drawn as the red/green hold dot.
+    view.holdPoint = {s.razeConfig.holdX, s.razeConfig.holdY, s.razeConfig.holdZ};
+    view.holdDeg = s.razeConfig.holdDeg;
+    for (const auto& bot : s.actors) {
+        if (bot.view.templateId != s.razeConfig.templateId) {
+            continue;
+        }
+        view.razeHolding = bot.raze.holding;
+        view.razeOnDot = bot.raze.holdOn;
+        view.razeGreen = bot.raze.holdGreen;
+        view.razeAttempt = bot.raze.attempt;
+        view.razeRocket = bot.raze.rocketLive;
+        view.razeRocketPosition = bot.raze.rocketPosition;
+        view.razeResult = bot.raze.result;
+        break;
+    }
+    view.holdDotState = view.razeIntercept ? (view.razeGreen ? 2 : 1) : 0;
+    return view;
 }
 
 }
