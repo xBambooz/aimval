@@ -269,6 +269,9 @@ private:
     std::uint32_t hit_audio_shot_{};
     bool hit_audio_head_{};
     std::uint32_t audio_generation_{};
+    // Scene smoke form tick per scene slot, so each smoke sounds once; reset per round.
+    std::array<std::uint32_t, av::net::maxSceneSmokes> scene_smoke_form_{};
+    std::uint32_t scene_smoke_round_{};
     std::optional<av::net::Tick> countdown_second_;
     bool fight_cue_played_{}, result_cue_played_{};
     DuelAnnouncer announcer_;

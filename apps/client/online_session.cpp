@@ -1394,6 +1394,23 @@ void OnlineSession::round_audio(DrillAudio& audio, const av::net::Snapshot& snap
         audio_generation_ = snapshot.generation;
         countdown_second_.reset();
         fight_cue_played_ = result_cue_played_ = false;
+        scene_smoke_form_.fill(0);
+        scene_smoke_round_ = 0;
+    }
+    if (duel.round != scene_smoke_round_) {
+        scene_smoke_round_ = duel.round;
+        scene_smoke_form_.fill(0);
+    }
+    for (std::size_t i = 0; i < duel.smokes.size() && i < scene_smoke_form_.size(); ++i) {
+        const auto& smoke = duel.smokes[i];
+        if (scene_smoke_form_[i] == smoke.form) continue;
+        scene_smoke_form_[i] = smoke.form;
+        const auto* kind = smoke_table_.find(smoke.agent);
+        if (!kind) continue;
+        const double age = (static_cast<double>(snapshot.tick) - smoke.form) * av::sim::tick_seconds;
+        if (age < 0 || age >= kind->duration + kind->contract) continue;
+        audio.scene_smoke({smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                           smoke.position[2] / 1000.0}, age);
     }
     if (duel.phase == DuelPhase::freeze && duel.deadline > snapshot.tick) {
         const auto second = (duel.deadline - snapshot.tick - 1) / av::net::tickRate + 1;

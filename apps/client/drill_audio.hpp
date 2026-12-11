@@ -46,6 +46,9 @@ public:
     void enemy_fire(std::string_view weapon, av::sim::Vec3 source, av::sim::Vec3 direction,
                     bool occluded = false);
     void round_cue(av::audio::Cue cue) { emit(cue, {}); }
+    // A scene smoke becoming audible at a centre: the form hit plus the holding tone, started
+    // age_seconds into its life so a late join lands in the same place as a live one.
+    void scene_smoke(av::sim::Vec3 source, double age_seconds);
     void melee_inspect(av::melee::NaruForm form);
     void gun_inspect(std::string_view weapon) { emit(av::audio::Cue::inspect, weapon); }
     void confirm_hit(std::string_view weapon, bool headshot);
