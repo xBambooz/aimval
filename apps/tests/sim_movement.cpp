@@ -428,6 +428,102 @@ TEST_CASE("Movement overrides inherit omitted nested keys and weapon speeds")
     CHECK(rules.interpolate(player, player, 1).eye.y == doctest::Approx(1.35));
 }
 
+TEST_CASE("Player grabs a rope, climbs and jumps off")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    auto world = flat_world();
+    MapRope rope;
+    rope.label = "Test_Rope";
+    rope.points = {{0, 0, -2}, {0, 3, -2}};
+    world.add_rope(rope);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    PlayerState player;
+    MovementInput input;
+
+    const auto hint = rules.rope_hint(player, world, input);
+    CHECK(hint.available);
+    CHECK_FALSE(hint.attached);
+    CHECK(hint.label == "Test_Rope");
+
+    // The source data holds use for at least 0.6 s after grabbing, so attach on the held
+    // button and release it before climbing.
+    input.use = true;
+    rules.step(player, input, world, modifiers);
+    CHECK(player.ropeIndex == 0);
+    CHECK_FALSE(player.grounded);
+    CHECK(rules.rope_hint(player, world, input).attached);
+    input.use = false;
+    const double startY = player.position.y;
+    input.forward = 1;
+    for (int tick = 0; tick < 32; ++tick) rules.step(player, input, world, modifiers);
+    CHECK(player.position.y > startY);
+    CHECK(player.ropeSpeed > 0);
+    CHECK(player.ropeT > 0);
+
+    input.jump = true;
+    rules.step(player, input, world, modifiers);
+    CHECK(player.ropeIndex == -1);
+    CHECK_FALSE(player.grounded);
+    CHECK(player.velocity.y > 0);
+}
+
+TEST_CASE("PlayerInput use button grabs a rope")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    auto world = flat_world();
+    MapRope rope;
+    rope.points = {{0, 0, -2}, {0, 3, -2}};
+    world.add_rope(rope);
+    PlayerState player;
+    PlayerInput input;
+    input.yaw = 0;
+    input.pitch = 0;
+    input.buttons = static_cast<std::uint32_t>(MoveButton::use);
+    rules.step(player, input, world, MovementModifiers{});
+    CHECK(player.ropeIndex == 0);
+    CHECK_FALSE(player.grounded);
+}
+
+TEST_CASE("Rope attach volume and minimum times gate grabbing and dropping")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    auto world = flat_world();
+    MapRope rope;
+    rope.points = {{0, 0, -2}, {0, 3, -2}};
+    rope.attachVolume.valid = true;
+    rope.attachVolume.center = {0, 1, 0};
+    rope.attachVolume.half = {1, 2, 2};
+    rope.minAttachSeconds = 0.6;
+    rope.minDetachSeconds = 0;
+    rope.runSpeed = 0; // Stay on the rope while the drop gate is checked.
+    world.add_rope(rope);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+
+    PlayerState outside;
+    outside.position = {2, 0, 0};
+    MovementInput input;
+    CHECK_FALSE(rules.rope_hint(outside, world, input).available);
+
+    PlayerState player;
+    input.use = true;
+    rules.step(player, input, world, modifiers);
+    CHECK(player.ropeIndex == 0);
+    int ticksOnRope = 1;
+    for (int tick = 0; tick < 30; ++tick) {
+        rules.step(player, input, world, modifiers);
+        ++ticksOnRope;
+    }
+    CHECK(player.ropeIndex == 0);
+    while (player.ropeIndex == 0 && ticksOnRope < 200) {
+        rules.step(player, input, world, modifiers);
+        ++ticksOnRope;
+    }
+    CHECK(player.ropeIndex == -1);
+    // 0.6 s of attached ticks (77 at 128 Hz) gates the drop, counted from the grab tick.
+    CHECK(ticksOnRope >= 75);
+    CHECK(ticksOnRope <= 90);
+}
+
 TEST_CASE("Named movement rulesets match upstream movement")
 {
     const auto rulesets = fs::path(AV_TEST_SOURCE) / "data/rulesets";
