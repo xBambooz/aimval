@@ -319,6 +319,94 @@ struct MirrorHistory {
     }
 };
 
+// port: app/site/local/iso-duel-bot.mjs (iso-duel-v1/v2) @1a902e97
+// Kill Contract config from the replay behavior's `duel` object. Frames are six
+// numbers per 30 Hz sample (x, y, z, crouch, ?, air), positions in meters.
+struct IsoRun {
+    double hz = 30;
+    std::vector<double> frames;
+};
+
+struct IsoCover {
+    double x = 0, z = 0;
+};
+
+struct IsoDuelConfig {
+    bool present = false;
+    double dropAt = 4.3;
+    double timeout = 13;
+    bool botShield = false;
+    std::vector<IsoCover> covers;
+    Vec3 center{};
+    double radius = 0;
+    std::vector<IsoRun> runs;
+};
+
+// port: app/site/local/raze-intercept.mjs @1a902e97
+// One recorded Raze flight. Frames are five numbers per 32 Hz sample
+// (x cm, y cm, z cm, yaw mrad, air), mirrored for the right wall twin.
+struct RazeEvent {
+    double t = 0;
+    std::string kind;
+    Vec3 position{};
+};
+
+struct RazeRun {
+    std::string wall, style, quality;
+    double seconds = 0, fireAt = 0, see = 0;
+    std::vector<double> frames;
+    std::vector<RazeEvent> events;
+};
+
+struct RazeConfig {
+    bool present = false;
+    std::string templateId;
+    std::vector<RazeRun> runs;
+    // Ported razeHold centre from raze-intercept.mjs: the crosshair has to rest
+    // on the yard's middle dot before she starts.
+    double holdX = 0, holdY = 3, holdZ = -23.2, holdDeg = 1.5, holdReady = 0.2;
+    bool holdEveryAttempt = true;
+};
+
+struct IsoBotState {
+    bool active = false;
+    double startElapsed = -1;
+    double t = 0;
+    int run = -1;
+    int mirror = 1;
+    bool onRun = false;
+    bool hit = false;
+    bool opened = false;
+    bool moving = false;
+    double moveUntil = -1;
+    double direction = 1;
+    double crouch = 0;
+    double healthLast = 0;
+};
+
+struct RazeBotState {
+    bool active = false;
+    double startElapsed = -1;
+    double t = 0;
+    double delay = 0;
+    bool holding = true;
+    bool holdGreen = false;
+    bool holdOn = false;
+    double holdInside = 0, holdOutside = 0;
+    int attempt = 0;
+    int run = -1;
+    int mirror = 1;
+    bool fired = false;
+    bool landed = false;
+    bool rocketLive = false;
+    Vec3 rocketPosition{}, rocketDirection{};
+    double rocketAge = 0;
+    double resultAt = -1;
+    std::string result;
+    std::vector<std::string> recentWalls;
+    std::vector<RazeEvent> cues;
+};
+
 struct Bot {
     DrillBot view;
     const SceneActor* actor = nullptr;
@@ -357,6 +445,8 @@ struct Bot {
     bool hunt = false;
     HunterBotState hunter;
     HunterH2State hunter2;
+    IsoBotState iso;
+    RazeBotState raze;
     double replayVy = 0;
     struct Smoke {
         Vec3 position{};
@@ -419,11 +509,31 @@ struct Frame {
     std::span<const PropSmoke> props;
     const MirrorHistory* mirror = nullptr;
     double playerYaw = 0.0;
+    double playerPitch = 0.0;
     HunterSharedState* hunter = nullptr;
+    const IsoDuelConfig* isoDuel = nullptr;
+    const RazeConfig* raze = nullptr;
+    // Drill clock seconds (same as elapsed) minus any hold-dot wait, for HUD.
+    double heldSeconds = 0.0;
+    // 0 when not running a Counter Raze hold, 1 while the dot is red, 2 green.
+    int holdDotState = 0;
 };
 
 void initialize(Bot& bot, const Frame& frame);
 void update_bot(Bot& bot, const Frame& frame);
+// Reads rules.isoDuel (or a replay behavior's `duel` extras), rules.razeIntercept
+// and rules.holdDot once per round. Returns true when either special rule runs.
+bool parse_special_rules(const SceneDoc& doc, IsoDuelConfig& iso, RazeConfig& raze);
+// Upstream scene actors are always present; AimVal spawns only from spawners. The
+// Kill Contract and Counter Raze scenes author one actor and no spawner, so add a
+// fixed spawner for them (and only them) before the round builds its spawn list.
+void ensure_special_actors(SceneDoc& doc, const IsoDuelConfig& iso, const RazeConfig& raze);
+// port: app/site/local/iso-duel-bot.mjs @1a902e97
+void iso_duel_restart(Bot& bot, const Frame& frame);
+void iso_duel_update(Bot& bot, const Frame& frame);
+// port: app/site/local/raze-intercept.mjs @1a902e97
+void raze_intercept_restart(Bot& bot, const Frame& frame);
+void raze_intercept_update(Bot& bot, const Frame& frame);
 void update_facing(Bot& bot, const Frame& frame);
 void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& frame);
 bool smoke_blocks(Vec3 from, Vec3 to, const Frame& frame);

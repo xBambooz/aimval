@@ -252,10 +252,10 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK_FALSE(std::ranges::any_of(vandal->skins, [](const aimval::SkinItem& s) {
         return s.id == "prelude-vandal";
     }));
-    CHECK(catalog.agents.size() == 3);
-    CHECK(catalog.find_agent("jett") != nullptr);
-    CHECK(catalog.find_agent("neon") != nullptr);
-    CHECK(catalog.find_agent("chamber") != nullptr);
+    CHECK(catalog.agents.size() == 5);
+    for (const char* id : {"jett", "neon", "chamber", "reyna", "iso"}) {
+        CHECK(catalog.find_agent(id) != nullptr);
+    }
 
     const bool has_prelude_standard = std::ranges::any_of(
         vandal->skins, [](const aimval::SkinItem& s) {
@@ -293,6 +293,21 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK(loaded.agent == "chamber");
     CHECK(loaded.equipped_skin("vandal") == "prelude-chaos-vandal-green");
     CHECK(loaded.equipped_skin("melee") == "kuronami");
+}
+
+TEST_CASE("Iso and Reyna survive a UI preferences reload")
+{
+    const auto prefs_path = aimval::ui_preferences_path(
+        fs::path(AV_TEST_SCRATCH) / "prefs-agents" / "settings.json");
+    std::error_code ignored;
+    fs::remove(prefs_path, ignored);
+    for (const std::string agent : {"jett", "neon", "chamber", "reyna", "iso"}) {
+        aimval::UiPreferences prefs;
+        prefs.agent = agent;
+        aimval::save_ui_preferences(prefs_path, prefs);
+        const auto loaded = aimval::load_ui_preferences(prefs_path);
+        CHECK(loaded.agent == agent);
+    }
 }
 
 TEST_CASE("Collection catalog hides registry skins whose local pack is missing")

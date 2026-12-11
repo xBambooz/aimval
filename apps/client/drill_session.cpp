@@ -1096,6 +1096,15 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             break;
         }
     }
+    // Kill Contract: once the covers drop they stop blocking bullets too.
+    if (!covers_dropped_) {
+        const auto special = round_.special();
+        if (special.isoDropped) {
+            covers_dropped_ = true;
+            projectile_blocks_ = drill_blocks(drill_.doc, true, false);
+            projectiles_ = projectile_world(collision_path_, projectile_blocks_);
+        }
+    }
     shot_effects_.expire(result().time);
 }
 
@@ -1687,11 +1696,62 @@ SessionPresentation DrillSession::presentation() const
         h.abilities[2] = {0, 1, false, false, false, "E"};
         h.abilities[3] = {as.tourdeforceAmmo, 5, av.enabled && as.tourdeforceAmmo > 0,
                           av.chamberWeapon == "tourdeforce", false, "X"};
+    } else if (av.agent == av::sim::AgentId::reyna) {
+        // port: app/site/local/reyna-hud.mjs (Devour Q, Dismiss E, soul orbs, overheal).
+        // Empress was removed upstream, so C and X stay empty.
+        const bool hasOrb = !as.reyna.orbs.empty();
+        h.abilities[0] = {0, 1, false, false, false, "C"};
+        h.abilities[1] = {as.reyna.charges, 2,
+                          av.enabled && as.reyna.charges > 0 && hasOrb,
+                          as.reyna.devourAt >= 0, false, "Q"};
+        h.abilities[2] = {hasOrb ? 1 : 0, 1, av.enabled && hasOrb && !av.reynaDismissing,
+                          av.reynaDismissing, false, "E"};
+        h.abilities[3] = {0, 1, false, false, false, "X"};
+        h.soul_orbs = static_cast<int>(as.reyna.orbs.size());
+        if (hasOrb) {
+            double soonest = 1e9;
+            for (const auto& orb : as.reyna.orbs) {
+                soonest = std::min(soonest, static_cast<double>(orb.until) * av::sim::tick_seconds
+                                               - r.result().time);
+            }
+            h.soul_soonest_seconds = std::max(0.0, soonest);
+        }
+        h.overheal = static_cast<float>(av.reynaOverheal);
+    } else if (av.agent == av::sim::AgentId::iso) {
+        // port: app/site/local/iso-hud.mjs (Double Tap E, Focus and shield).
+        // C, Q and X stay empty; Double Tap is Iso's only kit slot in the trainer.
+        h.abilities[0] = {0, 1, false, false, false, "C"};
+        h.abilities[1] = {0, 1, false, false, false, "Q"};
+        h.abilities[2] = {as.iso.charges, 1, av.enabled && as.iso.charges > 0,
+                          av.isoFocused || av.isoShield, false, "E"};
+        h.abilities[3] = {0, 1, false, false, false, "X"};
     }
     const bool show_minimap_order = route_session_ && route_session_->ready() &&
         angle_aids_.kill_order && !result().complete && !result().playerDied;
     write_minimap_markers(h.markers, show_minimap_order);
     write_minimap_pulses(h.pulses);
+    // Kill Contract countdown and Counter Raze hold dot.
+    const auto special = round_.special();
+    if (special.isoDuel || special.razeIntercept) {
+        h.special = special;
+    }
+    if (special.razeIntercept) {
+        const auto cam = camera(103);
+        const Vec3 eye{cam.eye[0], cam.eye[1], cam.eye[2]};
+        const auto raw = av::map_forward(cam.yaw, cam.pitch);
+        const Vec3 forward{raw[0], raw[1], raw[2]};
+        const Vec3 right{std::cos(cam.yaw), 0, -std::sin(cam.yaw)};
+        const Vec3 up = glm::cross(right, forward);
+        const Vec3 delta = special.holdPoint - eye;
+        const double depth = glm::dot(delta, forward);
+        const double tan_y = std::tan(cam.fov_16_9 * radians / 2) * 9 / 16;
+        if (depth > 0.05 && tan_y > 1e-4) {
+            h.hold_offset = {static_cast<float>(glm::dot(delta, right) / (depth * tan_y)),
+                             static_cast<float>(glm::dot(delta, up) / (depth * tan_y))};
+            h.hold_radius = static_cast<float>(
+                std::tan(special.holdDeg * radians) / tan_y);
+        }
+    }
     return out;
 }
 
