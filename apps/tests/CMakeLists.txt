@@ -81,6 +81,7 @@ if(NOT AIMVAL_HEADLESS)
         render_viewmodel_crosshair_tests.cpp
         render_vfx_tests.cpp
         render_video_tests.cpp
+        smoke_effect_tests.cpp
         ../client/map_session.cpp
     )
     find_package(imgui CONFIG REQUIRED)
@@ -88,7 +89,8 @@ if(NOT AIMVAL_HEADLESS)
         imgui::imgui meshoptimizer::meshoptimizer zstd::libzstd d3d11)
     target_sources(aimval_tests PRIVATE playfix_tests.cpp ../client/drill_session.cpp
         ../client/impact_emitters.cpp impact_emitters_tests.cpp
-        ../client/drill_audio.cpp ../client/drill_draw.cpp ../../game/screens/creator_map.cpp
+        ../client/drill_audio.cpp ../client/drill_draw.cpp ../client/smoke_draw.cpp
+        ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
     target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp ../client/online_session.cpp
         ../client/ingame_hud.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
