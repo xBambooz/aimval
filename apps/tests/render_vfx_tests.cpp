@@ -393,6 +393,13 @@ TEST_CASE("vfx every registered skin descriptor parses for every chroma")
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
     const auto registry = av::read_json(root / "data/skins/registry.json");
     for (const auto& skin : registry.at("skins")) {
+        // A registered skin may declare no particle descriptor when its whole look is baked
+        // into the viewmodel pack (Singularity Sheriff's additive Edge overlays). The runtime
+        // skips an empty vfx path, so only entries that name a file are parsed here.
+        if (!skin.contains("vfx") || !skin.at("vfx").is_string() ||
+            skin.at("vfx").get<std::string>().empty()) {
+            continue;
+        }
         const auto file = root / skin.at("vfx").get<std::string>();
         CAPTURE(skin.at("family").get<std::string>());
         REQUIRE(std::filesystem::is_regular_file(file));

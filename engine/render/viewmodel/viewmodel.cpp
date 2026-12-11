@@ -75,7 +75,11 @@ struct Material {
     // Iridescent body (1P_Iridescence3): diffuse offset, mask contrast, mask intensity. Zero
     // intensity is off.
     glm::vec4 iridescence{0};
+    // x = albedo lift, y = albedo floor (upstream skinMaterials albedoLift/albedoFloor).
+    glm::vec4 albedo{0};
     bool transparent{};
+    // Upstream's Edge energy overlays draw additively (three.js AdditiveBlending, SrcAlpha/One).
+    bool additive{};
 };
 
 struct Group {
@@ -120,6 +124,7 @@ struct Constants {
     std::array<LocalLightConstants, 4> locals{};
     glm::vec4 arm_tint{0};
     glm::vec4 arm_mask_info{0};
+    glm::vec4 albedo{0};
 };
 
 void require(HRESULT status, const char* action)
@@ -666,6 +671,13 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
             mat.emissive = {gain, gain, gain, mat.emissive.w};
             mat.surface.y = optional_float(settings, "envMapIntensity", .45f);
         }
+        // Upstream material calibration: diffuseColor = floor + (1 - floor) * pow(albedo, lift).
+        if (const auto lift = settings.find("albedoLift");
+            lift != settings.end() && !lift->is_null()) {
+            mat.albedo = {optional_float(settings, "albedoLift", 0.f),
+                          optional_float(settings, "albedoFloor", 0.f), 0.f, 0.f};
+        }
+        mat.additive = optional_bool(settings, "additive", false);
         const auto color = optional_string(maps, "map",
             optional_string(settings, "colorMap",
                 optional_bool(settings, "baseColorTexture", true)
@@ -690,8 +702,17 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
         const bool decal_mask = kuronami == "decal";
         const bool aem_mask = !has_sigil && explicit_emissive.empty() && !decal_mask &&
             !aem.empty() && !kuronami.empty();
+        // three.js alphaMap (upstream Edge overlays): a non-color mask that multiplies the
+        // material alpha. AimVal samples it through the glow slot and keeps its linear bytes.
+        const auto alpha_mask = optional_string(maps, "alphaMap",
+            optional_string(settings, "alphaMap"));
+        if (!alpha_mask.empty() && mat.additive) {
+            // Multiply the whole outgoing color by the mask through alpha, like three.js.
+            mat.albedo.z = 1.f;
+        }
         const auto glow = has_sigil ? aem
             : !explicit_emissive.empty() ? explicit_emissive
+            : !alpha_mask.empty() ? alpha_mask
             : aem_mask ? aem : "";
         if (decal_mask) {
             mat.glow_mask.x = 2.f;
@@ -722,7 +743,8 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
                                    intensity, intensity > 0 ? 1.f : 0.f};
             }
         }
-        const bool linear_glow = has_sigil || aem_mask || glow.find("-orm.") != std::string::npos ||
+        const bool linear_glow = has_sigil || aem_mask || !alpha_mask.empty() ||
+            glow.find("-orm.") != std::string::npos ||
             glow.find("-aem.") != std::string::npos || glow.find("_AEM.") != std::string::npos;
         const std::array<const ViewTexture*, 6> bound{
             &texture_from(gpu, textures, source_pack, color, true, {255, 255, 255, 255}),
@@ -1458,6 +1480,7 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11BlendState> blend;
     ComPtr<ID3D11BlendState> premultiplied_blend;
     ComPtr<ID3D11BlendState> additive_blend;
+    ComPtr<ID3D11BlendState> alpha_additive_blend;
     ComPtr<ID3D11DepthStencilState> blend_depth;
     ComPtr<ID3D11DepthStencilView> depth;
     unsigned width{};
@@ -2095,6 +2118,12 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     require(gpu->CreateBlendState(&blending, &premultiplied_blend), "Create Gaia sight blend");
     target.DestBlend = D3D11_BLEND_ONE;
     require(gpu->CreateBlendState(&blending, &additive_blend), "Create Gaia projector blend");
+    // Upstream's Edge energy overlays use three.js AdditiveBlending, which without
+    // premultiplied alpha is gl.blendFunc(SRC_ALPHA, ONE) on color and alpha.
+    target.SrcBlend = target.SrcBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+    target.DestBlend = target.DestBlendAlpha = D3D11_BLEND_ONE;
+    require(gpu->CreateBlendState(&blending, &alpha_additive_blend),
+            "Create viewmodel additive overlay blend");
     D3D11_DEPTH_STENCIL_DESC alpha_depth{};
     alpha_depth.DepthEnable = true;
     alpha_depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -2630,7 +2659,10 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         context->IASetIndexBuffer(active_mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
         for (const auto& group : active_mesh.groups) {
             const auto transparent = group.material.transparent;
-            context->OMSetBlendState(transparent ? blend.Get() : nullptr, nullptr, UINT_MAX);
+            context->OMSetBlendState(transparent
+                    ? (group.material.additive ? alpha_additive_blend.Get() : blend.Get())
+                    : nullptr,
+                nullptr, UINT_MAX);
             context->OMSetDepthStencilState(model_depth(transparent), 1);
             cb.tint = group.material.tint;
             cb.material = group.material.values;
@@ -2641,6 +2673,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             cb.surface = group.material.surface;
             cb.surface.z = effects ? 1.f : 0.f;
             cb.iridescence = group.material.iridescence;
+            cb.albedo = group.material.albedo;
             apply_arm_tint_and_mask(active_mesh, group);
             context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
             const auto& bound_textures =
