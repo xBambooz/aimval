@@ -1,6 +1,7 @@
 #include "player_screens.hpp"
 #include "duel_preview.hpp"
 
+#include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/net/map_assets.hpp"
@@ -1019,6 +1020,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     auto& context = ui_.context();
     if (!document_ || screen != screen_) {
+        if (screen_ == Screen::drills && screen != Screen::drills) {
+            lobby_motion_reset();
+        }
         close_import_wizard();
         creator_fly_keys_ = 0;
         creator_fly_last_ = {};
@@ -1071,6 +1075,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
         if (screen == Screen::drills) {
             document_->AddEventListener("mouseover", this);
+            document_->AddEventListener("mouseout", this);
+            document_->AddEventListener("focus", this);
+            document_->AddEventListener("blur", this);
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("dragend", this);
         }
@@ -1093,6 +1100,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
         update_ = true;
         error_.clear();
+        if (screen == Screen::drills) {
+            lobby_nav_fade_pending_ = true;
+        }
     }
     if (escape && import_.document) {
         close_import_wizard();
@@ -1123,7 +1133,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
-    if (screen == Screen::drills) fit_lobby_scene();
+    if (screen == Screen::drills) {
+        // RmlUi still has the previous render timestamp during content preparation.
+        update_lobby_motion(av::monotonic_ns() / 1e9);
+        fit_lobby_scene();
+    }
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
     if (!import_startup_done_ && screen == Screen::drills &&
@@ -1182,6 +1196,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             if (!menus_.connecting) menus_.set_screen(Screen::creator);
         } else if (screen == Screen::settings) {
             menus_.return_from_settings();
+        } else if (screen == Screen::drills) {
+            dismiss_lobby_overlay();
         }
     }
     if (screen == Screen::match_overlay) {
@@ -1271,6 +1287,23 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
             hover_buy(event.GetTargetElement());
         } else {
             handle_lobby_hover(event.GetTargetElement());
+        }
+        return;
+    }
+    if (event.GetId() == Rml::EventId::Focus || event.GetId() == Rml::EventId::Blur ||
+        event.GetId() == Rml::EventId::Mouseout) {
+        if (screen_ == Screen::drills) {
+            auto* target = event.GetTargetElement();
+            if (event.GetId() == Rml::EventId::Focus) {
+                handle_lobby_hover(target);
+            } else if (target) {
+                for (auto* el = target; el; el = el->GetParentNode()) {
+                    if (!el->HasAttribute("data-preview-map")) continue;
+                    const std::string label = el->GetAttribute<Rml::String>("data-preview-map", {});
+                    if (label == lobby_hovered_map_) lobby_hovered_map_.clear();
+                    break;
+                }
+            }
         }
         return;
     }
