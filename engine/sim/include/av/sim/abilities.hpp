@@ -52,7 +52,7 @@ void step_cloudburst(CloudburstState&, const CloudburstRules&, bool unlimited,
 // port: app/site/next/js/CnrSARj_.js (Tailwind EP/IP/PP, Blade Storm YD, Chamber
 //       chamber-kit-v1, step order) @f74986c
 
-enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna };
+enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna, iso };
 
 [[nodiscard]] AgentId agent_from_string(std::string_view id);
 [[nodiscard]] std::string_view agent_name(AgentId id);
@@ -215,12 +215,52 @@ struct ReynaState {
     std::int64_t overhealUntil = 0;
 };
 
+// port: app/site/local/iso-kit.mjs (isoTuning) @c47634e6
+// Double Tap values traced from Characters/Sequoia/S0/Ability_E.
+struct IsoRules {
+    double focusSeconds;
+    double castSeconds;
+    double orbSeconds;
+    double orbHitRadius;
+    double orbSize;
+    double orbMinMeters;
+    double orbMaxMeters;
+    double victimHeight;
+    double angleRange;
+    int extraAngles;
+    double angleInterval;
+    double centerProbability;
+    int charges;
+    int killsToRecharge;
+};
+
+// port: app/site/local/iso-kit.mjs (isoFields) @c47634e6
+struct IsoOrb {
+    std::uint32_t id = 0;
+    Vec3 position{};
+    std::int64_t until = 0;
+};
+
+struct IsoState {
+    int charges = 1;
+    int kills = 0;
+    std::int64_t focusAt = -1;
+    std::int64_t focusUntil = -1;
+    bool shield = false;
+    std::int64_t shieldAt = -1;
+    std::int64_t breakAt = -1;
+    std::vector<IsoOrb> orbs;
+    int orbN = 0;
+    std::int64_t castUntil = -1;
+};
+
 struct AbilityRules {
     bool enabled = true;
     JettRules jett;
     NeonRules neon;
     ChamberRules chamber;
     ReynaRules reyna;
+    IsoRules iso;
 
     // Reads the "abilities" object. A missing object is a data error, not a silent
     // disable, because every ability rule value has to come from this file.
@@ -272,6 +312,9 @@ struct AbilityState {
 
     // Reyna.
     ReynaState reyna;
+
+    // Iso.
+    IsoState iso;
 };
 
 enum class AbilityEventType : std::uint8_t {
@@ -321,6 +364,14 @@ struct AbilityView {
     double reynaOverheal = 0;
     bool reynaHandsBusy = false;
     double reynaRecoverySeconds = 0;
+    // Iso.
+    int isoCharges = 0;
+    bool isoFocused = false;
+    bool isoShield = false;
+    bool isoHandsBusy = false;
+    double isoFocusSeconds = 0;
+    double isoCastSeconds = 0;
+    std::vector<IsoOrb> isoOrbs;
 };
 
 enum class AbilityWeaponRequest : std::uint8_t { none, bladeStorm, chamberHeadhunter, chamberTourdeForce };
