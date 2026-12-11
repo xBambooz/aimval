@@ -237,6 +237,9 @@ if(NOT AIMVAL_HEADLESS)
         add_subdirectory(apps/setup)
     endif()
     add_subdirectory(apps/client)
+    set_property(SOURCE apps/common/aimval.rc
+        TARGET_DIRECTORY aimval AimValLauncher AimValSetup
+        APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/apps/common/aimval.ico")
     add_subdirectory(apps/import)
     add_subdirectory(apps/data_tool)
 endif()
