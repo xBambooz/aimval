@@ -396,6 +396,7 @@ OnlineSession::OnlineSession(RoomConnection connection, const std::filesystem::p
     if (const auto file = root / "data/render/hit-fx.json"; std::filesystem::is_regular_file(file)) {
         shot_effects_.configure(av::read_json(file).at("headshot"));
     }
+    shot_effects_.load_tracer_data(root);
     if (const auto file = root / "data/rulesets/duels.json"; std::filesystem::is_regular_file(file)) {
         const auto doc = av::read_json(file);
         if (const auto it = doc.find("loadouts"); it != doc.end() && it->is_array()) {
@@ -1071,8 +1072,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             const auto& state = client_.predicted().movement;
             const auto resolved = av::sim::resolve_weapon_shot(connection_.terrain->projectiles,
                 weapons_, loadout_.weapon(), *predicted_shot_, {});
+            const auto& spray = gun_.zoomLevel > 0 ? gun_.zoom : gun_.hip;
             shot_effects_.add(resolved.pellets, state.view, seconds(), true, {},
-                              loadout_.weapon().id, tracer_skins_[active_slot()], predicted_shot_id_);
+                              loadout_.weapon().id, tracer_skins_[active_slot()], predicted_shot_id_,
+                              spray.progress.target <= 1.0);
             predicted_ids_[predicted_shot_id_ % predicted_ids_.size()] = predicted_shot_id_;
             if (audio) {
                 // The own shot sounds now. The server event of a predicted shot stays silent.
