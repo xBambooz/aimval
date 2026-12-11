@@ -696,3 +696,20 @@ TEST_CASE("Reyna soul orbs need line of sight and keep a 0.6 s Devour grace")
     REQUIRE_FALSE(ended.events.empty());
     CHECK(ended.events.back().reason == "lineOfSight");
 }
+
+TEST_CASE("Reyna Dismiss is protected only while the ability runs")
+{
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.dismissAt = 100;
+    state.reyna.dismissUntil = 100 + 192;
+    CHECK(ability_protected(state, 100));
+    CHECK(ability_protected(state, 291));
+    CHECK_FALSE(ability_protected(state, 292));
+    state.enabled = false;
+    CHECK_FALSE(ability_protected(state, 150));
+    state.enabled = true;
+    state.agent = AgentId::jett;
+    CHECK_FALSE(ability_protected(state, 150));
+}
