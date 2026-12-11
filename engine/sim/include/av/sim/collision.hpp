@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "av/core/step_surface.hpp"
@@ -25,8 +26,28 @@ class StepSurfaceMap;
 struct DrillMapWorlds;
 
 struct MapRope {
+    // Oriented attach volume from the source actor; invalid uses the capsule centre test only.
+    struct Volume {
+        Vec3 center{};
+        std::array<Vec3, 3> axes{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+        Vec3 half{};
+        bool valid = false;
+    };
+    std::string label;
     std::vector<Vec3> points;
+    // Interaction points used for the attach ray when the rope authors them.
+    std::vector<Vec3> usePath;
+    // Velocities are centimetres per second in the source data, divided by 100 by the sim.
     double runSpeed = 675.0;
+    double walkSpeed = 345.0;
+    double accel = 3500.0;
+    double braking = 3500.0;
+    double lateral = 10000.0;
+    double useDistance = 800.0;
+    double minAttachSeconds = 0.6;
+    double minDetachSeconds = 0.6;
+    bool detachAnywhere = true;
+    Volume attachVolume;
 };
 
 struct Capsule {
@@ -74,6 +95,8 @@ public:
     [[nodiscard]] bool ray_blocked(Vec3 origin, Vec3 direction, double maxDistance) const;
     [[nodiscard]] bool overlaps_capsule(Vec3 center, double radius, double halfSegment) const;
     [[nodiscard]] std::span<const MapRope> ropes() const { return ropes_; }
+    // Scene assembly (and tests) may inject ropes before the world is used for movement.
+    void add_rope(MapRope rope) { ropes_.push_back(std::move(rope)); }
     [[nodiscard]] std::size_t triangle_count() const;
     [[nodiscard]] std::span<const Triangle> terrain_triangles() const { return terrain_.triangles; }
 

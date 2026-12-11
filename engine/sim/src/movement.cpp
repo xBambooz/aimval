@@ -1,6 +1,8 @@
 #include "av/sim/movement.hpp"
 #include "movement_math.hpp"
 
+#include <glm/geometric.hpp>
+
 #include <algorithm>
 #include <limits>
 
@@ -45,6 +47,205 @@ void glide_velocity(PlayerState& player, const MovementInput& input, double runS
     player.velocity.x += fx * factor;
     player.velocity.y += fy * factor;
     player.velocity.z += fz * factor;
+}
+
+// Rope traversal, ported from openVaim CnrSARj_.js (dQ, OP, $g, TP, yP) @91eb5be.
+constexpr double ropeReach = 0.5;
+constexpr double ropeAimStart = 0.3;
+constexpr double ropePullCap = 6.75;
+constexpr double ropeClimbForward = 0.5; // sin(30 degrees)
+constexpr double ropeOffsetEpsilon = 1e-4;
+constexpr double ropeEndEpsilon = 1e-6;
+
+[[nodiscard]] double rope_total(const MapRope& rope)
+{
+    double total = 0;
+    for (std::size_t i = 1; i < rope.points.size(); ++i) {
+        total += glm::length(rope.points[i] - rope.points[i - 1]);
+    }
+    return total;
+}
+
+[[nodiscard]] std::size_t rope_segment(const MapRope& rope, double t, double& start)
+{
+    start = 0;
+    for (std::size_t i = 0; i + 1 < rope.points.size(); ++i) {
+        const double len = glm::length(rope.points[i + 1] - rope.points[i]);
+        if (t >= start && t <= start + len) return i;
+        start += len;
+    }
+    start = 0;
+    for (std::size_t i = 0; i + 1 < rope.points.size(); ++i) {
+        start += glm::length(rope.points[i + 1] - rope.points[i]);
+    }
+    return rope.points.size() >= 2 ? rope.points.size() - 2 : 0;
+}
+
+[[nodiscard]] Vec3 rope_point(const MapRope& rope, double t)
+{
+    if (rope.points.size() < 2) return rope.points.empty() ? Vec3{} : rope.points.front();
+    double start = 0;
+    const auto index = rope_segment(rope, t, start);
+    const Vec3& a = rope.points[index];
+    const Vec3& b = rope.points[index + 1];
+    const double len = glm::length(b - a);
+    const double f = len > 0 ? std::clamp((t - start) / len, 0.0, 1.0) : 0;
+    return a + (b - a) * f;
+}
+
+[[nodiscard]] Vec3 rope_tangent(const MapRope& rope, double t)
+{
+    if (rope.points.size() < 2) return Vec3{0, 1, 0};
+    double start = 0;
+    const auto index = rope_segment(rope, t, start);
+    const Vec3 delta = rope.points[index + 1] - rope.points[index];
+    const double len = glm::length(delta);
+    return len > 0 ? delta / len : Vec3{0, 1, 0};
+}
+
+[[nodiscard]] double rope_nearest_t(const MapRope& rope, const Vec3& point)
+{
+    double best = 0, bestDistance = std::numeric_limits<double>::infinity(), start = 0;
+    for (std::size_t i = 0; i + 1 < rope.points.size(); ++i) {
+        const Vec3& a = rope.points[i];
+        const Vec3& b = rope.points[i + 1];
+        const Vec3 delta = b - a;
+        const double len = glm::length(delta);
+        if (len <= 0) continue;
+        const double along = std::clamp(glm::dot(point - a, delta / len), 0.0, len);
+        const double distance = glm::length(a + delta / len * along - point);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = start + along;
+        }
+        start += len;
+    }
+    return best;
+}
+
+// Exact capsule to oriented box distance from app/site/local/rope-attachment.mjs.
+[[nodiscard]] bool capsule_overlaps_volume(const Vec3& feet, double radius, double halfHeight,
+                                           const MapRope::Volume& volume)
+{
+    if (!volume.valid) return true;
+    const double segment = std::max(0.0, halfHeight - radius);
+    const Vec3 delta = feet + Vec3{0, halfHeight, 0} - volume.center;
+    std::array<double, 3> a{}, d{};
+    for (int i = 0; i < 3; ++i) {
+        a[i] = glm::dot(volume.axes[i], delta) - volume.axes[i].y * segment;
+        d[i] = 2 * volume.axes[i].y * segment;
+    }
+    std::array<double, 8> cuts{};
+    std::size_t count = 0;
+    cuts[count++] = 0;
+    cuts[count++] = 1;
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(d[i]) <= 1e-12) continue;
+        for (const double edge : {-volume.half[i], volume.half[i]}) {
+            const double t = (edge - a[i]) / d[i];
+            if (t > 0 && t < 1 && count < cuts.size()) cuts[count++] = t;
+        }
+    }
+    std::sort(cuts.begin(), cuts.begin() + static_cast<std::ptrdiff_t>(count));
+    const auto distance = [&](double t) {
+        double sum = 0;
+        for (int i = 0; i < 3; ++i) {
+            const double gap = std::max(0.0, std::abs(a[i] + d[i] * t) - volume.half[i]);
+            sum += gap * gap;
+        }
+        return sum;
+    };
+    double best = std::min(distance(0), distance(1));
+    for (std::size_t j = 1; j < count; ++j) {
+        const double lo = cuts[j - 1], hi = cuts[j];
+        const double middle = (lo + hi) / 2;
+        double numerator = 0, denominator = 0;
+        for (int i = 0; i < 3; ++i) {
+            const double v = a[i] + d[i] * middle;
+            if (v > volume.half[i] || v < -volume.half[i]) {
+                const double edge = v > 0 ? volume.half[i] : -volume.half[i];
+                numerator += d[i] * (a[i] - edge);
+                denominator += d[i] * d[i];
+            }
+        }
+        const double t = denominator > 0
+            ? std::clamp(-numerator / denominator, lo, hi) : middle;
+        best = std::min(best, distance(t));
+    }
+    return best <= radius * radius + 1e-10;
+}
+
+// Closest approach between an aim ray and a rope path, in the source ray/segment form.
+struct RopeAim {
+    double along = 0;
+    double distance = std::numeric_limits<double>::infinity();
+};
+
+[[nodiscard]] RopeAim rope_aim_distance(const MapRope& rope, std::span<const Vec3> path,
+                                        const Vec3& origin, const Vec3& direction, double reach)
+{
+    RopeAim best;
+    for (std::size_t i = 0; i + 1 < path.size(); ++i) {
+        const Vec3 v = path[i + 1] - path[i];
+        const Vec3 w = origin - path[i];
+        const double a = glm::dot(direction, direction);
+        const double b = glm::dot(direction, v);
+        const double c = glm::dot(v, v);
+        const double d = glm::dot(direction, w);
+        const double e = glm::dot(v, w);
+        const double denominator = a * c - b * b;
+        double s = denominator > 1e-12 ? (b * e - c * d) / denominator : 0;
+        s = std::clamp(s, 0.0, reach);
+        double t = c > 0 ? (b * s + e) / c : 0;
+        if (t < 0 || t > 1) {
+            t = std::clamp(t, 0.0, 1.0);
+            s = a > 0 ? std::clamp((b * t - d) / a, 0.0, reach) : 0;
+        }
+        const Vec3 offset = origin + direction * s - (path[i] + v * t);
+        const double distance = glm::length(offset);
+        if (distance < best.distance) best = {s, distance};
+    }
+    return best;
+}
+
+[[nodiscard]] bool rope_attached(const PlayerState& player) { return player.ropeIndex >= 0; }
+
+[[nodiscard]] bool rope_can_attach(const PlayerState& player, const MapRope& rope)
+{
+    return !rope_attached(player) && player.ropeTicks >= std::lround(rope.minDetachSeconds * tick_rate);
+}
+
+[[nodiscard]] bool rope_can_detach(const PlayerState& player, const MapRope& rope)
+{
+    return rope_attached(player) && rope.detachAnywhere
+        && player.ropeTicks >= std::lround(rope.minAttachSeconds * tick_rate);
+}
+
+void rope_detach(PlayerState& player, const Vec3& velocity, double vertical)
+{
+    player.ropeIndex = -1;
+    player.ropeTicks = 0;
+    player.ropeSpeed = 0;
+    player.ropeOffsetX = player.ropeOffsetY = player.ropeOffsetZ = 0;
+    player.ropePull = 0;
+    player.velocity = velocity;
+    player.velocity.y = vertical;
+    player.grounded = false;
+}
+
+void rope_attach(PlayerState& player, int index, const MapRope& rope)
+{
+    player.ropeIndex = index;
+    player.ropeT = rope_nearest_t(rope, player.position);
+    player.ropeSpeed = 0;
+    player.ropeTicks = 0;
+    const Vec3 onRope = rope_point(rope, player.ropeT);
+    player.ropeOffsetX = player.position.x - onRope.x;
+    player.ropeOffsetY = player.position.y - onRope.y;
+    player.ropeOffsetZ = player.position.z - onRope.z;
+    player.ropePull = 0;
+    player.velocity = Vec3{};
+    player.grounded = false;
 }
 
 }
@@ -157,6 +358,11 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
                           MovementModifiers modifiers) const
 {
     player.view = input.view;
+    // Rope traversal replaces ordinary movement while attached; a detach this tick falls
+    // through to the normal step so the jump keeps its air control.
+    if (player.ropeIndex >= 0 || input.use) {
+        if (rope_step(player, input, world)) return;
+    }
     const double crouchDelta = tick_seconds / crouchTransition_;
     player.crouchAmount = input.crouch ? std::min(1.0, player.crouchAmount + crouchDelta)
                                        : std::max(0.0, player.crouchAmount - crouchDelta);
@@ -290,6 +496,154 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
     player.inKillVolume = world.in_kill_volume(player.position);
 }
 
+// port: app/site/next/js/CnrSARj_.js (dQ, TP, yP) @91eb5be.
+MovementRules::RopeTarget MovementRules::nearest_rope(const PlayerState& player,
+                                                      std::span<const MapRope> ropes,
+                                                      const MovementInput& input) const
+{
+    RopeTarget best;
+    if (ropes.empty()) return best;
+    const double cosine = std::cos(input.view.pitch);
+    const Vec3 direction{-std::sin(input.view.yaw) * cosine, std::sin(input.view.pitch),
+                         -std::cos(input.view.yaw) * cosine};
+    const Vec3 origin = player.position + Vec3{0, capsule_.halfHeight, 0};
+    double bestDistance = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < ropes.size(); ++i) {
+        const MapRope& rope = ropes[i];
+        if (rope.points.size() < 2) continue;
+        if (!capsule_overlaps_volume(player.position, capsule_.radius, capsule_.halfHeight,
+                                     rope.attachVolume)) {
+            continue;
+        }
+        const std::span<const Vec3> path = rope.usePath.size() >= 2
+            ? std::span<const Vec3>(rope.usePath) : std::span<const Vec3>(rope.points);
+        const RopeAim aim = rope_aim_distance(rope, path, origin, direction,
+                                              std::max(0.0, rope.useDistance / 100.0));
+        if (aim.distance > ropeReach || aim.along < ropeAimStart || aim.distance >= bestDistance) {
+            continue;
+        }
+        bestDistance = aim.distance;
+        best = {static_cast<int>(i), aim.along};
+    }
+    return best;
+}
+
+bool MovementRules::rope_step(PlayerState& player, const MovementInput& input,
+                              const CollisionWorld& world) const
+{
+    const auto ropes = world.ropes();
+    if (ropes.empty()) return false;
+    if (!rope_attached(player)) {
+        // The unattached counter is the post-detach cooldown; cap it so a long session cannot
+        // overflow before the next grab.
+        player.ropeTicks = std::min(player.ropeTicks + 1, 1 << 24);
+        if (!input.use) return false;
+        const RopeTarget target = nearest_rope(player, ropes, input);
+        if (target.index < 0
+            || !rope_can_attach(player, ropes[static_cast<std::size_t>(target.index)])) {
+            return false;
+        }
+        rope_attach(player, target.index, ropes[static_cast<std::size_t>(target.index)]);
+    }
+    const auto index = static_cast<std::size_t>(player.ropeIndex);
+    if (player.ropeIndex < 0 || index >= ropes.size()) {
+        rope_detach(player, {}, 0);
+        return false;
+    }
+    const MapRope& rope = ropes[index];
+    player.ropeTicks += 1;
+    player.crouchAmount = std::max(
+        0.0, player.crouchAmount - tick_seconds / std::max(0.01, crouchTransition_));
+    const Vec3 tangent = rope_tangent(rope, player.ropeT);
+    const double speed = player.ropeSpeed;
+    if (input.jump) {
+        const double forwardX = std::cos(input.view.yaw);
+        const double forwardZ = -std::sin(input.view.yaw);
+        const double run = rope.runSpeed / 100.0;
+        player.jumpStartY = player.position.y;
+        player.jumpHighY = player.position.y;
+        player.landSlowIntensity = 0;
+        rope_detach(player, {forwardX * run + tangent.x * speed, 0,
+                             forwardZ * run + tangent.z * speed}, launch_);
+        return false;
+    }
+    if (input.use && rope_can_detach(player, rope)) {
+        rope_detach(player, tangent * speed, tangent.y * speed);
+        return false;
+    }
+    const double cosine = std::cos(input.view.pitch);
+    const Vec3 aim{-std::sin(input.view.yaw) * cosine, std::sin(input.view.pitch),
+                   -std::cos(input.view.yaw) * cosine};
+    const double cosineYaw = std::cos(input.view.yaw);
+    const double sineYaw = -std::sin(input.view.yaw);
+    const double along = aim.x * input.forward + cosineYaw * input.strafe;
+    const double vertical = aim.y * input.forward;
+    const double sideways = aim.z * input.forward + sineYaw * input.strafe;
+    const double drive = along * tangent.x + vertical * tangent.y + sideways * tangent.z
+        + ropeClimbForward * input.forward;
+    const double run = (input.walk ? rope.walkSpeed : rope.runSpeed) / 100.0;
+    const double target = drive > 1e-12 ? run : drive < -1e-12 ? -run : 0;
+    const double force = (target == 0 ? rope.braking : rope.accel) / 100.0;
+    const double next = speed + std::clamp(target - speed, -force * tick_seconds,
+                                           force * tick_seconds);
+    const double total = rope_total(rope);
+    const double t = std::clamp(player.ropeT + next * tick_seconds, 0.0, total);
+    double ox = player.ropeOffsetX, oy = player.ropeOffsetY, oz = player.ropeOffsetZ;
+    const double offset = std::hypot(ox, oy, oz);
+    double pull = player.ropePull;
+    if (offset > 0) {
+        pull = std::min(ropePullCap, pull + rope.lateral / 100.0 * tick_seconds);
+        const double shift = pull * tick_seconds;
+        if (offset <= shift + ropeOffsetEpsilon) {
+            ox = oy = oz = 0;
+            pull = 0;
+        } else {
+            const double scale = (offset - shift) / offset;
+            ox *= scale;
+            oy *= scale;
+            oz *= scale;
+        }
+    }
+    const Vec3 onRope = rope_point(rope, t);
+    player.position = onRope + Vec3{ox, oy, oz};
+    const Vec3 end = rope_tangent(rope, t);
+    player.velocity = {end.x * next, end.y * next, end.z * next};
+    player.grounded = false;
+    player.ropeT = t;
+    player.ropeSpeed = next;
+    player.ropeOffsetX = ox;
+    player.ropeOffsetY = oy;
+    player.ropeOffsetZ = oz;
+    player.ropePull = pull;
+    player.stationaryTicks = next != 0 ? 0 : player.stationaryTicks + 1;
+    if (next > 0 && t >= total - ropeEndEpsilon) {
+        rope_detach(player, {end.x * next, 0, end.z * next}, 0);
+        return true;
+    }
+    if (next < 0 && t <= ropeEndEpsilon) {
+        rope_detach(player, {}, 0);
+        return true;
+    }
+    return true;
+}
+
+RopeHint MovementRules::rope_hint(const PlayerState& player, const CollisionWorld& world,
+                                  const MovementInput& input) const
+{
+    const auto ropes = world.ropes();
+    if (rope_attached(player)) {
+        const auto index = static_cast<std::size_t>(player.ropeIndex);
+        if (index >= ropes.size()) return {};
+        const MapRope& rope = ropes[index];
+        return {true, true, rope_can_detach(player, rope), rope.label};
+    }
+    const RopeTarget target = nearest_rope(player, ropes, input);
+    if (target.index < 0) return {};
+    const MapRope& rope = ropes[static_cast<std::size_t>(target.index)];
+    if (!rope_can_attach(player, rope)) return {};
+    return {true, false, false, rope.label};
+}
+
 void MovementRules::step(PlayerState& player, const PlayerInput& input, const CollisionWorld& world,
                           MovementModifiers modifiers) const
 {
@@ -303,7 +657,7 @@ void MovementRules::step(PlayerState& player, const PlayerInput& input, const Co
     const MovementInput movement{static_cast<double>(input.moveAxes[0]) / 127,
                                  static_cast<double>(input.moveAxes[1]) / 127, {yaw, pitch},
                                  held(MoveButton::jump), held(MoveButton::crouch),
-                                 held(MoveButton::walk)};
+                                 held(MoveButton::walk), held(MoveButton::use)};
     step(player, movement, world, modifiers);
 }
 

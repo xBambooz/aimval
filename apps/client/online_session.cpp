@@ -1019,6 +1019,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     walk_held_ = pressed("walk") != player.default_to_walk;
     if (crouch_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::crouch);
     if (walk_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::walk);
+    // Held Use grabs a rope, then drops it once the rope's minimum attach time has passed.
+    if (pressed("use")) input.buttons |= static_cast<std::uint32_t>(MoveButton::use);
     if ((auto_move_[0] || auto_move_[1]) && auto_buttons_) input.buttons |= auto_buttons_;
     bool fired = false;
     for (int n = ticks_.advance(elapsed); n > 0; --n) {
