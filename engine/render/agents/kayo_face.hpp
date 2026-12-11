@@ -81,6 +81,12 @@ struct FaceRuntime {
     const std::filesystem::path& start);
 [[nodiscard]] std::optional<std::filesystem::path> find_kayo_face_atlas(
     const std::filesystem::path& start, const std::string& relative_path);
+// Local visor descriptor: the glitched AbilityDraftArena sheet staged in assets-local when
+// present, otherwise the stock expression flipbooks. `agents.face_sheet=default` forces the
+// stock sheet.
+[[nodiscard]] bool face_glitched_sheet_enabled() noexcept;
+[[nodiscard]] std::optional<std::filesystem::path> find_kayo_local_face_file(
+    const std::filesystem::path& start);
 [[nodiscard]] KayoFaceConfig load_kayo_face_config(const std::filesystem::path& root);
 [[nodiscard]] KayoFaceConfig read_kayo_face_config(const std::filesystem::path& file);
 
