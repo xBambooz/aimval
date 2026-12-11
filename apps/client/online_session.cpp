@@ -1772,6 +1772,20 @@ std::optional<av::net::RemoteView> OnlineSession::remote_view() const
     return client_.remote_view(fraction);
 }
 
+std::optional<av::sim::Vec3> OnlineSession::rope_grip() const
+{
+    const auto& snapshot = client_.latest();
+    const auto remote = std::ranges::find_if(snapshot.players, [&](const auto& state) {
+        return state.id != 0 && state.id != client_.id();
+    });
+    if (remote == snapshot.players.end() || remote->movement.ropeIndex < 0) {
+        return std::nullopt;
+    }
+    const auto view = remote_view();
+    if (!view) return std::nullopt;
+    return av::sim::Vec3{view->player.x, view->player.y, view->player.z};
+}
+
 std::optional<double> OnlineSession::opponent_death_age() const
 {
     const auto& snapshot = client_.latest();

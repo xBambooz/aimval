@@ -26,6 +26,11 @@ struct CloudburstVisual {
     float tint = 0;
 };
 
+// A map rope polyline already deformed by the players hanging on it.
+struct RopeVisual {
+    std::vector<av::sim::Vec3> points;
+};
+
 [[nodiscard]] av::sim::Vec3 tracer_world_start(
     const av::MapCamera& camera, float viewmodel_fov_degrees,
     const std::array<float, 3>& muzzle_view, const av::sim::Vec3& end);
@@ -64,7 +69,8 @@ public:
               std::span<const HeadWallLine> head_wall_lines = {}, double player_floor = 0,
               std::span<const CloudburstVisual> clouds = {},
               // Clock for agent animation, render time like the poses. Negative uses `seconds`.
-              double agent_seconds = -1);
+              double agent_seconds = -1,
+              std::span<const RopeVisual> ropes = {});
     // Blind whiteout. Drawn after the gun and crosshair so the flash covers them.
     void draw_blind(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
                     unsigned height, const av::MapCamera&, av::sim::Vec3 source,
