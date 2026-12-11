@@ -175,6 +175,22 @@
       "dismissReleaseAfterSeconds": 0.5,
       "fastEquipRatio": 0.5941770303030303,
       "gunBackSeconds": 0.20041
+    },
+    "iso": {
+      "focusSeconds": 12,
+      "castSeconds": 1,
+      "orbSeconds": 3,
+      "orbHitRadius": 0.45,
+      "orbSize": 0.3,
+      "orbMinMeters": 1,
+      "orbMaxMeters": 2.75,
+      "victimHeight": 1.73,
+      "angleRange": 120,
+      "extraAngles": 2,
+      "angleInterval": 15,
+      "centerProbability": 0.6,
+      "charges": 1,
+      "killsToRecharge": 2
     }
   }
 }

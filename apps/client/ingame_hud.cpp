@@ -480,8 +480,8 @@ void IngameHud::load_sprites()
     (void)load_sprite("ui/hud/frames/armor_shield_fill.png", armor_shield_fill_);
     (void)load_sprite("ui/hud/frames/healthbar.png", healthbar_);
     (void)load_sprite("ui/hud/frames/armor_icon.png", armor_icon_);
-    static constexpr std::array<const char*, 6> portrait_names{
-        "jett", "neon", "chamber", "reyna", "kayo", "bot"};
+    static constexpr std::array<const char*, 7> portrait_names{
+        "jett", "neon", "chamber", "reyna", "kayo", "bot", "iso"};
     for (std::size_t i = 0; i < portrait_names.size(); ++i) {
         (void)load_sprite(
             std::format("ui/hud/portraits/{}.png", portrait_names[i]),
@@ -515,7 +515,7 @@ void IngameHud::load_sprites()
                 charge_segs_[n - 1][k - 1]);
         }
     }
-    static constexpr std::array<const char*, 4> agents{"jett", "neon", "chamber", "reyna"};
+    static constexpr std::array<const char*, 5> agents{"jett", "neon", "chamber", "reyna", "iso"};
     static constexpr std::array<const char*, 4> slots{"c", "q", "e", "x"};
     for (std::size_t a = 0; a < agents.size(); ++a) {
         for (std::size_t s = 0; s < slots.size(); ++s) {
@@ -1064,6 +1064,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         else if (data.agent == av::sim::AgentId::reyna) agent_idx = 3;
         else if (data.agent == av::sim::AgentId::neon) agent_idx = 1;
         else if (data.agent == av::sim::AgentId::chamber) agent_idx = 2;
+        else if (data.agent == av::sim::AgentId::iso) agent_idx = 4;
 
         for (int i = 0; i < 4; ++i) {
             const auto& slot = data.abilities[i];

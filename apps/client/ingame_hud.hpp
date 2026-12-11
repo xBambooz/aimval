@@ -52,7 +52,7 @@ struct AbilitySlotHud {
     std::string key{"C"};
 };
 
-enum class HudPortraitKind : std::uint8_t { none, jett, neon, chamber, reyna, kayo, bot };
+enum class HudPortraitKind : std::uint8_t { none, jett, neon, chamber, reyna, kayo, bot, iso };
 
 struct HudPortrait {
     HudPortraitKind kind{HudPortraitKind::none};
@@ -66,6 +66,7 @@ struct HudPortrait {
     case av::sim::AgentId::neon: return HudPortraitKind::neon;
     case av::sim::AgentId::chamber: return HudPortraitKind::chamber;
     case av::sim::AgentId::reyna: return HudPortraitKind::reyna;
+    case av::sim::AgentId::iso: return HudPortraitKind::iso;
     case av::sim::AgentId::none: return HudPortraitKind::none;
     }
     return HudPortraitKind::none;
@@ -260,8 +261,8 @@ private:
     Sprite armor_shield_fill_;
     Sprite healthbar_;
     Sprite armor_icon_;
-    // Indexed by HudPortraitKind: 0=jett, 1=neon, 2=chamber, 3=reyna, 4=kayo, 5=bot.
-    std::array<Sprite, 6> portraits_;
+    // Indexed by HudPortraitKind: 0=jett, 1=neon, 2=chamber, 3=reyna, 4=kayo, 5=bot, 6=iso.
+    std::array<Sprite, 7> portraits_;
     Sprite weapon_ornament_;
     Sprite killfeed_point_, killfeed_headshot_, killfeed_wallpen_, killfeed_me_border_, killfeed_gradient_;
     std::unordered_map<std::string, Sprite> killfeed_portraits_;
@@ -269,8 +270,8 @@ private:
     std::unordered_map<std::string, Sprite> weapon_icons_;
     // charge_segs_[count - 1][idx] for count in 1..4.
     std::array<std::array<Sprite, 4>, 4> charge_segs_;
-    // Indexed by [agent: 0=jett, 1=neon, 2=chamber, 3=reyna][slot: 0=C, 1=Q, 2=E, 3=X].
-    std::array<std::array<Sprite, 4>, 4> ability_icons_;
+    // Indexed by [agent: 0=jett, 1=neon, 2=chamber, 3=reyna, 4=iso][slot: 0=C, 1=Q, 2=E, 3=X].
+    std::array<std::array<Sprite, 4>, 5> ability_icons_;
 
     std::string loaded_map_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> map_srv_;
