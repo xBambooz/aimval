@@ -198,6 +198,14 @@ typedef struct AvPlayerState {
     int8_t hit_tag_type;
     double hit_tag_elapsed;
     bool in_kill_volume;
+    int16_t rope_index;
+    double rope_t;
+    uint32_t rope_ticks;
+    double rope_offset_x;
+    double rope_offset_y;
+    double rope_offset_z;
+    double rope_speed;
+    double rope_pull;
     AvWeaponSnapshot weapon;
 } AvPlayerState;
 

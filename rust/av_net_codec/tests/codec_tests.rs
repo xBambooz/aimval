@@ -16,7 +16,7 @@ use bytes::BytesMut;
 
 #[test]
 fn transport_prefix_and_kind_validation() {
-    let mut game_pkt = Vec::from(b"AV19".as_slice());
+    let mut game_pkt = Vec::from(b"AV20".as_slice());
     game_pkt.push(Kind::Hello as u8);
     let (k, rest) = read_kind(&game_pkt).unwrap();
     assert_eq!(k, Kind::Hello);
@@ -36,7 +36,7 @@ fn transport_prefix_and_kind_validation() {
     }
 
     // Admin kind under game prefix and vice versa
-    let mut cross1 = b"AV19".to_vec();
+    let mut cross1 = b"AV20".to_vec();
     cross1.push(Kind::AdminHello as u8);
     assert!(read_kind(&cross1).is_none());
 
@@ -45,7 +45,7 @@ fn transport_prefix_and_kind_validation() {
     assert!(read_kind(&cross2).is_none());
 
     // Out-of-range kind
-    let mut bad_kind = b"AV19".to_vec();
+    let mut bad_kind = b"AV20".to_vec();
     bad_kind.push(0);
     assert!(read_kind(&bad_kind).is_none());
     bad_kind[4] = 22;
@@ -195,6 +195,14 @@ fn snapshot_delta_non_finite_and_truncation() {
         hit_tag_type: 0,
         hit_tag_elapsed: 0.125,
         in_kill_volume: true,
+        rope_index: 3,
+        rope_t: 4.5,
+        rope_ticks: 22,
+        rope_offset_x: 0.25,
+        rope_offset_y: 0.5,
+        rope_offset_z: -0.125,
+        rope_speed: 6.75,
+        rope_pull: 1.5,
         weapon: WeaponSnapshot {
             stance: 1,
             slot: 1,
@@ -219,6 +227,9 @@ fn snapshot_delta_non_finite_and_truncation() {
     after.players[0].pos[2] = -31.0;
     after.players[0].grounded = true;
     after.players[0].in_kill_volume = false;
+    after.players[0].rope_index = -1;
+    after.players[0].rope_t = 4.75;
+    after.players[0].rope_ticks = 23;
     after.players[0].weapon.stance = 3;
     after.players[0].weapon.magazine = 24;
     after.players[1] = PlayerState::default();
@@ -301,6 +312,14 @@ fn oversized_event_burst_respects_budget_and_round_trips_all_variants() {
             hit_tag_type: 1,
             hit_tag_elapsed: 0.25,
             in_kill_volume: true,
+            rope_index: 1,
+            rope_t: 2.5,
+            rope_ticks: 12,
+            rope_offset_x: 0.1,
+            rope_offset_y: 0.2,
+            rope_offset_z: 0.3,
+            rope_speed: 5.5,
+            rope_pull: 0.5,
             weapon: WeaponSnapshot {
                 stance: 1,
                 slot: 2,
