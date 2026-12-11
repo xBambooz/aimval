@@ -88,6 +88,7 @@ private:
         int cloud_phase = 0;
         std::int64_t cloud_block = 0;
         std::array<std::int64_t, 3> cloud_zones{-1, -1, -1};
+        bool reyna_devour = false, reyna_dismiss = false;
     };
     struct AbilitySpatial {
         glm::vec3 source;
@@ -136,7 +137,7 @@ private:
     bool trace_enabled_{};
     AbilityTracker local_ability_{};
     std::map<std::uint64_t, AbilityTracker> remote_abilities_;
-    std::array<unsigned, 25> ability_variants_{};
+    std::array<unsigned, 31> ability_variants_{};
 };
 
 }
