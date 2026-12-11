@@ -101,6 +101,7 @@ target_sources(av_sim PRIVATE
     engine/sim/src/drill_shuffle.cpp
     engine/sim/src/drill_shooter.cpp
     engine/sim/src/drill_spawn.cpp
+    engine/sim/src/drill_special.cpp
 )
 target_sources(av_sim PRIVATE engine/sim/src/terrain_art.cpp engine/sim/src/terrain_load.cpp)
 target_link_libraries(av_sim PUBLIC glm::glm PRIVATE fastgltf::fastgltf meshoptimizer::meshoptimizer)
