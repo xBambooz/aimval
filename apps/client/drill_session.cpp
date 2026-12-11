@@ -460,7 +460,7 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
 }
 
 void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double seconds,
-                                         bool own_prediction, bool enemy)
+                                         bool own_prediction, bool enemy, std::string_view weapon)
 {
     const Vec3 origin{shot.origin[0], shot.origin[1], shot.origin[2]};
     const Vec3 direction{shot.direction[0], shot.direction[1], shot.direction[2]};
@@ -481,9 +481,14 @@ void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double 
             "cycle:" + std::to_string(shot.shooter) + ":" + std::to_string(shot.slot), seconds);
         const auto end = shot.contact ? impact : origin + direction * (look ? 200.0 : 100.0);
         const auto id = next_tracer_id_++;
+        // The 3P look keeps its look but follows the shooter weapon's intensity cycle when known.
+        const TracerStyle* cycle = style;
+        if (!weapon.empty()) {
+            if (const auto* weapon_style = tracer_catalog_.weapon_style(weapon)) cycle = weapon_style;
+        }
         const float alpha = style
             ? TracerCatalog::start_alpha(*style, id) *
-                static_cast<float>(TracerCatalog::intensity(*style, index))
+                static_cast<float>(TracerCatalog::intensity(*cycle, index))
             : 1.f;
         add_tracer({id, origin, end, seconds, look, style, alpha, enemy ? remote_agent_id : 0});
     }
@@ -500,7 +505,8 @@ void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double 
     }
 }
 
-void DrillShotEffects::add_remote(const PelletResult& shot, double seconds, std::uint32_t shooter)
+void DrillShotEffects::add_remote(const PelletResult& shot, double seconds, std::uint32_t shooter,
+                                  std::string_view weapon)
 {
     if (tracer_selected(true, "enemy:" + std::to_string(shooter))) {
         std::optional<TracerLook> look;
@@ -514,9 +520,13 @@ void DrillShotEffects::add_remote(const PelletResult& shot, double seconds, std:
         const auto end = shot.first ? shot.first->point :
             shot.origin + shot.direction * (look ? 200.0 : std::min(shot.range, 100.0));
         const auto id = next_tracer_id_++;
+        const TracerStyle* cycle = style;
+        if (!weapon.empty()) {
+            if (const auto* weapon_style = tracer_catalog_.weapon_style(weapon)) cycle = weapon_style;
+        }
         const float alpha = style
             ? TracerCatalog::start_alpha(*style, id) *
-                static_cast<float>(TracerCatalog::intensity(*style, index))
+                static_cast<float>(TracerCatalog::intensity(*cycle, index))
             : 1.f;
         add_tracer({id, shot.origin, end, seconds, look, style, alpha, shooter});
     }
@@ -1012,7 +1022,14 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 participant(hit.id).record(true, hit.zone, hit.damage);
         }
         for (const auto& shot : round_.enemy_shots()) {
-            if (shot.trace) shot_effects_.add_remote(*shot.trace, result().time, shot.id);
+            if (shot.trace) {
+                std::string_view weapon;
+                if (const auto bot = std::ranges::find(round_.bots(), shot.id, &DrillBot::id);
+                    bot != round_.bots().end()) {
+                    weapon = bot->body->weapon.value_or(bot->armed ? "vandal" : "");
+                }
+                shot_effects_.add_remote(*shot.trace, result().time, shot.id, weapon);
+            }
             if (!shot.hit || shot.damage <= 0) continue;
             shot_effects_.damage_from(shot.origin, result().time);
             {
