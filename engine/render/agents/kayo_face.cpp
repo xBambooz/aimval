@@ -99,6 +99,29 @@ std::optional<std::filesystem::path> find_kayo_face_atlas(
     return resolve_data_file(start, std::filesystem::path(relative_path));
 }
 
+bool face_glitched_sheet_enabled() noexcept
+{
+    if (const auto* env = std::getenv("agents.face_sheet")) {
+        const std::string_view value(env);
+        if (value == "default" || value == "stock" || value == "off" || value == "0") {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<std::filesystem::path> find_kayo_local_face_file(
+    const std::filesystem::path& start)
+{
+    const auto local = std::filesystem::path("agent-effects");
+    if (face_glitched_sheet_enabled()) {
+        if (auto file = resolve_data_file(start, local / "kayo-face-vulcan.json")) {
+            return file;
+        }
+    }
+    return resolve_data_file(start, local / "kayo-face.json");
+}
+
 KayoFaceConfig load_kayo_face_config(const std::filesystem::path& root)
 {
     const auto file = find_kayo_face_file(root);

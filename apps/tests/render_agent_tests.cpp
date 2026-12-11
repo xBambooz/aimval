@@ -938,6 +938,38 @@ TEST_CASE("KAY/O face visor projection extracts 67-triangle island and maps sphe
     CHECK(visor->vertices[bottom_most].uv.y > visor->vertices[top_most].uv.y);
 }
 
+TEST_CASE("KAY/O glitched visor sheet stages static O and X cells")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    if (!face_glitched_sheet_enabled()) {
+        MESSAGE("agents.face_sheet disables the glitched visor sheet");
+        return;
+    }
+    const auto sheet = find_kayo_local_face_file(root);
+    const auto glitched = av::FileLayers::upward(root).resolve(
+        "agent-effects/kayo-face-vulcan.json");
+    if (!glitched) {
+        MESSAGE("Glitched visor sheet is not staged; run tools/agents/import-kayo-vulcan-visor.py");
+        return;
+    }
+    REQUIRE(sheet.has_value());
+    CHECK(fs::equivalent(*sheet, *glitched));
+    const auto config = read_kayo_face_config(*glitched);
+    const auto& idle = config.state(FaceState::idle);
+    const auto& hit = config.state(FaceState::hit_react);
+    CHECK(idle.columns == 2);
+    CHECK(idle.rows == 1);
+    CHECK(idle.frame_count == 1);
+    CHECK(idle.start_frame == 0);
+    CHECK(hit.start_frame == 1);
+    CHECK(hit.atlas_path == idle.atlas_path);
+    CHECK(find_kayo_face_atlas(root, idle.atlas_path).has_value());
+    CHECK(face_frame_index(idle, 12.0) == 0);
+    CHECK(face_frame_index(hit, 12.0) == 1);
+}
+
 TEST_CASE("KAY/O face supports separate flipbooks for ADS fire and hides on death")
 {
     using namespace av::agents;

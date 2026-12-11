@@ -524,9 +524,10 @@ Renderer::Renderer(ID3D11Device* device, const fs::path& root)
         if (const auto file = FileLayers::upward(root).resolve("content/agents/tung.pack")) {
             data_->local_tung_pack = *file;
         }
-        if (const auto file = find_kayo_face_atlas(root, "agent-effects/kayo-face.json")) {
+        if (const auto file = find_kayo_local_face_file(root)) {
             try {
                 auto face = read_kayo_face_config(*file);
+                av::log(av::LogLevel::info, "KAY/O visor sheet: " + file->string());
                 const auto required = [&](const std::string& name) {
                     const auto file = find_kayo_face_atlas(root, name);
                     if (!file) {
