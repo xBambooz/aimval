@@ -8,6 +8,7 @@
 #include "src/ssao_targets.hpp"
 #include "drill_session.hpp"
 #include "impact_emitters.hpp"
+#include "smoke_draw.hpp"
 
 #include <map>
 
@@ -19,7 +20,7 @@ namespace aimval {
 
 struct CloudburstVisual {
     av::sim::Vec3 position{};
-    double radius = 0, age = 0, telegraph = 0;
+    double radius = 0, age = 0, telegraph = 0, duration = 14.7, contract = 1.0;
     bool ball = false;
     // 0 is the Jett cloud; 1 to 4 tint a scene smoke by agent (omen, clove, brimstone, jett).
     float tint = 0;
@@ -127,6 +128,7 @@ private:
         std::vector<EmitterBatchVertex> cpu_vertices;
     };
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
+    SmokeDraw smoke_draw_;
     av::agents::Renderer agents_;
     av::vfx::CorpsePuck corpse_puck_;
     av::agents::GroundShadows ground_shadows_;

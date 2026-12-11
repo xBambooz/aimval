@@ -2989,10 +2989,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);
                     else if (age > kind->duration) scale = 1 - (age - kind->duration) / kind->contract;
                     if (scale <= .002) continue;
-                    frame.clouds.push_back({{smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
-                                             smoke.position[2] / 1000.0},
-                                            kind->radius * scale, age, 0, false,
-                                            static_cast<float>(smoke.agent + 1)});
+                    CloudburstVisual visual;
+                    visual.position = {smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                                       smoke.position[2] / 1000.0};
+                    visual.radius = kind->radius * scale;
+                    visual.age = age;
+                    visual.tint = static_cast<float>(smoke.agent + 1);
+                    visual.duration = kind->duration;
+                    visual.contract = kind->contract;
+                    frame.clouds.push_back(visual);
                 }
             }
             if (remote) {

@@ -42,6 +42,8 @@ struct Options {
     std::optional<std::filesystem::path> agent_shot;
     std::optional<std::filesystem::path> output;
     std::optional<std::filesystem::path> death_shot;
+    // Dev aid: an offscreen sequence of the ported scene smoke VFX at Omen phase ages.
+    std::optional<std::filesystem::path> smoke_vfx_capture;
     // Capture aid: open the buy menu in the first Duel freeze before saving --output.
     bool buy_menu{};
     av::MapVideo map_video;
