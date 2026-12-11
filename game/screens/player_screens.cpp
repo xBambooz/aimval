@@ -612,6 +612,13 @@ void PlayerScreens::update_duel_lobby()
     std::string roster;
     bool ready = false;
     int own_color = std::clamp(menus_.settings_.duel_color, 0, 7);
+    // KAY/O baked in each color (tools/ui/bake-kayo-colors.py); a plain swatch when they are missing.
+    const bool kayo_portraits = has_asset("/ui/kayo_colors/kayo_0.png");
+    const auto color_icon = [&](int index, const char* image_class) {
+        return kayo_portraits
+            ? std::format("<img class='{}' src='/ui/kayo_colors/kayo_{}.png'/>", image_class, index)
+            : std::format("<span class='duel-swatch' style='background-color: {};'></span>", color_hexes[index]);
+    };
     for (const auto& player : players) {
         const bool you = player.at("you") == true;
         const bool member_ready = player.at("ready") == true;
@@ -622,10 +629,9 @@ void PlayerScreens::update_duel_lobby()
         }
         roster += std::format(
             "<div class='duel-seat es-raised'><span class='duel-seat-name'>"
-            "<span class='duel-swatch' style='background-color: {};'></span>"
-            "<span class='duel-seat-label'>{}{}</span></span>"
+            "{}<span class='duel-seat-label'>{}{}</span></span>"
             "<span class='duel-seat-state {}'>{}</span></div>",
-            color_hexes[seat_color],
+            color_icon(seat_color, "duel-seat-kayo"),
             markup(player.at("name").get<std::string>()), you ? " (you)" : "",
             member_ready ? "es-green" : "es-muted", member_ready ? "Ready" : "Not ready");
     }
@@ -637,12 +643,8 @@ void PlayerScreens::update_duel_lobby()
     }
     set_text(document_, "duel-roster", roster);
     std::string colors_markup;
-    // KAY/O baked in each color (tools/ui/bake-kayo-colors.cjs); a plain swatch when they are missing.
-    const bool kayo_portraits = has_asset("/ui/kayo_colors/kayo_0.png");
     for (int i = 0; i < 8; ++i) {
-        const std::string swatch = kayo_portraits
-            ? std::format("<img class='duel-kayo' src='/ui/kayo_colors/kayo_{}.png'/>", i)
-            : std::format("<span class='duel-swatch' style='background-color: {};'></span>", color_hexes[i]);
+        const std::string swatch = color_icon(i, "duel-kayo");
         colors_markup += std::format(
             "<button action='duel-color' index='{}' class='es-control duel-color-btn {} {}'>{}{}</button>",
             i, kayo_portraits ? "duel-color-kayo" : "", own_color == i ? "es-red-wash" : "", swatch,
