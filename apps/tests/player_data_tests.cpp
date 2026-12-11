@@ -575,6 +575,19 @@ TEST_CASE("Migration preview maps recognized openVaim values")
     CHECK(crosshair_warning);
 }
 
+TEST_CASE("Migration preview preserves Reyna and Iso selections")
+{
+    const auto profile = scratch("migration-agent-profile");
+    const auto root = scratch("migration-agent-root");
+    for (const auto* agent : {"reyna", "iso"}) {
+        std::string log;
+        append_batch(log, 1, {{storage_key("aim-agent"), value(agent)}});
+        write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+        const auto preview = aimval::preview_upstream_profile(profile, root);
+        CHECK(preview.ui.at("agent") == agent);
+    }
+}
+
 TEST_CASE("Migration apply is one time and keeps the source unchanged")
 {
     const auto profile = scratch("migration-apply-profile");

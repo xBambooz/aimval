@@ -413,7 +413,7 @@ void PlayerScreens::apply_translations()
     } else if (screen_ == Screen::agent_picker) {
         translate_id("ap-title", "Pick your agent");
         translate_id("ap-close", "Close");
-        translate_id("ap-hint", "1 / 2 / 3 or click to pick, N or Esc to close");
+        translate_id("ap-hint", "1 / 2 / 3 / 4 / 5 or click to pick, N or Esc to close");
     }
 }
 
@@ -1421,6 +1421,16 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
             event.StopPropagation();
         } else if ((key == Rml::Input::KI_3 || key == Rml::Input::KI_NUMPAD3) && n > 2) {
             menus_.ui_prefs_.agent = catalog_.agents[2].id;
+            menus_.save_ui_prefs();
+            action_ = MenuAction::start;
+            event.StopPropagation();
+        } else if ((key == Rml::Input::KI_4 || key == Rml::Input::KI_NUMPAD4) && n > 3) {
+            menus_.ui_prefs_.agent = catalog_.agents[3].id;
+            menus_.save_ui_prefs();
+            action_ = MenuAction::start;
+            event.StopPropagation();
+        } else if ((key == Rml::Input::KI_5 || key == Rml::Input::KI_NUMPAD5) && n > 4) {
+            menus_.ui_prefs_.agent = catalog_.agents[4].id;
             menus_.save_ui_prefs();
             action_ = MenuAction::start;
             event.StopPropagation();

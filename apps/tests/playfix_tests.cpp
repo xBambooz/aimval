@@ -7,6 +7,7 @@
 #include "av/audio/bank.hpp"
 #include "av/core/json.hpp"
 #include "crosshair_presets.hpp"
+#include "ui_preferences.hpp"
 #include "vfx/descriptor.hpp"
 
 #include <doctest/doctest.h>
@@ -1951,5 +1952,25 @@ TEST_CASE("Drill buy of every gun keeps the player able to move")
         }
         const auto after = session.local_feet();
         CHECK(std::hypot(after[0] - before[0], after[2] - before[2]) > 1.0f);
+    }
+}
+
+TEST_CASE("Iso and Reyna selections reach the drill sim")
+{
+    const auto prefs_path = ui_preferences_path(
+        fs::path(AV_TEST_SCRATCH) / "agent-selection" / "settings.json");
+    std::error_code ignored;
+    fs::remove(prefs_path, ignored);
+    for (const std::string agent : {"reyna", "iso"}) {
+        CAPTURE(agent);
+        UiPreferences prefs;
+        prefs.agent = agent;
+        save_ui_preferences(prefs_path, prefs);
+        const auto loaded = load_ui_preferences(prefs_path);
+        REQUIRE(loaded.agent == agent);
+
+        DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1,
+                             loaded.agent);
+        CHECK(session.round().ability_state().agent == agent_from_string(agent));
     }
 }
