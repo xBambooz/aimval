@@ -1802,3 +1802,66 @@ TEST_CASE("Robust reaction drops outliers and the Duel summary compares both sea
     CHECK(summary.opponentReaction.dropped == 0);
     CHECK(summary.opponentReaction.medianMs.value_or(0) == doctest::Approx(250));
 }
+
+TEST_CASE("Kill Contract spawns the Iso bot, moves him and starts his shield")
+{
+    const test::DrillResources resources;
+    const auto path = test::upstream() / "scenarios/iso-ult-kill-contract.json";
+    REQUIRE(std::filesystem::is_regular_file(path));
+    auto file = load_drill(path);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                     world.collision, world.projectiles, {.seed = 7});
+    REQUIRE(round.special().isoDuel);
+    Vec3 start{};
+    bool seen = false, shield = false, moved = false;
+    for (int i = 0; i < 384 && !round.result().complete; ++i) {
+        round.step({});
+        shield |= round.special().isoShield;
+        if (round.bots().empty()) {
+            continue;
+        }
+        const auto& bot = round.bots().front();
+        if (!seen) {
+            seen = true;
+            start = bot.position;
+        } else if (std::abs(bot.position.x - start.x) + std::abs(bot.position.z - start.z) > 0.25) {
+            moved = true;
+        }
+    }
+    CHECK(seen);
+    CHECK(shield);
+    CHECK(moved);
+}
+
+TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
+{
+    const test::DrillResources resources;
+    const auto path = test::upstream() / "scenarios/raze-intercept-double-satchel.json";
+    REQUIRE(std::filesystem::is_regular_file(path));
+    auto file = load_drill(path);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                     world.collision, world.projectiles, {.seed = 3});
+    REQUIRE(round.special().razeIntercept);
+    DrillInput input;
+    round.step(input);
+    REQUIRE(!round.bots().empty());
+    bool green = false, rocket = false, moving = false;
+    Vec3 start = round.bots().front().position;
+    for (int i = 0; i < 1600 && !round.result().complete; ++i) {
+        const auto eye = round.pose().eye;
+        const double dx = -eye.x, dz = -23.2 - eye.z;
+        input.movement.view.yaw = std::atan2(-dx, -dz);
+        input.movement.view.pitch = std::atan2(3.0 - eye.y, std::hypot(dx, dz));
+        round.step(input);
+        const auto special = round.special();
+        green |= special.holdDotState == 2;
+        rocket |= special.razeRocket;
+        const auto& bot = round.bots().front();
+        moving |= std::abs(bot.position.x - start.x) + std::abs(bot.position.z - start.z) > 0.1;
+    }
+    CHECK(green);
+    CHECK(rocket);
+    CHECK(moving);
+}

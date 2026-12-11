@@ -430,6 +430,8 @@ private:
     av::sim::WeaponRules weapons_;
     std::filesystem::path collision_path_;
     std::vector<av::sim::Triangle> blocks_, render_blocks_, projectile_blocks_;
+    // Kill Contract: the covers drop mid round, so their bullet blocks go away.
+    bool covers_dropped_{};
     av::sim::CollisionWorld collision_;
     av::sim::ProjectileWorld projectiles_, ground_;
     AngleAidSettings active_angle_aids(const PlayerSettings&) const;

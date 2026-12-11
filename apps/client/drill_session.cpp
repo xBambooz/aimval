@@ -1088,6 +1088,15 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             break;
         }
     }
+    // Kill Contract: once the covers drop they stop blocking bullets too.
+    if (!covers_dropped_) {
+        const auto special = round_.special();
+        if (special.isoDropped) {
+            covers_dropped_ = true;
+            projectile_blocks_ = drill_blocks(drill_.doc, true, false);
+            projectiles_ = projectile_world(collision_path_, projectile_blocks_);
+        }
+    }
     shot_effects_.expire(result().time);
 }
 
@@ -1684,6 +1693,28 @@ SessionPresentation DrillSession::presentation() const
         angle_aids_.kill_order && !result().complete && !result().playerDied;
     write_minimap_markers(h.markers, show_minimap_order);
     write_minimap_pulses(h.pulses);
+    // Kill Contract countdown and Counter Raze hold dot.
+    const auto special = round_.special();
+    if (special.isoDuel || special.razeIntercept) {
+        h.special = special;
+    }
+    if (special.razeIntercept) {
+        const auto cam = camera(103);
+        const Vec3 eye{cam.eye[0], cam.eye[1], cam.eye[2]};
+        const auto raw = av::map_forward(cam.yaw, cam.pitch);
+        const Vec3 forward{raw[0], raw[1], raw[2]};
+        const Vec3 right{std::cos(cam.yaw), 0, -std::sin(cam.yaw)};
+        const Vec3 up = glm::cross(right, forward);
+        const Vec3 delta = special.holdPoint - eye;
+        const double depth = glm::dot(delta, forward);
+        const double tan_y = std::tan(cam.fov_16_9 * radians / 2) * 9 / 16;
+        if (depth > 0.05 && tan_y > 1e-4) {
+            h.hold_offset = {static_cast<float>(glm::dot(delta, right) / (depth * tan_y)),
+                             static_cast<float>(glm::dot(delta, up) / (depth * tan_y))};
+            h.hold_radius = static_cast<float>(
+                std::tan(special.holdDeg * radians) / tan_y);
+        }
+    }
     return out;
 }
 
