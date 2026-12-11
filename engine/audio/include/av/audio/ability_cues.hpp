@@ -12,8 +12,8 @@ struct AbilityCueGroup {
     unsigned variants;
 };
 
-// Upstream aim-audio/jett.mjs:15,59-72 and neon.mjs:11-15,63-76 @ 91eb5be.
-inline constexpr std::array<AbilityCueGroup, 25> ability_cues{{
+// Upstream aim-audio/jett.mjs:15,59-72, neon.mjs:11-15,63-76 and reyna.mjs:1 @ 91eb5be.
+inline constexpr std::array<AbilityCueGroup, 31> ability_cues{{
     AbilityCueGroup{"jett/prime", 1}, {"jett/dash", 1}, {"jett/updraft", 1},
     {"jett/equip", 1}, {"jett/equip-weapon", 1}, {"jett/equip-dash", 1},
     {"jett/throw", 1}, {"jett/burst", 5}, {"jett/burst-last", 1},
@@ -22,7 +22,9 @@ inline constexpr std::array<AbilityCueGroup, 25> ability_cues{{
     {"neon/jump", 3}, {"neon/land", 3}, {"neon/run", 8},
     {"neon/sprint", 8}, {"neon/air", 5},
     {"jett/equip-smoke", 1}, {"jett/smoke-throw", 1}, {"jett/smoke-flight", 1},
-    {"jett/smoke-form", 1}, {"jett/smoke-loop", 1}
+    {"jett/smoke-form", 1}, {"jett/smoke-loop", 1},
+    {"reyna/devour-start", 1}, {"reyna/devour-loop", 1}, {"reyna/devour-end", 1},
+    {"reyna/dismiss-start", 1}, {"reyna/dismiss-loop", 1}, {"reyna/dismiss-end", 1}
 }};
 
 inline std::string ability_clip(const AbilityCueGroup& group, unsigned variant = 0)
