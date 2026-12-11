@@ -1688,6 +1688,27 @@ SessionPresentation DrillSession::presentation() const
         h.abilities[2] = {0, 1, false, false, false, "E"};
         h.abilities[3] = {as.tourdeforceAmmo, 5, av.enabled && as.tourdeforceAmmo > 0,
                           av.chamberWeapon == "tourdeforce", false, "X"};
+    } else if (av.agent == av::sim::AgentId::reyna) {
+        // port: app/site/local/reyna-hud.mjs (Devour Q, Dismiss E, soul orbs, overheal).
+        // Empress was removed upstream, so C and X stay empty.
+        const bool hasOrb = !as.reyna.orbs.empty();
+        h.abilities[0] = {0, 1, false, false, false, "C"};
+        h.abilities[1] = {as.reyna.charges, 2,
+                          av.enabled && as.reyna.charges > 0 && hasOrb,
+                          as.reyna.devourAt >= 0, false, "Q"};
+        h.abilities[2] = {hasOrb ? 1 : 0, 1, av.enabled && hasOrb && !av.reynaDismissing,
+                          av.reynaDismissing, false, "E"};
+        h.abilities[3] = {0, 1, false, false, false, "X"};
+        h.soul_orbs = static_cast<int>(as.reyna.orbs.size());
+        if (hasOrb) {
+            double soonest = 1e9;
+            for (const auto& orb : as.reyna.orbs) {
+                soonest = std::min(soonest, static_cast<double>(orb.until) * av::sim::tick_seconds
+                                               - r.result().time);
+            }
+            h.soul_soonest_seconds = std::max(0.0, soonest);
+        }
+        h.overheal = static_cast<float>(av.reynaOverheal);
     }
     const bool show_minimap_order = route_session_ && route_session_->ready() &&
         angle_aids_.kill_order && !result().complete && !result().playerDied;
