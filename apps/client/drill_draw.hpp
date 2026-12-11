@@ -179,7 +179,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11InputLayout> emitter_layout_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> emitter_indices_, emitter_constants_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> emitter_blend_;
-    EmitterBatchSet blood_headshot_, blood_body_, blood_leg_;
+    EmitterBatchSet blood_headshot_, blood_body_, blood_leg_, spark_;
     struct BloodAnchorLast {
         Vec3 origin;
         double yaw;

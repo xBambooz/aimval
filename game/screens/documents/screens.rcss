@@ -350,6 +350,24 @@ button.st-import {
 .xh-rect {
     position: absolute;
 }
+/* Saved local VALORANT crosshair profiles */
+.xh-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 168px;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 8px;
+    border-width: 1px;
+    margin-bottom: 10px;
+}
+.xh-pick {
+    max-width: 210px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-align: left;
+}
 .xh-readout {
     padding: 10px 12px;
     border-width: 1px;
