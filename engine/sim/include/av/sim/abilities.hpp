@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,7 +52,7 @@ void step_cloudburst(CloudburstState&, const CloudburstRules&, bool unlimited,
 // port: app/site/next/js/CnrSARj_.js (Tailwind EP/IP/PP, Blade Storm YD, Chamber
 //       chamber-kit-v1, step order) @f74986c
 
-enum class AgentId : std::uint8_t { none, jett, neon, chamber };
+enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna };
 
 [[nodiscard]] AgentId agent_from_string(std::string_view id);
 [[nodiscard]] std::string_view agent_name(AgentId id);
@@ -169,11 +170,57 @@ struct ChamberRules {
     bool unlimited;
 };
 
+// port: app/site/local/reyna-kit.mjs (reynaTuning) @1a902e97
+// Devour and Dismiss values traced from Characters/Vampire/S0.
+struct ReynaRules {
+    double orbSeconds;
+    double orbSearchMeters;
+    double orbHeightMeters;
+    int devourCharges;
+    double devourHeal;
+    double devourSeconds;
+    double losGraceSeconds;
+    double overhealMax;
+    double overhealSustainSeconds;
+    double overhealDecayPerSecond;
+    double dismissSeconds;
+    double dismissRecoverySeconds;
+    double dismissReleaseAfterSeconds;
+    double fastEquipRatio;
+    double gunBackSeconds;
+    bool devour;
+    bool dismiss;
+};
+
+// port: app/site/local/reyna-kit.mjs (reOrbs, devour and dismiss timers) @1a902e97
+struct ReynaOrb {
+    std::uint32_t id = 0;
+    Vec3 position{};
+    std::int64_t until = 0;
+};
+
+struct ReynaState {
+    std::vector<ReynaOrb> orbs;
+    int charges = 2;
+    std::int64_t devourAt = -1;
+    std::int64_t healUntil = 0;
+    Vec3 healPoint{};
+    std::int64_t healLostAt = -1;
+    std::int64_t dismissAt = -1;
+    std::int64_t dismissUntil = 0;
+    std::int64_t recoveryUntil = 0;
+    std::int64_t equipFastAt = -1;
+    bool equipPending = false;
+    double overheal = 0;
+    std::int64_t overhealUntil = 0;
+};
+
 struct AbilityRules {
     bool enabled = true;
     JettRules jett;
     NeonRules neon;
     ChamberRules chamber;
+    ReynaRules reyna;
 
     // Reads the "abilities" object. A missing object is a data error, not a silent
     // disable, because every ability rule value has to come from this file.
@@ -222,6 +269,9 @@ struct AbilityState {
     bool chamberActive = false;
     int headhunterAmmo = 8;
     int tourdeforceAmmo = 5;
+
+    // Reyna.
+    ReynaState reyna;
 };
 
 enum class AbilityEventType : std::uint8_t {
@@ -263,6 +313,14 @@ struct AbilityView {
     int tourdeforceAmmo = 0;
     bool fireBlocked = false;
     std::string_view abilityWeapon;
+    // Reyna.
+    int reynaCharges = 0;
+    std::vector<ReynaOrb> reynaOrbs;
+    bool reynaDismissing = false;
+    double reynaDismissSeconds = 0;
+    double reynaOverheal = 0;
+    bool reynaHandsBusy = false;
+    double reynaRecoverySeconds = 0;
 };
 
 enum class AbilityWeaponRequest : std::uint8_t { none, bladeStorm, chamberHeadhunter, chamberTourdeForce };
@@ -278,6 +336,9 @@ struct AbilityStep {
     double runSpeedOverride = -1;
     GlideForce glide;
     AbilityWeaponRequest weapon = AbilityWeaponRequest::none;
+    // Reyna devour healing for this tick, and the cap the round should use.
+    double healthGain = 0;
+    double healthCap = 0;
     std::vector<AbilityEvent> events;
 };
 
@@ -288,7 +349,7 @@ struct AbilityStep {
     AbilityState& state, const AbilityRules& rules, std::int64_t tick,
     const AbilityInput& input, const MovementInput& movement, PlayerState& player,
     bool previousGrounded, bool hitWall, Vec3 wallNormal, double floorDistance,
-    double weaponRunSpeed);
+    double weaponRunSpeed, Vec3 eye = {});
 
 // Runs after movement and collision. Detects dash wall stops and glide blocks, and
 // advances phase timers that upstream applies after the movement step.
@@ -297,8 +358,14 @@ void ability_after_movement(AbilityState& state, const AbilityRules& rules, std:
                             bool hitWall, Vec3 wallNormal, std::vector<AbilityEvent>& events);
 
 // Applies kill-triggered recharge. `kills` is this tick's confirmed kill count.
-void ability_on_kill(AbilityState& state, const AbilityRules& rules, int kills,
-                     std::vector<AbilityEvent>& events);
+struct AbilityKill {
+    std::uint32_t id = 0;
+    Vec3 position{};
+};
+
+void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_t tick,
+                     int kills, std::vector<AbilityEvent>& events,
+                     std::span<const AbilityKill> killed = {});
 
 [[nodiscard]] AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
                                        std::int64_t tick);
