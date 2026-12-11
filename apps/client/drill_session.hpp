@@ -138,9 +138,11 @@ struct DrillBloodImpact {
     double seconds{};
     // Actor the blood follows, 0 for a fixed impact.
     std::uint32_t actor{};
+    // True when the impact plays the VALORANT spark set instead of blood.
+    bool spark{};
 };
-
 enum class ImpactRoute {
+    spark,
     blood_headshot,
     blood_body,
     blood_leg,
@@ -154,7 +156,12 @@ enum class ImpactRoute {
     bool blood_head_ready = true, bool blood_body_ready = true,
     bool blood_leg_ready = true, bool flipbook_ready = true) noexcept
 {
+    // Sparks is VALORANT's headshot impact set, the same data openVaim spawns for a headshot.
+    // Body and leg hits keep AimVal's behavior: they bleed on a person, as in VALORANT.
     if (zone == av::sim::HitZone::head) {
+        if (effect == HeadshotEffect::sparks) {
+            return ImpactRoute::spark;
+        }
         if (effect == HeadshotEffect::blood && blood_head_ready) {
             return ImpactRoute::blood_headshot;
         }

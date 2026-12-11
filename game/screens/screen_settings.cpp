@@ -966,7 +966,7 @@ void PlayerScreens::update_settings()
         }
         video_choices("Headshot effect", "vid-headshot-effect",
                       static_cast<int>(menus_.settings_.headshot_effect),
-                      std::array{"Flash", "Blood"}, std::array{0, 1});
+                      std::array{"Flash", "Blood", "Sparks"}, std::array{0, 1, 2});
         body += toggle_row("vid-kayo-arms", "", "KAY/O arms in Duels",
                            menus_.settings_.kayo_arms);
         body += toggle_row("vid-valorant-lighting", "", "Valorant lighting",
@@ -1432,8 +1432,9 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
-    if (action == "vid-headshot-effect" && (index == 0 || index == 1)) {
-        s.headshot_effect = index == 1 ? HeadshotEffect::blood : HeadshotEffect::flash;
+    if (action == "vid-headshot-effect" && (index == 0 || index == 1 || index == 2)) {
+        s.headshot_effect = index == 1 ? HeadshotEffect::blood
+            : index == 2 ? HeadshotEffect::sparks : HeadshotEffect::flash;
         menus_.save();
         return true;
     }
