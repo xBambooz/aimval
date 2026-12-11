@@ -1,0 +1,309 @@
+{
+  "version": 1,
+  "units": "meters",
+  "enemy": "tracer_3p",
+  "weapons": {
+    "vandal": "tracer_1p",
+    "bulldog": "tracer_1p",
+    "ares": "tracer_1p",
+    "odin": "tracer_1p",
+    "frenzy": "tracer_1p",
+    "stinger": "tracer_1p",
+    "sheriff": "tracer_1p",
+    "guardian": "tracer_1p",
+    "judge": "tracer_1p",
+    "shorty": "tracer_1p",
+    "warden": "tracer_1p",
+    "bandit": "tracer_1p",
+    "classic": "tracer_semi_1p",
+    "bucky": "tracer_semi_1p",
+    "phantom": "tracer_silent_1p",
+    "spectre": "tracer_silent_1p",
+    "ghost": "tracer_silent_1p",
+    "operator": "sniper_bolt",
+    "marshal": "sniper_lever",
+    "outlaw": "sniper_outlaw",
+    "melee": "none",
+    "tourdeforce": "none"
+  },
+  "tracers": {
+    "tracer_1p": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.02,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [
+        [[15.0, 3.0, 0.3], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1, 0.1, 0.02, 0.02],
+      "depth_test": false,
+      "system": "VFX/1PSmokes_Tracers/Tracer_1P_VFX",
+      "material": null,
+      "textures": {
+        "profile": "GradientDouble_TEX",
+        "gradient": "Gradient4px_Grayscale",
+        "lut": "0_LUT_Variant_TEMPLATE_TEX"
+      },
+      "mi": null
+    },
+    "tracer_semi_1p": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.02,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [
+        [[15.0, 3.0, 0.3], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1],
+      "depth_test": false,
+      "system": "VFX/1PSmokes_Tracers/Tracer_1P_VFX",
+      "material": null,
+      "textures": {
+        "profile": "GradientDouble_TEX",
+        "gradient": "Gradient4px_Grayscale",
+        "lut": "0_LUT_Variant_TEMPLATE_TEX"
+      },
+      "mi": null
+    },
+    "tracer_silent_1p": {
+      "view": "1p",
+      "lifetime": 0.06,
+      "width_m": 0.02,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.4, 0.6],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [],
+      "intensity_cycle": [1, 0.35, 0.15, 0.1],
+      "depth_test": false,
+      "system": "VFX/1PSmokes_Tracers/Tracer_Silencer_1P_VFX",
+      "material": null,
+      "textures": {
+        "profile": "GradientDouble_TEX",
+        "gradient": "Gradient4px_Grayscale",
+        "lut": "0_LUT_Variant_TEMPLATE_TEX"
+      },
+      "mi": "Tracer_Sov_1P_MI"
+    },
+    "tracer_3p": {
+      "view": "3p",
+      "lifetime": 0.05,
+      "width_m": 0.08,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.5, 0.8],
+      "alpha_over_life": "linear_to_zero",
+      "color_scale_over_life": [],
+      "intensity_cycle": [],
+      "depth_test": false,
+      "system": "Tracer_3P_VFX",
+      "material": "VFX/Materials/Tracer3P_MI",
+      "textures": {},
+      "mi": null,
+      "range_m": 1000.0
+    },
+    "prelude_v2": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.015,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [
+        [[15.0, 3.0, 0.3], [1, 1, 1]],
+        [[15.0, 15.0, 15.0], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1, 0.1, 0.02, 0.02],
+      "depth_test": false,
+      "system": "DemonStone/FXC/Chromas/v2/Tracer_1P_DemonStone_V2",
+      "material": "DStone_Tracer_1P_MAT_v2",
+      "textures": {
+        "lut": "DStone_Tracer_LUT_v2"
+      },
+      "mi": null
+    },
+    "prelude_v3": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.015,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [
+        [[15.0, 3.0, 0.3], [1, 1, 1]],
+        [[15.0, 15.0, 15.0], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1, 0.1, 0.02, 0.02],
+      "depth_test": false,
+      "system": "DemonStone/FXC/Chromas/v3/Tracer_1P_DemonStone_v3",
+      "material": "DStone_v3_Tracer_1P_MI",
+      "textures": {
+        "lut": "LUT_DStonev2_BlueSpectrum_TEX_04"
+      },
+      "mi": null
+    },
+    "prelude_v4": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.015,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [
+        [[15.0, 3.0, 0.3], [1, 1, 1]],
+        [[15.0, 15.0, 15.0], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1, 0.1, 0.02, 0.02],
+      "depth_test": false,
+      "system": "_Core/Tracers/Tracer_1P_Demonstone",
+      "material": "DStone_Tracer_1P_MAT",
+      "textures": {
+        "lut": "DStone_Tracer_LUT"
+      },
+      "mi": null
+    },
+    "kuronami_lv2": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.014,
+      "start_color": [10, 10, 10],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [],
+      "intensity_cycle": [1, 0.2, 0.05, 0.05],
+      "depth_test": false,
+      "system": "AK/Ninja/VFX/Particle/MF_VFX/Ninja_AK_Tracer",
+      "material": null,
+      "textures": {
+        "lut": "Ninja_AK_LUT_06_Tex"
+      },
+      "mi": {
+        "name": "Ninja_AK_Tracer_1p_Mat",
+        "exp": 2.5,
+        "mult": 21.72,
+        "power": 1.0,
+        "param": [5.947, 5.279, 30.0]
+      }
+    },
+    "kuronami_v1": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.014,
+      "start_color": [10, 10, 10],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [],
+      "intensity_cycle": [1, 0.2, 0.05, 0.05],
+      "depth_test": false,
+      "system": "Ninja/VFX/Chroma/v1/Ninja_AK_Tracer_1P_VFX",
+      "material": null,
+      "textures": {},
+      "mi": null
+    },
+    "kuronami_v2": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.014,
+      "start_color": [10, 10, 10],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [],
+      "intensity_cycle": [1, 0.2, 0.05, 0.05],
+      "depth_test": false,
+      "system": "Ninja/VFX/Chroma/v2/Ninja_AK_Tracer_1P_VFX",
+      "material": null,
+      "textures": {},
+      "mi": null
+    },
+    "kuronami_v3": {
+      "view": "1p",
+      "lifetime": 0.6,
+      "width_m": 0.014,
+      "start_color": [10, 10, 10],
+      "start_alpha": [0.8, 1.0],
+      "alpha_over_life": "cycle",
+      "color_scale_over_life": [],
+      "intensity_cycle": [1, 0.2, 0.05, 0.05],
+      "depth_test": false,
+      "system": "Ninja/VFX/Chroma/v3/Ninja_AK_Tracer_1P_VFX",
+      "material": null,
+      "textures": {},
+      "mi": null
+    },
+    "sniper_bolt": {
+      "view": "1p",
+      "lifetime": 1.5,
+      "width_m": 0.15,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.2, 0.2],
+      "alpha_over_life": "linear_to_zero",
+      "color_scale_over_life": [
+        [[3000.0, 5.0, 0.0], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1],
+      "depth_test": false,
+      "system": "Trail_TracerSniperBlot_VFX",
+      "material": null,
+      "textures": {},
+      "mi": null
+    },
+    "sniper_lever": {
+      "view": "1p",
+      "lifetime": 1.5,
+      "width_m": 0.15,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.2, 0.2],
+      "alpha_over_life": "linear_to_zero",
+      "color_scale_over_life": [
+        [[3000.0, 5.0, 0.0], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1],
+      "depth_test": false,
+      "system": "Trail_TracerSniperLever_VFX",
+      "material": null,
+      "textures": {},
+      "mi": null,
+      "note": "not exported: reuses the bolt values"
+    },
+    "sniper_outlaw": {
+      "view": "1p",
+      "lifetime": 1.5,
+      "width_m": 0.15,
+      "start_color": [1, 1, 1],
+      "start_alpha": [0.2, 0.2],
+      "alpha_over_life": "linear_to_zero",
+      "color_scale_over_life": [
+        [[3000.0, 5.0, 0.0], [1, 1, 1]]
+      ],
+      "intensity_cycle": [1],
+      "depth_test": false,
+      "system": "DS_Gun_Tracer",
+      "material": null,
+      "textures": {},
+      "mi": null,
+      "note": "not exported: reuses the bolt values"
+    }
+  },
+  "skins": {
+    "prelude-chaos-vandal": {
+      "default": "tracer_1p",
+      "variants": {
+        "prelude-chaos-vandal-standard": "tracer_1p",
+        "prelude-chaos-vandal-green": "prelude_v2",
+        "prelude-chaos-vandal-white": "prelude_v3",
+        "prelude-chaos-vandal-blue": "prelude_v4"
+      }
+    },
+    "kuronami-vandal": {
+      "default": "tracer_1p",
+      "variants": {
+        "kuronami-vandal-standard": "kuronami_lv2",
+        "kuronami-vandal-purple": "kuronami_v1",
+        "kuronami-vandal-white": "kuronami_v2",
+        "kuronami-vandal-black-red": "kuronami_v3"
+      }
+    }
+  }
+}
