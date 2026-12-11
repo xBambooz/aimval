@@ -67,6 +67,12 @@ input.text {
 /* Settings shell */
 /* RmlUi has no calc(); the page is a column and the content takes the rest. */
 body.tb-page { display: flex; flex-direction: column; }
+/* port: app/theme-esports.css es-lobby-fade and es-mr-shade @ e2f5531.
+   RmlUi takes durations in seconds and has no fill-mode or easing keywords
+   beyond its own tween names, so linear is the default and closer curves
+   stand in for the browser ones. */
+@keyframes st-view-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes st-page-in { from { opacity: 0; } to { opacity: 1; } }
 .st-shell {
     display: flex;
     flex-direction: row;
@@ -74,7 +80,19 @@ body.tb-page { display: flex; flex-direction: column; }
     flex: 1 1 0;
     min-height: 0;
     overflow: hidden;
+    animation: st-view-in 0.12s;
 }
+.st-page.st-enter { animation: st-page-in 0.12s; }
+/* port: app/theme-esports.css .hall-root button 100ms linear and .st-tab 150ms @ e2f5531 */
+.st-shell button {
+    transition: background-color 0.1s, color 0.1s, border-color 0.1s;
+}
+.st-shell button.st-tab {
+    transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.st-tab-name, .st-tab-num { transition: color 0.1s; }
+body.es-ui-performance .st-shell,
+body.es-ui-performance .st-page.st-enter { animation: none; }
 /* port: app/theme-esports.css settings rail and page @ e2f5531 */
 .st-rail {
     display: flex;
@@ -737,11 +755,18 @@ button.st-import {
 }
 
 /* VALORANT settings import (openVaim app/valorant-import.css, .es-tool) */
+/* port: app/theme-esports.css .es-tool-shade and .es-tool-in @ e2f5531. */
+@keyframes vi-shade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes vi-tool-in {
+    from { opacity: 0; transform: translateY(18px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0px) scale(1); }
+}
 body.vi-shade {
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 10;
+    animation: vi-shade-in 0.2s;
 }
 .vi-panel {
     display: flex;
@@ -752,6 +777,7 @@ body.vi-shade {
     max-height: 90%;
     border-width: 1px;
     border-top-width: 3px;
+    animation: vi-tool-in 0.32s cubic-out;
 }
 .vi-head {
     display: flex;
@@ -795,7 +821,14 @@ body.vi-shade {
     border-width: 1px;
     text-align: center;
     color: #9aa1ae;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
+.vi-body button {
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+/* port: app/theme-esports.css .es-tool-ask @ e2f5531. Import failures and
+   unsupported-file messages use the same reveal as the upstream status block. */
+.vi-ask { animation: vi-tool-in 0.2s quadratic-out; }
 .vi-drop:hover { color: #fff; border-color: #ff4655; background-color: rgba(255, 70, 85, 0.1); }
 .vi-actions, .vi-accounts, .vi-profile {
     display: flex;

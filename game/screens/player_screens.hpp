@@ -15,6 +15,7 @@
 #include <RmlUi/Core/EventListener.h>
 
 #include <optional>
+#include <array>
 #include <chrono>
 #include <string>
 #include <string_view>
@@ -217,6 +218,10 @@ private:
     std::string sens_other_game_{"cs2"};
     std::string sens_status_;
     std::string sens_edit_target_;
+    // Settings page motion and per-category scroll (screen_settings.cpp)
+    bool settings_enter_{};
+    int settings_scroll_tab_{};
+    std::array<float, 6> settings_scroll_{};
 
     // Crosshair editor state
     std::string xh_scope_{"primary"};
