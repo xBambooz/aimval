@@ -37,19 +37,17 @@ float cascade_shadow(uint index, float3 world, float3 normal) {
     float cosine = saturate(dot(normal, shadowSunDirection.xyz));
     float slope = sqrt(1 - cosine * cosine) / max(cosine, .2);
     float z = c.z - (.00008 + .00006 * slope);
-    static const float2 poisson[25] = {
-        float2(0.00, 0.00), float2(-2.44, 0.52), float2(-0.64, -2.36), float2(-0.13, 2.49), float2(2.48, -0.32),
-        float2(1.21, -1.86), float2(1.80, 1.55), float2(-1.69, -0.96), float2(-1.13, 1.37), float2(1.20, -0.49),
-        float2(0.07, -1.29), float2(0.40, 1.31), float2(-1.38, 0.12), float2(1.13, 0.54), float2(0.92, 2.22),
-        float2(2.15, 0.63), float2(1.92, -1.14), float2(0.38, -2.35), float2(-0.88, -0.88), float2(-1.52, -1.86),
-        float2(-0.38, 0.77), float2(-2.09, -0.32), float2(-1.06, 2.23), float2(-1.92, 1.60), float2(-0.52, 1.75)
+    static const float2 poisson[9] = {
+        float2(0.00, 0.00), float2(-2.20, 0.45), float2(-0.58, -2.15),
+        float2(2.25, -0.30), float2(0.45, 2.20), float2(1.45, 1.40),
+        float2(-1.50, -1.35), float2(1.40, -1.55), float2(-1.45, 1.50)
     };
     float sum = 0;
-    [unroll] for (uint i = 0; i < 25; ++i) {
+    [unroll] for (uint i = 0; i < 9; ++i) {
         sum += cascadeMaps.SampleCmpLevelZero(shadowSampler,
             float3(uv + poisson[i] * cascadeSplits.w, index), z);
     }
-    return sum / 25;
+    return sum / 9;
 }
 
 float sun_shadow(float3 world, float depth, float3 normal) {
