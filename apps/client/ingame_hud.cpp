@@ -1367,6 +1367,20 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                {cx, abilities.charge_top - 26.f * scale},
                                IM_COL32(236, 196, 255, 245), orbs.c_str());
         }
+        const float iso_top = abilities.icon_cy - abilities.icon_size * .5f;
+        if (data.iso_orbs > 0) {
+            const auto orbs = std::format("{} Focus orb{}, {:.1f}s", data.iso_orbs,
+                                          data.iso_orbs == 1 ? "" : "s",
+                                          data.iso_orb_soonest_seconds);
+            draw_centered_text(dl, f_small, 12.f * scale,
+                               {cx, iso_top - 32.f * scale},
+                               IM_COL32(176, 212, 255, 245), orbs.c_str());
+        }
+        if (data.iso_shield) {
+            draw_centered_text(dl, f_small, 12.f * scale,
+                               {cx, iso_top - 16.f * scale},
+                               IM_COL32(176, 212, 255, 245), "Shield");
+        }
         if (data.health || data.armor) {
             const int armor_val = data.armor.value_or(0);
             const auto ar_str = std::format("{}", armor_val);

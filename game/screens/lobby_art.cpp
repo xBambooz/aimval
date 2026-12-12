@@ -350,19 +350,6 @@ std::string map_scene_rel(std::string_view map_id)
     return std::format("aim-maps/{}.cover.webp", map_id);
 }
 
-std::string map_agent_name(std::string_view map_id)
-{
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 12> agents{{
-        {"ascent", "astra"}, {"bonsai", "jett"}, {"triad", "sage"}, {"plummet", "sova"},
-        {"jam", "viper"}, {"infinity", "omen"}, {"rook", "chamber"}, {"duality", "raze"},
-        {"juliett", "neon"}, {"pitt", "harbor"}, {"port", "killjoy"}, {"canyon", "breach"},
-    }};
-    for (const auto& [k, v] : agents) {
-        if (k == map_id) return std::string(v);
-    }
-    return {};
-}
-
 std::string safe_key(std::string_view sv)
 {
     std::string out;
@@ -402,6 +389,24 @@ void draw_cover_crop(Canvas& dst, const av::assets::TextureMip& src, float obj_y
 }
 
 } // namespace
+
+std::string picker_agent_name(std::string_view map_id)
+{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 12> agents{{
+        {"ascent", "astra"}, {"bonsai", "jett"}, {"triad", "sage"}, {"plummet", "sova"},
+        {"jam", "viper"}, {"infinity", "omen"}, {"rook", "chamber"}, {"duality", "raze"},
+        {"juliett", "neon"}, {"pitt", "harbor"}, {"port", "killjoy"}, {"canyon", "breach"},
+    }};
+    for (const auto& [k, v] : agents) {
+        if (k == map_id) return std::string(v);
+    }
+    return {};
+}
+
+std::string picker_scene_cache_name(std::string_view map_id, std::uint64_t input_hash)
+{
+    return std::format("scene_{}_{:016x}_v3.png", safe_key(map_id.empty() ? "all" : map_id), input_hash);
+}
 
 fs::path lobby_cache_dir()
 {
@@ -922,7 +927,36 @@ std::string ensure_picker_scene_png(
     std::string_view map_id)
 {
     const std::string key = safe_key(map_id.empty() ? "all" : map_id);
-    const std::string fname = std::format("scene_{}_v1.png", key);
+    const auto layers = av::FileLayers::upward(data_root);
+    const std::string agent = picker_agent_name(key);
+
+    // The composite is invalidated by layout changes and by either source file so a
+    // cache written before the foreground existed is rebuilt on the next launch.
+    const auto fingerprint = [&layers](std::string_view rel, std::uint64_t h) {
+        h = fnv1a_bytes(rel, h);
+        const auto resolved = layers.resolve(rel);
+        std::error_code error;
+        if (!resolved) {
+            h = fnv1a_val(std::uint64_t{0}, h);
+            h = fnv1a_val(std::int64_t{0}, h);
+            return h;
+        }
+        const auto size = fs::file_size(*resolved, error);
+        h = fnv1a_val(error ? std::uint64_t{0} : static_cast<std::uint64_t>(size), h);
+        error.clear();
+        const auto stamp = fs::last_write_time(*resolved, error);
+        h = fnv1a_val(error ? std::int64_t{0}
+                            : static_cast<std::int64_t>(stamp.time_since_epoch().count()),
+                      h);
+        return h;
+    };
+    std::uint64_t input_hash = fnv1a_bytes("picker-scene-layout-v3", 14695981039346656037ULL);
+    input_hash = fingerprint(map_scene_rel(key), input_hash);
+    input_hash = agent.empty()
+        ? fnv1a_bytes("no-agent", input_hash)
+        : fingerprint(std::format("local/loading/agents/{}.webp", agent), input_hash);
+
+    const std::string fname = picker_scene_cache_name(key, input_hash);
     const fs::path out = cache_dir / fname;
     if (png_signature_ok(out)) {
         return "lobby-cache/" + fname;
@@ -931,21 +965,20 @@ std::string ensure_picker_scene_png(
     constexpr int W = 1660;
     constexpr int H = 1020;
     Canvas cv(W, H, {0x10, 0x13, 0x1a, 255});
-    const auto layers = av::FileLayers::upward(data_root);
     if (const auto tex = load_image_from_layers(layers, map_scene_rel(key))) {
         if (!tex->mips.empty()) {
             draw_cover_crop(cv, tex->mips.front(), key == "duel" ? 0.15f : 0.48f);
         }
     }
-    const std::string agent = map_agent_name(key);
     if (!agent.empty()) {
         if (const auto atex = load_image_from_layers(layers, std::format("local/loading/agents/{}.webp", agent))) {
             if (!atex->mips.empty() && atex->mips.front().height > 0) {
                 const auto& mip = atex->mips.front();
-                const float dst_h = H * 0.96f;
+                // Upstream .es-ml-scene img: right -12%, bottom -20%, height 112%.
+                const float dst_h = H * 1.12f;
                 const float dst_w = dst_h * static_cast<float>(mip.width) / static_cast<float>(mip.height);
-                const float x0 = static_cast<float>(W) - dst_w * 0.88f;
-                const float y0 = static_cast<float>(H) - dst_h * 0.88f;
+                const float x0 = W * 1.12f - dst_w;
+                const float y0 = H * 1.20f - dst_h;
                 const int ix0 = std::max(0, static_cast<int>(std::floor(x0)));
                 const int ix1 = std::min(W - 1, static_cast<int>(std::ceil(x0 + dst_w)));
                 const int iy0 = std::max(0, static_cast<int>(std::floor(y0)));

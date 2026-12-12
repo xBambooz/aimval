@@ -9,6 +9,7 @@
 #include "creator_map.hpp"
 #include "i18n.hpp"
 #include "lobby_art.hpp"
+#include "lobby_motion.hpp"
 #include "menus.hpp"
 #include "valorant_preview.hpp"
 
@@ -16,6 +17,8 @@
 
 #include <optional>
 #include <chrono>
+#include <cstdint>
+#include <future>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -60,6 +63,14 @@ private:
     void lobby_load_state();
     void update_lobby();
     void fit_lobby_scene();
+    void update_lobby_motion(double now);
+    void lobby_motion_reset();
+    bool dismiss_lobby_overlay();
+    void start_lobby_picker_close();
+    void request_lobby_scene(std::string id);
+    void pump_lobby_scene(double now);
+    void show_lobby_scene(std::string id, std::string src, double now);
+    void update_lobby_caption(std::string_view id);
     void update_playlists();
     bool handle_playlist_action(const std::string& action, Rml::Element* element);
     bool handle_playlist_input(Rml::Element* element, bool commit);
@@ -82,6 +93,7 @@ private:
     void update_duel_lobby();
     void send_lobby_chat();
     void update_loading();
+    void tick_loading_motion();
     void update_servers();
     void update_settings();
     void update_collection();
@@ -157,6 +169,12 @@ private:
     std::string room_status_;
     std::filesystem::path data_;
 
+    // Loading motion. The sweep advances on the wall clock, like the upstream CSS
+    // animation, so a long load between presents skips ahead instead of stalling.
+    std::chrono::steady_clock::time_point loading_started_at_{};
+    std::string loading_destination_;
+    bool loading_motion_started_{};
+
     // S13 Training lobby state
     LobbyPlaylistsHook lobby_playlists_;
     std::vector<av::sim::Playlist> playlists_;
@@ -203,6 +221,35 @@ private:
     std::vector<av::sim::LobbyDrillGroup> lobby_groups_;
     std::unordered_map<std::string, av::sim::DrillFile> lobby_scene_cache_;
     std::vector<av::sim::DrillHistory::RunSummary> lobby_capture_runs_;
+
+    // Home map picker motion, crossfade and asynchronous scene preparation.
+    struct LobbySceneLoad {
+        std::string id;
+        std::string src;
+        std::uint64_t request{};
+    };
+    lobby_motion::Eased lobby_wipe_;
+    lobby_motion::Eased lobby_caption_;
+    lobby_motion::Eased lobby_scene_fade_;
+    lobby_motion::Eased lobby_stats_fade_;
+    lobby_motion::Eased lobby_stats_panel_;
+    lobby_motion::Eased lobby_chevron_;
+    lobby_motion::Eased lobby_nav_fade_;
+    std::vector<lobby_motion::Eased> lobby_band_weights_;
+    std::vector<std::string> lobby_band_labels_;
+    lobby_motion::RequestGate lobby_scene_gate_;
+    lobby_motion::SceneQueue lobby_scene_queue_;
+    std::future<LobbySceneLoad> lobby_scene_future_;
+    std::string lobby_scene_shown_;
+    std::string lobby_scene_next_id_;
+    std::string lobby_scene_next_src_;
+    std::string lobby_committed_scene_id_{"all"};
+    double lobby_motion_now_{};
+    double lobby_picker_opened_{};
+    bool lobby_picker_visible_{};
+    bool lobby_picker_closing_{};
+    bool lobby_nav_fade_pending_{};
+    bool lobby_motion_enabled_{true};
 
     I18nCatalog i18n_;
     CollectionCatalog catalog_;
