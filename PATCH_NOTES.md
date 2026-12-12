@@ -2,6 +2,8 @@
 
 ## Next release
 
+## 0.1.1
+
 - Reloads blend back to the moving idle pose. Interruptions cancel the transition.
 - Losing focus clears held input and queued mouse movement. Explicit startup options take precedence over saved settings.
 - Timed drill records count successful clears only. Results show the best time or score for each rank.
@@ -22,3 +24,4 @@
 - Duels spawn on the floor and map surfaces no longer flicker.
 - Announcer calls five scenes left and win streaks.
 - A notice in the menus when a new version is ready to install.
+
