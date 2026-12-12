@@ -331,6 +331,78 @@ TEST_CASE("Lobby scene reveal follows the picker edge for touch and reversal")
     CHECK(narrow.bottom == doctest::Approx(rest_bottom));
 }
 
+TEST_CASE("Lobby intro holds the scene wipe until the first preview is prepared")
+{
+    using namespace aimval::lobby_motion;
+    Intro intro;
+    intro.open(0.0, false, true);
+
+    // The fan starts at once, but a cold scene leaves the wipe and the lobby alone.
+    CHECK(intro.fan_at(0.0) == doctest::Approx(0.0));
+    CHECK(intro.scene_at(0.0) == doctest::Approx(0.0));
+    const double fan_mid = intro.fan_at(0.2);
+    CHECK(fan_mid > 0.0);
+    CHECK(fan_mid < 1.0);
+    CHECK(intro.scene_at(0.2) == doctest::Approx(0.0));
+    CHECK(intro.fan_at(picker_wipe) == doctest::Approx(1.0));
+
+    // Only the first prepared scene may start the wipe, and it starts once.
+    CHECK(intro.start_scene(0.30, true));
+    CHECK_FALSE(intro.start_scene(0.31, true));
+    CHECK(intro.scene_at(0.30) == doctest::Approx(0.0));
+    CHECK(intro.scene_at(0.30 + picker_wipe) == doctest::Approx(1.0));
+
+    // A warm scene joins the fan at open time.
+    Intro warm;
+    warm.open(1.0, true, true);
+    CHECK(warm.scene_at(1.0) == doctest::Approx(0.0));
+    CHECK(warm.scene_at(1.0 + picker_wipe) == doctest::Approx(1.0));
+    CHECK_FALSE(warm.start_scene(1.5, true));
+}
+
+TEST_CASE("Lobby intro reverses from the displayed value and settles after cancel")
+{
+    using namespace aimval::lobby_motion;
+    Intro intro;
+    intro.open(0.0, false, true);
+    const double fan_shown = intro.fan_at(0.2);
+    intro.close(0.2, true);
+    CHECK(intro.fan_at(0.2) == doctest::Approx(fan_shown));
+    CHECK(intro.scene_at(0.2) == doctest::Approx(0.0));
+    CHECK_FALSE(intro.settled_closed(0.2));
+
+    // Repeating the cancel every frame must not restart the reversal.
+    intro.close(0.3, true);
+    CHECK(intro.settled_closed(0.2 + picker_wipe + 0.01));
+    CHECK(intro.fan_at(0.2 + picker_wipe) == doctest::Approx(0.0));
+
+    // Cancelling after the scene is up reverses both layers from their values.
+    Intro open;
+    open.open(1.0, true, true);
+    const double scene_shown = open.scene_at(1.2);
+    open.close(1.2, true);
+    CHECK(open.scene_at(1.2) == doctest::Approx(scene_shown));
+    CHECK_FALSE(open.settled_closed(1.2));
+    CHECK(open.settled_closed(1.2 + picker_wipe + 0.01));
+}
+
+TEST_CASE("Lobby intro with reduced motion reaches the same final state immediately")
+{
+    using namespace aimval::lobby_motion;
+    Intro intro;
+    intro.open(0.0, false, false);
+    CHECK(intro.fan_at(0.0) == doctest::Approx(1.0));
+    CHECK(intro.scene_at(0.0) == doctest::Approx(0.0));
+
+    CHECK(intro.start_scene(0.1, false));
+    CHECK(intro.scene_at(0.1) == doctest::Approx(1.0));
+
+    intro.close(0.2, false);
+    CHECK(intro.settled_closed(0.2));
+    CHECK(intro.fan_at(0.2) == doctest::Approx(0.0));
+    CHECK(intro.scene_at(0.2) == doctest::Approx(0.0));
+}
+
 TEST_CASE("Lobby scene queue coalesces hover storms and survives reset")
 {
     using namespace aimval::lobby_motion;
