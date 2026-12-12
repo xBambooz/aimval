@@ -1,4 +1,5 @@
 #include "drill_draw.hpp"
+#include "av/core/log.hpp"
 #include "../installer_common/theme.hpp"
 
 #include <charconv>
@@ -374,6 +375,11 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
     : device_(device), smoke_draw_(device, av::pack_root(root)), agents_(device, root),
       corpse_puck_(device, root), ground_shadows_(root)
 {
+    try {
+        contrail_vfx_.emplace(device, root);
+    } catch (const std::exception& e) {
+        av::log(av::LogLevel::warning, std::string("contrail vfx off: ") + e.what());
+    }
     const auto vs = compile("vs", "vs_5_0");
     const auto ps = compile("ps", "ps_5_0");
     const auto ao_vs = compile("screen_vs", "vs_5_0");
@@ -897,7 +903,13 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
         tracer_mesh_.push_back({{float(p.x), float(p.y), float(p.z)},
                                 {float(color.x), float(color.y), float(color.z), alpha}});
     };
+    std::vector<ContrailTrail> contrails;
     for (const auto& tracer : tracers) {
+        if (tracer.contrail) {
+            contrails.push_back({tracer.start, tracer.end, tracer.seconds, tracer.contrail_hit,
+                                 static_cast<ContrailKind>(tracer.contrail)});
+            continue;
+        }
         auto start = tracer.start;
         auto end = tracer.end;
         Vec3 color{1, .72, .35};
@@ -1096,6 +1108,9 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
         draw_geometry(context, target, depth, width, height, camera, true, false,
                       &tracer_mesh_, true);
         tracer_mesh_.clear();
+    }
+    if (contrail_vfx_ && contrail_vfx_->ready() && !contrails.empty()) {
+        contrail_vfx_->draw(context, target, depth, width, height, camera, contrails, seconds);
     }
     draw_impact_sprites(context, target, depth, width, height, camera, seconds, decals,
                         active_bursts);
