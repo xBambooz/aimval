@@ -466,7 +466,7 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
     depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     depth.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
     require(device->CreateDepthStencilState(&depth, &effect_depth_), "Create drill effects depth");
-    // Valorant default tracers set bDisableDepthTest, so the tracer pass ignores depth entirely.
+    // Only the first-person material disables depth testing.
     D3D11_DEPTH_STENCIL_DESC tracer_depth{};
     tracer_depth.DepthEnable = FALSE;
     require(device->CreateDepthStencilState(&tracer_depth, &tracer_depth_),
@@ -940,13 +940,12 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
             if (age < 0 || age >= lifetime) continue;
             const auto delta = end - start;
             if (glm::length(delta) < .001) continue;
-            const auto scale = tracer_color_at(style, age);
-            color = Vec3(style.start_color[0] * scale[0], style.start_color[1] * scale[1],
-                         style.start_color[2] * scale[2]) * std::max(style.multiplier, .0001);
-            color = Vec3(tonemap_tracer(color.x), tonemap_tracer(color.y),
-                         tonemap_tracer(color.z));
+            const auto scale = tracer_beam_color(style, age);
+            color = Vec3(tonemap_tracer(scale[0]), tonemap_tracer(scale[1]),
+                         tonemap_tracer(scale[2]));
             half_width = style.width * .5;
-            opacity = std::clamp(tracer.alpha_scale * float(tracer_alpha_at(style, age)), 0.f, 1.f);
+            opacity = std::clamp(tracer.alpha_scale * float(tracer_alpha_at(style, age)) *
+                                     float(tracer_presentation_alpha(style, age)), 0.f, 1.f);
         }
         if (tracer.look) {
             const auto& look = *tracer.look;
@@ -967,6 +966,7 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
             half_width = look.width * .5;
             opacity = float(segment.opacity);
         }
+        if (opacity <= 0.f) continue;
         const auto side = glm::cross(end - start, eye - start);
         if (glm::dot(side, side) < 1e-10) {
             continue;
@@ -996,6 +996,10 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
             continue;
         }
         if (profiled) {
+            const auto beam_vertex = [&](const Vec3& p, const Vec3& c, float a) {
+                if (tracer.style->depth_test) vertex(p, c, a);
+                else tracer_vertex(p, c, a);
+            };
             // GradientDouble profile: soft edges across the beam, no taper along it.
             constexpr int columns = 6;
             const auto normal = glm::normalize(side);
@@ -1010,12 +1014,12 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                 const Vec3 p2 = end + normal * (half_width * b);
                 const Vec3 p3 = end + normal * (half_width * a);
                 const float a0 = opacity * weight(a), a1 = opacity * weight(b);
-                tracer_vertex(p0, color, a0);
-                tracer_vertex(p1, color, a1);
-                tracer_vertex(p2, color, a1);
-                tracer_vertex(p0, color, a0);
-                tracer_vertex(p2, color, a1);
-                tracer_vertex(p3, color, a0);
+                beam_vertex(p0, color, a0);
+                beam_vertex(p1, color, a1);
+                beam_vertex(p2, color, a1);
+                beam_vertex(p0, color, a0);
+                beam_vertex(p2, color, a1);
+                beam_vertex(p3, color, a0);
             }
             continue;
         }
@@ -1120,7 +1124,8 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     if (!mesh_.empty()) {
         draw_geometry(context, target, depth, width, height, camera, true);
     }
-    // Default tracers match bDisableDepthTest: after the other translucents, depth ignored.
+    // First-person default tracers match bDisableDepthTest: after the other translucents,
+    // depth ignored. Third-person beams joined the depth-tested mesh above.
     if (!tracer_mesh_.empty()) {
         draw_geometry(context, target, depth, width, height, camera, true, false,
                       &tracer_mesh_, true);

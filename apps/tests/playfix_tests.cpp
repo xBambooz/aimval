@@ -897,6 +897,95 @@ TEST_CASE("Default tracers give enemies the 3P look whatever the local skin")
     CHECK(effects.tracers().empty());
 }
 
+TEST_CASE("tracer presentation fades long flat first-person beams")
+{
+    const auto catalog = TracerCatalog::load(source / "data/tracers/tracers.json");
+    const auto* vandal = catalog.weapon_style("vandal");
+    REQUIRE(vandal);
+    REQUIRE(tracer_presentation_fade(*vandal));
+    // Emission, mid fade, the 100 ms window end and past it stay on the catalog lifetime.
+    CHECK(tracer_presentation_alpha(*vandal, 0) == doctest::Approx(1));
+    CHECK(tracer_presentation_alpha(*vandal, .05) == doctest::Approx(.5));
+    CHECK(tracer_presentation_alpha(*vandal, .099) < .01);
+    CHECK(tracer_presentation_alpha(*vandal, .1) == doctest::Approx(0));
+    CHECK(tracer_presentation_alpha(*vandal, .4) == doctest::Approx(0));
+    CHECK(vandal->lifetime == doctest::Approx(.6));
+    CHECK(TracerCatalog::intensity(*vandal, 1) == doctest::Approx(.1));
+    // Existing skin variants fade with the same window.
+    const auto* prelude = catalog.skin_style("prelude-chaos-vandal-white", "vandal");
+    REQUIRE(prelude);
+    CHECK(tracer_presentation_fade(*prelude));
+    const auto* kuronami = catalog.skin_style("kuronami-vandal-standard", "vandal");
+    REQUIRE(kuronami);
+    CHECK(tracer_presentation_fade(*kuronami));
+    // Short silenced, sniper and third-person looks keep their own alpha.
+    const auto* silent = catalog.find("tracer-silent-1p");
+    REQUIRE(silent);
+    CHECK_FALSE(tracer_presentation_fade(*silent));
+    CHECK(tracer_presentation_alpha(*silent, .03) == doctest::Approx(1));
+    const auto* sniper = catalog.find("sniper-bolt-1p");
+    REQUIRE(sniper);
+    CHECK_FALSE(tracer_flat_alpha(*sniper));
+    CHECK_FALSE(tracer_presentation_fade(*sniper));
+    const auto* enemy = catalog.enemy_style();
+    REQUIRE(enemy);
+    CHECK_FALSE(tracer_presentation_fade(*enemy));
+    CHECK(tracer_presentation_alpha(*enemy, .05) == doctest::Approx(1));
+    CHECK(DrillShotEffects::tracer_lifetime == doctest::Approx(.1));
+}
+
+TEST_CASE("tracer third-person defaults enable depth testing")
+{
+    const auto catalog = TracerCatalog::load(source / "data/tracers/tracers.json");
+    const auto* enemy = catalog.enemy_style();
+    REQUIRE(enemy);
+    CHECK(enemy->view_3p);
+    CHECK(enemy->depth_test);
+    // First-person defaults stay in the depth-disabled pass.
+    const auto* vandal = catalog.weapon_style("vandal");
+    REQUIRE(vandal);
+    CHECK_FALSE(vandal->depth_test);
+    const TracerCatalog builtin;
+    REQUIRE(builtin.enemy_style());
+    CHECK(builtin.enemy_style()->depth_test);
+}
+
+TEST_CASE("tracer beam color applies the start color once")
+{
+    const auto catalog = TracerCatalog::load(source / "data/tracers/tracers.json");
+    const auto* kuronami = catalog.skin_style("kuronami-vandal-standard", "vandal");
+    REQUIRE(kuronami);
+    const auto scale = tracer_color_at(*kuronami, 0);
+    CHECK(scale[0] == doctest::Approx(kuronami->start_color[0]));
+    CHECK(scale[1] == doctest::Approx(kuronami->start_color[1]));
+    const auto color = tracer_beam_color(*kuronami, 0);
+    CHECK(color[0] == doctest::Approx(scale[0] * kuronami->multiplier));
+    CHECK(color[1] == doctest::Approx(scale[1] * kuronami->multiplier));
+    CHECK(color[2] == doctest::Approx(scale[2] * kuronami->multiplier));
+}
+
+TEST_CASE("tracer stop drops stopped beams but keeps other effects")
+{
+    DrillShotEffects effects;
+    effects.load_tracers(source / "data/tracers/tracers.json");
+    PelletResult pellet;
+    pellet.direction = {0, 0, -1};
+    pellet.range = 40;
+    WallImpact hole;
+    hole.point = {0, 0, -2};
+    hole.normal = {0, 0, 1};
+    pellet.holes.push_back(hole);
+    effects.add(std::span(&pellet, 1), {}, .5, false, {}, "vandal", "default", 0, 0);
+    effects.confirm_hit({0, 1, -2}, HitZone::head, pellet.direction, true, .5, 42);
+    REQUIRE(effects.tracers().size() == 1);
+    REQUIRE(effects.decals().size() == 1);
+    REQUIRE(effects.bursts().size() == 1);
+    effects.stop_tracers();
+    CHECK(effects.tracers().empty());
+    CHECK(effects.decals().size() == 1);
+    CHECK(effects.bursts().size() == 1);
+}
+
 TEST_CASE("Shooting error graph keeps the latest 30 shots and steps the scale")
 {
     ShotErrorGraph graph;
