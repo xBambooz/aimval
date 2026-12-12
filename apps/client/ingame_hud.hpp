@@ -188,6 +188,9 @@ struct IngameHudData {
     std::vector<WeaponSlotHud> weapons;
     double hud_time_seconds{};
     double last_slot_change_seconds{-10.0};
+    // Bound Use key and rope prompt, empty when no grab or drop is available.
+    std::string rope_key;
+    std::string rope_action;
 };
 
 // In-game HUD: top-left centred minimap (from content/maps/<id>.pack), top-center

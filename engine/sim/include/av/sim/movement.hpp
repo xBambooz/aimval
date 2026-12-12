@@ -21,6 +21,7 @@ enum class MoveButton : std::uint32_t {
     jump = 1u << 0, // A jump edge, valid for this tick only.
     crouch = 1u << 1,
     walk = 1u << 2,
+    use = 1u << 3, // Held: grab a rope, or let go after the minimum attach time.
 };
 
 struct ViewAngles {
@@ -35,6 +36,7 @@ struct MovementInput {
     bool jump = false;
     bool crouch = false;
     bool walk = false;
+    bool use = false;
 };
 
 struct PlayerState {
@@ -51,9 +53,25 @@ struct PlayerState {
     std::int8_t hitTagType = -1; // -1 none, 0 heavy, 1 light/far-shotgun, 2 wallpen.
     double hitTagElapsed = 0;
     bool inKillVolume = false;
+    // Rope traversal, ported from openVaim CnrSARj_.js: ropeT is metres along the cable,
+    // ropeOx/Oy/Oz is the player's lateral offset that decays back onto it.
+    int ropeIndex = -1;
+    double ropeT = 0;
+    double ropeSpeed = 0;
+    double ropeOffsetX = 0, ropeOffsetY = 0, ropeOffsetZ = 0, ropePull = 0;
+    // Ticks since the last detach. Spawn starts past every gate so a fresh player can grab.
+    int ropeTicks = 1 << 24;
     // Set by the last movement step for ability wall handling.
     bool hitWall = false;
     Vec3 wallNormal{};
+};
+
+// What the HUD needs to draw the rope prompt. label points into the collision world.
+struct RopeHint {
+    bool available = false;
+    bool attached = false;
+    bool canDetach = false;
+    std::string_view label;
 };
 
 // VALORANT ForceModule_Tag_{Heavy,lIGHT,WallPen} curves (duration, start, startTangent, endTangent).
@@ -133,6 +151,9 @@ public:
               MovementModifiers modifiers) const;
     [[nodiscard]] MovementPose interpolate(const PlayerState& previous, const PlayerState& current,
                                             double alpha) const;
+    // Nearest rope the player could grab, or the rope already held, for the HUD prompt.
+    [[nodiscard]] RopeHint rope_hint(const PlayerState&, const CollisionWorld&,
+                                     const MovementInput&) const;
 
 private:
     struct Mode {
@@ -151,6 +172,13 @@ private:
     };
 
     MovementRules() = default;
+    struct RopeTarget {
+        int index = -1;
+        double along = 0;
+    };
+    [[nodiscard]] RopeTarget nearest_rope(const PlayerState&, std::span<const MapRope>,
+                                          const MovementInput&) const;
+    [[nodiscard]] bool rope_step(PlayerState&, const MovementInput&, const CollisionWorld&) const;
     static double curve(std::span<const Key> keys, double time);
     double speed_cap(const Mode& mode, double multiplier) const;
     void ground_velocity(PlayerState& player, Vec3 wish, bool moving, const Mode& mode,

@@ -108,7 +108,7 @@ LRESULT CALLBACK menu_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp,
     return DefSubclassProc(window, msg, wp, lp);
 }
 
-std::string key_name(unsigned vk)
+std::string bound_key_name(unsigned vk)
 {
     switch (vk) {
     case 0: return "Unbound";
@@ -126,6 +126,8 @@ std::string key_name(unsigned vk)
     return GetKeyNameTextA(code, name, sizeof(name)) ? name : std::to_string(vk);
 }
 }
+
+std::string key_name(unsigned vk) { return bound_key_name(vk); }
 
 bool Menus::button(const char* text, float width, bool primary)
 {
@@ -964,7 +966,7 @@ void Menus::keybinds()
             const auto& keys = settings_.binds.at(action);
             const auto vk = slot < keys.size() ? keys[slot].get<unsigned>() : 0;
             const auto name = binding_ == action && slot == bind_slot_ ? "Press a key" :
-                key_name(vk);
+                bound_key_name(vk);
             if (button((name + "###key").c_str(), 136)) {
                 binding_ = action;
                 bind_slot_ = slot;

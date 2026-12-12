@@ -70,6 +70,8 @@ public:
     [[nodiscard]] av::ViewmodelInput weapon_view() const;
     [[nodiscard]] av::ViewmodelInput weapon_view(double alpha) const;
     [[nodiscard]] std::optional<av::net::RemoteView> remote_view() const;
+    // The opponent's hand grip on a map rope, when the latest snapshot has them attached.
+    [[nodiscard]] std::optional<av::sim::Vec3> rope_grip() const;
     [[nodiscard]] SessionPresentation presentation(
         const av::MapCamera&, const std::optional<av::net::RemoteView>&) const;
     [[nodiscard]] double seconds() const { return tick_ * av::sim::tick_seconds; }
@@ -269,6 +271,9 @@ private:
     std::uint32_t hit_audio_shot_{};
     bool hit_audio_head_{};
     std::uint32_t audio_generation_{};
+    // Scene smoke form tick per scene slot, so each smoke sounds once; reset per round.
+    std::array<std::uint32_t, av::net::maxSceneSmokes> scene_smoke_form_{};
+    std::uint32_t scene_smoke_round_{};
     std::optional<av::net::Tick> countdown_second_;
     bool fight_cue_played_{}, result_cue_played_{};
     DuelAnnouncer announcer_;

@@ -371,7 +371,8 @@ XMFLOAT4X4 camera_view_projection(const av::MapCamera& camera, unsigned width, u
 }
 
 DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
-    : device_(device), agents_(device, root), corpse_puck_(device, root), ground_shadows_(root)
+    : device_(device), smoke_draw_(device, av::pack_root(root)), agents_(device, root),
+      corpse_puck_(device, root), ground_shadows_(root)
 {
     const auto vs = compile("vs", "vs_5_0");
     const auto ps = compile("ps", "ps_5_0");
@@ -730,7 +731,7 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                      std::uint64_t effects_epoch, std::span<const HeadWallLine> head_wall_lines,
                      double player_floor, std::span<const CloudburstVisual> clouds,
                      std::span<const av::sim::IsoOrb> iso_orbs,
-                     double agent_seconds)
+                     double agent_seconds, std::span<const RopeVisual> ropes)
 {
     update_blood_emitters(seconds, camera, blood_impacts, effects_epoch);
     std::span<const DrillHitBurst> active_bursts = bursts;
@@ -802,6 +803,43 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                 ring(r, i);
                 ring(r + 1, i + 1);
                 ring(r + 1, i);
+            }
+        }
+    }
+    if (!ropes.empty()) {
+        // Camera facing ribbons over the map rope, so the deformed cable reads as a cable.
+        const Vec3 eye{camera.eye[0], camera.eye[1], camera.eye[2]};
+        const auto raw = av::map_forward(camera.yaw, camera.pitch);
+        const Vec3 forward{raw[0], raw[1], raw[2]};
+        const double tan_y = std::tan(camera.fov_16_9 * std::numbers::pi / 360) * 9 / 16;
+        constexpr double edge_pixels = 6.5, core_pixels = 3.5;
+        const Vec3 core{.46, .39, .29}, edge{.20, .16, .11};
+        for (const auto& rope : ropes) {
+            for (std::size_t i = 0; i + 1 < rope.points.size(); ++i) {
+                const Vec3& a = rope.points[i];
+                const Vec3& b = rope.points[i + 1];
+                const Vec3 delta = b - a;
+                if (glm::length(delta) < 1e-5) continue;
+                const Vec3 mid = (a + b) * .5;
+                auto side = glm::cross(delta, mid - eye);
+                const double side_length = glm::length(side);
+                if (side_length < 1e-9) continue;
+                side /= side_length;
+                const auto offset = [&](const Vec3& point, double pixels) {
+                    return side * (std::max(.1, glm::dot(point - eye, forward)) * tan_y
+                                   * pixels / 1080);
+                };
+                const auto ribbon = [&](double pixels, const Vec3& color, float alpha) {
+                    const auto u = offset(a, pixels), v = offset(b, pixels);
+                    vertex(a - u, color, alpha);
+                    vertex(b - v, color, alpha);
+                    vertex(b + v, color, alpha);
+                    vertex(a - u, color, alpha);
+                    vertex(b + v, color, alpha);
+                    vertex(a + u, color, alpha);
+                };
+                ribbon(edge_pixels, edge, .9f);
+                ribbon(core_pixels, core, 1.f);
             }
         }
     }
@@ -1068,7 +1106,18 @@ void DrillDraw::draw_clouds(ID3D11DeviceContext* context, ID3D11RenderTargetView
                             ID3D11DepthStencilView* depth, unsigned width, unsigned height,
                             const av::MapCamera& camera, std::span<const CloudburstVisual> clouds)
 {
-    if (clouds.empty() || !cloud_textures_[0] || !cloud_textures_[1]) return;
+    if (clouds.empty()) return;
+    std::vector<CloudburstVisual> smokes;
+    std::vector<CloudburstVisual> spheres;
+    for (const auto& cloud : clouds) {
+        const int agent = int(cloud.tint) - 1;
+        if (agent >= 0 && smoke_draw_.available(agent)) smokes.push_back(cloud);
+        else spheres.push_back(cloud);
+    }
+    if (!smokes.empty()) {
+        smoke_draw_.draw(context, target, depth, width, height, camera, smokes);
+    }
+    if (spheres.empty() || !cloud_textures_[0] || !cloud_textures_[1]) return;
     struct Constants {
         XMFLOAT4X4 camera;
         std::array<float, 4> center_radius, eye_time, params;
@@ -1093,7 +1142,7 @@ void DrillDraw::draw_clouds(ID3D11DeviceContext* context, ID3D11RenderTargetView
     context->PSSetShaderResources(0, 2, textures);
     context->VSSetSamplers(0, 1, cloud_sampler_.GetAddressOf());
     context->PSSetSamplers(0, 1, cloud_sampler_.GetAddressOf());
-    for (const auto& cloud : clouds) {
+    for (const auto& cloud : spheres) {
         constants.center_radius = {float(cloud.position.x), float(cloud.position.y),
                                    float(cloud.position.z), float(cloud.radius)};
         constants.eye_time = {camera.eye[0], camera.eye[1], camera.eye[2], float(cloud.age)};

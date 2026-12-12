@@ -190,8 +190,55 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
                             {pt[0].get<double>(), pt[1].get<double>(), pt[2].get<double>()});
                     }
                 }
+                if (entry.contains("label") && entry["label"].is_string()) {
+                    rope.label = entry["label"].get<std::string>();
+                }
+                if (entry.contains("interactionPoints") && entry["interactionPoints"].is_array()) {
+                    for (const auto& pt : entry["interactionPoints"]) {
+                        if (pt.is_array() && pt.size() >= 3) {
+                            rope.usePath.push_back(
+                                {pt[0].get<double>(), pt[1].get<double>(), pt[2].get<double>()});
+                        }
+                    }
+                }
                 if (entry.contains("tuning") && entry["tuning"].is_object()) {
-                    rope.runSpeed = entry["tuning"].value("runSpeed", 675.0);
+                    const auto& tuning = entry["tuning"];
+                    rope.runSpeed = tuning.value("runSpeed", rope.runSpeed);
+                    rope.walkSpeed = tuning.value("walkSpeed", rope.walkSpeed);
+                    rope.accel = tuning.value("accelerationForce", rope.accel);
+                    rope.braking = tuning.value("brakingForce", rope.braking);
+                    rope.lateral = tuning.value("lateralForce", rope.lateral);
+                    rope.useDistance = tuning.value("useDistance", rope.useDistance);
+                    rope.minAttachSeconds = tuning.value("minimumAttachTime", rope.minAttachSeconds);
+                    rope.minDetachSeconds = tuning.value("minimumDetachTime", rope.minDetachSeconds);
+                    rope.detachAnywhere = tuning.value("allowDetachAnywhere", rope.detachAnywhere);
+                }
+                if (entry.contains("attachVolume") && entry["attachVolume"].is_object()) {
+                    const auto& volume = entry["attachVolume"];
+                    auto& target = rope.attachVolume;
+                    if (volume.contains("center") && volume["center"].is_array()) {
+                        const auto& c = volume["center"];
+                        if (c.size() >= 3) target.center = {c[0].get<double>(), c[1].get<double>(),
+                                                            c[2].get<double>()};
+                    }
+                    if (volume.contains("half") && volume["half"].is_array()) {
+                        const auto& h = volume["half"];
+                        if (h.size() >= 3) target.half = {h[0].get<double>(), h[1].get<double>(),
+                                                          h[2].get<double>()};
+                    }
+                    if (volume.contains("axes") && volume["axes"].is_array()) {
+                        const auto& axes = volume["axes"];
+                        if (axes.size() >= 3) {
+                            for (std::size_t axis = 0; axis < 3; ++axis) {
+                                const auto& row = axes[axis];
+                                if (row.is_array() && row.size() >= 3) {
+                                    target.axes[axis] = {row[0].get<double>(), row[1].get<double>(),
+                                                         row[2].get<double>()};
+                                }
+                            }
+                        }
+                    }
+                    target.valid = true;
                 }
                 if (rope.points.size() >= 2) {
                     world.ropes_.push_back(std::move(rope));

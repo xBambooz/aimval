@@ -40,6 +40,9 @@ struct MatchOverlayRequest {
     std::string map;
 };
 
+// Display name for a bound key code, as the settings screen shows it.
+std::string key_name(unsigned vk);
+
 struct MatchOverlayControls {
     bool host{}, paused{}, duel{};
     bool map_picker{}, allow_random_map{};
