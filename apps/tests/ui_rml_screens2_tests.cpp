@@ -589,6 +589,7 @@ TEST_CASE("duel_lobby_portraits_use_the_stock_kayo_image")
     const auto with_portrait = aimval::duel_portrait_markup(3, "duel-kayo", true);
     CHECK(with_portrait.find("/ui/hud/portraits/kayo.png") != std::string::npos);
     CHECK(with_portrait.find("/ui/kayo_colors/") == std::string::npos);
+    CHECK(with_portrait.find("duel-swatch") != std::string::npos);
     CHECK(with_portrait.find("#89CA63") != std::string::npos);
 
     const auto fallback = aimval::duel_portrait_markup(3, "duel-kayo", false);
