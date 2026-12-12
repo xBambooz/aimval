@@ -380,6 +380,11 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
     } catch (const std::exception& e) {
         av::log(av::LogLevel::warning, std::string("contrail vfx off: ") + e.what());
     }
+    try {
+        bladestorm_vfx_.emplace(device, root);
+    } catch (const std::exception& e) {
+        av::log(av::LogLevel::warning, std::string("bladestorm vfx off: ") + e.what());
+    }
     const auto vs = compile("vs", "vs_5_0");
     const auto ps = compile("ps", "ps_5_0");
     const auto ao_vs = compile("screen_vs", "vs_5_0");
@@ -904,7 +909,12 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                                 {float(color.x), float(color.y), float(color.z), alpha}});
     };
     std::vector<ContrailTrail> contrails;
+    std::vector<BladeStormTrail> blade_trails;
     for (const auto& tracer : tracers) {
+        if (tracer.bladestorm) {
+            blade_trails.push_back({tracer.start, tracer.end, tracer.seconds, tracer.blade_burst});
+            continue;
+        }
         if (tracer.contrail) {
             contrails.push_back({tracer.start, tracer.end, tracer.seconds, tracer.contrail_hit,
                                  static_cast<ContrailKind>(tracer.contrail)});
@@ -1111,6 +1121,9 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     }
     if (contrail_vfx_ && contrail_vfx_->ready() && !contrails.empty()) {
         contrail_vfx_->draw(context, target, depth, width, height, camera, contrails, seconds);
+    }
+    if (bladestorm_vfx_ && bladestorm_vfx_->ready() && !blade_trails.empty()) {
+        bladestorm_vfx_->draw(context, target, depth, width, height, camera, blade_trails, seconds);
     }
     draw_impact_sprites(context, target, depth, width, height, camera, seconds, decals,
                         active_bursts);

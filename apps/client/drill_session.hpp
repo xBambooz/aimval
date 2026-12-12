@@ -113,6 +113,9 @@ struct DrillTracer {
     // Operator (1), Marshal (2) and Outlaw (3) default trails draw as contrails, 0 for none.
     std::uint8_t contrail{};
     bool contrail_hit{};
+    // Jett Blade Storm knife trail; burst is the right-click fan of knives.
+    bool bladestorm{};
+    bool blade_burst{};
 };
 
 struct DrillDecal {
@@ -227,7 +230,8 @@ public:
     void add(std::span<const av::sim::PelletResult>, av::sim::ViewAngles, double seconds,
              bool predicted = false, std::span<const av::sim::DrillBot> bots = {},
              std::string_view weapon = {}, std::string_view skin = {},
-             std::uint32_t shot_id = 0, std::uint32_t shot_index = 0);
+             std::uint32_t shot_id = 0, std::uint32_t shot_index = 0,
+             bool blade_burst = false);
     void add_authoritative(const av::net::ShotEvent&, double seconds, bool own_prediction,
                            bool enemy = true, std::string_view weapon = {});
     void add_remote(const av::sim::PelletResult&, double seconds, std::uint32_t shooter = 0,

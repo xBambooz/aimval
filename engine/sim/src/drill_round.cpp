@@ -1290,6 +1290,7 @@ struct DrillRound::State {
             coverage += weight;
         }
         if (shot) {
+            if (ability.bladestormActive) ability.bladeBurst = shot->knifeBurst;
             hunterState.playerShotTick = tick;
             player_shot(*shot);
         }

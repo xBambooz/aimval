@@ -10,6 +10,7 @@
 #include "impact_emitters.hpp"
 #include "smoke_draw.hpp"
 #include "contrail_vfx.hpp"
+#include "bladestorm_vfx.hpp"
 
 #include <map>
 
@@ -138,6 +139,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     SmokeDraw smoke_draw_;
     std::optional<ContrailVfx> contrail_vfx_;
+    std::optional<BladeStormVfx> bladestorm_vfx_;
     av::agents::Renderer agents_;
     av::vfx::CorpsePuck corpse_puck_;
     av::agents::GroundShadows ground_shadows_;
