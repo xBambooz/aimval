@@ -213,6 +213,71 @@ void apply_equip(Pose& pose, const PackedClip& clip, float seconds)
     blend_pose(pose, target, weight);
 }
 
+void ReloadBlend::update(float seconds, Phase phase, Pose& arms, Pose& gun, glm::mat4& motion)
+{
+    weight_ = 0.f;
+    if (phase == Phase::reload) {
+        sampled_at_ = seconds;
+        arms_ = arms;
+        gun_ = gun;
+        motion_ = motion;
+        motion_offset_ = socket_offset_ = glm::quat{1, 0, 0, 0};
+        first_idle_ = true;
+        return;
+    }
+    if (!sampled_at_) return;
+    constexpr float duration = .12f;
+    const float t = (seconds - *sampled_at_) / duration;
+    if (phase != Phase::idle || !(t >= 0.f && t < 1.f) ||
+        arms.size() != arms_.size() || gun.size() != gun_.size()) {
+        sampled_at_.reset();
+        return;
+    }
+    weight_ = 1.f - t * t * (3.f - 2.f * t);
+    const auto fade = [&](Pose& live, Pose& saved) {
+        for (std::size_t i = 0; i < live.size(); ++i) {
+            auto& bone = live[i];
+            auto& from = saved[i];
+            // Decay the initial rotation offset. Re-selecting a shortest arc to
+            // a moving target each frame can reverse the blend at 180 degrees.
+            if (first_idle_) {
+                from.rotation = glm::normalize(glm::conjugate(bone.rotation) * from.rotation);
+            }
+            bone.rotation = glm::normalize(bone.rotation *
+                nlerp(glm::quat{1, 0, 0, 0}, from.rotation, weight_));
+            bone.position = glm::mix(bone.position, from.position, weight_);
+            bone.scale = glm::mix(bone.scale, from.scale, weight_);
+        }
+    };
+    fade(arms, arms_);
+    fade(gun, gun_);
+    motion = blend_transform(motion, motion_, motion_offset_);
+    first_idle_ = false;
+}
+
+glm::mat4 ReloadBlend::blend_socket(const glm::mat4& live, const glm::mat4& authored)
+{
+    return blend_transform(live, authored, socket_offset_);
+}
+
+glm::mat4 ReloadBlend::blend_transform(const glm::mat4& current, const glm::mat4& previous,
+                                      glm::quat& last_offset) const
+{
+    if (weight_ <= 0.f) return current;
+    // Both socket transforms can move as the arm pose changes. Keep the sign
+    // nearest the preceding relative rotation, even as it passes 180 degrees.
+    const auto live = glm::normalize(glm::quat_cast(current));
+    const auto offset = glm::normalize(glm::conjugate(live) * glm::quat_cast(previous));
+    last_offset = glm::dot(offset, last_offset) < 0.f ? -offset : offset;
+    if (weight_ >= 1.f) return previous;
+    auto delta = last_offset * weight_;
+    delta.w += 1.f - weight_;
+    const auto rotation = glm::dot(delta, delta) > 1e-10f ? live * glm::normalize(delta) : live;
+    auto result = glm::mat4_cast(rotation);
+    result[3] = glm::mix(current[3], previous[3], weight_);
+    return result;
+}
+
 FpGraph::FpGraph(const json& manifest, std::span<const std::byte> bytes, const Rig& rig,
                  bool locomotion_only)
     : spaces_(manifest.value("blendSpaces", json::object())), slots_(manifest.at("slots")),

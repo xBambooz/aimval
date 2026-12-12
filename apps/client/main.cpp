@@ -44,7 +44,6 @@ float real(std::wstring_view value)
 Options parse(int argc, wchar_t** argv)
 {
     Options result;
-    bool monitor_specified = false;
     bool view_seconds_set = false;
     std::wstring menu_screen_name;
     std::optional<std::array<int, 2>> menu_size;
@@ -329,13 +328,14 @@ Options parse(int argc, wchar_t** argv)
             const auto value = arg();
             result.window.monitor = value == L"secondary" ? std::nullopt
                 : std::optional{number(value)};
-            monitor_specified = true;
+            result.video_overrides.monitor = true;
         } else if (flag == L"--pipeline") {
             const auto value = arg();
             if (value != L"valorant" && value != L"lowest") {
                 throw std::runtime_error("--pipeline must be valorant or lowest");
             }
             result.threaded = value == L"valorant";
+            result.video_overrides.pipeline = true;
         } else if (flag == L"--reflex") {
             const auto value = arg();
             if (value == L"off") {
@@ -347,6 +347,7 @@ Options parse(int argc, wchar_t** argv)
             } else {
                 throw std::runtime_error("--reflex must be off, on or boost");
             }
+            result.video_overrides.reflex = true;
         } else if (flag == L"--fps-cap") {
             result.cap_fps = number(arg());
         } else if (flag == L"--no-capture") {
@@ -541,7 +542,6 @@ Options parse(int argc, wchar_t** argv)
                        (result.movement_ruleset && !non_menu_mode);
     if (result.menu_capture || result.menu_flow) {
         result.capture = false;
-        if (!menu_size || !monitor_specified) result.window.monitor.reset();
         result.window.borderless = false;
         if (result.menu_flow) result.frames = 0;
         else if (!result.frames) result.frames = 180;
@@ -550,7 +550,6 @@ Options parse(int argc, wchar_t** argv)
         result.capture = false;
         result.window.borderless = true;
         result.window.no_activate = true;
-        if (!monitor_specified) result.window.monitor.reset();
         if (!result.output) {
             throw std::runtime_error("--play-test requires --out <report.json>");
         }
@@ -561,9 +560,6 @@ Options parse(int argc, wchar_t** argv)
     }
     if (result.smoke) {
         result.window.borderless = result.play_test.has_value();
-        if (!monitor_specified) {
-            result.window.monitor.reset();
-        }
     }
     if (result.menu_capture == Screen::settings) {
         if (result.rml_ui) {
@@ -593,9 +589,9 @@ Options parse(int argc, wchar_t** argv)
     if (result.menu_capture && result.output) {
         result.window.hidden = true;
         result.window.no_activate = true;
-        if (!monitor_specified) {
-            result.window.monitor = 1;
-        }
+    }
+    if (result.menu_capture || result.menu_flow || result.play_test || result.smoke) {
+        result.select_capture_monitor();
     }
     Menus::configure_duel_panel(result.online.lobby,
         result.menu_capture == Screen::drills && !result.online.lobby.empty(), menu_size);
@@ -721,16 +717,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                             std::string("Player data backup skipped: ") + error.what());
                 }
                 options.player = aimval::load_player_settings(options.settings_file, defaults);
-                const auto& player = *options.player;
-                const int count = GetSystemMetrics(SM_CMONITORS);
-                if (!solo && ((!options.join_code && !options.duel_preview) || options.capture)) {
-                    options.window.monitor = player.monitor <= count ? player.monitor : 1;
-                    options.window.borderless = player.borderless;
-                }
-                options.threaded = player.threaded;
-                options.cap_fps = player.cap;
-                options.reflex = static_cast<av::ReflexMode>(player.reflex);
-                options.vsync = options.vsync || player.vsync;
+                options.apply_saved_video(*options.player, GetSystemMetrics(SM_CMONITORS));
                 if (!solo && !options.join_code && !options.duel_preview && !options.smoke &&
                     options.online.smoke_role.empty()) {
                     aimval::Menus::configure_startup_import(aimval::StartupImport::launch);

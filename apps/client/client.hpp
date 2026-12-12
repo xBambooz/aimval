@@ -90,6 +90,38 @@ struct Options {
     // Dev aid: hold fire while --auto-walk walks, so a scripted run can shoot the map.
     bool auto_fire{};
     std::optional<std::filesystem::path> walk_log;
+
+    // These command-line values can be indistinguishable from the defaults
+    // (including --monitor secondary, represented by an empty optional).
+    struct VideoOverrides {
+        bool monitor{};
+        bool pipeline{};
+        bool reflex{};
+    } video_overrides;
+
+    void select_capture_monitor()
+    {
+        if (video_overrides.monitor) return;
+        // Visible test runs default to secondary. Hidden captures also work
+        // on a single display and need no visible placement.
+        if (window.hidden) window.monitor = 1;
+        else window.monitor.reset();
+    }
+
+    void apply_saved_video(const PlayerSettings& saved, int monitor_count)
+    {
+        if (online.solo.map.empty() && ((!join_code && !duel_preview) || capture)) {
+            if (!video_overrides.monitor) {
+                window.monitor = saved.monitor <= monitor_count ? saved.monitor : 1;
+            }
+            // An explicit --windowed request must survive a borderless profile.
+            window.borderless = window.borderless && saved.borderless;
+        }
+        if (!video_overrides.pipeline) threaded = saved.threaded;
+        if (!cap_fps.has_value()) cap_fps = static_cast<unsigned>(saved.cap);
+        if (!video_overrides.reflex) reflex = static_cast<av::ReflexMode>(saved.reflex);
+        vsync = vsync || saved.vsync;
+    }
 };
 
 struct Settings {

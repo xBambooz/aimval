@@ -1,7 +1,77 @@
 #include "av/core/clock.hpp"
 #include "av/latency/latency.hpp"
+#include "../client/client.hpp"
 
 #include <doctest/doctest.h>
+
+TEST_CASE("Launch video defaults honor a saved cap and a missing monitor")
+{
+    aimval::PlayerSettings saved;
+    saved.monitor = 3;
+    saved.borderless = false;
+    saved.threaded = false;
+    saved.cap = 0;
+    saved.reflex = 2;
+    saved.vsync = true;
+    aimval::Options options;
+    options.apply_saved_video(saved, 2);
+    CHECK(options.window.monitor == 1u);
+    CHECK_FALSE(options.window.borderless);
+    CHECK_FALSE(options.threaded);
+    CHECK(options.cap_fps == 0u);
+    CHECK(options.reflex == av::ReflexMode::boost);
+    CHECK(options.vsync);
+
+    saved.cap = 480;
+    aimval::Options custom;
+    custom.apply_saved_video(saved, 3);
+    CHECK(custom.window.monitor == 3u);
+    CHECK(custom.cap_fps == 480u);
+}
+
+TEST_CASE("Explicit session options beat saved video defaults, including unlimited FPS")
+{
+    aimval::PlayerSettings saved;
+    saved.monitor = 1;
+    saved.borderless = true;
+    saved.threaded = false;
+    saved.cap = 144;
+    saved.reflex = 2;
+    saved.vsync = false;
+    aimval::Options options;
+    options.join_code = "ABCDEF";
+    options.video_overrides = {.monitor = true, .pipeline = true, .reflex = true};
+    options.window.monitor.reset(); // --monitor secondary
+    options.window.borderless = false;
+    options.threaded = true;
+    options.cap_fps = 0;
+    options.reflex = av::ReflexMode::off;
+    options.vsync = true;
+    options.apply_saved_video(saved, 2);
+    CHECK_FALSE(options.window.monitor.has_value());
+    CHECK_FALSE(options.window.borderless);
+    CHECK(options.threaded);
+    CHECK(options.cap_fps == 0u);
+    CHECK(options.reflex == av::ReflexMode::off);
+    CHECK(options.vsync);
+}
+
+TEST_CASE("Capture monitor defaults do not override explicit selection")
+{
+    aimval::Options options;
+    options.select_capture_monitor();
+    CHECK_FALSE(options.window.monitor.has_value());
+    options.window.hidden = true;
+    options.select_capture_monitor();
+    CHECK(options.window.monitor == 1u);
+    options.video_overrides.monitor = true;
+    options.window.monitor = 3;
+    options.select_capture_monitor();
+    CHECK(options.window.monitor == 3u);
+    options.window.hidden = false;
+    options.select_capture_monitor();
+    CHECK(options.window.monitor == 3u);
+}
 
 TEST_CASE("Frame trace rejects missing or reordered steps and unintended threads")
 {

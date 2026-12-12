@@ -1,0 +1,79 @@
+// The list and detail endpoints share this public projection. Author IDs and
+// the full scene document are intentionally absent from the catalog response.
+export function publicItem(row, likes) {
+    return {
+        shareCode: row.share_code,
+        name: row.title,
+        title: row.title,
+        description: row.description,
+        mapId: row.map_id,
+        type: 'aim',
+        sceneKey: `set-${row.share_code}`,
+        status: row.status,
+        likes,
+        playCount: 0,
+        createTime: row.created_at,
+        updateTime: row.updated_at
+    };
+}
+
+// Native load_drill reads a numeric status and a scene description, whereas
+// public API clients expect a moderation status string. Keep those contracts
+// separate. Legacy uploads may have only a schema number and preview metadata.
+export function creatorDownload(row, scene) {
+    const { doc } = scene;
+    const { environment, rules, meta, playerSpawn, actors, blocks, spawners } = doc;
+    if (doc.schemaVersion !== 2 || !Array.isArray(actors) || !Array.isArray(blocks) ||
+        !Array.isArray(spawners) || typeof meta?.id !== 'string' || typeof meta.name !== 'string' ||
+        !Number.isSafeInteger(meta.seed) || !Number.isFinite(meta.createdAt) ||
+        typeof environment?.skyColor !== 'string' || (environment.map ?? null) !== row.map_id ||
+        ![environment.fogNear, environment.fogFar, environment.ambientIntensity,
+            environment.keyLightIntensity, playerSpawn?.position?.x, playerSpawn?.position?.y,
+            playerSpawn?.position?.z, playerSpawn?.yaw, rules?.duration].every(Number.isFinite) ||
+        rules.duration <= 0 || rules.duration > 86400 || typeof rules.scoring !== 'string' ||
+        typeof rules.fireMode !== 'string' || typeof rules.weapon !== 'string') {
+        return null;
+    }
+    // Match Creator's classification. Native code remains the authority on the
+    // detailed validity of actors, geometry and spawner references.
+    const hasShooter = actors.some(actor => Array.isArray(actor?.behaviors) &&
+        actor.behaviors.some(b => b?.kind === 'shooter'));
+    const type = rules.moment ? 'moment' : !row.map_id ? 'basic' : hasShooter ? 'hold' : 'aim';
+    const item = {
+        shareCode: row.share_code, name: row.title, description: row.description,
+        mapId: row.map_id, type, sceneKey: `set-${row.share_code}`, sort: 1,
+        featured: false, status: 1, playCount: 0, createTime: row.created_at,
+        updateTime: row.updated_at
+    };
+    if (Number.isFinite(rules.moment?.parSeconds)) item.parSeconds = rules.moment.parSeconds;
+    return { item, scene: { ...scene, description: row.description } };
+}
+
+export function createCatalog(database) {
+    // Keep all user input in bindings. Apply filters and sorting to the full
+    // catalog, then page it. The id tiebreaker matters for bulk approvals.
+    const filters = `
+        FROM drills d JOIN users u ON u.discord_id = d.owner_id
+        WHERE d.status = 'approved'
+          AND ($map = '' OR d.map_id = $map)
+          AND ($q = '' OR instr(lower(d.title), lower($q))
+                       OR instr(lower(u.name), lower($q))
+                       OR instr(d.share_code, lower($q)))`;
+    const count = database.prepare('SELECT count(*) AS total ' + filters);
+    const select = `
+        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.created_at,
+               d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes
+        ${filters}`;
+    const newest = 'd.updated_at DESC, d.id DESC LIMIT $limit OFFSET $offset';
+    const recent = database.prepare(select + ' ORDER BY ' + newest);
+    const popular = database.prepare(select + ' ORDER BY likes DESC, ' + newest);
+
+    return ({ q, map, sort, page, pageSize }) => {
+        const params = { $q: q, $map: map };
+        const { total } = count.get(params);
+        const offset = (page - 1) * pageSize;
+        const query = sort === 'popular' ? popular : recent;
+        const rows = offset >= total ? [] : query.all({ ...params, $limit: pageSize, $offset: offset });
+        return { page, pageSize, total, items: rows.map(row => publicItem(row, row.likes)) };
+    };
+}
