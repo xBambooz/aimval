@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="https://bambooz.dev/aimval/images/readme-reel.webp" alt="Gameplay on Summit, Haven and Corrode" width="100%">
+  <img src="https://bambooz.dev/aimval/images/readme-haven-30.webp" alt="Gameplay on Haven" width="100%">
 </p>
 
 ## Warm up on real maps
