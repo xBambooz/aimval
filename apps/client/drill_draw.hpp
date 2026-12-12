@@ -10,6 +10,7 @@
 #include "impact_emitters.hpp"
 #include "smoke_draw.hpp"
 #include "contrail_vfx.hpp"
+#include "flash_fx.hpp"
 #include "bladestorm_vfx.hpp"
 
 #include <map>
@@ -76,6 +77,17 @@ public:
               // Clock for agent animation, render time like the poses. Negative uses `seconds`.
               double agent_seconds = -1,
               std::span<const RopeVisual> ropes = {});
+    // Phoenix flash projectile and pop particles, after the world and before the gun.
+    void draw_flash_particles(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
+                              unsigned width, unsigned height, const av::MapCamera& camera,
+                              double now, std::span<const av::sim::DrillFlashThrow> throws,
+                              const av::sim::FlashRules& rules, const FlashFx::Blocked& blocked)
+    {
+        if (flash_fx_) {
+            flash_fx_->draw_particles(context, target, width, height, camera, now, throws, rules,
+                                      false, blocked);
+        }
+    }
     // Blind whiteout. Drawn after the gun and crosshair so the flash covers them.
     void draw_blind(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
                     unsigned height, const av::MapCamera&, av::sim::Vec3 source,
@@ -141,6 +153,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     SmokeDraw smoke_draw_;
     std::optional<ContrailVfx> contrail_vfx_;
+    std::optional<FlashFx> flash_fx_;
     std::optional<BladeStormVfx> bladestorm_vfx_;
     av::agents::Renderer agents_;
     av::vfx::CorpsePuck corpse_puck_;

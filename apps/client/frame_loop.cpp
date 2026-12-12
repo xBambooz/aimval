@@ -951,6 +951,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
             renderer.draw_reference(frame.yaw, frame.pitch, settings.fov_16_9, scene.target(),
                                     layout.scene_width, layout.scene_height);
         }
+        // Flash particles before the gun, skipping the ones behind walls (web Lm.apply).
+        if (drill && drill_draw && frame.flash_rules && !frame.flash_throws.empty()) {
+            const av::sim::ProjectileWorld* sight = drill->camera_world();
+            drill_draw->draw_flash_particles(
+                renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
+                frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
+                [sight](av::sim::Vec3 from, av::sim::Vec3 to) {
+                    return sight && !sight->sight_clear(from, to);
+                });
+        }
         if (frame.viewmodel && frame.hud.scope == 0) {
             gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
