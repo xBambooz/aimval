@@ -1488,6 +1488,33 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         }
     }
 
+    if (!data.roster.empty()) {
+        const float unit = std::min(scale, width / 1220.f);
+        const float left = cx - 590 * unit;
+        const float top = height * .5f - (data.roster.size() + 3) * 18.f * unit;
+        dl->AddRectFilled({left, top}, {left + 1180 * unit, height - top},
+                          hud_color(theme::background, 241), 6 * unit);
+        constexpr float columns[] = {22, 330, 465, 704, 780, 872, 990, 1080};
+        const auto line = [&](int index, const std::array<std::string, 8>& cells, ImU32 color) {
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                const float right = i + 1 < cells.size() ? columns[i + 1] - 8 : 1172;
+                dl->PushClipRect({left + columns[i] * unit, top}, {left + right * unit, height - top}, true);
+                dl->AddText(f_med, 17 * unit, {left + columns[i] * unit, top + (10 + index * 36) * unit},
+                            color, cells[i].c_str());
+                dl->PopClipRect();
+            }
+        };
+        line(0, {"Player", "State", "Opponent / target", "Kills", "Deaths", "Headshots", "Streak", "Ping"},
+             hud_color(theme::muted));
+        int index = 1;
+        for (const auto& row : data.roster)
+            line(index++, row, hud_color(row[0].starts_with("> ") ? theme::accent
+                : row[0].starts_with("You ") ? theme::green : theme::text));
+        dl->AddText(f_small, 15 * unit, {left + 22 * unit, top + (10 + index * 36) * unit},
+                    hud_color(theme::muted), data.rosterRange.c_str());
+        dl->AddText(f_small, 15 * unit, {left + 22 * unit, top + (46 + index * 36) * unit},
+                    hud_color(theme::text), data.rosterKit.c_str());
+    }
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     ImGui::SetCurrentContext(previous);

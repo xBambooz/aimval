@@ -138,6 +138,7 @@
             <section class="duel-panel-section">
                 <div class="duel-panel-heading">
                     <h2>Open lobbies</h2>
+                    <button action="servers" class="es-control">Servers</button>
                     <button action="panel-refresh" class="es-quiet">Refresh</button>
                 </div>
                 <div class="duel-panel-actions duel-code-actions">

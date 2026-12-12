@@ -447,6 +447,9 @@ struct AbilityEvent {
 struct AbilityView {
     AgentId agent = AgentId::none;
     bool enabled = false;
+    int updraftCharges = 0;
+    int tailwindCharges = 0;
+    int cloudburstCharges = 0;
     bool tailwindPrimed = false;
     bool tailwindDashing = false;
     bool updraftActive = false;

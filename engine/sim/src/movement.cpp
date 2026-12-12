@@ -651,8 +651,7 @@ RopeHint MovementRules::rope_hint(const PlayerState& player, const CollisionWorl
     return {true, false, false, rope.label};
 }
 
-void MovementRules::step(PlayerState& player, const PlayerInput& input, const CollisionWorld& world,
-                          MovementModifiers modifiers) const
+MovementInput MovementRules::movement_input(const PlayerInput& input) const
 {
     constexpr double radiansPerUnit = 2 * pi / 65536;
     const auto held = [&](MoveButton button) {
@@ -665,7 +664,13 @@ void MovementRules::step(PlayerState& player, const PlayerInput& input, const Co
                                  static_cast<double>(input.moveAxes[1]) / 127, {yaw, pitch},
                                  held(MoveButton::jump), held(MoveButton::crouch),
                                  held(MoveButton::walk), held(MoveButton::use)};
-    step(player, movement, world, modifiers);
+    return movement;
+}
+
+void MovementRules::step(PlayerState& player, const PlayerInput& input, const CollisionWorld& world,
+                          MovementModifiers modifiers) const
+{
+    step(player, movement_input(input), world, modifiers);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 6562-6569) @f74986c

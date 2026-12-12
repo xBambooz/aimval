@@ -106,6 +106,7 @@ private:
     void update_loading();
     void tick_loading_motion();
     void update_servers();
+    void directory_action(const std::string& action, int index = -1);
     void update_settings();
     void update_collection();
     void update_agent_picker();

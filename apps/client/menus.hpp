@@ -9,6 +9,8 @@
 #include "av/sim/lobby_data.hpp"
 #include "combat_report.hpp"
 #include "lobby_chat.hpp"
+#include "duel_account.hpp"
+#include "duel_directory.hpp"
 #include "match_overlay.hpp"
 
 #include <array>
@@ -127,6 +129,7 @@ public:
     static void configure_combat_report_fixture(bool enabled);
     static void configure_duel_summary_fixture(bool enabled);
     static void configure_lobby_capture(std::string view);
+    bool directory_capture_ready();
     static std::string_view lobby_capture_view();
     static void configure_startup_import(StartupImport);
     static StartupImport startup_import();
@@ -242,6 +245,10 @@ private:
     void keybinds();
     const char* map_name(const std::string&) const;
     void poll_duel_panel();
+    void account_request(nlohmann::json body, std::string revoke = {});
+    void poll_account();
+    void cancel_login();
+    void server_back();
     void refresh_duel_panel();
     MenuAction launch_panel_duel(bool solo);
     void duel_lobby_settings(nlohmann::json changes);
@@ -291,7 +298,13 @@ private:
         std::optional<std::array<av::sim::DuelStats, 2>> stats;
         std::vector<av::sim::DuelSceneRecord> history;
     };
+    directory::Probes probes_;
     std::future<DuelPanelUpdate> duel_list_request_;
+    DuelAccount account_;
+    Screen server_caller_{Screen::online};
+    std::string server_map_, server_sort_{"name"}, selected_code_;
+    int server_abilities_{};
+    bool server_open_{}, server_descending_{};
     std::chrono::steady_clock::time_point duel_list_at_{};
     nlohmann::json duel_list_;
     std::array<av::sim::DuelStats, 2> duel_stats_{};

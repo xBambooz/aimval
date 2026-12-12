@@ -6,16 +6,24 @@
     <link type="text/rcss" href="duel_lobby.rcss"/>
 </head>
 <body class="center es-bg es-text es-head">
-    <div class="round-panel duel-panel es-panel es-line es-red-top">
+    <div class="round-panel directory es-panel es-line es-red-top">
         <div class="panel-head">
-            <h1>Servers</h1>
+            <h1 id="directory-title">Servers</h1>
             <div class="duel-actions">
-                <button action="online-back" class="es-control">Back</button>
-                <button action="servers" class="es-control">Refresh</button>
+                <div id="account-nav" class="duel-actions"></div>
+                <button action="dir-refresh" class="es-control">Refresh</button>
+                <button action="dir-back" class="es-control">Back</button>
             </div>
         </div>
         <div id="error" class="error-banner es-red-2"></div>
-        <div class="server-head es-muted"><span>Map and loadout</span><span>Players</span></div>
+        <div id="account-error" class="es-red-2"></div>
+        <div class="duel-actions directory-tools" id="directory-tools">
+            <div class="duel-actions" id="directory-filters"></div>
+            <label for="directory-code" class="es-muted">Room code</label>
+            <input id="directory-code" class="es-input" type="text" maxlength="6"/>
+            <button action="dir-join" class="es-control">Join</button>
+        </div>
+        <div id="directory-head"></div>
         <div id="server-list" class="server-list"></div>
     </div>
 </body>

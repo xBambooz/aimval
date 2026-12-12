@@ -82,6 +82,17 @@ public:
     }
     [[nodiscard]] std::string status() const;
     [[nodiscard]] const av::net::Client& client() const { return client_; }
+    void select_agent(av::sim::AgentId);
+    [[nodiscard]] std::uint8_t allowed_agents() const { return client_.kits().mask; }
+    [[nodiscard]] bool abilities_enabled() const { return allowed_agents() != 0; }
+    [[nodiscard]] bool force_default_model() const { return client_.kits().forceDefault; }
+    [[nodiscard]] av::sim::AgentId selected_agent() const { return client_.kits().selected; }
+    [[nodiscard]] const av::sim::AbilityView& ability_view(bool opponent = false) const
+    {
+        return client_.kits().seats[client_.seat() ^ static_cast<unsigned>(opponent)];
+    }
+    [[nodiscard]] av::sim::AgentId agent(bool opponent = false) const { return ability_view(opponent).agent; }
+    void arena_choice(av::net::ArenaChoice choice, std::uint64_t target = 0);
     [[nodiscard]] const av::net::SmokeTable& smoke_table() const { return smoke_table_; }
     [[nodiscard]] const av::sim::MovementRules& rules() const { return rules_; }
     [[nodiscard]] const std::string& mode() const { return connection_.mode; }
@@ -155,7 +166,7 @@ public:
     [[nodiscard]] bool host() const
     {
         const auto& duel = client_.latest().duel;
-        return duel && duel->slot == 0;
+        return !client_.in_arena() && duel && duel->slot == 0;
     }
     [[nodiscard]] bool paused() const
     {
@@ -177,7 +188,7 @@ public:
     {
         const auto& duel = client_.latest().duel;
         const auto& held = client_.predicted().weapon;
-        return duel && av::net::duel_buy_phase(duel->phase) && !(held.slot && !held.health);
+        return !client_.watching() && duel && av::net::duel_buy_phase(duel->phase) && !(held.slot && !held.health);
     }
     void buy_weapon(std::string_view weapon) { client_.buy_weapon(weapon); }
     void buy_armor(std::string_view kind)
@@ -216,6 +227,14 @@ private:
     };
     std::array<std::optional<WeaponPrediction>, av::net::maxMoveLead> weapon_history_;
     std::uint32_t weapon_generation_{};
+    struct PendingArenaChoice {
+        av::net::ArenaChoice choice;
+        std::uint64_t target;
+        std::uint32_t generation;
+        av::net::Tick sent;
+        unsigned retries{};
+    };
+    std::optional<PendingArenaChoice> pending_choice_;
     bool scene_equip_{}; // A new scene put another weapon in hand, so its equip plays.
     std::optional<av::sim::WeaponShot> predicted_shot_;
     std::uint32_t predicted_shot_id_{};

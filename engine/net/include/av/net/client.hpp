@@ -61,6 +61,15 @@ public:
     // connection baseline and starts the handshake over with a fresh credential.
     void reconnect(RoomToken token);
     [[nodiscard]] std::string leave();
+    [[nodiscard]] const ArenaKits& kits() const { return kits_; }
+    [[nodiscard]] std::string select_agent(sim::AgentId);
+    [[nodiscard]] std::string arena_choice(ArenaChoice choice, std::uint64_t target = 0);
+    [[nodiscard]] std::string arena_name(std::string_view name);
+    [[nodiscard]] std::string arena_crosshair(std::string_view profile);
+    [[nodiscard]] const std::string& observed_crosshair() const { return observedCrosshair_; }
+    [[nodiscard]] const SlotSkins& observed_skins() const { return roomSkins_[seat_]; }
+    [[nodiscard]] std::uint64_t watching() const { return watching_; }
+    [[nodiscard]] bool in_arena() const { return token_.room == arenaRoomId; }
     [[nodiscard]] std::vector<RoomEvent> take_events(Tick localTick);
     void map_ready(std::uint32_t loadId, bool success = true)
     {
@@ -94,6 +103,7 @@ public:
     [[nodiscard]] Tick next_move_tick() const { return nextMove_; }
     [[nodiscard]] std::uint64_t snapshot_count() const { return snapshots_; }
     [[nodiscard]] const Snapshot& latest() const { return latest_; }
+    [[nodiscard]] const std::vector<ArenaRow>& roster() const { return roster_; }
     [[nodiscard]] const PlayerState& predicted() const { return predicted_; }
     [[nodiscard]] PlayerPose local_pose() const;
     [[nodiscard]] std::optional<RemoteView> remote_view(std::uint16_t fraction = 0) const;
@@ -157,6 +167,10 @@ private:
     };
     Snapshot previous_;
     Snapshot latest_;
+    Tick rosterTick_ = 0;
+    std::uint64_t watching_ = 0;
+    std::string observedCrosshair_;
+    std::vector<ArenaRow> roster_, pendingRoster_;
     std::deque<RingEntry> ring_;
     Tick bufferTicks_ = remoteBufferTicks;
     CorrectionMode correctionMode_ = CorrectionMode::snap;
@@ -172,6 +186,8 @@ private:
         Tick since = 0;
     };
     std::optional<PendingControl> duelControl_;
+    ArenaKits kits_;
+    std::uint64_t kitSequence_ = 0;
     std::uint8_t seat_ = 0;
     std::array<SlotSkins, roomCapacity> roomSkins_{};
     bool skinsSynced_ = false;
