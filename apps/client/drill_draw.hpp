@@ -62,6 +62,7 @@ public:
               std::uint64_t effects_epoch = 0,
               std::span<const HeadWallLine> head_wall_lines = {}, double player_floor = 0,
               std::span<const CloudburstVisual> clouds = {},
+              std::span<const av::sim::IsoOrb> iso_orbs = {},
               // Clock for agent animation, render time like the poses. Negative uses `seconds`.
               double agent_seconds = -1);
     // Blind whiteout. Drawn after the gun and crosshair so the flash covers them.

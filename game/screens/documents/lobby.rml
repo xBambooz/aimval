@@ -99,6 +99,7 @@
 
         <div id="ml-picker" class="ml-picker es-bg hidden">
             <img id="ml-scene-img" class="ml-scene-img"/>
+            <img id="ml-scene-img-next" class="ml-scene-img ml-scene-next"/>
             <div id="ml-fan" class="ml-fan">
                 <button id="ml-fan-head" action="ml-toggle-map" class="ml-fanhead es-text">
                     <img id="ml-fan-head-bg" class="ml-band-bg"/>
@@ -114,7 +115,7 @@
         </div>
 
         <div id="ml-stats" class="ml-stats hidden">
-            <div action="ml-stats-close" class="ml-stats-scrim es-scrim"></div>
+            <div id="ml-stats-scrim" action="ml-stats-close" class="ml-stats-scrim es-scrim"></div>
             <div id="ml-stats-pan" class="ml-stats-pan es-chrome es-line"></div>
         </div>
 
