@@ -25,6 +25,11 @@ public:
     [[nodiscard]] UINT width() const noexcept { return width_; }
     [[nodiscard]] UINT height() const noexcept { return height_; }
     [[nodiscard]] bool tearing() const noexcept;
+    // VALORANT stretch: the back buffer is this many times narrower than the window and the
+    // swap chain stretches it across. Takes effect at the next resize().
+    void set_width_scale(double scale) noexcept { width_scale_ = scale >= 1 ? scale : 1; }
+    // The window's client size, before any stretch.
+    [[nodiscard]] SIZE client_size() const;
     [[nodiscard]] bool resize();
     [[nodiscard]] bool present(bool vsync);
     [[nodiscard]] bool recreate_swapchain();
@@ -41,6 +46,7 @@ private:
     HWND window_;
     bool stretched_;
     SIZE fixed_size_;
+    double width_scale_{1};
     UINT width_{};
     UINT height_{};
     UINT flags_{};

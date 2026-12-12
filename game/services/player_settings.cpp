@@ -7,6 +7,8 @@
 #include <windows.h>
 
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -259,6 +261,23 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
         double render_scale = value.render_scale;
         read_range(*video, "render_scale", render_scale, .25, 2.);
         value.render_scale = valid_render_scale(render_scale) ? render_scale : render_scale_default;
+        std::string aspect_method, screen_scaling, resolution;
+        read(*video, "aspect_method", aspect_method);
+        if (aspect_method == "fill" || aspect_method == "letterbox" || aspect_method == "valorant") {
+            value.aspect_method = aspect_method;
+        }
+        read(*video, "screen_scaling", screen_scaling);
+        if (screen_scaling == "stretch" || screen_scaling == "fit") {
+            value.screen_scaling = screen_scaling;
+        }
+        read(*video, "resolution", resolution);
+        value.resolution_width = value.resolution_height = 0;
+        // openVaim vA: WxH, 640 to 7680 by 480 to 4320, aspect 1 to 4; anything else is native.
+        if (unsigned w = 0, h = 0; std::sscanf(resolution.c_str(), "%ux%u", &w, &h) == 2 &&
+            w >= 640 && w <= 7680 && h >= 480 && h <= 4320 && w >= h && w <= h * 4) {
+            value.resolution_width = w;
+            value.resolution_height = h;
+        }
         std::string counter;
         read(*video, "performance_counter", counter);
         if (const auto choice = std::ranges::find(performance_counter_names, counter);
@@ -327,6 +346,11 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"sun_shadows", value.sun_shadows},
         {"smooth_aim", value.smooth_aim},
         {"render_scale", value.render_scale},
+        {"aspect_method", value.aspect_method},
+        {"screen_scaling", value.screen_scaling},
+        {"resolution", value.resolution_width && value.resolution_height
+            ? std::to_string(value.resolution_width) + "x" + std::to_string(value.resolution_height)
+            : std::string("native")},
         {"performance_counter", performance_counter_names[
             static_cast<std::size_t>(std::clamp(value.performance_counter, 0, 2))]},
         {"interface_mode", interface_mode_name(value.interface_mode)},
