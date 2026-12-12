@@ -192,7 +192,7 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     CHECK_FALSE(ui.process_message(nullptr, WM_USER, 0, 0));
 }
 
-TEST_CASE("RmlUi S13 lobby lays out two panes, bottom control bar, picker, stats, and duels drawer")
+TEST_CASE("RmlUi lobby keeps duels and training controls usable across panel states")
 {
     auto rt = make_target(64, 64);
     av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), stage_ui_data("rml-duel-panel"));
@@ -203,6 +203,11 @@ TEST_CASE("RmlUi S13 lobby lays out two panes, bottom control bar, picker, stats
     auto* stage = document->GetElementById("ml-stage");
     auto* list = document->GetElementById("ml-list");
     auto* panel = document->GetElementById("duels");
+    auto* picker = document->GetElementById("ml-picker");
+    auto* content = document->QuerySelector(".ml-content");
+    auto* go = document->GetElementById("ml-go");
+    auto* close = document->GetElementById("duels-close");
+    auto* toggle = document->GetElementById("btn-duels-drawer");
     auto* host = document->QuerySelector("[action='panel-host']");
     auto* solo = document->QuerySelector("[action='panel-solo']");
     auto* join = document->QuerySelector("[action='panel-join']");
@@ -211,12 +216,32 @@ TEST_CASE("RmlUi S13 lobby lays out two panes, bottom control bar, picker, stats
     REQUIRE(stage);
     REQUIRE(list);
     REQUIRE(panel);
+    REQUIRE(picker);
+    REQUIRE(content);
+    REQUIRE(go);
+    REQUIRE(close);
+    REQUIRE(toggle);
     REQUIRE(host);
     REQUIRE(solo);
     REQUIRE(join);
     REQUIRE(code);
-    REQUIRE(document->GetElementById("ml-picker"));
     REQUIRE(document->GetElementById("ml-stats"));
+
+    ClickCounter listener;
+    document->AddEventListener("click", &listener);
+    const auto bounds = [](Rml::Element* el) { return el->GetBox().GetSize(Rml::BoxArea::Border); };
+    const auto position = [](Rml::Element* el) { return el->GetAbsoluteOffset(Rml::BoxArea::Border); };
+    const auto click = [&](Rml::Element* el, const char* action) {
+        const auto pos = position(el);
+        const auto size = bounds(el);
+        const auto point = MAKELPARAM(int(pos.x + size.x * 0.5f), int(pos.y + size.y * 0.5f));
+        const auto previous = listener.actions.size();
+        ui.process_message(nullptr, WM_MOUSEMOVE, 0, point);
+        ui.process_message(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, point);
+        ui.process_message(nullptr, WM_LBUTTONUP, 0, point);
+        REQUIRE(listener.actions.size() == previous + 1);
+        CHECK(listener.actions.back() == action);
+    };
 
     std::string rows;
     for (int row = 0; row < 25; ++row) {
@@ -226,22 +251,36 @@ TEST_CASE("RmlUi S13 lobby lays out two panes, bottom control bar, picker, stats
                 "</div></button>";
     }
     list->SetInnerRML(rows);
-    for (const auto size : {Rml::Vector2i{2560, 1440}, Rml::Vector2i{1920, 1080}}) {
+    for (const auto size : {Rml::Vector2i{1280, 720}, Rml::Vector2i{1920, 1080}, Rml::Vector2i{2560, 1440}}) {
         CAPTURE(size.x);
         ui.context().SetDimensions(size);
         ui.context().Update();
-        const auto bounds = [](Rml::Element* el) { return el->GetBox().GetSize(Rml::BoxArea::Border); };
-        const auto position = [](Rml::Element* el) { return el->GetAbsoluteOffset(Rml::BoxArea::Border); };
-        CHECK(bounds(side).x == 400);
-        CHECK(position(stage).x == 400);
-        CHECK(bounds(side).x + bounds(stage).x == size.x);
-        CHECK(list->GetScrollHeight() > list->GetClientHeight());
-        panel->SetClass("hidden", false);
-        ui.context().Update();
-        CHECK(bounds(panel).x == 420);
-        CHECK(position(panel).x + bounds(panel).x == size.x);
-        CHECK(bounds(host).y == bounds(solo).y);
-        CHECK(bounds(code).y == bounds(join).y);
+        for (const bool open : {true, false, true}) {
+            CAPTURE(open);
+            panel->SetClass("hidden", !open);
+            picker->SetClass("hidden", true);
+            ui.context().Update();
+            CHECK(position(stage).x == doctest::Approx(bounds(side).x));
+            CHECK(bounds(side).x + bounds(stage).x == doctest::Approx(bounds(content).x));
+            CHECK(list->GetScrollHeight() > list->GetClientHeight());
+            CHECK(position(go).x + bounds(go).x <= position(content).x + bounds(content).x + 1.f);
+            click(go, "ml-start");
+            if (open) {
+                CHECK(position(panel).x == doctest::Approx(position(content).x + bounds(content).x));
+                CHECK(position(panel).x + bounds(panel).x == doctest::Approx(float(size.x)));
+                CHECK(bounds(host).y == bounds(solo).y);
+                CHECK(bounds(code).y == bounds(join).y);
+                click(host, "panel-host");
+                click(close, "ml-toggle-duels");
+            } else {
+                click(toggle, "ml-toggle-duels");
+            }
+            picker->SetClass("hidden", false);
+            ui.context().Update();
+            CHECK(position(picker).x == doctest::Approx(position(content).x));
+            CHECK(position(picker).x + bounds(picker).x <= position(content).x + bounds(content).x + 1.f);
+            if (open) click(host, "panel-host");
+        }
     }
 }
 
