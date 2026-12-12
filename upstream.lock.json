@@ -5,5 +5,5 @@
   "version": "1.5.1",
   "syncedOn": "2026-12-08",
   "localClone": ".upstream/open-aim",
-  "note": "Ryan named anderpru/open-aim; it is a 0-ahead fork of unkwsr/open-aim (19 behind on 2026-12-02), so AimVal tracks unkwsr/open-aim directly."
+  "note": "anderpru/open-aim is a 0-ahead fork of unkwsr/open-aim (19 behind on 2026-12-02), so AimVal tracks unkwsr/open-aim directly."
 }

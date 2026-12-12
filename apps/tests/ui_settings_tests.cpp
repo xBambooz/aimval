@@ -32,7 +32,7 @@ TEST_CASE("Minimap settings default persist and reject invalid zoom")
     CHECK(load_player_settings(path, {}).minimap_zoom == doctest::Approx(1.5));
 }
 
-TEST_CASE("Minimap import reads Ryan's two lines and defaults the rest")
+TEST_CASE("Minimap import reads two lines and defaults the rest")
 {
     const auto root = fs::path(AV_TEST_SCRATCH) / "minimap-import";
     fs::create_directories(root);
