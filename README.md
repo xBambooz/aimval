@@ -45,7 +45,7 @@ Send a friend a room code, jump into an angle you both know and see who gets the
 - Arena: Jump in and play whoever shows up next.
 - Solo Duels: Warm up against a bot that shoots back, ranked from Iron to Radiant.
 
-## Bring your own sens
+## Import your sensitivity directly from VALORANT
 
 Use your VALORANT sensitivity, scoped sensitivity, crosshair and binds. The import button copies them from the game, so the flick you practice here feels familiar when you queue up.
 
