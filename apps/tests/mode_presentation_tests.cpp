@@ -2072,6 +2072,120 @@ TEST_CASE("Online armor type follows loadout and renders shield states offscreen
     render_shot("heavy-50-1440p.png", 2560, 1440, 50, IngameHudData::ArmorType::heavy);
 }
 
+TEST_CASE("Ingame HUD killfeed plates are flat and low ammo keeps the white readout")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &ctx)));
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    IngameHud hud(device.Get(), root);
+
+    const unsigned w = 1920, h = 1080;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, &tex)));
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(tex.Get(), nullptr, &rtv)));
+    const float bg[4]{0.08f, 0.10f, 0.12f, 1.0f};
+    ctx->ClearRenderTargetView(rtv.Get(), bg);
+    D3D11_VIEWPORT vp{0.f, 0.f, static_cast<float>(w), static_cast<float>(h), 0.f, 1.f};
+    ctx->RSSetViewports(1, &vp);
+
+    // One ally kill and a magazine at the former low-ammo threshold.
+    IngameHudData data{};
+    data.active = true;
+    data.health = 100;
+    data.armor = 25;
+    data.armor_type = IngameHudData::ArmorType::light;
+    data.magazine = 2;
+    data.reserve = 20;
+    data.hud_time_seconds = 5.0;
+    KillFeedRow row;
+    row.killer_name = "Bambooz";
+    row.victim_name = "Opponent";
+    row.killer_agent = "jett";
+    row.victim_agent = "bot";
+    row.weapon = "vandal";
+    row.killer_side = KillFeedSide::ally;
+    row.victim_side = KillFeedSide::enemy;
+    row.alpha = 1.f;
+    data.killfeed.push_back(row);
+
+    hud.draw(ctx.Get(), rtv.Get(), w, h, data);
+
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, nullptr, &staging)));
+    ctx->CopyResource(staging.Get(), tex.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(w) * h * 4);
+    for (unsigned row_i = 0; row_i < h; ++row_i) {
+        std::memcpy(pixels.data() + static_cast<std::size_t>(row_i) * w * 4,
+                    static_cast<const std::uint8_t*>(mapped.pData) +
+                        static_cast<std::size_t>(row_i) * mapped.RowPitch,
+                    static_cast<std::size_t>(w) * 4);
+    }
+    ctx->Unmap(staging.Get(), 0);
+
+    const auto out_dir = root / "build/validation/hud-flat";
+    std::filesystem::create_directories(out_dir);
+    const auto path = (out_dir / "killfeed-low-ammo-1080p.png").string();
+    CHECK(stbi_write_png(path.c_str(), static_cast<int>(w), static_cast<int>(h), 4,
+                         pixels.data(), static_cast<int>(w) * 4) != 0);
+
+    const auto at = [&](unsigned x, unsigned y) {
+        const auto* p = pixels.data() + (static_cast<std::size_t>(y) * w + x) * 4;
+        return std::array<int, 4>{p[0], p[1], p[2], p[3]};
+    };
+    const auto count_color = [&](int r, int g, int b) {
+        int count = 0;
+        for (unsigned y = 70; y < 90; ++y) {
+            for (unsigned x = 0; x < w; ++x) {
+                const auto c = at(x, y);
+                if (c[0] == r && c[1] == g && c[2] == b) ++count;
+            }
+        }
+        return count;
+    };
+
+    // The row is one flat green half and one flat red half. The four-stop ramp colors are gone.
+    CHECK(count_color(122, 177, 151) > 200);
+    CHECK(count_color(231, 96, 89) > 200);
+    CHECK(count_color(198, 98, 81) == 0);
+    CHECK(count_color(222, 99, 85) == 0);
+    CHECK(count_color(247, 95, 87) == 0);
+    CHECK(count_color(255, 92, 103) == 0);
+    CHECK(count_color(123, 148, 121) == 0);
+    CHECK(count_color(110, 156, 126) == 0);
+    CHECK(count_color(120, 192, 170) == 0);
+    CHECK(count_color(137, 211, 188) == 0);
+
+    // Low ammo keeps the plain white readout: no orange tint left in the magazine glyph box.
+    const int readout_y = h - 58;
+    int orange = 0, white = 0;
+    for (int y = readout_y - 22; y <= readout_y + 22; ++y) {
+        for (int x = 1920 / 2 + 290; x <= 1920 / 2 + 366; ++x) {
+            const auto c = at(static_cast<unsigned>(x), static_cast<unsigned>(y));
+            if (c[0] - c[2] > 60) ++orange;
+            if (c[0] > 200 && c[1] > 200 && c[2] > 200) ++white;
+        }
+    }
+    CHECK(white > 20);
+    CHECK(orange == 0);
+}
+
 TEST_CASE("Weapon inventory column populates slots, keybinds, and renders switch and idle fade")
 {
     using namespace av::net;
