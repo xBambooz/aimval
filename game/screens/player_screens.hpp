@@ -82,6 +82,7 @@ private:
     void update_duel_lobby();
     void send_lobby_chat();
     void update_loading();
+    void tick_loading_motion();
     void update_servers();
     void update_settings();
     void update_collection();
@@ -156,6 +157,12 @@ private:
     std::string error_;
     std::string room_status_;
     std::filesystem::path data_;
+
+    // Loading motion. The sweep advances on the wall clock, like the upstream CSS
+    // animation, so a long load between presents skips ahead instead of stalling.
+    std::chrono::steady_clock::time_point loading_started_at_{};
+    std::string loading_destination_;
+    bool loading_motion_started_{};
 
     // S13 Training lobby state
     LobbyPlaylistsHook lobby_playlists_;
