@@ -3282,12 +3282,22 @@ nlohmann::json run(const Options& options, const Settings& settings,
                          << frame.weapon.reload_seconds << ',' << frame.weapon.fire_seconds
                          << std::endl;
             }
+            // Duels: the picked Vulcan color drives the viewmodel, the 3P model and every KAY/O
+            // portrait in the HUD, killfeed and combat report.
+            int own_kayo_color = menus->duel_own_color;
+            int enemy_kayo_color = menus->duel_opponent_color;
             if (snapshot.duel) {
-                frame.weapon.team_tint = options.online.kayo_color
+                own_kayo_color = options.online.kayo_color
                     ? *options.online.kayo_color
                     : (!menus->room_request.bot.empty()
                         ? menus->settings().duel_color
                         : menus->duel_own_color);
+                enemy_kayo_color = options.online.kayo_color
+                    ? *options.online.kayo_color
+                    : (!menus->room_request.bot.empty()
+                        ? (menus->settings().duel_color + 1) % 8
+                        : menus->duel_opponent_color);
+                frame.weapon.team_tint = own_kayo_color;
                 frame.weapon.tint_enabled = online->force_default_model() ||
                     (options.online.kayo_tint && menus->settings().kayo_tint);
             }
@@ -3411,11 +3421,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         options.online.highlight.value_or(menus->settings().enemy_highlight));
                     agent.upstream_highlight = options.online.upstream_highlight;
                     if (is_duel) {
-                        agent.team_tint = options.online.kayo_color
-                            ? *options.online.kayo_color
-                            : (!menus->room_request.bot.empty()
-                                ? (menus->settings().duel_color + 1) % 8
-                                : menus->duel_opponent_color);
+                        agent.team_tint = enemy_kayo_color;
                         agent.tint_enabled = online->force_default_model() ||
                             (options.online.kayo_tint && menus->settings().kayo_tint);
                     }
@@ -3482,6 +3488,29 @@ nlohmann::json run(const Options& options, const Settings& settings,
             armor_points = presentation->hud.armor.value_or(0);
             frame.damage_angle = p.damage_angle;
             frame.ingame_hud = std::move(presentation->hud);
+            if (menus && online && online->client().latest().duel) {
+                const int own = options.online.kayo_color ? *options.online.kayo_color
+                    : (!menus->room_request.bot.empty() ? menus->settings().duel_color
+                                                       : menus->duel_own_color);
+                const int enemy = options.online.kayo_color ? *options.online.kayo_color
+                    : (!menus->room_request.bot.empty()
+                        ? (menus->settings().duel_color + 1) % 8 : menus->duel_opponent_color);
+                auto& hud = frame.ingame_hud;
+                for (auto& portrait : hud.ally_portraits) {
+                    if (portrait.kind == HudPortraitKind::kayo) portrait.color = own;
+                }
+                for (auto& portrait : hud.enemy_portraits) {
+                    if (portrait.kind == HudPortraitKind::kayo) portrait.color = enemy;
+                }
+                for (auto& row : hud.killfeed) {
+                    if (row.killer_agent == "kayo") {
+                        row.killer_color = row.killer_side == KillFeedSide::enemy ? enemy : own;
+                    }
+                    if (row.victim_agent == "kayo") {
+                        row.victim_color = row.victim_side == KillFeedSide::enemy ? enemy : own;
+                    }
+                }
+            }
             if (showRoster && online && !online->client().roster().empty()) {
                 const auto& rows = online->client().roster();
                 const auto count = static_cast<int>(rows.size());
@@ -3742,6 +3771,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
             frame.damage_angle.reset();
             frame.ingame_hud.dead = true;
             frame.combat_report = std::move(presentation->combat_report);
+            if (menus && online && online->client().latest().duel && frame.combat_report) {
+                const int enemy = options.online.kayo_color ? *options.online.kayo_color
+                    : (!menus->room_request.bot.empty()
+                        ? (menus->settings().duel_color + 1) % 8 : menus->duel_opponent_color);
+                frame.combat_report->killer_agent_color = enemy;
+                for (auto& opponent : frame.combat_report->opponents) {
+                    opponent.agent_color = enemy;
+                }
+            }
         } else {
             death_camera.reset();
             death_feet = {};
