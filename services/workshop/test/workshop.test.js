@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -54,7 +54,7 @@ async function request(base, path, { method = 'GET', token, admin, body } = {}) 
         body: body ? JSON.stringify(body) : undefined
     });
     const json = await response.json();
-    return { status: response.status, json, text: JSON.stringify(json) };
+    return { status: response.status, json, text: JSON.stringify(json), headers: response.headers };
 }
 
 async function login(base) {
@@ -120,6 +120,19 @@ test('publishing needs sign in and a valid schema 2 document', async t => {
     assert.equal(oversized.status, 413);
 });
 
+test('map IDs must be strings or null on both sides of the upload', async t => {
+    const { base } = await start(t);
+    const token = await login(base);
+    const upload = (mapId, map) => publish(base, token, {
+        mapId, doc: { ...doc, environment: { ...doc.environment, map } }
+    });
+    for (const [id, map] of [['', null], ['   ', null], [['ascent'], 'ascent'], [null, ['ascent']]]) {
+        assert.equal((await upload(id, map)).status, 400);
+    }
+    assert.equal((await upload(null, null)).status, 201);
+    assert.equal((await upload(undefined, undefined)).status, 201);
+});
+
 test('approved drills are public, pending ones are not', async t => {
     const { base } = await start(t);
     const token = await login(base);
@@ -151,6 +164,98 @@ test('approved drills are public, pending ones are not', async t => {
     assert.equal(scene.json.item.sceneKey, `set-${code}`);
 });
 
+test('downloaded JSON matches the native Creator fixture without changing the scene API', async t => {
+    const fixture = JSON.parse(readFileSync(new URL(
+        '../../../apps/tests/fixtures/workshop-drill.json', import.meta.url), 'utf8'));
+    const { item, scene } = fixture;
+    const { base, workshop } = await start(t, {
+        now: () => new Date(item.createTime), newShareCode: () => item.shareCode
+    });
+    const token = await login(base);
+    workshop.database.prepare('UPDATE users SET public_id = ?').run(scene.authorUid);
+    const response = await publish(base, token, {
+        title: item.name, description: item.description, doc: scene.doc, mapId: item.mapId
+    });
+    assert.equal(response.status, 201);
+    const url = '/v1/scenes/' + response.json.shareCode;
+    assert.equal((await request(base, url + '?format=drill')).status, 404);
+    await approve(base, response.json.shareCode);
+    const download = await request(base, url + '?format=drill');
+    assert.equal(download.status, 200);
+    assert.deepEqual(download.json, fixture);
+    assert.equal(download.headers.get('content-disposition'),
+        `attachment; filename="${item.sceneKey}.json"`);
+    const detail = await request(base, url);
+    assert.equal(detail.json.item.status, 'approved');
+    assert.equal(detail.headers.has('content-disposition'), false);
+    assert.deepEqual(detail.json.scene.doc, scene.doc);
+});
+
+test('the public browser lists approved drills and links a usable Creator download under a subpath', async t => {
+    const fixture = JSON.parse(readFileSync(new URL(
+        '../../../apps/tests/fixtures/workshop-drill.json', import.meta.url), 'utf8'));
+    const { base } = await start(t, { mapNames: { bonsai: 'Split' } });
+    const token = await login(base);
+    const uploaded = await publish(base, token, {
+        title: 'Focus & timing', description: 'One <circle> at a time.',
+        mapId: null, doc: fixture.scene.doc
+    });
+    const code = uploaded.json.shareCode;
+    const row = '/browse?drill=' + code;
+    assert.equal((await fetch(base + row)).status, 404);
+    assert.doesNotMatch(await (await fetch(base + '/browse')).text(), /Focus/);
+    await approve(base, code);
+    const listing = await fetch(base + '/browse?q=Focus');
+    assert.equal(listing.status, 200);
+    assert.match(listing.headers.get('content-type'), /^text\/html/);
+    const page = await listing.text();
+    assert.match(page, /Focus &amp; timing/);
+    assert.match(page, /Split/);
+    assert.ok(page.includes('drill=' + code));
+    assert.doesNotMatch(page, /discord-1/);
+    const detail = await (await fetch(base + row)).text();
+    assert.match(detail, /One &lt;circle&gt; at a time/);
+    assert.match(detail, /Import drill/);
+    const href = detail.match(/href="(v1\/scenes\/[^"]+)"/)[1];
+    assert.equal(new URL(href, base + '/aimval/workshop/browse').pathname,
+        '/aimval/workshop/v1/scenes/' + code);
+    assert.equal((await request(base, '/' + href)).json.item.status, 1);
+    assert.match(await (await fetch(base + '/browse?q=missing')).text(), /No drills/);
+});
+
+test('the browser keeps the search on page changes and never offers an incomplete download', async t => {
+    const { base, workshop } = await start(t);
+    const token = await login(base);
+    const code = await published(base, token);
+    await approve(base, code);
+    const detail = await (await fetch(base + '/browse?drill=' + code)).text();
+    assert.doesNotMatch(detail, /format=drill/);
+    assert.match(detail, /Preview only/);
+    const query = 'q=Test&map=ascent&sort=popular';
+    const seed = workshop.database.prepare(
+        'INSERT INTO drills(share_code,owner_id,title,description,map_id,doc_json,doc_sha256,' +
+        'status,created_at,updated_at) SELECT ?,owner_id,title,description,map_id,doc_json,doc_sha256,' +
+        'status,created_at,updated_at FROM drills WHERE share_code=?');
+    for (let n = 1; n <= 50; ++n) seed.run(n.toString(16).padStart(16, '0'), code);
+    const first = await (await fetch(base + '/browse?' + query)).text();
+    const next = first.match(/rel="next" href="([^"]+)"/)[1].replaceAll('&amp;', '&');
+    const url = new URL(next, base + '/browse');
+    assert.deepEqual(Object.fromEntries(url.searchParams),
+        { q: 'Test', map: 'ascent', sort: 'popular', page: '2' });
+    const last = await (await fetch(url)).text();
+    assert.doesNotMatch(last, /rel="next"/);
+    assert.match(last, /rel="prev"/);
+    assert.match(last, /Page 2 of 2/);
+});
+
+test('incomplete old uploads stay readable but are not offered as playable downloads', async t => {
+    const { base } = await start(t);
+    const code = await published(base, await login(base));
+    await approve(base, code);
+    assert.equal((await request(base, '/v1/scenes/' + code)).status, 200);
+    assert.equal((await request(base, '/v1/scenes/' + code + '?format=drill')).status, 422);
+});
+
 test('likes toggle once per account and stay public', async t => {
     const { base } = await start(t);
     const token = await login(base);
@@ -171,6 +276,70 @@ test('likes toggle once per account and stay public', async t => {
         method: 'DELETE', token
     });
     assert.equal(like.json.likes, 0);
+});
+
+test('catalog filters and popularity apply before paging, including the oldest drill', async t => {
+    const { base, workshop } = await start(t);
+    const token = await login(base);
+    const seed = workshop.database.prepare(
+        'INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, ' +
+        'doc_sha256, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const code = n => n.toString(16).padStart(16, '0');
+    const stamp = '2026-01-01T00:00:00.000Z';
+    for (let i = 1; i <= 102; i++) {
+        seed.run(code(i), 'discord-1', i === 1 ? '100%_Focus' : 'Training ' + i,
+            '', i === 1 ? 'bonsai' : 'ascent', JSON.stringify(doc), 'fixture',
+            i === 102 ? 'pending' : 'approved', stamp, stamp);
+    }
+    const page = async query => {
+        const result = await request(base, '/v1/workshop?' + query);
+        assert.equal(result.status, 200);
+        return result.json;
+    };
+    const codes = result => result.items.map(item => item.shareCode);
+    const one = await page('page=1'), two = await page('page=2'), three = await page('page=3');
+    assert.equal(one.total, 101);
+    assert.deepEqual([...codes(one), ...codes(two), ...codes(three)],
+        Array.from({ length: 101 }, (_, i) => code(101-i)));
+    assert.equal((await page('page=4')).total, 101);
+    assert.equal((await page('page=1001')).page, 1001);
+    assert.deepEqual(codes(await page('q=%25_fOcUs')), [code(1)]);
+    assert.deepEqual(codes(await page('q=' + code(10).toUpperCase())), [code(10)]);
+    assert.equal((await page('q=fixture%20PLAYER')).total, 101);
+    assert.deepEqual(codes(await page('map=bonsai')), [code(1)]);
+    assert.equal((await page('map=ascent&q=focus')).total, 0);
+    assert.equal((await page('map=ascent&page=3')).items.length, 0);
+    await request(base, '/v1/workshop/' + code(1) + '/like', { method: 'PUT', token });
+    const popular = await page('sort=popular');
+    assert.equal(popular.items[0].shareCode, code(1));
+    assert.equal(popular.items[0].likes, 1);
+    assert.equal(popular.items[1].shareCode, code(101));
+    assert.equal((await page('sort=newest')).items[0].shareCode, code(101));
+    assert.equal(JSON.stringify(popular).includes('discord-1'), false);
+    assert.equal(JSON.stringify(popular).includes('schemaVersion'), false);
+});
+
+test('bad page values never reach SQLite in the catalog or moderation queue', async t => {
+    const { base } = await start(t);
+    for (const path of ['/v1/workshop', '/v1/moderation/pending']) {
+        for (const page of ['1.25', '2.5', '-1', '0', 'x', '1e309', '9007199254740991']) {
+            const result = await request(base, path + '?page=' + page, { admin: 'fixture-admin' });
+            assert.equal(result.status, 400, path + ' page=' + page);
+        }
+    }
+    assert.equal((await request(base, '/v1/workshop?sort=unknown')).status, 400);
+    assert.equal((await request(base, '/v1/workshop?q=' + 'a'.repeat(129))).status, 400);
+});
+
+test('a publish slot opens exactly 24 hours after upload', async t => {
+    let clock = new Date('2026-01-01T00:00:00Z');
+    const { base } = await start(t, { now: () => clock, maxCodesPerDay: 1 });
+    const token = await login(base);
+    assert.equal((await publish(base, token)).status, 201);
+    clock = new Date('2026-01-01T23:59:59.999Z');
+    assert.equal((await publish(base, token)).status, 429);
+    clock = new Date('2026-01-02T00:00:00Z');
+    assert.equal((await publish(base, token)).status, 201);
 });
 
 test('leaderboards keep the best score and reject invalid values', async t => {

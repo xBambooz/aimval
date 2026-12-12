@@ -40,7 +40,7 @@ add_executable(aimval_tests
 set_property(SOURCE core_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_doctest_main)
 set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_movement_main)
 set_property(SOURCE sim_weapon_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_weapon_main)
-target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_net)
+target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_net unofficial::sqlite3::sqlite3)
 # The Debug Arena tests (Rooms with several pods) used about 900 KB of the default 1 MB stack on dev; AV19 smokes pushed them over.
 if(MSVC)
     target_link_options(aimval_tests PRIVATE /STACK:8388608)
@@ -170,7 +170,10 @@ find_program(AIMVAL_NODE node REQUIRED)
 add_test(NAME aimval_workshop_service
     COMMAND "${AIMVAL_NODE}" --test
         "${PROJECT_SOURCE_DIR}/services/workshop/test/workshop.test.js")
-set_tests_properties(aimval_workshop_service PROPERTIES TIMEOUT 60)
+add_test(NAME aimval_lobby_service
+    COMMAND "${AIMVAL_NODE}" --test
+        "${PROJECT_SOURCE_DIR}/services/lobby/test/lobby.test.js")
+set_tests_properties(aimval_workshop_service aimval_lobby_service PROPERTIES TIMEOUT 60)
 if(EXISTS "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs")
     add_test(NAME aimval_studio_upstream
         COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs"
