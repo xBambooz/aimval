@@ -43,19 +43,27 @@ unsigned parse_categories(std::string_view text)
     return result;
 }
 
-Options parse(int argc, char** argv)
+// Keep directory arguments wide all the way to std::filesystem. Only textual
+// options are converted to UTF-8 for the JSON output and command parser.
+std::string argument_text(const wchar_t* value)
+{
+    const auto utf8 = fs::path(value).u8string();
+    return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
+}
+
+Options parse(int argc, wchar_t** argv)
 {
     Options options;
     for (int i = 2; i < argc; ++i) {
-        const std::string_view flag = argv[i];
-        const auto next = [&]() -> std::string {
-            if (++i >= argc) throw std::runtime_error("Missing value for " + std::string(flag));
+        const auto flag = argument_text(argv[i]);
+        const auto next = [&]() -> const wchar_t* {
+            if (++i >= argc) throw std::runtime_error("Missing value for " + flag);
             return argv[i];
         };
         if (flag == "--root") options.root = fs::path(next());
         else if (flag == "--profile") options.profile = fs::path(next());
         else if (flag == "--reason") {
-            options.reason = next();
+            options.reason = argument_text(next());
             const auto valid = !options.reason.empty() && options.reason.size() <= 48 &&
                 options.reason.front() != '.' &&
                 options.reason.find_first_not_of(
@@ -65,11 +73,11 @@ Options parse(int argc, char** argv)
                 throw std::runtime_error(
                     "--reason must use letters, digits, hyphen or underscore");
             }
-        } else if (flag == "--version") options.version = next();
-        else if (flag == "--categories") options.categories = parse_categories(next());
+        } else if (flag == "--version") options.version = argument_text(next());
+        else if (flag == "--categories") options.categories = parse_categories(argument_text(next()));
         else if (flag == "--force") options.force = true;
-        else if (options.target.empty()) options.target = fs::path(std::string(flag));
-        else throw std::runtime_error("Unknown option: " + std::string(flag));
+        else if (options.target.empty()) options.target = fs::path(argv[i]);
+        else throw std::runtime_error("Unknown option: " + flag);
     }
     return options;
 }
@@ -83,13 +91,13 @@ int run(std::string_view command, const Options& options)
 {
     if (command == "backup") {
         const auto path = aimval::create_player_backup(options.root, options.reason);
-        std::cout << json{{"backup", path.string()}}.dump(2) << '\n';
+        std::cout << json{{"backup", aimval::utf8_path(path)}}.dump(2) << '\n';
         return 0;
     }
     if (command == "backups") {
         json list = json::array();
         for (const auto& backup : aimval::list_player_backups(options.root)) {
-            list.push_back({{"path", backup.path.string()},
+            list.push_back({{"path", aimval::utf8_path(backup.path)},
                             {"reason", backup.reason},
                             {"createdUtc", backup.created_utc},
                             {"valid", backup.valid},
@@ -103,7 +111,7 @@ int run(std::string_view command, const Options& options)
         if (options.target.empty()) throw std::runtime_error("export needs a destination folder");
         const auto manifest = aimval::export_player_bundle(options.root, options.target,
                                                            options.categories, options.version);
-        std::cout << json{{"manifest", manifest.string()}}.dump(2) << '\n';
+        std::cout << json{{"manifest", aimval::utf8_path(manifest)}}.dump(2) << '\n';
         return 0;
     }
     if (command == "import") {
@@ -112,21 +120,27 @@ int run(std::string_view command, const Options& options)
         }
         const auto bundle = aimval::validate_player_bundle(options.target);
         json files = json::array();
-        for (const auto& file : bundle.files) files.push_back(describe(file));
+        for (const auto& file : bundle.files) {
+            if (aimval::category_of_path(file.path) & options.categories) {
+                files.push_back(describe(file));
+            }
+        }
         aimval::restore_player_bundle(options.root, bundle, options.categories);
-        std::cout << json{{"restored", bundle.directory.string()},
+        std::cout << json{{"restored", aimval::utf8_path(bundle.directory)},
                           {"files", std::move(files)}}.dump(2) << '\n';
         return 0;
     }
     if (command == "migrate-preview") {
         const auto preview = aimval::preview_upstream_profile(options.profile, options.root);
-        std::cout << json{{"source", preview.source.string()},
+        std::cout << json{{"source", aimval::utf8_path(preview.source)},
                           {"found", preview.found},
                           {"applied", preview.applied},
                           {"totalKeys", preview.total_keys},
                           {"recognized", preview.recognized},
                           {"skipped", preview.skipped},
                           {"indexedDatabases", preview.indexed_databases},
+                          {"playlistsToAdd", preview.playlists.size()},
+                          {"playlistsSkipped", preview.playlists_skipped},
                           {"settings", preview.settings},
                           {"ui", preview.ui},
                           {"conflicts", preview.conflicts},
@@ -139,7 +153,8 @@ int run(std::string_view command, const Options& options)
         std::cout << json{{"imported", result.imported},
                           {"settingsWritten", result.settings_written},
                           {"uiWritten", result.ui_written},
-                          {"marker", result.marker.string()}}.dump(2) << '\n';
+                          {"playlistsWritten", result.playlists_written},
+                          {"marker", aimval::utf8_path(result.marker)}}.dump(2) << '\n';
         return 0;
     }
     throw std::runtime_error(
@@ -148,7 +163,7 @@ int run(std::string_view command, const Options& options)
 
 }  // namespace
 
-int main(int argc, char** argv)
+int wmain(int argc, wchar_t** argv)
 {
     try {
         if (argc < 2) {
@@ -156,7 +171,7 @@ int main(int argc, char** argv)
                          "migrate-apply [options]\n";
             return 2;
         }
-        return run(argv[1], parse(argc, argv));
+        return run(argument_text(argv[1]), parse(argc, argv));
     } catch (const std::exception& error) {
         std::cerr << "aimval_data_tool: " << error.what() << '\n';
         return 1;
