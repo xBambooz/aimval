@@ -252,8 +252,8 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK_FALSE(std::ranges::any_of(vandal->skins, [](const aimval::SkinItem& s) {
         return s.id == "prelude-vandal";
     }));
-    CHECK(catalog.agents.size() == 5);
-    for (const char* id : {"jett", "neon", "chamber", "reyna", "iso"}) {
+    CHECK(catalog.agents.size() == 6);
+    for (const char* id : {"jett", "neon", "chamber", "reyna", "iso", "raze"}) {
         CHECK(catalog.find_agent(id) != nullptr);
     }
 
@@ -301,7 +301,7 @@ TEST_CASE("Iso and Reyna survive a UI preferences reload")
         fs::path(AV_TEST_SCRATCH) / "prefs-agents" / "settings.json");
     std::error_code ignored;
     fs::remove(prefs_path, ignored);
-    for (const std::string agent : {"jett", "neon", "chamber", "reyna", "iso"}) {
+    for (const std::string agent : {"jett", "neon", "chamber", "reyna", "iso", "raze"}) {
         aimval::UiPreferences prefs;
         prefs.agent = agent;
         aimval::save_ui_preferences(prefs_path, prefs);

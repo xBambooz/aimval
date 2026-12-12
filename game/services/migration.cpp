@@ -503,7 +503,7 @@ bool compatible_playlist(const json& list)
             if (options->contains(key) && !options->at(key).is_boolean()) return false;
         }
     }
-    // Match the native reader's 1–9 repeats and max_hours_round_seconds.
+    // Match the native reader's 1 to 9 repeats and max_hours_round_seconds.
     // A malformed row invalidates the list rather than silently changing the queue.
     for (const auto& row : list.at("items")) {
         if (!row.contains("code") || !playlist_key(row.at("code"), 4) ||
@@ -807,7 +807,7 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
         }
         if (key == "aim-agent") {
             if (entry.value == "jett" || entry.value == "neon" || entry.value == "chamber" ||
-                entry.value == "reyna" || entry.value == "iso") {
+                entry.value == "reyna" || entry.value == "iso" || entry.value == "raze") {
                 preview.ui["agent"] = entry.value;
                 ++preview.recognized;
             } else {

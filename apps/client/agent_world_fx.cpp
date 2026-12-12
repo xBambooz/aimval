@@ -840,6 +840,15 @@ AgentWorldFx::AgentWorldFx(ID3D11Device* device, const std::filesystem::path& ro
         }
     }
 
+    if (const auto raze_dir = find_local_dir(root, "raze-vfx", "systems.json"); !raze_dir.empty()) {
+        try {
+            raze_vfx_ = std::make_unique<RazeVfx>(device, raze_dir); // raze-vfx-v1
+            if (!raze_vfx_->ready()) raze_vfx_.reset();
+        } catch (const std::exception& e) {
+            raze_vfx_.reset();
+            av::log(av::LogLevel::warning, std::string("Raze VFX unavailable: ") + e.what());
+        }
+    }
     if (const auto satchel = find_local_dir(root, "raze-intercept", "satchel-color.png"); !satchel.empty()) {
         load(satchel_color_, satchel / "satchel-color.png");
     }
@@ -903,6 +912,8 @@ void AgentWorldFx::reset()
     particles_.clear();
     rocket_trail_.clear();
     rocket_id_ = 0;
+    counter_rocket_live_ = false;
+    if (raze_vfx_) raze_vfx_->clear();
 }
 
 void AgentWorldFx::bind_mesh(ID3D11DeviceContext* context)
@@ -1124,13 +1135,16 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
                         ID3D11DepthStencilView* depth, unsigned width, unsigned height,
                         const av::MapCamera& camera, double seconds, std::int64_t tick,
                         const av::sim::AbilityState& state,
-                        std::span<const av::sim::DrillBot> bots)
+                        std::span<const av::sim::DrillBot> bots,
+                        const av::sim::DrillSpecialView* special)
 {
     if (!width || !height) return;
     const bool any_shield = !shields_.empty() || !bot_bursts_.empty() ||
         std::any_of(bots.begin(), bots.end(), [](const av::sim::DrillBot& b) { return b.alive && b.isoShield; });
+    const bool counter_raze = special && special->razeIntercept;
     const bool agent_fx = state.agent == av::sim::AgentId::reyna ||
-        state.agent == av::sim::AgentId::iso;
+        state.agent == av::sim::AgentId::iso || state.agent == av::sim::AgentId::raze ||
+        counter_raze;
     if (!agent_fx && !any_shield) {
         reset();
         return;
@@ -1156,9 +1170,24 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
         draw_reyna(context, &matrix.m[0][0], camera, width, height, seconds, tick, state);
     } else if (state.agent == av::sim::AgentId::iso) {
         draw_iso(context, &matrix.m[0][0], camera, width, height, seconds, tick, state, bots);
+    } else if (state.agent == av::sim::AgentId::raze) {
+        draw_raze(context, &matrix.m[0][0], camera, seconds, tick, state);
+    }
+    if (counter_raze) {
+        draw_counter_raze(tick, *special);
+    } else {
+        counter_rocket_live_ = false;
     }
     draw_bot_shields(context, &matrix.m[0][0], camera, seconds, bots);
     draw_particles(context, &matrix.m[0][0], camera, width, height);
+    if (raze_vfx_) {
+        if (state.agent == av::sim::AgentId::raze || counter_raze) {
+            raze_vfx_->draw(context, target, depth, width, height, camera,
+                            double(tick) * av::sim::tick_seconds);
+        } else {
+            raze_vfx_->clear();
+        }
+    }
     context->OMSetBlendState(nullptr, nullptr, UINT_MAX);
     context->OMSetDepthStencilState(nullptr, 0);
 }
@@ -1831,6 +1860,109 @@ void AgentWorldFx::draw_bot_shields(ID3D11DeviceContext* context, const float* v
                                    (3.f + (.422f - 3.f) * u) * .6f, 1.f};
             sprite(pos, sh.size, tint, sh.rot);
         }
+    }
+}
+
+
+// port: original/app/site/local/raze-kit-display.mjs, via openVaim (PR 4 agent_world_fx draw_raze)
+void AgentWorldFx::draw_raze(ID3D11DeviceContext* context, const float* vp, const av::MapCamera&,
+                             double seconds, std::int64_t tick, const av::sim::AbilityState& state)
+{
+    using av::sim::tick_seconds;
+    const auto& z = state.raze;
+    // Blast Pack body: raze-kit-display.mjs:16-22, scaled 2, spins while flying, +Y to the normal
+    // once stuck.
+    if (z.satchel && satchel_count_) {
+        const auto& sat = *z.satchel;
+        const float pos[3] = {float(sat.position.x), float(sat.position.y), float(sat.position.z)};
+        XMMATRIX rotation;
+        if (sat.stuck) {
+            const XMVECTOR normal = XMVector3Normalize(XMVectorSet(float(sat.normal.x), float(sat.normal.y),
+                                                                   float(sat.normal.z), 0));
+            const XMVECTOR axis = XMVector3Cross(XMVectorSet(0, 1, 0, 0), normal);
+            const float length = XMVectorGetX(XMVector3Length(axis));
+            if (length < .001f) {
+                rotation = XMVectorGetY(normal) < 0 ? XMMatrixRotationX(std::numbers::pi_v<float>)
+                                                    : XMMatrixIdentity();
+            } else {
+                const float angle = std::acos(std::clamp(XMVectorGetY(normal), -1.f, 1.f));
+                rotation = XMMatrixRotationAxis(XMVector3Normalize(axis), angle);
+            }
+        } else {
+            rotation = XMMatrixRotationX(.2f) * XMMatrixRotationY(float(seconds) * 9.f)
+                     * XMMatrixRotationZ(.4f);
+        }
+        const XMMATRIX model = XMMatrixScaling(2.f, 2.f, 2.f) * rotation
+                             * XMMatrixTranslation(pos[0], pos[1], pos[2]);
+        XMFLOAT4X4 m{};
+        XMStoreFloat4x4(&m, model);
+        bind_mesh(context);
+        context->RSSetState(back_cull_.Get());
+        const float tint[4] = {1, 1, 1, 1};
+        mesh(context, vp, &m.m[0][0], satchel_.Get(), sizeof(float) * 8, satchel_index_.Get(),
+             satchel_count_, tint, 7, float(seconds), 1.f, 1.f, &satchel_color_, nullptr, false, true);
+        context->RSSetState(no_cull_.Get());
+        // raze-vfx-v1: armed LED from the game's ledAlly system, following the pack.
+        if (raze_vfx_) {
+            const std::uint64_t key = std::uint64_t(sat.id) | (1ull << 63);
+            raze_vfx_->set_follow(key, {pos[0], pos[1], pos[2]});
+            if (sat.armed && !satchel_armed_) raze_vfx_->led(key, double(tick) * tick_seconds, false);
+        }
+        satchel_armed_ = sat.armed;
+    }
+
+    // raze-vfx-v1: blasts, rocket trail and rocket blast are the game's own particle systems played
+    // by RazeVfx (raze-kit-display.mjs:24-27). The player kit draws no cast ring.
+    if (z.satchelBoom && z.satchelBoomTick >= 0 && z.satchelBoomTick != satchel_boom_tick_) {
+        satchel_boom_tick_ = z.satchelBoomTick;
+        const auto& boom = *z.satchelBoom;
+        if (raze_vfx_) {
+            raze_vfx_->satchel_boom({float(boom.x), float(boom.y), float(boom.z)},
+                                    double(satchel_boom_tick_) * tick_seconds, false,
+                                    z.satchelBoomArmed);
+        }
+    }
+    if (!z.satchelBoom) satchel_boom_tick_ = -1;
+    if (!z.satchel) satchel_armed_ = false;
+
+    if (z.rocket) {
+        const auto& rocket = *z.rocket;
+        if (raze_vfx_) {
+            raze_vfx_->set_follow(rocket.id, {float(rocket.position.x), float(rocket.position.y),
+                                              float(rocket.position.z)});
+            if (rocket.id != rocket_id_) raze_vfx_->rocket(rocket.id, double(tick) * tick_seconds, false);
+        }
+        rocket_id_ = rocket.id;
+    } else {
+        rocket_id_ = 0;
+    }
+    if (z.rocketBoom && z.rocketBoomTick >= 0 && z.rocketBoomTick != rocket_boom_tick_) {
+        rocket_boom_tick_ = z.rocketBoomTick;
+        const auto& boom = *z.rocketBoom;
+        if (raze_vfx_) {
+            raze_vfx_->rocket_boom({float(boom.x), float(boom.y), float(boom.z)},
+                                   double(rocket_boom_tick_) * tick_seconds, false);
+        }
+    }
+    if (!z.rocketBoom) rocket_boom_tick_ = -1;
+}
+
+// The Counter Raze rocket has no id or blast event in the view: it follows the live flag, and the
+// flag dropping is the blast at the last position.
+void AgentWorldFx::draw_counter_raze(std::int64_t tick, const av::sim::DrillSpecialView& special)
+{
+    if (!raze_vfx_) return;
+    constexpr std::uint64_t key = 1ull << 62;
+    const double now = double(tick) * av::sim::tick_seconds;
+    if (special.razeRocket) {
+        counter_rocket_at_ = {float(special.razeRocketPosition.x), float(special.razeRocketPosition.y),
+                              float(special.razeRocketPosition.z)};
+        raze_vfx_->set_follow(key, counter_rocket_at_);
+        if (!counter_rocket_live_) raze_vfx_->rocket(key, now, true);
+        counter_rocket_live_ = true;
+    } else if (counter_rocket_live_) {
+        counter_rocket_live_ = false;
+        raze_vfx_->rocket_boom(counter_rocket_at_, now, true);
     }
 }
 

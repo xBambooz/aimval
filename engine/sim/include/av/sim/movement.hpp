@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -122,6 +123,11 @@ struct MovementModifiers {
     double gravityScale = 1;
     bool forceVelocity = false;
     GlideForce glide;
+    // Raze Blast Pack and Showstopper knockback curves (openVaim port).
+    double accelMultiplier = 1;
+    double frictionMultiplier = 1;
+    double brakingMultiplier = 1;
+    std::optional<double> aboveMaxDecayOverride;
     std::span<const MovementBlocker> blockers;
 };
 
@@ -180,11 +186,11 @@ private:
                                           const MovementInput&) const;
     [[nodiscard]] bool rope_step(PlayerState&, const MovementInput&, const CollisionWorld&) const;
     static double curve(std::span<const Key> keys, double time);
-    double speed_cap(const Mode& mode, double multiplier) const;
+    double speed_cap(const Mode& mode, double multiplier, const MovementModifiers& modifiers) const;
     void ground_velocity(PlayerState& player, Vec3 wish, bool moving, const Mode& mode,
-                         double multiplier, bool crouch) const;
+                         double multiplier, bool crouch, const MovementModifiers& modifiers) const;
     void air_velocity(PlayerState& player, Vec3 wish, bool moving, bool diagonal,
-                      double multiplier) const;
+                      double multiplier, const MovementModifiers& modifiers) const;
 
     Mode base_, walk_, run_, air_, crouch_;
     Capsule capsule_;

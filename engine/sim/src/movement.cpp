@@ -251,26 +251,30 @@ void rope_attach(PlayerState& player, int index, const MapRope& rope)
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 6240-6246) @f74986c
-double MovementRules::speed_cap(const Mode& mode, double multiplier) const
+double MovementRules::speed_cap(const Mode& mode, double multiplier,
+                                const MovementModifiers& modifiers) const
 {
-    const double friction = base_.friction * mode.friction;
-    const double terminal = friction > 0 ? (base_.accel * mode.accel) / friction
-                                         : std::numeric_limits<double>::infinity();
+    const double friction = base_.friction * mode.friction * modifiers.frictionMultiplier;
+    const double terminal = friction > 0
+        ? (base_.accel * mode.accel * modifiers.accelMultiplier) / friction
+        : std::numeric_limits<double>::infinity();
     return multiplier * std::min(base_.maxSpeed * mode.maxSpeed, terminal);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 6247-6269) @f74986c
 void MovementRules::ground_velocity(PlayerState& player, Vec3 wish, bool moving,
-                                     const Mode& mode, double multiplier, bool crouch) const
+                                     const Mode& mode, double multiplier, bool crouch,
+                                     const MovementModifiers& modifiers) const
 {
     double accel = mode.accel;
     if (!crouch && player.crouchAmount > 0) {
         accel -= (accel - crouch_.accel) * player.crouchAmount;
     }
-    accel = base_.accel * accel * multiplier;
-    const double friction = base_.friction * mode.friction;
+    accel = base_.accel * accel * multiplier * modifiers.accelMultiplier;
+    const double friction = base_.friction * mode.friction * modifiers.frictionMultiplier;
     const double minFriction = base_.frictionMin * mode.frictionMin * multiplier;
-    const double braking = moving ? 0 : base_.braking * mode.braking * multiplier;
+    const double braking =
+        moving ? 0 : base_.braking * mode.braking * multiplier * modifiers.brakingMultiplier;
     const double floor = moving && !minFrictionWhileMoving_ ? 0.0 : minFriction;
     const double speed = length(player.velocity.x, player.velocity.z);
     const double drag = std::max(friction * speed, floor);
@@ -286,9 +290,10 @@ void MovementRules::ground_velocity(PlayerState& player, Vec3 wish, bool moving,
         z += wish.z * accel * tick_seconds;
     }
     const double nextSpeed = length(x, z);
-    const double excess = nextSpeed - speed_cap(mode, multiplier);
+    const double excess = nextSpeed - speed_cap(mode, multiplier, modifiers);
     if (excess > 0) {
-        const double keep = std::max(0.0, nextSpeed - std::min(aboveMaxDecay_ * tick_seconds, excess));
+        const double decay = modifiers.aboveMaxDecayOverride.value_or(aboveMaxDecay_);
+        const double keep = std::max(0.0, nextSpeed - std::min(decay * tick_seconds, excess));
         x *= keep / nextSpeed;
         z *= keep / nextSpeed;
     }
@@ -298,9 +303,9 @@ void MovementRules::ground_velocity(PlayerState& player, Vec3 wish, bool moving,
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 6270-6306) @f74986c
 void MovementRules::air_velocity(PlayerState& player, Vec3 wish, bool moving, bool diagonal,
-                                  double multiplier) const
+                                  double multiplier, const MovementModifiers& modifiers) const
 {
-    const double accel = base_.accel * air_.accel * multiplier;
+    const double accel = base_.accel * air_.accel * multiplier * modifiers.accelMultiplier;
     double x = player.velocity.x;
     double z = player.velocity.z;
     const double speed = length(x, z);
@@ -335,9 +340,10 @@ void MovementRules::air_velocity(PlayerState& player, Vec3 wish, bool moving, bo
         z += wish.z * gain;
     }
     const double nextSpeed = length(x, z);
-    const double excess = nextSpeed - speed_cap(air_, multiplier);
+    const double excess = nextSpeed - speed_cap(air_, multiplier, modifiers);
     if (excess > 0) {
-        const double keep = std::max(0.0, nextSpeed - std::min(aboveMaxDecay_ * tick_seconds, excess));
+        const double decay = modifiers.aboveMaxDecayOverride.value_or(aboveMaxDecay_);
+        const double keep = std::max(0.0, nextSpeed - std::min(decay * tick_seconds, excess));
         x *= keep / nextSpeed;
         z *= keep / nextSpeed;
     }
@@ -398,7 +404,7 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
     } else if (airborne) {
         const bool diagonal = std::abs(right) > diagonalAxisMin_
             && std::abs(forward) > diagonalAxisMin_;
-        air_velocity(player, wish, magnitude > 0, diagonal, gunRatio);
+        air_velocity(player, wish, magnitude > 0, diagonal, gunRatio, modifiers);
     } else {
         const auto& mode = input.crouch ? crouch_ : (input.walk ? walk_ : run_);
         double landMultiplier = 1;
@@ -408,7 +414,8 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
         }
         const double tagMultiplier = tag_scale(player);
         ground_velocity(player, wish, magnitude > 0, mode,
-                        gunRatio * (modifiers.zoomMoveRatio * landMultiplier * tagMultiplier), input.crouch);
+                        gunRatio * (modifiers.zoomMoveRatio * landMultiplier * tagMultiplier), input.crouch,
+                        modifiers);
     }
 
     // port: BiMsX6Xn.js:48 (__aimBotClip) @91eb5be.
