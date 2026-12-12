@@ -7,6 +7,7 @@
 #include "death_camera.hpp"
 #include "drill_session.hpp"
 #include "drill_draw.hpp"
+#include "agent_world_fx.hpp"
 #include "rope_visual.hpp"
 #include "ingame_hud.hpp"
 #include "kill_banner.hpp"
@@ -663,6 +664,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
         (options.capture && !options.smoke && !options.play_test &&
          !options.menu_capture && !options.menu_flow && !options.latency_report);
     std::optional<DrillDraw> drill_draw;
+    std::optional<AgentWorldFx> agent_world_fx;
+    bool agent_world_fx_tried = false;
     std::optional<KillBanner> kill_banner;
     const CollectionCatalog catalog = CollectionCatalog::load(av::executable_folder() / "data");
     std::optional<IngameHud> ingame_hud;
@@ -897,6 +900,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
             drill_draw->resolve_tracers(frame.tracers, frame.map_camera,
                                         frame.weapon.fov_horizontal, muzzle_view);
         }
+        if (drill && drill_draw && !agent_world_fx_tried) {
+            agent_world_fx_tried = true;
+            try {
+                agent_world_fx.emplace(renderer.device(), av::executable_folder());
+            } catch (const std::exception& e) {
+                av::log(av::LogLevel::warning, std::string("agent world fx off: ") + e.what());
+            }
+        }
         const float background[] = {0.035f, 0.047f, 0.060f, 1.0f};
         const auto draw_shapes = [&](ID3D11RenderTargetView* target,
                                      ID3D11DepthStencilView* depth, unsigned w, unsigned h) {
@@ -915,6 +926,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                                    : std::span<const HeadWallLine>{},
                              frame.player_floor, frame.clouds, frame.iso_orbs,
                              frame.agent_seconds, frame.ropes);
+            // Reyna soul orbs and Devour, Iso orbs and shields, from the openVaim port.
+            if (drill && agent_world_fx) {
+                agent_world_fx->draw(renderer.context(), target,
+                                     depth ? depth : drill_draw->arena_depth(), w, h,
+                                     frame.map_camera, frame.drill_seconds,
+                                     static_cast<std::int64_t>(drill->round().tick()),
+                                     drill->round().ability_state(), drill->round().bots());
+            }
         };
         if (map) {
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
@@ -2911,7 +2930,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
             }
             for (const auto& orb : drill->round().ability_state().iso.orbs) {
-                if (orb.until > static_cast<std::int64_t>(drill->round().tick())) {
+                if (!agent_world_fx && orb.until > static_cast<std::int64_t>(drill->round().tick())) {
                     frame.iso_orbs.push_back(orb);
                 }
             }

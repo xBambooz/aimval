@@ -1193,6 +1193,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     ImGui::NewFrame();
 
     auto* dl = ImGui::GetForegroundDrawList();
+    if (!data.dead) {
+        draw_ability_screen_fx(dl, static_cast<float>(width), static_cast<float>(height),
+                               data.screen_fx);
+    }
     auto* f_big = font_big_ ? font_big_ : ImGui::GetFont();
     auto* f_med = font_med_ ? font_med_ : ImGui::GetFont();
     auto* f_small = font_small_ ? font_small_ : ImGui::GetFont();

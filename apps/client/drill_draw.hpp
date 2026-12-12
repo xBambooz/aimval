@@ -41,6 +41,8 @@ class DrillDraw {
 public:
     DrillDraw(ID3D11Device*, const std::filesystem::path& root);
     [[nodiscard]] bool has_agents() const { return agents_.available(); }
+    // The depth draw() made for an arena with no map depth; null before the first arena frame.
+    [[nodiscard]] ID3D11DepthStencilView* arena_depth() const { return arena_depth_.Get(); }
     void reset(std::string_view map)
     {
         agents_.reset();
