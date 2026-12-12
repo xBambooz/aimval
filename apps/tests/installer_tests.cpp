@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <fstream>
+#include <cwchar>
 #include <iostream>
 #include <iterator>
 #include <source_location>
@@ -252,9 +253,15 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
             saw_wait = wait_until([&] { return waiting.waiting_for_aimval != 0; });
             waiting.cancelled = true;
         });
-        rejects([&] { apply_release(options, [](std::wstring, int) {}, &waiting, key); },
+        std::atomic<bool> downloaded_build{false};
+        rejects([&] { apply_release(options, [&](std::wstring label, int) {
+            if (label.starts_with(L"Downloading AimVal")) downloaded_build = true;
+        }, &waiting, key); },
                 "Update cancelled");
         cancel.join();
+        require(!downloaded_build, "Repair should reuse the matching local hash for both files");
+        require(fs::equivalent(active / L"aimval.exe", versions / L".staging" / L"aimval.exe"),
+                "Unchanged version files should be linked on NTFS");
         require(saw_wait, "Repair must wait for the running AimVal");
         require(waiting.waiting_for_aimval == 0, "Cancelled repair left a stale wait state");
     }
@@ -265,6 +272,7 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
             "Deferred repair touched the running game's packs");
 
     options.repair = false;
+    std::ofstream(content / L"ready.json") << R"({"data/overrides/ui/hud/old.png":"old"})";
     apply();
     require(read(old / L"data.txt") == "running version data",
             "Cleanup removed files from a running version");
@@ -330,8 +338,12 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
     fs::copy_file(fixture / L"content-fixture", upstream / L"test.txt");
     fs::copy_file(executable(), options.root / L"AimValLauncher.exe");
     fs::copy_file(executable(), active / L"aimval.exe");
+    fs::create_directory(active / L"data");
+    fs::copy_file(fixture / L"content-fixture", active / L"data/unchanged.bin");
     // A harmless PE overlay makes the current build differ from the signed upgrade.
     std::ofstream(active / L"aimval.exe", std::ios::binary | std::ios::app) << "old";
+    fs::create_directory(staging);
+    fs::create_hard_link(active / L"aimval.exe", staging / L"aimval.exe");
     std::ofstream(options.root / L".aimval-install") << "AimVal";
     std::ofstream(options.root / L"current.json")
         << R"({"version":"previous","slot":"previous","content":"previous"})";
@@ -345,6 +357,12 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
     waiting.coexistence_watch = coexistence_stand_in_name;
     bool saw_wait = false;
     std::exception_ptr play_failure;
+    std::atomic<bool> saw_download{false};
+    wchar_t expected[80]{};
+    const auto size = fs::file_size(executable());
+    const bool small = size < (1ull << 20);
+    std::swprintf(expected, std::size(expected), L"Downloading AimVal 0%%   0 of %.0f %ls",
+                  static_cast<double>(size) / (small ? 1024 : 1024 * 1024), small ? L"KB" : L"MB");
     std::jthread cancel([&] {
         saw_wait = wait_until([&] { return waiting.waiting.load(); }, 8000);
         if (saw_wait) {
@@ -360,8 +378,10 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
         waiting.cancelled = true;
     });
     rejects([&] {
-        apply_release(options, [&](std::wstring label, int) {
-            if (label.starts_with(L"Downloading content") && !stand_in.process) {
+        apply_release(options, [&](std::wstring label, int percent) {
+            if (label == expected) saw_download = true;
+            if (label == L"Verifying files" && percent == -1 && fs::exists(staging / L"aimval_import.exe") &&
+                !stand_in.process) {
                 stand_in.start(coexistence);
                 // pause_for_valorant caches its process scan for 250 ms. Release builds can
                 // finish the fixture content inside that window, so let the cache expire.
@@ -371,6 +391,11 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
     }, "Update cancelled");
     cancel.join();
     if (play_failure) std::rethrow_exception(play_failure);
+    require(saw_download, "Only one copy of the changed blob should count toward the download");
+    require(fs::equivalent(active / L"data/unchanged.bin", staging / L"data/unchanged.bin"),
+            "Updates should link unchanged data into the new version");
+    require(fs::file_size(active / L"aimval.exe") == fs::file_size(executable()) + 3,
+            "Replacing stale staged links must leave the installed version intact");
     require(fs::remove(active / L"played-fixture"),
             "Manual Play must start the installed build during the import wait");
     require(saw_wait && fs::is_regular_file(staging / L"aimval.exe") &&
