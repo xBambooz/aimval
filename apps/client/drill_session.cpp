@@ -318,7 +318,8 @@ void DrillShotEffects::configure(const nlohmann::json& headshot)
 // (Outlaw). Seconds match contrail_lifetime in contrail_vfx.cpp.
 static std::uint8_t contrail_class(std::string_view weapon)
 {
-    if (weapon == "operator") return 1;
+    // Chamber's Tour de Force uses the bolt sniper trail (data/tracers/tracers.json).
+    if (weapon == "operator" || weapon == "tourdeforce") return 1;
     if (weapon == "marshal") return 2;
     if (weapon == "outlaw") return 3;
     return 0;
@@ -335,7 +336,8 @@ void DrillShotEffects::expire(double seconds)
         return seconds - decal.seconds >= DrillDecal::lifetime;
     });
     std::erase_if(tracers_, [seconds](const DrillTracer& tracer) {
-        const double lifetime = tracer.contrail ? contrail_life(tracer.contrail)
+        const double lifetime = tracer.bladestorm ? .4
+            : tracer.contrail ? contrail_life(tracer.contrail)
             : tracer.style ? tracer.style->lifetime
             : (tracer.look ? tracer.look->lifetime : tracer_lifetime);
         return seconds - tracer.seconds >= lifetime;
@@ -417,7 +419,7 @@ void DrillShotEffects::add_decal(const WallImpact& impact, const Vec3& origin, d
 void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim, double seconds,
                            bool predicted, std::span<const DrillBot> bots,
                            std::string_view weapon, std::string_view skin, std::uint32_t shot_id,
-                           std::uint32_t shot_index)
+                           std::uint32_t shot_index, bool blade_burst)
 {
     const Vec3 right{std::cos(aim.yaw), 0, -std::sin(aim.yaw)};
     const auto view = av::map_forward(float(aim.yaw), float(aim.pitch));
@@ -436,19 +438,21 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
         }
         confirm_hit(hit.point, *hit.zone, direction, human, seconds, *hit.actor);
     };
+    // Blade Storm knives and Tour de Force shots always draw their ability trail.
+    const bool ability_trail = weapon == "bladestorm" || weapon == "tourdeforce";
     const bool draw_tracer = weapon != "melee" && !pellets.empty() &&
-        tracer_selected(false, std::string(weapon));
+        (ability_trail || tracer_selected(false, std::string(weapon)));
     std::optional<TracerLook> look;
     const TracerStyle* style = nullptr;
-    if (draw_tracer && tracer_settings_.custom) {
-        look = weapon == "tourdeforce" ? TracerLook{true, "#ffd52a", 2.5, .045, 30, .18}
-                                        : tracer_settings_.player_look(skin);
+    if (draw_tracer && tracer_settings_.custom && !ability_trail) {
+        look = tracer_settings_.player_look(skin);
     } else if (draw_tracer) {
         style = tracer_catalog_.skin_style(skin, weapon);
     }
     // The default sniper trails (no skin tracer) draw as the VALORANT contrail.
     const auto contrail = style && style->id.starts_with("sniper-") ? contrail_class(weapon)
                                                                     : std::uint8_t{0};
+    const bool bladestorm = weapon == "bladestorm";
     for (const auto& pellet : pellets) {
         const auto offset = forward * .42 + right * .17 - up * .18;
         // A contrail that misses runs 200 m (openVaim OkAdunfX.js B1.add).
@@ -464,7 +468,8 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
                     static_cast<float>(TracerCatalog::intensity(*style, shot_index))
                 : 1.f;
             add_tracer({id, pellet.origin + offset * scale, end, seconds, look, style, alpha, 0,
-                        contrail, pellet.first.has_value()});
+                        bladestorm ? std::uint8_t{0} : contrail, pellet.first.has_value(),
+                        bladestorm, bladestorm && blade_burst});
         }
         for (const auto& impact : pellet.holes) {
             add_decal(impact, pellets.front().origin, seconds, predicted ? std::optional{shot_id}
@@ -1015,7 +1020,8 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             shot_effects_.add(pellets, round_.player().view, result().time, false, round_.bots(),
                               weapon().id, weapon().id == loadout_.active_weapon()
                                   ? std::string_view{tracer_skins_[loadout_.active()]} : std::string_view{},
-                              0, round_.weapon_state().viewmodel_burst.index);
+                              0, round_.weapon_state().viewmodel_burst.index,
+                              round_.ability_state().bladeBurst);
             if (audio) {
                 // Each pellet that hits a wall first makes its own impact, up to four per shot.
                 unsigned impacts = 0;
