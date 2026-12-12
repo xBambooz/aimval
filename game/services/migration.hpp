@@ -41,6 +41,9 @@ struct MigrationPreview {
     int indexed_databases{};
     nlohmann::json settings = nlohmann::json::object();
     nlohmann::json ui = nlohmann::json::object();
+    // Additions only. Existing native playlist IDs always win, including with --force.
+    nlohmann::json playlists = nlohmann::json::array();
+    int playlists_skipped{};
     // AimVal values that an import would replace, one {field, current, incoming} per field.
     nlohmann::json conflicts = nlohmann::json::array();
     std::vector<std::string> warnings;
@@ -57,10 +60,11 @@ struct MigrationResult {
     int settings_written{};
     int ui_written{};
     std::filesystem::path marker;
+    int playlists_written{};
 };
 
-// Writes a pre-import backup, merges the previewed values into settings.json and
-// settings.ui.json, and writes migration.json last. A completed marker for the same source
+// Writes a pre-import backup, merges settings and UI preferences, appends personal
+// playlists, and writes migration.json last. A completed marker for the same source
 // hash makes a rerun a no-op unless force is set.
 MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                                 const MigrationPreview& preview, bool force = false);
