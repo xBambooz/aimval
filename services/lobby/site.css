@@ -1,0 +1,66 @@
+:root {
+    color-scheme: dark;
+    --paper: #101619;
+    --panel: #192328;
+    --text: #f1f5f0;
+    --quiet: #b4c3c5;
+    --line: #35474d;
+    --accent: #fc956d;
+    --tide: #164954;
+    --ember: #733c31;
+    --moss: #2f513f;
+    --slate: #394854;
+    font: 16px/1.5 system-ui, sans-serif;
+    background: var(--paper);
+    color: var(--text);
+}
+* { box-sizing: border-box }
+body, h1, dd { margin: 0 }
+header, .bar, nav, .portrait, td a { display: flex; gap: 1rem; align-items: center }
+header, .bar { justify-content: space-between; flex-wrap: wrap }
+nav { flex-wrap: wrap }
+header { background: var(--panel); padding: 1rem 5vw }
+header > a { color: var(--accent); font-weight: 900; font-size: 1.4rem; font-style: italic }
+main { padding: 3vw 5vw }
+a { color: inherit; text-decoration: none }
+a:hover, caption, output { color: var(--accent) }
+a:hover { text-decoration: underline }
+h1 { font-size: clamp(2rem, 5vw, 4rem); overflow-wrap: anywhere; line-height: 1.2 }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+caption { text-align: left; padding: 1.4rem 0; font-size: 1.25rem }
+th, td { border-bottom: 1px solid var(--line); padding: 1rem .5rem; text-align: right }
+th:first-child, td:first-child { text-align: left; padding-left: 0; overflow-wrap: anywhere }
+th, dt, label { color: var(--quiet); font-weight: 500 }
+svg { width: 2rem; fill: none; stroke: currentColor; stroke-width: 1.7; flex-shrink: 0 }
+.portrait { padding: 4vw; border-left: .5rem solid var(--accent) }
+.Tide { background: var(--tide) }
+.Ember { background: var(--ember) }
+.Moss { background: var(--moss) }
+.Slate { background: var(--slate) }
+.portrait svg { width: clamp(3rem, 9vw, 8rem) }
+.portrait span { margin-left: 1rem }
+.split, dl, form { display: grid; gap: 2vw; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+dl { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+dd { font-size: clamp(1.3rem, 2vw, 2rem); font-weight: 700 }
+form { grid-template-columns: repeat(auto-fit,minmax(min(17rem,100%),1fr)); align-items: end; margin: 2rem 0 }
+[hidden] { display: none }
+button, input, select { font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: .35rem; min-height: 44px; padding: .5rem .8rem }
+input:not([type=checkbox]), select { display: block; width: 100% }
+input[type=checkbox] { vertical-align: middle; accent-color: var(--accent) }
+button { background: var(--accent); color: var(--paper); font-weight: 700; cursor: pointer }
+button:hover { background: var(--text) }
+@media (max-width: 900px) {
+    .split { grid-template-columns: 1fr }
+    header, nav, td a { gap: .55rem }
+    header { font-size: .9rem }
+    .bar div { display: flex; gap: .5rem; flex-wrap: wrap }
+}
+@media (max-width: 640px) {
+    tr { display: grid; grid-template-columns: repeat(6,1fr); gap: .25rem }
+    td:first-child { grid-column: 1 / -1; border: none }
+    th:first-child { display: none }
+    th,td { font-size: .8rem; padding: .55rem 0; text-align: center }
+    td a { font-size: 1rem }
+    dl { grid-template-columns: repeat(2,1fr) }
+    nav a { padding-block: .8rem }
+}

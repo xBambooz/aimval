@@ -49,6 +49,38 @@
 .server-map strong { display: block; font-size: 16px; }
 .server-row button { width: 74px; }
 .server-empty { padding: 18px 10px; }
+.directory { width: 1080px; max-width: 94%; box-sizing: border-box; }
+.directory .panel-head, .directory .duel-actions { flex-wrap: wrap; }
+.directory-tools { margin: 12px 0; }
+#directory-filters { margin-right: auto; }
+#directory-code { width: 94px; height: 34px; box-sizing: border-box; padding: 5px 8px; }
+.directory-row { display: flex; align-items: center; gap: 8px; padding: 8px; }
+.directory-row + .directory-row { margin-top: 3px; }
+.directory-row > * { width: 10%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.directory-row .wide { flex: 1; }
+.directory-row .rules { width: 19%; white-space: normal; }
+.directory-row button { height: 34px; line-height: 32px; box-sizing: border-box; }
+.directory-row button.es-quiet, .directory-row button.wide { padding: 0; text-align: left; }
+.directory-row button.es-primary { text-align: center; }
+.directory-row span.es-muted { white-space: normal; }
+.directory .server-list { max-height: 50vh; }
+.directory .outfit { margin: 12px 0; }
+.identity { position: relative; display: flex; align-items: center; gap: 12px; padding: 16px 18px; overflow: hidden; margin-bottom: 10px; }
+.identity .stripe { position: absolute; top: 0; bottom: 0; right: 5%; width: 27%; border-left-width: 90px; border-right-width: 26px; transform: skewX(-32deg); opacity: 0.28; }
+.identity .second { right: 16%; width: 10%; border-left-width: 16px; border-right-width: 130px; opacity: 0.14; }
+.identity-name { flex: 1; min-width: 0; }
+.identity-name div { font-size: 24px; font-weight: bold; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.profile-badge { position: relative; padding: 5px 10px; border-width: 1px; }
+.portrait { position: relative; width: 64px; height: 64px; border-radius: 32px; }
+.portrait div { position: absolute; }
+.compass div { left: 22px; top: 14px; height: 36px; border-left-width: 9px; transform: skewX(-19deg); }
+.compass .last { left: 33px; transform: skewX(19deg); }
+.orbit .first { top: 14px; left: 14px; width: 28px; height: 28px; border-width: 4px; border-radius: 18px; }
+.orbit .last { left: 8px; top: 30px; width: 48px; border-top-width: 4px; transform: rotate(-32deg); }
+.summit div { top: 23px; left: 17px; width: 23px; height: 23px; border-left-width: 6px; border-top-width: 6px; transform: rotate(45deg); }
+.summit .last { top: 35px; left: 25px; width: 9px; height: 9px; border-width: 5px 0 0 5px; }
+.bolt div { left: 26px; top: 12px; height: 22px; border-left-width: 11px; transform: skewX(-32deg); }
+.bolt .last { top: 30px; left: 29px; }
 .update-toast { position: absolute; right: 27px; bottom: 27px; padding: 16px; z-index: 90; }
 .update-toast-actions { display: flex; gap: 8px; margin-top: 12px; }
 .update-toast-actions button { height: 36px; line-height: 34px; }

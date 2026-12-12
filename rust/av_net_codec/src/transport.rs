@@ -40,6 +40,13 @@ pub enum Kind {
     SceneReport = 21,
     ListRooms = 22,
     RoomList = 23,
+    ArenaRoster = 24,
+    ArenaChoice = 25,
+    ArenaView = 26,
+    ArenaName = 27,
+    ArenaAgent = 28,
+    ArenaKit = 29,
+    ArenaCrosshair = 30,
 }
 
 impl Kind {
@@ -68,12 +75,19 @@ impl Kind {
             21 => Some(Self::SceneReport),
             22 => Some(Self::ListRooms),
             23 => Some(Self::RoomList),
+            24 => Some(Self::ArenaRoster),
+            25 => Some(Self::ArenaChoice),
+            26 => Some(Self::ArenaView),
+            27 => Some(Self::ArenaName),
+            28 => Some(Self::ArenaAgent),
+            29 => Some(Self::ArenaKit),
+            30 => Some(Self::ArenaCrosshair),
             _ => None,
         }
     }
 
     pub fn is_admin(self) -> bool {
-        (self as u8) >= (Self::AdminHello as u8)
+        (Self::AdminHello as u8..=Self::RoomList as u8).contains(&(self as u8))
     }
 }
 

@@ -19,6 +19,17 @@ struct FakeClock {
     using time_point = std::chrono::time_point<FakeClock>;
 };
 
+TEST_CASE("Arena preflight refuses draft mode and unknown content")
+{
+    av::net::ArenaConfig arena;
+    arena.map = "ascent";
+    av::server::MapCache drafts({}, false, 1, true, {});
+    CHECK_THROWS_WITH(drafts.prepare_arena(arena), "Arena servers cannot use draft scenes");
+    arena.map = "missing-map";
+    av::server::MapCache published({}, false, 1, false, {});
+    CHECK_THROWS_AS(published.prepare_arena(arena), std::runtime_error);
+}
+
 TEST_CASE("server ticks retain their absolute deadlines after overruns")
 {
     const auto epoch = FakeClock::time_point(123ms);
@@ -235,6 +246,7 @@ TEST_CASE("Solo bot room ends after no-human timeout, releases map, and listRoom
                     std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json",
                     rank), 1);
         });
+    rooms.enable_arena({"ascent"});
 
     constexpr av::net::UdpEndpoint lobby{11, 7001};
     constexpr av::net::UdpEndpoint human{12, 7002};
@@ -294,11 +306,15 @@ TEST_CASE("Solo bot room ends after no-human timeout, releases map, and listRoom
     const auto jsonText = r.rest.substr(0, r.rest.size() - 16);
     const auto listed = nlohmann::json::parse(jsonText);
     REQUIRE(listed.is_array());
-    REQUIRE(listed.size() == 1);
+    REQUIRE(listed.size() == 2);
     CHECK(listed[0].at("map") == "ascent");
-    CHECK(listed[0].at("mode") == "duels");
-    CHECK(listed[0].at("humans") == 1);
-    CHECK(listed[0].at("bots") == 1);
+    CHECK(listed[0].at("mode") == "arena");
+    CHECK(listed[0].at("gameUdpVersion") == std::string(av::net::gameUdpVersion));
+    CHECK(listed[0].at("capacity") == 8);
+    CHECK(listed[1].at("map") == "ascent");
+    CHECK(listed[1].at("mode") == "duels");
+    CHECK(listed[1].at("humans") == 1);
+    CHECK(listed[1].at("bots") == 1);
 
     // Stop sending human packets: peerTimeout (5s) removes human, noHumanTimeout (10s) ends solo room.
     for (av::net::Tick t = 4; t <= 4 + av::net::peerTimeout + av::net::noHumanTimeout + 2; ++t) {

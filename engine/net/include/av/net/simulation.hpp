@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/net/rewind.hpp"
+#include "av/sim/abilities.hpp"
 #include "av/sim/hitscan.hpp"
 
 #include <filesystem>
@@ -34,6 +35,9 @@ public:
     virtual std::uint64_t fire(const PlayerMove& shooter, sim::ShotInput shot,
                                const Hitboxes& targets) = 0;
     virtual bool continuing_attack(std::size_t) const { return false; }
+    virtual void set_agent(std::size_t, sim::AgentId) {}
+    virtual std::uint8_t kit_buttons(std::size_t) const { return 0; }
+    virtual sim::AbilityView kit(std::size_t) const { return {}; }
     virtual void set_skins(std::size_t, const SlotSkins&) {}
     virtual void finish_tick() {}
     virtual std::span<const EventPayload> events() const { return {}; }

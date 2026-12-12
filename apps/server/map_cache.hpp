@@ -2,6 +2,7 @@
 
 #include "av/net/map_assets.hpp"
 #include "av/net/duels.hpp"
+#include "av/net/rooms.hpp"
 #include "status.hpp"
 
 #include <functional>
@@ -29,6 +30,7 @@ public:
     [[nodiscard]] std::unique_ptr<net::RoomSimulation> create(std::string_view map,
                                                                std::string_view mode);
     void poll_scenes();
+    void prepare_arena(const net::ArenaConfig& arena);
     bool refresh_scenes(std::string_view map);
     [[nodiscard]] std::vector<RejectedScene> rejected_scenes() const;
 

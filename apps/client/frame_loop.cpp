@@ -23,6 +23,7 @@
 #include "av/input/raw_input.hpp"
 #include "av/render/d3d11_renderer.hpp"
 #include "crosshair.hpp"
+#include "observer_crosshair.hpp"
 
 #include "overlay.hpp"
 #include "../../game/screens/collection_catalog.hpp"
@@ -76,6 +77,9 @@ struct Frame {
     av::ViewmodelInput weapon;
     std::shared_ptr<av::Viewmodel> viewmodel;
     av::CrosshairInput hud;
+    std::shared_ptr<const nlohmann::json> observed_profile;
+    bool observing{};
+    bool arenaWaiting{}, arenaFighting{};
     std::vector<av::sim::HitShape> shapes;
     // Test aid (AIMVAL_TEST_SHAPE_DUMP): the opponent's shapes for the dumped frame, and the
     // static shapes the old player_pose call produced, for the before overlay.
@@ -737,7 +741,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::optional<std::filesystem::path> arena_shot_dir;
     if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
         arena_shot_dir = std::filesystem::path(folder);
-    bool arena_waiting_shot = false, arena_paired_shot = false;
+    std::atomic_bool arena_waiting_shot{}, arena_paired_shot{};
+    std::atomic_bool arena_roster_shot{}, arena_observer_shot{};
+    const bool capture_watch = arena_shot_dir && std::getenv("AIMVAL_TEST_ARENA_WATCH");
     unsigned arena_shot_frames = 0;
     RenderStageTracker stage_tracker;
 
@@ -1012,7 +1018,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
             hud.stretch = static_cast<float>(screen.stretch_x);
             hud.movement_error_px *= hud_h;
             hud.firing_error_px *= hud_h;
-            crosshair->draw(renderer.context(), hud_target, hud_w, hud_h, profile, hud);
+            crosshair->draw(renderer.context(), hud_target, hud_w, hud_h,
+                            frame.observed_profile ? *frame.observed_profile : profile, hud);
         }
         if (ingame_hud && frame.ingame_hud.active && frame.fade < 1) {
             ingame_hud->draw(renderer.context(), hud_target, hud_w, hud_h, frame.ingame_hud);
@@ -1158,22 +1165,24 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         // Dev aid for arena captures: AIMVAL_TEST_ARENA_SHOT=<folder> saves waiting.png once
         // the arena reports no opponent and paired.png once a Duel fight with one is running.
-        if (online && arena_shot_dir) {
-            const auto& latest = online->client().latest();
-            const bool waiting = latest.arenaWaiting;
-            const bool fighting = !waiting && latest.duel &&
-                latest.duel->phase == av::net::DuelPhase::fight;
-            auto& taken = waiting ? arena_waiting_shot : arena_paired_shot;
-            if ((waiting || fighting) && !taken && ++arena_shot_frames > 90) {
-                const auto output = *arena_shot_dir / (waiting ? "waiting.png" : "paired.png");
+        if (arena_shot_dir && frame.room_ready && frame.fade == 0) {
+            const bool waiting = frame.arenaWaiting && !frame.observing;
+            const bool roster = !frame.ingame_hud.roster.empty();
+            const bool fighting = !waiting && frame.arenaFighting;
+            auto& taken = roster ? arena_roster_shot : frame.observing ? arena_observer_shot :
+                waiting ? arena_waiting_shot : arena_paired_shot;
+            if ((waiting || fighting || frame.observing || roster) && !taken && ++arena_shot_frames > 90) {
+                const auto output = *arena_shot_dir / (roster ? "roster.png" : frame.observing ?
+                    "observer.png" : waiting ? "waiting.png" : "paired.png");
                 auto temporary = output;
                 temporary += ".tmp";
                 save_render_target_png(temporary, renderer.device(), renderer.context(),
                                        renderer.target());
                 std::filesystem::rename(temporary, output);
                 taken = true;
+                arena_shot_frames = 0;
             }
-            if (!waiting && !fighting) arena_shot_frames = 0;
+            if (!waiting && !fighting && !frame.observing && !roster) arena_shot_frames = 0;
         }
         if (profiling) {
             pass_profiler->end_pass(renderer.context());
@@ -1487,6 +1496,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::uint64_t buy_notice_until = 0;
     const auto refuse_buy = [&] { buy_notice_until = av::monotonic_ns() + 2'000'000'000; };
     bool awaiting_agent_release = false;
+    bool dismissedRoster = false;
+    int rosterStart = 0;
+    int rosterSelection = 0;
+    std::uint64_t rosterSession = 0;
+    bool followSkins = true, followCrosshair = true;
+    av::net::SlotSkins observedSkins{};
+    std::string observedWire;
+    std::shared_ptr<const nlohmann::json> observedProfile;
+    double watchAttempt = -1;
     unsigned menu_frames = 0;
     // AIMVAL_TEST_BUY_SCRIPT runs buy menu steps without real input:
     // open (bind edge), escape and b (window messages), buy:<item> (the menu's click path).
@@ -2035,7 +2053,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                      menus->duel_chat.lines().size() >= test_chat_wait &&
                      ++lobby_capture_settle >= 20);
                 if (options.menu_capture && options.output && menu_frames + 1 >= 2 &&
-                    lobby_capture_ready) {
+                    lobby_capture_ready && (options.menu_capture != Screen::servers ||
+                        (menus->directory_capture_ready() && ++lobby_capture_settle >= 3))) {
                     save_render_target_png(*options.output, renderer.device(),
                                            renderer.context(), renderer.target());
                     break;
@@ -2096,10 +2115,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                     if (party_operation == "list") {
                         const auto& rooms = response.at("rooms");
-                        if (menus->servers != rooms) {
-                            menus->servers = rooms;
-                            menus->refresh_party();
-                        }
                         if (duel_smoke && !duel_smoke_host && !rooms.empty()) {
                             if (rooms.size() != 1) throw std::runtime_error("Expected one local Duel lobby");
                             menus->duel_lobby_action("join", rooms.front().at("code").get<std::string>());
@@ -2206,7 +2221,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         && !menus->party_state.is_null()) {
                         command = {{"op", "poll"}, {"code", menus->party_state.at("code")},
                                    {"ticket", menus->party_state.at("ticket")}};
-                    } else if (menus->screen() == Screen::servers) {
+                    } else if (duel_smoke && !duel_smoke_host && menus->screen() == Screen::servers) {
                         command = {{"op", "list"}};
                     }
                 }
@@ -2640,7 +2655,57 @@ nlohmann::json run(const Options& options, const Settings& settings,
             : options.play_test ? scripted : raw;
         marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
         const bool suppress_escape = awaiting_escape_release;
-        const bool pressed_buy_bind = menus && std::ranges::any_of(sample.edges,
+        const bool tabHeld = online && window.focused() && (GetAsyncKeyState(VK_TAB) & 0x8000);
+        if (!tabHeld) dismissedRoster = false;
+        const bool testRoster = online && arena_shot_dir && !arena_roster_shot &&
+            (arena_waiting_shot || arena_paired_shot);
+        const bool showRoster = (tabHeld || testRoster) && !dismissedRoster && !online->client().roster().empty()
+            && !menus->match_overlay_open() && !menus->buy_menu_open();
+        if (online && capture_watch && arena_roster_shot && online->client().latest().arenaWaiting &&
+            !online->client().watching() && online->seconds() - watchAttempt > .5) {
+            for (const auto& row : online->client().roster()) {
+                if (!row.opponent) continue;
+                online->arena_choice(av::net::ArenaChoice::watch, row.session);
+                watchAttempt = online->seconds();
+                break;
+            }
+        }
+        constexpr int visibleRows = 16;
+        if (!showRoster) rosterSession = 0;
+        if (showRoster) {
+            const auto& roster = online->client().roster();
+            const auto self = online->client().id();
+            const auto current = std::ranges::find(roster, rosterSession ? rosterSession : self,
+                                                   &av::net::ArenaRow::session);
+            if (current != roster.end()) rosterSelection = static_cast<int>(current - roster.begin());
+            rosterSelection -= sample.wheel;
+            for (const auto& edge : sample.edges) {
+                if (!edge.down) continue;
+                if (edge.key == VK_UP) --rosterSelection;
+                if (edge.key == VK_DOWN) ++rosterSelection;
+                if (edge.key == VK_PRIOR) rosterSelection -= visibleRows;
+                if (edge.key == VK_NEXT) rosterSelection += visibleRows;
+                if (edge.key == VK_HOME) rosterSelection = 0;
+                if (edge.key == VK_END) rosterSelection = int(roster.size()) - 1;
+                if (edge.key == 'K') followSkins = !followSkins;
+                if (edge.key == 'H') followCrosshair = !followCrosshair;
+                if (edge.key >= '1' && edge.key <= '6' && (online->allowed_agents() & (1u << (edge.key - '0'))))
+                    online->select_agent(static_cast<av::sim::AgentId>(edge.key - '0'));
+                if (online->client().latest().arenaWaiting) {
+                    if (edge.key == 'P') online->arena_choice(av::net::ArenaChoice::practice);
+                    if (edge.key == 'F') online->arena_choice(av::net::ArenaChoice::roam);
+                }
+                if (edge.key == VK_RETURN && rosterSelection >= 0 && rosterSelection < int(roster.size())
+                    && roster[rosterSelection].opponent && roster[rosterSelection].opponent != self
+                    && roster[rosterSelection].session != self)
+                    online->arena_choice(av::net::ArenaChoice::watch, roster[rosterSelection].session);
+            }
+            rosterSelection = std::clamp(rosterSelection, 0, int(roster.size()) - 1);
+            rosterSession = roster[rosterSelection].session;
+            rosterStart = std::clamp(rosterStart, rosterSelection - visibleRows + 1, rosterSelection);
+        }
+        const bool pressed_buy_bind = menus && !showRoster && !(online && online->client().watching()) &&
+            std::ranges::any_of(sample.edges,
             [&](const av::KeyEdge& edge) {
                 return edge.down && edge.key != awaiting_buy_release &&
                     matches_buy_bind(menus->settings().binds, edge.key);
@@ -2670,6 +2735,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
                 menus->escape();
                 input.drain(false);
+                continue;
+            }
+            if (!showRoster && online && online->client().watching() && !menus->match_overlay_open()) {
+                online->arena_choice(av::net::ArenaChoice::roam);
+                dismissedRoster = awaiting_escape_release = true;
+                continue;
+            }
+            if (showRoster) {
+                dismissedRoster = awaiting_escape_release = true;
                 continue;
             }
             if (menus->buy_menu_open()) {
@@ -3019,9 +3093,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 std::scoped_lock lock(displayed_mutex);
                 seen = displayed;
             }
-            fired = online->step(game_input, menus->settings(), settings,
+            auto onlineInput = game_input;
+            if (showRoster) onlineInput = {};
+            fired = online->step(onlineInput, menus->settings(), settings,
                 frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, (options.capture && window.focused() && !suppress_game_input) ||
+                seen, (options.capture && window.focused() && !suppress_game_input && !showRoster) ||
                     inspect_test_active || !melee_test_sample.edges.empty(),
                 audio ? &*audio : nullptr);
             log_inspect_test(online->weapon_view(), online->start_weapon());
@@ -3042,13 +3118,41 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
                 continue;
             }
-            if (online->start_weapon() != loaded_online_weapon) {
+            frame.observing = online->client().watching() != 0;
+            const auto& wire = online->client().observed_crosshair();
+            if (wire != observedWire) {
+                observedWire = wire;
+                auto decoded = decode_observer_crosshair(wire);
+                observedProfile = decoded.is_object() ?
+                    std::make_shared<const nlohmann::json>(std::move(decoded)) : nullptr;
+            }
+            if (frame.observing && followCrosshair) frame.observed_profile = observedProfile;
+            const auto skins = frame.observing && followSkins ?
+                online->client().observed_skins() : av::net::SlotSkins{};
+            const bool changedSkins = observedSkins != skins;
+            if (changedSkins) {
+                observedSkins = skins;
+                loaded_slot_weapons = {};
+                weapon_presentations.clear();
+            }
+            if (changedSkins || online->start_weapon() != loaded_online_weapon) {
+                if (frame.observing && followSkins) {
+                    UiPreferences target;
+                    for (int slot = 0; slot < 3; ++slot) {
+                        const auto key = online->skin_key(slot);
+                        const auto weapon = online->slot_weapon(slot);
+                        if (weapon.empty()) continue;
+                        target.equip_skin(key, skins[slot]);
+                        load_weapon(weapon, key, online->viewmodel_weapon(slot), target, false);
+                    }
+                }
                 sync_slot_viewmodels(
                     [&](int slot) { return online->slot_weapon(slot); },
                     [&](int slot) { return online->skin_key(slot); },
                     [&](int slot) { return online->viewmodel_weapon(slot); });
                 loaded_online_weapon = online->start_weapon();
-                online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+                if (!frame.observing)
+                    online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                 online->set_inspect_clips(inspect_clip_flags());
             }
             if (staged_online_map && online->map() == staged_online_name) {
@@ -3145,6 +3249,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
             const auto ready = client.snapshot_count() && (!snapshot.duel ||
                 (snapshot.duel->phase != av::net::DuelPhase::waiting && snapshot.duel->round));
             frame.room_ready = ready;
+            frame.arenaWaiting = snapshot.arenaWaiting;
+            frame.arenaFighting = snapshot.duel && snapshot.duel->phase == av::net::DuelPhase::fight;
             const double alpha = online->alpha();
             frame.map_camera = ready ? online->camera(settings.fov_16_9, alpha)
                                      : *online_wait_camera;
@@ -3172,7 +3278,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     : (!menus->room_request.bot.empty()
                         ? menus->settings().duel_color
                         : menus->duel_own_color);
-                frame.weapon.tint_enabled = options.online.kayo_tint && menus->settings().kayo_tint;
+                frame.weapon.tint_enabled = online->force_default_model() ||
+                    (options.online.kayo_tint && menus->settings().kayo_tint);
             }
             const auto remote = ready ? online->remote_view() : std::nullopt;
             presentation.emplace(online->presentation(frame.map_camera, remote));
@@ -3257,7 +3364,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const std::string_view remote_model = frame.remote_skins[av::net::playerModelSlot];
                     // A literal, not remote_model: that view points into a short string inside the frame,
                     // which no longer holds the id by the time the renderer reads the instance.
-                    const std::string_view remote_look = av::net::is_player_model(remote_model)
+                    const std::string_view remote_look = online->agent(true) != av::sim::AgentId::none
+                        ? av::sim::agent_name(online->agent(true))
+                        : !online->force_default_model() && av::net::is_player_model(remote_model)
                         ? std::string_view("tung") : is_duel ? duel_agent_id : std::string_view{};
                     av::agents::Instance agent{1, snapshot.duel ? snapshot.duel->round : 0,
                         glm::vec3(p.x, p.y, p.z), agent_yaw, 1.f, float(remote->crouch),
@@ -3297,7 +3406,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             : (!menus->room_request.bot.empty()
                                 ? (menus->settings().duel_color + 1) % 8
                                 : menus->duel_opponent_color);
-                        agent.tint_enabled = options.online.kayo_tint && menus->settings().kayo_tint;
+                        agent.tint_enabled = online->force_default_model() ||
+                            (options.online.kayo_tint && menus->settings().kayo_tint);
                     }
                     place_agent_head(agent, shapes, *online_bodies);
                     if (const auto death = online->opponent_death_age()) {
@@ -3362,6 +3472,48 @@ nlohmann::json run(const Options& options, const Settings& settings,
             armor_points = presentation->hud.armor.value_or(0);
             frame.damage_angle = p.damage_angle;
             frame.ingame_hud = std::move(presentation->hud);
+            if (showRoster && online && !online->client().roster().empty()) {
+                const auto& rows = online->client().roster();
+                const auto count = static_cast<int>(rows.size());
+                rosterStart = std::clamp(rosterStart, 0, std::max(0, count - visibleRows));
+                const auto end = std::min(count, rosterStart + visibleRows);
+                auto& hud = frame.ingame_hud;
+                const auto self = online->client().id();
+                hud.rosterRange = std::format("{} to {} of {}     Up / Down  Select", rosterStart + 1, end, count);
+                if (std::ranges::any_of(rows, [self](const auto& row) {
+                    return row.opponent && row.session != self && row.opponent != self;
+                })) hud.rosterRange += "     Enter  Watch";
+                if (online->client().latest().arenaWaiting)
+                    hud.rosterRange += "     P  Bot practice     F  Free roam";
+                hud.rosterRange += std::format("     H  Crosshair: {}     K  Skins: {}",
+                    followCrosshair ? "Player" : "Mine", followSkins ? "Player" : "Mine");
+                if (online->abilities_enabled()) {
+                    hud.rosterKit = "Next scene";
+                    for (unsigned id = 1; id <= 6; ++id) {
+                        if (!(online->allowed_agents() & (1u << id))) continue;
+                        const auto agent = static_cast<av::sim::AgentId>(id);
+                        hud.rosterKit += std::format("     {}  {}{}", id, combat_display_name(av::sim::agent_name(agent)),
+                            agent == online->selected_agent() ? " (selected)" : "");
+                    }
+                } else hud.rosterKit = online->force_default_model() ?
+                    "Abilities off     Default model locked" : "Abilities off     Player models allowed";
+                const auto name = [&](std::uint64_t session) {
+                    const auto it = std::ranges::find(rows, session, &av::net::ArenaRow::session);
+                    return it == rows.end() || it->name.empty() ? std::format("Player {:04X}", session & 0xffff) : it->name;
+                };
+                for (int i = rosterStart; i < end; ++i) {
+                    const auto& row = rows[i];
+                    hud.roster.push_back({
+                        std::format("{}{}{}", i == rosterSelection ? "> " : "",
+                                    row.session == self ? "You  " : row.opponent == self ? "Rival  " : "", name(row.session)),
+                        row.opponent ? "Playing" : row.watching ? "Watching" :
+                            row.session == self && online->client().latest().duel ? "Practice" : "Waiting",
+                        row.opponent ? name(row.opponent) : row.watching ? name(row.watching) : "-",
+                        std::to_string(row.kills), std::to_string(row.deaths),
+                        row.hits ? std::format("{:.0f}%", 100.0 * row.headshots / row.hits) : "-",
+                        std::to_string(row.streak), row.ping ? std::format("{} ms", row.ping) : "-"});
+                }
+            }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
@@ -3371,6 +3523,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
             frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
             {
                 const auto& binds = menus->settings().binds;
+                if (online && frame.ingame_hud.abilities_enabled) {
+                    constexpr const char* actions[]{"ability1", "ability2", "ability3", "ultimate"};
+                    for (unsigned i = 0; i < 4; ++i) {
+                        auto& key = frame.ingame_hud.abilities[i].key;
+                        key = hud_keybind_label(binds, actions[i], key);
+                    }
+                }
                 const auto slot_for = [&](std::string_view wid) -> int {
                     for (int s : {0, 1, 2}) {
                         const auto sw = online ? online->slot_weapon(s)
@@ -3541,7 +3700,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     static_cast<float>(death_camera->yaw + std::numbers::pi),
                     1.f,
                     0.f,
-                    duel_agent_id,
+                    online_duel && online->agent() != av::sim::AgentId::none ?
+                        av::sim::agent_name(online->agent()) : duel_agent_id,
                     "stand",
                     {},
                 };

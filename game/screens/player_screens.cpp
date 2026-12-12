@@ -739,28 +739,281 @@ std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
 {
     const auto map = entry.at("map").get<std::string>();
     const auto image = cover(map);
+    const auto blocked = directory::unavailable(entry);
+    const auto count = [&](const char* key) {
+        const int value = directory::number(entry, key);
+        return value < 0 ? std::string("?") : std::to_string(value);
+    };
+    const auto ping = directory::number(entry, "ping");
+    const auto detail = entry.value("arena", false)
+        ? std::string(menus_.map_name(map)) + (ping > 0 ? std::format("  {} ms", ping) : "")
+        : title_case(entry.value("weapon", ""));
     return std::format(
             "<div class='server-row es-raised'>{}<div class='server-map'><strong>{}</strong>"
             "<span class='es-muted'>{}</span></div>"
             "<span class='server-count es-soft'>{}/{}</span>"
-            "<button action='join-server' code='{}' class='es-primary'>Join</button></div>",
+            "{}</div>",
             image.empty() ? "" : std::format("<img class='server-thumb' src='{}'/>", markup(image)),
             markup(entry.at("name").get<std::string>()),
-            markup(title_case(entry.at("weapon").get<std::string>())),
-            entry.at("count").get<int>(), entry.value("capacity", 2),
-            markup(entry.at("code").get<std::string>()));
+            markup(detail), count("count"), count("capacity"),
+            blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'>Join</button>",
+                                          entry.value("code", "")) : "<span>" + blocked + "</span>");
+}
+
+void PlayerScreens::directory_action(const std::string& action, int index)
+{
+    using Page = DuelAccount::Page;
+    using nlohmann::json;
+    auto& a = menus_.account_;
+    update_ = true;
+    if (action == "dir-back") return menus_.server_back();
+    if (action == "dir-cancel") return menus_.cancel_login();
+    if (action == "dir-join") {
+        const auto* field = static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"));
+        menus_.duel_lobby_action("join", field->GetValue());
+        return;
+    }
+    if (action == "dir-map") {
+        std::set<std::string> maps;
+        for (const auto& row : menus_.servers) maps.insert(row.at("map").get<std::string>());
+        const auto next = maps.upper_bound(menus_.server_map_);
+        menus_.server_map_ = next == maps.end() ? "" : *next;
+    } else if (action == "dir-abilities") {
+        menus_.server_abilities_ = (menus_.server_abilities_ + 1) % 3;
+    } else if (action == "dir-open") {
+        menus_.server_open_ = !menus_.server_open_;
+    } else if (action.starts_with("dir-sort-")) {
+        const auto key = action.substr(9);
+        menus_.server_descending_ = menus_.server_sort_ == key && !menus_.server_descending_;
+        menus_.server_sort_ = key;
+    } else if (action == "dir-refresh" && a.page == Page::servers) {
+        menus_.error({});
+        menus_.refresh_duel_panel();
+    } else if (a.request.valid() || a.signing_in()) {
+        return;
+    } else if (action == "dir-login") {
+        menus_.account_request({{"op", "login"}});
+    } else if (action == "dir-logout") {
+        menus_.account_request({{"op", "logout"}});
+    } else if (action == "dir-web") {
+        const auto base = public_lobby(a.endpoint);
+        if (!base.empty()) ShellExecuteA(nullptr, "open", (base + "/standings").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (action == "dir-copy") {
+        const auto& profile = a.page == Page::owner ? a.owner : a.player;
+        const auto id = profile.value("id", "");
+        const auto base = public_lobby(a.endpoint);
+        if (account_hex(id, 24) && !base.empty())
+            Rml::GetSystemInterface()->SetClipboardText(base + "/players/" + id);
+    } else if (action == "dir-board" || action == "dir-previous" || action == "dir-current" ||
+               action == "dir-lifetime" || (action == "dir-refresh" && a.page == Page::standings)) {
+        if (action == "dir-previous" && !a.previous.empty()) a.period = a.previous;
+        a.previous.clear();
+        if (action == "dir-current" || action == "dir-board") a.period.clear();
+        if (action == "dir-lifetime") a.period = "lifetime";
+        a.page = Page::standings;
+        a.board = nullptr;
+        json body{{"op", "standings"}};
+        if (!a.period.empty()) body["period"] = a.period;
+        menus_.account_request(std::move(body));
+    } else if (action == "dir-player" || (action == "dir-refresh" && a.page == Page::player)) {
+        if (action == "dir-player") {
+            if (index < 0 || static_cast<std::size_t>(index) >= a.board.size()) return;
+            a.player_id = a.board[index].value("id", "");
+        }
+        if (!account_hex(a.player_id, 24)) return;
+        a.page = Page::player;
+        a.player = nullptr;
+        menus_.account_request({{"op", "profile"}, {"id", a.player_id}});
+    } else if (action == "dir-owner" || (action == "dir-refresh" && a.page == Page::owner)) {
+        a.page = Page::owner;
+        menus_.account_request({{"op", "me"}});
+    } else if (a.page == Page::owner && !a.owner.is_null()) {
+        if (action == "dir-save") {
+            if (!valid_outfit(a.draft, a.options)) {
+                a.draft = a.owner;
+                a.message = "Choose available cosmetics.";
+                return;
+            }
+            json body{{"op", "update"}};
+            for (const auto key : {"avatar", "banner", "title", "badges"}) body[key] = a.draft.at(key);
+            menus_.account_request(std::move(body));
+        } else if (action == "dir-badge") {
+            const auto& choices = a.options.at("badges");
+            if (index < 0 || static_cast<std::size_t>(index) >= choices.size()) return;
+            auto& badges = a.draft.at("badges");
+            auto found = std::find(badges.begin(), badges.end(), choices[index]);
+            if (found != badges.end()) badges.erase(found);
+            else if (badges.size() < 4) badges.push_back(choices[index]);
+        } else if (action == "dir-avatar" || action == "dir-title" || action == "dir-banner") {
+            const auto key = action.substr(4);
+            const auto& choices = a.options.at(key + "s");
+            auto& value = a.draft.at(key);
+            auto found = std::find(choices.begin(), choices.end(), value);
+            if (found != choices.end()) value = ++found == choices.end() ? choices.front() : *found;
+        }
+    }
 }
 
 void PlayerScreens::update_servers()
 {
-    const auto& rooms = menus_.servers;
-    std::string rows;
-    for (const auto& entry : rooms) rows += lobby_row(entry);
-    if (rows.empty()) {
-        rows = rooms.is_null() ? "<div class='server-empty es-muted'>Finding lobbies...</div>"
-                               : "<div class='server-empty es-muted'>No open duel lobbies</div>";
+    using Page = DuelAccount::Page;
+    using nlohmann::json;
+    auto& a = menus_.account_;
+    const bool browser = a.page == Page::servers;
+    const bool standings = a.page == Page::standings;
+    const bool owner = a.page == Page::owner;
+    const auto button = [](std::string action, std::string label, int index = -1, std::string style = "es-control") {
+        return std::format("<button class='{}' action='dir-{}' index='{}'>{}</button>",
+                           style, action, index, markup(label));
+    };
+    set_text(document_, "directory-title", browser ? "Servers" : standings ? "Standings" : "Profile");
+    document_->GetElementById("directory-tools")->SetProperty("display", browser ? "flex" : "none");
+    std::string nav, head, rows;
+    if (browser) {
+        if (a.signing_in()) nav = button("cancel", "Cancel sign-in");
+        else {
+            nav = button("board", "Standings");
+            if (!a.owner.is_null()) nav += button("owner", a.owner.value("name", "")) + button("logout", "Sign out");
+            else if (!public_lobby(a.endpoint).empty() &&
+                     (!menus_.duel_list_.contains("discordAvailable") || menus_.duel_list_["discordAvailable"] == true))
+                nav += button("login", "Sign in with Discord");
+        }
+        set_text(document_, "directory-filters",
+            button("map", menus_.server_map_.empty() ? "All maps" : menus_.map_name(menus_.server_map_)) +
+            button("abilities", menus_.server_abilities_ == 0 ? "Any abilities" :
+                                menus_.server_abilities_ == 1 ? "Abilities on" : "Abilities off") +
+            button("open", menus_.server_open_ ? "Open slots" : "All servers"));
+        const auto sort = [&](std::string key, std::string label, bool wide = false) {
+            if (menus_.server_sort_ == key) label += menus_.server_descending_ ? " desc" : " asc";
+            return button("sort-" + key, label, -1, wide ? "wide es-quiet" : "es-quiet");
+        };
+        head = "<div class='directory-row es-muted'>" + sort("name", "Server", true) +
+            sort("map", "Map", true) + sort("count", "Players") + sort("ping", "Ping") +
+            "<span class='rules'>Abilities</span><span>Time left</span><span></span></div>";
+        std::vector<const json*> visible;
+        for (const auto& row : menus_.servers) {
+            if (!menus_.server_map_.empty() && row.at("map") != menus_.server_map_) continue;
+            if (menus_.server_abilities_ && (!row.contains("abilities") ||
+                row.at("abilities") != (menus_.server_abilities_ == 1))) continue;
+            if (menus_.server_open_ && (!directory::unavailable(row).empty() ||
+                directory::number(row, "count") < 0 || directory::number(row, "capacity") < 0)) continue;
+            visible.push_back(&row);
+        }
+        std::stable_sort(visible.begin(), visible.end(), [&](const json* left, const json* right) {
+            const auto& l = left->at(menus_.server_sort_);
+            const auto& r = right->at(menus_.server_sort_);
+            if ((l == -1) != (r == -1)) return r == -1;
+            return menus_.server_descending_ ? l > r : l < r;
+        });
+        for (const auto* entry : visible) {
+            const auto& row = *entry;
+            const auto code = row.value("code", "");
+            const auto blocked = directory::unavailable(row);
+            const int ping = directory::number(row, "ping"), seconds = directory::number(row, "secondsLeft");
+            const int count = directory::number(row, "count"), capacity = directory::number(row, "capacity");
+            const std::string unknown = row.value("arena", false) ? "Unknown" : "";
+            std::string rules = unknown;
+            if (row.contains("abilities")) {
+                if (row.at("abilities") == true) {
+                    rules = "On";
+                    if (row.contains("allowedAgents")) for (const auto& agent : row.at("allowedAgents"))
+                        rules += " " + agent.get<std::string>();
+                } else rules = row.value("forceDefaultModel", false) ? "Off, default model" : "Off";
+            }
+            rows += std::format("<div class='directory-row {}'><span class='wide'>{}</span>"
+                "<span class='wide'>{}</span><span>{}</span><span>{}</span><span class='rules'>{}</span>"
+                "<span>{}</span>{}</div>", code == menus_.selected_code_ ? "es-red-wash" : "es-raised",
+                markup(row.value("name", "")), markup(menus_.map_name(row.value("map", ""))),
+                count < 0 || capacity < 0 ? "Unknown" : std::format("{}/{}", count, capacity),
+                ping > 0 ? std::format("{} ms", ping) : unknown, markup(rules),
+                seconds < 0 ? unknown : std::format("{}:{:02}", seconds / 60, seconds % 60),
+                blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'>Join</button>", code)
+                                : "<span class='es-muted'>" + blocked + "</span>");
+        }
+        if (rows.empty()) rows = menus_.duel_list_failed_ ? "Lobby unavailable. Refresh to retry." :
+            menus_.servers.is_null() ? "Finding servers..." : menus_.servers.empty() ? "No servers available" :
+            "No servers match these filters";
+    } else {
+        const auto stats = [](const json& row) {
+            const auto hits = row.at("hits").get<std::uint64_t>();
+            return std::format("<span>{}</span><span>{}</span><span>{}</span><span>{}</span><span>{}</span><span>{}</span>",
+                row.at("wins").get<std::uint64_t>(), row.at("losses").get<std::uint64_t>(),
+                row.at("draws").get<std::uint64_t>(), row.at("kills").get<std::uint64_t>(),
+                row.at("deaths").get<std::uint64_t>(), hits ? std::format("{:.1f}%",
+                    100.0 * row.at("headshots").get<double>() / static_cast<double>(hits)) : "N/A");
+        };
+        const std::string columns = "<span>Wins</span><span>Losses</span><span>Draws</span>"
+                                    "<span>Kills</span><span>Deaths</span><span>HS %</span></div>";
+        try {
+            if (standings) {
+                nav = button("current", "Current");
+                if (!a.previous.empty()) nav += button("previous", a.previous);
+                nav += button("lifetime", "Lifetime");
+                if (!public_lobby(a.endpoint).empty()) nav += button("web", "Website");
+                set_text(document_, "directory-title", a.period.empty() ? "Standings" :
+                         "Standings / " + markup(a.period == "lifetime" ? "Lifetime" : a.period));
+                head = "<div class='directory-row es-muted'><span>Place</span><span class='wide'>Player</span>" + columns;
+                int rank = 0;
+                for (const auto& row : a.board) {
+                    if (rank == 100) break;
+                    const int index = rank++;
+                    rows += std::format("<div class='directory-row es-raised'><span>{}</span>{}{}</div>",
+                        rank, button("player", row.at("name").get<std::string>(), index, "wide es-control"), stats(row));
+                }
+                if (a.board.is_array() && a.board.empty()) rows = "No results for this period";
+            } else {
+                const auto& profile = owner ? a.draft : a.player;
+                if (!profile.is_null()) {
+                    nav = button("copy", "Copy profile link");
+                    if (owner) nav += button("save", "Save");
+                    const auto& avatar = profile.at("avatar");
+                    const auto& banner = profile.at("banner");
+                    const auto shape = avatar == "Orbit" ? "orbit" : avatar == "Summit" ? "summit" :
+                                       avatar == "Bolt" ? "bolt" : "compass";
+                    const auto tint = banner == "Ember" ? "es-red-line" : banner == "Moss" ? "es-rank-ascendant" :
+                                      banner == "Slate" ? "es-rank-iron" : "es-rank-platinum";
+                    head = std::format("<div class='identity es-raised'><div class='stripe {}'></div>"
+                        "<div class='stripe second {}'></div><div class='portrait es-bg {}'>"
+                        "<div class='first {}'></div><div class='last es-rank-silver'></div></div>"
+                        "<div class='identity-name'><div>{}</div><span class='es-muted'>{}</span></div>",
+                        tint, tint, shape, tint, markup(profile.at("name").get<std::string>()),
+                        markup(profile.at("title").get<std::string>()));
+                    const auto& badges = profile.at("badges");
+                    for (const auto& badge : badges)
+                        head += "<span class='profile-badge es-panel es-line-2'>" + markup(badge.get<std::string>()) + "</span>";
+                    head += "</div>";
+                    if (owner) {
+                        head += "<div class='duel-actions outfit'>";
+                        for (const std::string key : {"avatar", "banner", "title"})
+                            head += button(key, title_case(key) + " " + profile.at(key).get<std::string>());
+                        head += "</div><div class='duel-actions outfit'><span>Badges</span>";
+                        int index = 0;
+                        for (const auto& badge : a.options.at("badges")) {
+                            const bool picked = std::find(badges.begin(), badges.end(), badge) != badges.end();
+                            head += button("badge", (picked ? "Remove " : "Add ") + badge.get<std::string>(), index++,
+                                           picked ? "es-primary" : "es-control");
+                        }
+                        head += "</div>";
+                    }
+                    head += "<div class='directory-row es-muted'><span class='wide'>Period</span>" + columns;
+                    rows = "<div class='directory-row es-raised'><span class='wide'>" +
+                           markup(profile.at("period").get<std::string>()) + "</span>" + stats(profile.at("season")) +
+                           "</div><div class='directory-row es-raised'><span class='wide'>Lifetime</span>" +
+                           stats(profile.at("lifetime")) + "</div>";
+                }
+            }
+        } catch (const json::exception&) {
+            rows = "Invalid account data. Refresh to retry.";
+        }
+        if (a.request.valid()) rows = "Loading...";
     }
-    set_text(document_, "server-list", rows);
+    set_text(document_, "account-error", markup(a.message));
+    set_text(document_, "account-nav", nav);
+    set_text(document_, "directory-head", head);
+    auto* list = document_->GetElementById("server-list");
+    const auto scroll = list->GetScrollTop();
+    list->SetInnerRML(rows);
+    list->SetScrollTop(scroll);
 }
 
 void PlayerScreens::initialize_duel_panel()
@@ -1117,6 +1370,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             throw std::runtime_error("Could not load AimVal's RmlUi screen");
         }
         if (screen == Screen::drills) initialize_duel_panel();
+        if (screen == Screen::servers)
+            static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"))
+                ->SetValue(menus_.selected_code_);
         document_->AddEventListener("click", this);
         document_->AddEventListener("keydown", this);
         document_->AddEventListener("change", this);
@@ -1266,7 +1522,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         } else if (screen == Screen::creator || screen == Screen::online) {
             if (!menus_.connecting && !menus_.party_busy) menus_.set_screen(Screen::drills);
         } else if (screen == Screen::servers) {
-            if (!menus_.party_busy) menus_.set_screen(Screen::online);
+            menus_.server_back();
         } else if (screen == Screen::duel_lobby) {
             menus_.duel_lobby_action("leave");
         } else if (screen == Screen::duel_setups) {
@@ -1533,6 +1789,8 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
                 (screen_ == Screen::drills && target->GetId() == "playlist-import")) {
                 // Change(linebreak) already handles Enter. A second import would
                 // reject the just-populated playlist as nonempty.
+            } else if (screen_ == Screen::servers && target->GetId() == "directory-code") {
+                directory_action("dir-join");
             } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
                 menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
@@ -1682,11 +1940,16 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "online") {
         menus_.error({});
         menus_.set_screen(Screen::online);
+    } else if (screen_ == Screen::servers && action.starts_with("dir-")) {
+        directory_action(action, index);
     } else if (action == "servers") {
         menus_.duel_lobby_action("servers");
     } else if (action == "online-back") {
         if (!menus_.party_busy) menus_.set_screen(Screen::online);
     } else if (action == "join-server") {
+        if (screen_ == Screen::servers)
+            static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"))
+                ->SetValue(element->GetAttribute<Rml::String>("code", {}));
         menus_.duel_lobby_action("join", element->GetAttribute<Rml::String>("code", {}));
     } else if (action == "panel-join") {
         menus_.duel_lobby_action("join", menus_.duel_panel_code_);

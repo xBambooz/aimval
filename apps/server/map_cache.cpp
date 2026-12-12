@@ -299,6 +299,22 @@ std::optional<net::DuelMap> MapCache::duel_map(std::string_view map)
     return net::DuelMap{loaded->movement, loaded->lists};
 }
 
+void MapCache::prepare_arena(const net::ArenaConfig& arena)
+{
+    if (draftDuels_) throw std::runtime_error("Arena servers cannot use draft scenes");
+    try {
+        (void)load(arena.map);
+    } catch (const net::MapLoading&) {
+        loading_.wait();
+    }
+    try {
+        if (create(arena.map, arena.mode)) return;
+    } catch (const net::NoPlayableScenes&) {
+        throw std::runtime_error("No approved playable arena scenes for " + arena.map);
+    }
+    throw std::runtime_error("Arena needs playable approved scenes and map content for " + arena.map);
+}
+
 MapCache::Loaded* MapCache::load(std::string_view map, bool staging)
 {
     using namespace std::chrono_literals;

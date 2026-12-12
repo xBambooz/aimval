@@ -13,6 +13,8 @@ inline constexpr std::uint32_t alternateButton = 1u << 5;
 inline constexpr std::uint32_t slotButtons = 3u << 6;
 inline constexpr std::uint32_t secondZoomButton = 1u << 8;
 inline constexpr std::uint32_t burstViewButton = 1u << 9; // Shot view for a continuing burst.
+// Kit buttons are held independently of zoom, burst and jump edges.
+inline constexpr std::uint32_t kitButtons = 0x7fu << 16;
 inline constexpr int fireAgeBias = 128;
 
 inline constexpr std::uint32_t combat_shot_id(Tick tick)

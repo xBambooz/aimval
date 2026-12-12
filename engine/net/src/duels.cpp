@@ -211,6 +211,39 @@ public:
             (gun.pendingMelee && gun.pendingMelee->tick <= gun.tick + 1);
     }
 
+    void set_agent(std::size_t i, sim::AgentId agent) override
+    {
+        auto& a = abilities_[i];
+        a = {};
+        base_[i].reset();
+        blocked_[i] = false;
+        buttons_[i] = 0;
+        if (agent == sim::AgentId::none) return;
+        const auto& r = rules_->abilities;
+        a.agent = agent;
+        a.enabled = r.enabled;
+        a.tailwindCharges = r.jett.tailwind.maxCharges;
+        a.updraftCharges = r.jett.updraft.maxCharges;
+        a.blades = r.jett.bladestormKnives;
+        a.cloudburst.charges = r.jett.cloudburst.maxCharges;
+        a.headhunterAmmo = rules_->weapons.weapon(r.chamber.headhunterWeapon).magazineSize;
+        a.tourdeforceAmmo = rules_->weapons.weapon(r.chamber.tourdeforceWeapon).magazineSize;
+        a.reyna.charges = r.reyna.devourCharges;
+        a.raze.charges = r.raze.charges;
+    }
+
+    std::uint8_t kit_buttons(std::size_t i) const override { return buttons_[i]; }
+
+    sim::AbilityView kit(std::size_t i) const override
+    {
+        if (!abilities_[i].enabled) return {};
+        auto view = sim::ability_view(abilities_[i], rules_->abilities, now_);
+        view.fireBlocked = blocked_[i];
+        if (base_[i]) view.abilityWeapon = loadouts_[i].weapon().id;
+        if (view.chamberActive) view.chamberWeapon = view.abilityWeapon;
+        return view;
+    }
+
     void set_skins(std::size_t seat, const SlotSkins& skins) override { skins_[seat] = skins; }
 
     Hitboxes hitboxes(const PlayerStates& players) const override
@@ -339,10 +372,19 @@ public:
             regenerate_armor(i, now_);
             if (state_.phase != fight) continue;
             for (const auto& hit : pendingHits_[i]) {
+                auto& a = abilities_[i];
+                if (sim::ability_protected(a, now_)) continue;
+                if (a.enabled && a.iso.shield && hit.damage > 0) {
+                    a.iso.shield = false;
+                    a.iso.breakAt = now_;
+                    continue;
+                }
                 const auto absorbed = health_[i] > 0
                     ? std::min(armor_[i], hit.damage * absorb_[i]) : 0;
                 const auto lost = std::min(health_[i], hit.damage - absorbed);
                 health_[i] -= lost;
+                if (abilities_[i].agent == sim::AgentId::reyna)
+                    abilities_[i].reyna.overheal = std::max(0.0, health_[i] - rules_->health);
                 armor_[i] -= absorbed;
                 damage_[1 - i] += lost + absorbed;
                 if (lost + absorbed > 0) hurtAt_[i] = now_;
@@ -379,6 +421,12 @@ public:
             if (freePlay_) respawnAt_[victim] = now_ + sceneTransition;
             const auto killer = 1 - victim;
             if (!players_[killer].id) continue;
+            if (abilities_[killer].enabled && lethalHit[victim]) {
+                const sim::AbilityKill kill{static_cast<std::uint32_t>(victim + 1), players_[victim].movement.position};
+                std::vector<sim::AbilityEvent> events;
+                sim::ability_on_kill(abilities_[killer], rules_->abilities, now_, 1, events,
+                                     std::span(&kill, 1), eye(killer), &map_.movement->projectiles);
+            }
             const auto& loadout = loadouts_[killer];
             events_.emplace_back(KillEvent{static_cast<std::uint8_t>(killer),
                 static_cast<std::uint8_t>(victim), hundredths(health_[killer]),
@@ -399,8 +447,22 @@ public:
         view.attacker = state_.round != 0 && i == attacker_;
         view.anyLoadout = anyLoadout_;
         if (state_.round != 0) {
-            view.weapon = seatWeapons_[i];
-            view.otherWeapon = seatWeapons_[1 - i];
+            view.weapon = base_[i] ? loadouts_[i].weapon().id : seatWeapons_[i];
+            view.otherWeapon = base_[1 - i] ? loadouts_[1 - i].weapon().id : seatWeapons_[1 - i];
+            for (const auto& a : abilities_) {
+                if (!a.enabled || a.agent != sim::AgentId::jett) continue;
+                for (const auto& zone : a.cloudburst.zones) {
+                    const auto age = static_cast<std::int64_t>(now_) - zone.bornTick;
+                    if (zone.bornTick < 0 || age >= rules_->abilities.jett.cloudburst.lifeTicks
+                        || view.smokes.size() >= maxSceneSmokes) continue;
+                    DuelSmokeState smoke;
+                    smoke.agent = *smoke_agent_index("jett");
+                    smoke.form = static_cast<std::uint32_t>(zone.bornTick);
+                    for (int axis = 0; axis < 3; ++axis)
+                        smoke.position[axis] = static_cast<std::int32_t>(std::lround(zone.position[axis] * 1000));
+                    view.smokes.push_back(smoke);
+                }
+            }
             const auto peek = scene_.sides[view.attacker ? 0 : 1].peek;
             view.peek = {static_cast<std::int32_t>(std::lround(peek.x * 1000)),
                          static_cast<std::int32_t>(std::lround(peek.z * 1000))};
@@ -703,7 +765,17 @@ private:
 
     std::vector<SmokeSphere> smoke_spheres(Tick now) const
     {
-        return active_smokes(smokes_, rules_->smokes, now);
+        auto spheres = active_smokes(smokes_, rules_->smokes, now);
+        const auto& cb = rules_->abilities.jett.cloudburst;
+        for (const auto& a : abilities_) {
+            if (!a.enabled || a.agent != sim::AgentId::jett) continue;
+            for (const auto& zone : a.cloudburst.zones) {
+                const auto age = static_cast<std::int64_t>(now) - zone.bornTick;
+                if (zone.bornTick >= 0 && age >= 0 && age < cb.lifeTicks)
+                    spheres.push_back({zone.position, cb.radius * sim::cloudburst_scale(cb, age)});
+            }
+        }
+        return spheres;
     }
 
     void begin_round()
@@ -738,6 +810,7 @@ private:
         previousVelocity_ = {};
         health_.fill(rules_->health);
         for (std::size_t i = 0; i < roomCapacity; ++i) {
+            set_agent(i, abilities_[i].agent);
             if (boughtWeaponOwners_[i] != moves_[i].id) {
                 boughtWeapons_[i].clear();
                 boughtArmor_[i].clear();
@@ -843,12 +916,111 @@ private:
                                         event_point(players_[i].movement.position)});
     }
 
+    void end_kit_weapon(std::size_t i)
+    {
+        loadouts_[i] = *base_[i];
+        base_[i].reset();
+        abilities_[i].bladestormActive = abilities_[i].chamberActive = false;
+    }
+
+    void kit_weapon(std::size_t i, sim::AbilityWeaponRequest request)
+    {
+        using enum sim::AbilityWeaponRequest;
+        auto& a = abilities_[i];
+        const auto& r = rules_->abilities;
+        std::string_view id;
+        int ammo = 0;
+        if (request == bladeStorm && r.jett.bladestorm) {
+            id = r.jett.bladestormWeapon;
+            ammo = a.blades;
+        } else if (request == chamberHeadhunter && r.chamber.headhunter) {
+            id = r.chamber.headhunterWeapon;
+            ammo = a.headhunterAmmo;
+        } else if (request == chamberTourdeForce && r.chamber.tourdeforce) {
+            id = r.chamber.tourdeforceWeapon;
+            ammo = a.tourdeforceAmmo;
+        } else return;
+        if (base_[i] && loadouts_[i].weapon().id == id) return end_kit_weapon(i);
+        if (ammo <= 0) return;
+        if (!base_[i]) base_[i] = loadouts_[i];
+        loadouts_[i].equip_kit(id, ammo);
+        a.bladestormActive = request == bladeStorm;
+        a.chamberActive = !a.bladestormActive;
+        foley(i, FoleyCue::equip);
+    }
+
     void prepare_weapon(std::size_t i)
     {
         auto& loadout = loadouts_[i];
         const auto buttons = moves_[i].input.buttons;
+        if (base_[i] && (requested_slot(buttons) >= 0 || loadout.gun().magazine <= 0))
+            end_kit_weapon(i);
         if (loadout.select(requested_slot(buttons))) foley(i, FoleyCue::equip);
         loadout.aim(buttons);
+    }
+
+    void move_kit(std::size_t i, std::span<const sim::MovementBlocker> blockers)
+    {
+        auto& a = abilities_[i];
+        const auto& r = rules_->abilities;
+        auto& p = players_[i].movement;
+        const auto& input = moves_[i].input;
+        auto move = movement_.movement_input(input);
+        const auto bits = static_cast<std::uint8_t>((input.buttons & kitButtons) >> 16);
+        auto actions = sim::ability_input_from_buttons(bits << 8, buttons_[i] << 8);
+        actions.glideHeld = (bits & 64) != 0;
+        actions.weaponKeyPressed = requested_slot(input.buttons) >= 0;
+        buttons_[i] = bits;
+        double floor = std::numeric_limits<double>::infinity();
+        if (actions.glideHeld && !p.grounded && p.velocity.y < 0) {
+            const auto& g = r.jett.glide;
+            const auto hit = map_.movement->collision.floor_distance(
+                p.position + sim::Vec3{0, g.floorRayOffset, 0}, g.floorRayMeters, g.floorRayMinNormal);
+            if (hit < g.floorRayMeters) floor = std::max(0.0, hit - g.floorRayOffset);
+        }
+        const auto& loadout = loadouts_[i];
+        auto step = sim::ability_before_movement(a, r, now_, actions, move, p, p.grounded,
+            p.hitWall, p.wallNormal, floor, loadout.weapon().runSpeed, eye(i), &map_.movement->projectiles);
+        kit_weapon(i, step.weapon);
+        if (step.healthGain != 0)
+            health_[i] = std::clamp(health_[i] + step.healthGain, 0.0, std::max(step.healthCap, health_[i]));
+        for (const auto& blast : step.blasts) {
+            if (state_.phase != fight) break;
+            const auto other = 1 - i;
+            const auto pos = stepStart_[other].movement.position;
+            const auto& capsule = movement_.capsule();
+            const auto dy = std::max(0.0, std::abs(blast.position.y - pos.y) - capsule.halfHeight + capsule.radius);
+            const auto d = std::max(0.0, std::hypot(blast.position.x - pos.x, dy,
+                blast.position.z - pos.z) - capsule.radius);
+            if (d > blast.radius) continue;
+            const double u = blast.radius > blast.inner
+                ? std::clamp((d - blast.inner) / (blast.radius - blast.inner), 0.0, 1.0) : 0;
+            pendingHits_[other].push_back({combat_shot_id(now_), sim::HitZone::body,
+                std::lerp(blast.maxDamage, blast.minDamage, u), event_point(pos), event_point(blast.position)});
+        }
+        if (step.forceCrouch) move.crouch = true;
+        if (step.blockJump) move.jump = false;
+        sim::MovementModifiers mods{loadout.weapon().runSpeed,
+            sim::weapon_movement_ratio(loadout.gun(), loadout.weapon())};
+        if (step.runSpeedOverride > 0) mods.weaponRunSpeed = step.runSpeedOverride;
+        mods.weaponRunSpeed *= step.runSpeedMultiplier;
+        mods.accelMultiplier = step.accelMultiplier;
+        mods.frictionMultiplier = step.frictionMultiplier;
+        mods.brakingMultiplier = step.brakingMultiplier;
+        mods.aboveMaxDecayOverride = step.aboveMaxDecay;
+        mods.gravityScale = step.gravityScale;
+        mods.forceVelocity = step.forceSlide;
+        mods.glide = step.glide;
+        mods.blockers = blockers;
+        movement_.step(p, move, map_.movement->collision, mods);
+        sim::ability_after_movement(a, r, now_, actions, p, p.hitWall, p.wallNormal, step.events);
+        if (a.agent == sim::AgentId::jett) {
+            const auto recoil = loadout.gun().shotRecoil;
+            sim::step_cloudburst(a.cloudburst, r.jett.cloudburst, r.jett.unlimited, now_,
+                actions.cPressed, bits & 1, eye(i), {p.view.yaw + recoil.yaw, p.view.pitch + recoil.pitch},
+                movement_.gravity(), map_.movement->projectiles);
+        }
+        blocked_[i] = step.blockFire || static_cast<std::int64_t>(now_) < a.cloudburst.blockUntil;
     }
 
     void move_player(std::size_t i)
@@ -866,9 +1038,13 @@ private:
         if (const auto& other = stepStart_[1 - i]; other.id != 0 && health_[1 - i] > 0) {
             blockers[blockerCount++] = player_blocker(movement_, other);
         }
-        p = predict_movement(p, input, movement_, map_.movement->collision,
-            loadout.weapon().id, sim::weapon_movement_ratio(loadout.gun(), loadout.weapon()),
-            std::span<const sim::MovementBlocker>(blockers.data(), blockerCount));
+        const auto obstacles = std::span<const sim::MovementBlocker>(blockers.data(), blockerCount);
+        if (abilities_[i].enabled && !freePlay_ && (state_.phase == fight || survivor_active())) {
+            move_kit(i, obstacles);
+        } else {
+            p = predict_movement(p, input, movement_, map_.movement->collision,
+                loadout.weapon().id, sim::weapon_movement_ratio(loadout.gun(), loadout.weapon()), obstacles);
+        }
         if (!grounded && p.movement.grounded) foley(i, FoleyCue::land);
         if (!walking && !crouching && grounded && !p.movement.grounded && p.movement.velocity.y > 0)
             foley(i, FoleyCue::jump);
@@ -917,7 +1093,16 @@ private:
         auto& loadout = loadouts_[i];
         const auto previousReload = loadout.gun().reloadEndTick;
         sim::ShotRandom spread(combat_shot_id(now_));
-        auto shot = loadout.advance(input, players_[i].movement, eye(i), spread, state_.phase == freeze);
+        if (base_[i]) input.buttons &= ~reloadButton;
+        auto shot = loadout.advance(input, players_[i].movement, eye(i), spread,
+                                    state_.phase == freeze || blocked_[i]);
+        if (base_[i]) {
+            auto& a = abilities_[i];
+            auto& ammo = a.bladestormActive ? a.blades
+                : loadout.weapon().id == rules_->abilities.chamber.headhunterWeapon
+                    ? a.headhunterAmmo : a.tourdeforceAmmo;
+            ammo = loadout.gun().magazine;
+        }
         if (loadout.gun().reloadEndTick > loadout.gun().tick &&
             loadout.gun().reloadEndTick != previousReload)
             foley(i, FoleyCue::reload);
@@ -962,6 +1147,10 @@ private:
         }
     }
 
+    std::array<sim::AbilityState, roomCapacity> abilities_{};
+    std::array<std::optional<CombatLoadout>, roomCapacity> base_{};
+    std::array<std::uint8_t, roomCapacity> buttons_{};
+    std::array<bool, roomCapacity> blocked_{};
     DuelMap map_;
     LoadDuelMap loadMap_;
     std::optional<DuelMap> pendingMap_;

@@ -1,9 +1,66 @@
 #include "../client/lobby_chat.hpp"
+#include "../client/duel_account.hpp"
+#include "../client/duel_directory.hpp"
 
 #include <doctest/doctest.h>
 
 using namespace aimval;
 using nlohmann::json;
+
+TEST_CASE("Duel directory rejects forged ping, invalid codes and duplicate rooms")
+{
+    json arena{{"code", "ARENA2"}, {"name", "Arena"}, {"map", "ascent"}, {"arena", true},
+               {"count", 8}, {"capacity", 8}, {"ping", 1}, {"gameUdpVersion", "old"}};
+    auto bad = arena;
+    bad["code"] = "ABC'23";
+    const auto rows = directory::rooms(json::array({nullptr, bad, arena, arena,
+        json{{"code", "ABC234"}, {"map", "ascent"}, {"name", "Private"}, {"address", "example.org"}}}));
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].at("ping") == -1);
+    CHECK(directory::unavailable(rows[0]) == "Version mismatch");
+    CHECK_FALSE(rows[1].contains("address"));
+    CHECK_FALSE(rows[1].contains("secondsLeft"));
+    arena.erase("gameUdpVersion");
+    CHECK(directory::unavailable(directory::rooms(json::array({arena})).front()) == "Full");
+    json reply{{"gameUdpVersion", std::string(av::net::gameUdpVersion)}, {"tickRate", av::net::tickRate},
+               {"rooms", 0}, {"maxRooms", 1}, {"name", "Arena"}, {"tick", 42}};
+    CHECK(directory::status(reply.dump()));
+    reply.erase("tick");
+    CHECK_FALSE(directory::status(reply.dump()));
+    CHECK_FALSE(directory::status("garbage"));
+}
+
+TEST_CASE("Duel standings skip empty and invalid seasons")
+{
+    const auto seasons = json::array({"2025-Q4", "2026-Q5", nullptr, "2026-Q2", "2027-Q1"});
+    CHECK(previous_season("2026-Q4", seasons) == "2026-Q2");
+    CHECK(previous_season("2026-Q2", seasons) == "2025-Q4");
+    CHECK(previous_season("2025-Q4", seasons).empty());
+    CHECK(previous_season("lifetime", seasons).empty());
+    CHECK(previous_season("2026-Q4", nullptr).empty());
+}
+
+TEST_CASE("Duel account restricts Discord redirects and cosmetic choices")
+{
+    const auto base = public_lobby(L"https://example.test/aimval/lobby/");
+    const auto url = "https://discord.com/oauth2/authorize?client_id=1234&redirect_uri="
+        "https%3A%2F%2Fexample.test%2Faimval%2Flobby%2Fcallback&response_type=code&scope=identify&state=" +
+        std::string(48, 'a') + "&prompt=consent";
+    CHECK(discord_url(url, base));
+    CHECK_FALSE(discord_url(url, "https://elsewhere.test/aimval/lobby"));
+    CHECK_FALSE(discord_url(url + "&redirect_uri=other", base));
+    CHECK_FALSE(discord_url("https://example.test/" + url, base));
+    CHECK(public_lobby(L"https://user@example.test/aimval/lobby").empty());
+    const json options{{"avatars", {"Bolt"}}, {"banners", {"Moss"}}, {"titles", {"Scout"}},
+                       {"badges", {"Focus"}}};
+    json draft{{"avatar", "Bolt"}, {"banner", "Moss"}, {"title", "Scout"}, {"badges", {"Focus"}}};
+    CHECK(valid_outfit(draft, options));
+    draft["badges"].push_back("Focus");
+    CHECK_FALSE(valid_outfit(draft, options));
+    draft["badges"] = json::array();
+    draft["title"] = "Other";
+    CHECK_FALSE(valid_outfit(draft, options));
+}
 
 namespace {
 

@@ -2,6 +2,8 @@
 #include "buy_menu_input.hpp"
 #include "loading_motion.hpp"
 #include "online_session.hpp"
+#include "lobby_http.hpp"
+#include <shellapi.h>
 #include "player_screens.hpp"
 
 #include "../installer_common/theme.hpp"
@@ -502,6 +504,12 @@ void Menus::open_agent_picker()
 
 void Menus::set_screen(Screen next)
 {
+    if (screen_ == Screen::servers && next != screen_) {
+        cancel_login();
+        account_.page = DuelAccount::Page::servers;
+        account_.player = nullptr;
+        account_.draft = account_.owner;
+    }
     if (next != Screen::playing && next != Screen::settings) {
         match_overlay_.close();
         publish_match_overlay();
@@ -1091,20 +1099,25 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
     if (connecting || party_busy || !party_command.is_null()) return;
     if (action == "servers") {
         if (screen_ != Screen::servers) {
-            servers = nullptr;
+            server_caller_ = screen_;
+            error({});
             set_screen(Screen::servers);
         }
-        party_command = {{"op", "list"}};
+        refresh_duel_panel();
     } else if (action == "host") {
         party_command = {{"op", "host"}, {"map", room_request.map}, {"name", duel_name},
                          {"color", settings_.duel_color}};
         if (!room_request.weapon.empty()) party_command["weapon"] = room_request.weapon;
     } else if (action == "join") {
-        if (value.empty()) {
-            error("Enter a room code");
+        auto code = value;
+        for (auto& c : code) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        if (!directory::valid_code(code)) {
+            error("Enter a valid six-character room code");
             return;
         }
-        party_command = {{"op", "join"}, {"code", value}, {"name", duel_name},
+        selected_code_ = code;
+        error({});
+        party_command = {{"op", "join"}, {"code", code}, {"name", duel_name},
                          {"color", settings_.duel_color}};
     } else if (action == "color") {
         int picked = settings_.duel_color;
@@ -1304,37 +1317,218 @@ MenuAction Menus::launch_panel_duel(bool solo)
     return MenuAction::none;
 }
 
+void Menus::account_request(nlohmann::json body, std::string revoke)
+{
+    auto& a = account_;
+    if (a.request.valid()) return;
+    if (a.endpoint.empty()) a.endpoint = lobby_url(duel_lobby_override, _wgetenv(L"AIMVAL_LOBBY_URL"));
+    a.operation = body.at("op").get<std::string>();
+    a.message.clear();
+    if (a.operation == "login") {
+        a.canceled = false;
+        a.expires = DuelAccount::Clock::now() + std::chrono::minutes(5);
+    }
+    if (a.operation == "me" || a.operation == "update" || a.operation == "logout") {
+        if (revoke.empty()) revoke = lobby_identity.get(a.endpoint);
+        if (a.operation == "logout") {
+            lobby_identity.set({}, {});
+            a.owner = a.options = a.draft = a.player = a.board = nullptr;
+            a.page = DuelAccount::Page::servers;
+        }
+    }
+    a.request = std::async(std::launch::async, [root = av::executable_folder(), endpoint = a.endpoint,
+            payload = std::move(body), token = std::move(revoke)] {
+        return Lobby(root, endpoint).account(endpoint, payload, token);
+    });
+    refresh_party();
+}
+
+void Menus::cancel_login()
+{
+    auto& a = account_;
+    if (!a.signing_in()) return;
+    a.canceled = true;
+    if (!a.request.valid() && !a.key.empty()) {
+        account_request({{"op", "cancel"}, {"key", std::exchange(a.key, {})}});
+    }
+    refresh_party();
+}
+
+void Menus::server_back()
+{
+    if (party_busy || connecting) return;
+    using Page = DuelAccount::Page;
+    auto& a = account_;
+    if (a.page == Page::servers) {
+        set_screen(server_caller_);
+        return;
+    }
+    a.page = a.page == Page::player ? Page::standings : Page::servers;
+    a.player = nullptr;
+    a.player_id.clear();
+    a.draft = a.owner;
+    a.message.clear();
+    refresh_party();
+}
+
+void Menus::poll_account()
+{
+    using namespace std::chrono;
+    using Page = DuelAccount::Page;
+    auto& a = account_;
+    const auto now = steady_clock::now();
+    if (a.endpoint.empty()) a.endpoint = lobby_url(duel_lobby_override, _wgetenv(L"AIMVAL_LOBBY_URL"));
+    if (!a.owner.is_null() && !a.request.valid() && lobby_identity.get(a.endpoint).empty()) {
+        a.owner = a.options = a.draft = a.board = a.player = nullptr;
+        a.page = Page::servers;
+        a.message = "Session expired. Sign in again.";
+        refresh_party();
+    }
+    if (a.signing_in() && !a.canceled && now >= a.expires) {
+        cancel_login();
+        a.message = "Sign-in expired. Try again.";
+    }
+    if (!a.request.valid()) {
+        if (!a.key.empty() && now >= a.next_poll) account_request({{"op", "poll"}, {"key", a.key}});
+        return;
+    }
+    if (a.request.wait_for(seconds(0)) != std::future_status::ready) return;
+    const auto op = std::exchange(a.operation, {});
+    refresh_party();
+    try {
+        auto result = a.request.get();
+        if (op == "login") {
+            const auto key = result.at("key").get<std::string>();
+            const auto url = result.at("url").get<std::string>();
+            if (!account_hex(key, 48)) throw std::runtime_error("Invalid login");
+            a.key = key;
+            if (a.canceled || !discord_url(url, public_lobby(a.endpoint)) ||
+                reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr,
+                                                       SW_SHOWNORMAL)) <= 32) {
+                const bool canceled = a.canceled;
+                cancel_login();
+                if (!canceled) a.message = "Could not open Discord. Try again.";
+                return;
+            }
+            a.next_poll = now + seconds(3);
+        } else if (op == "poll" && result.value("pending", false)) {
+            if (a.canceled) cancel_login();
+            else a.next_poll = now + seconds(3);
+        } else if (op == "poll" || op == "me" || op == "update") {
+            if (op == "poll") {
+                a.key.clear();
+                const auto token = result.at("token").get<std::string>();
+                if (!account_hex(token, 48)) throw std::runtime_error("Invalid session");
+                if (a.canceled) {
+                    account_request({{"op", "logout"}}, token);
+                    return;
+                }
+                lobby_identity.set(a.endpoint, token);
+                if (!result.contains("options")) {
+                    account_request({{"op", "me"}});
+                    return;
+                }
+            }
+            const auto& profile = result.at("profile");
+            if (!account_hex(profile.at("id").get<std::string>(), 24) ||
+                !profile.at("name").is_string() || !valid_outfit(profile, result.at("options")))
+                throw std::runtime_error("Invalid profile");
+            a.owner = a.draft = profile;
+            a.options = result.at("options");
+            if (op == "poll" && a.page == Page::servers) a.page = Page::owner;
+        } else if (op == "standings" && a.page == Page::standings) {
+            const auto period = result.at("period").get<std::string>();
+            if (!result.at("rows").is_array() || (period != "lifetime" && !duel_season(period)))
+                throw std::runtime_error("Invalid season");
+            a.previous = previous_season(period, result["previous"]);
+            a.period = period;
+            a.board = std::move(result.at("rows"));
+        } else if (op == "profile" && a.page == Page::player &&
+                   result.at("profile").at("id") == a.player_id) {
+            a.player = std::move(result.at("profile"));
+        }
+    } catch (const AccountExpired&) {
+        lobby_identity.set({}, {});
+        a.owner = a.draft = a.options = a.board = a.player = nullptr;
+        a.page = Page::servers;
+        a.message = "Session expired. Sign in again.";
+    } catch (const std::exception&) {
+        a.draft = a.owner;
+        if (op == "login" || op == "poll") {
+            a.key.clear();
+            lobby_identity.set({}, {});
+            if (!a.canceled) a.message = "Discord sign-in failed. Retry or play as a guest.";
+        } else if (op == "me" && a.owner.is_null()) {
+            lobby_identity.set({}, {});
+            a.message = "Could not load your profile. Sign in again.";
+        } else if (op == "logout") {
+            a.message = "Signed out locally. The service could not confirm revocation.";
+        } else if (op != "cancel") {
+            a.message = "Could not load or save account data. Try again.";
+        }
+    }
+}
+
 void Menus::refresh_duel_panel()
 {
     duel_refresh_pending_ = true;
     poll_duel_panel();
 }
 
+bool Menus::directory_capture_ready()
+{
+    if (lobby_capture_view_mode.empty()) return !servers.is_null();
+    auto& a = account_;
+    if (a.request.valid()) return false;
+    if (!a.message.empty()) throw std::runtime_error(a.message);
+    if (a.page == DuelAccount::Page::servers) {
+        a.page = DuelAccount::Page::standings;
+        account_request({{"op", "standings"}});
+        return false;
+    }
+    if (lobby_capture_view_mode == "standings") return a.board.is_array();
+    if (a.page == DuelAccount::Page::player) return a.player.is_object();
+    if (a.board.empty()) throw std::runtime_error("Profile capture requires a public standings row");
+    a.player_id = a.board.at(0).at("id").get<std::string>();
+    if (!account_hex(a.player_id, 24)) throw std::runtime_error("Invalid profile id");
+    a.page = DuelAccount::Page::player;
+    account_request({{"op", "profile"}, {"id", a.player_id}});
+    return false;
+}
+
 void Menus::poll_duel_panel()
 {
     using namespace std::chrono;
+    poll_account();
     if (duel_list_request_.valid() &&
         duel_list_request_.wait_for(seconds(0)) == std::future_status::ready) {
         auto result = duel_list_request_.get();
+        if (duel_refresh_pending_) return;
         duel_list_failed_ = result.list.is_null();
         duel_list_ = std::move(result.list);
+        servers = duel_list_failed_ ? nlohmann::json(nullptr) : duel_list_.at("rooms");
+        if (screen_ == Screen::servers && account_.page == DuelAccount::Page::servers) refresh_party();
         if (result.stats) duel_stats_ = *result.stats;
         duel_history_ = std::move(result.history);
         if (player_screens_) player_screens_->invalidate_duel_panel();
     }
     const auto window = static_cast<HWND>(window_);
     const auto now = steady_clock::now();
-    if (screen_ != Screen::drills || connecting || IsIconic(window) ||
+    if ((screen_ != Screen::drills && screen_ != Screen::servers) || connecting || IsIconic(window) ||
         (!capture_duel_panel && GetForegroundWindow() != window) ||
         duel_list_request_.valid() || (!duel_refresh_pending_ && now < duel_list_at_)) return;
     duel_refresh_pending_ = false;
     duel_list_at_ = now + seconds(5);
-    duel_list_request_ = std::async(std::launch::async, [root = av::executable_folder(),
+    duel_list_request_ = std::async(std::launch::async, [this, root = av::executable_folder(),
         endpoint = duel_lobby_override, profile = path_.parent_path()] {
         DuelPanelUpdate update;
         try {
             auto response = duel_lobby_request(root, {{"op", "list"}}, endpoint);
-            if (response.at("rooms").is_array()) update.list = std::move(response);
+            if (response.at("rooms").is_array()) {
+                response["rooms"] = directory::rooms(response.at("rooms"));
+                update.list = std::move(response);
+                probes_.measure(update.list.at("rooms"));
+            }
         } catch (const std::exception&) {
             // The panel owns this failure state.
         }
@@ -1525,10 +1719,11 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         break;
     }
     case Screen::servers:
+        poll_duel_panel();
         ImGui::BeginDisabled(party_busy);
         if (button("Refresh")) duel_lobby_action("servers");
         ImGui::SameLine();
-        if (button("Back") || esc) set_screen(Screen::online);
+        if (button("Back") || esc) server_back();
         ImGui::EndDisabled();
         if (servers.is_array() && servers.empty()) ImGui::TextUnformatted("No open duel lobbies");
         for (const auto& room : servers) {

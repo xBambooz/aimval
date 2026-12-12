@@ -13,6 +13,7 @@ async function fixture(t, settings = {}) {
     const active = new Set();
     let roomNumber = 0;
     const lobby = createLobby({
+        discord: {},
         secret: 'test fixture secret used only in this process',
         address: 'game.example.test',
         gamePort: 7000,
@@ -176,7 +177,7 @@ test('stages a discoverable duel and opens the game room only after both seats a
     assert.deepEqual(await party({ op: 'list' }), [200, {
         rooms: [{ code, map: 'ascent', name: 'Ascent', image: '/aim-maps/ascent.cover.webp',
             weapon: 'ghost', count: 1 }],
-        leaderboard: []
+        leaderboard: [], discordAvailable: false
     }]);
     assert.equal(active.size, 0);
     assert.equal((await call('/join', { code, ticket: host.ticket }))[0], 409);
@@ -239,7 +240,7 @@ test('lists authoritative leader totals once and restores them after restart', a
         { name: 'Beta', wins: 6, losses: 2, winRate: 0.6 },
         { name: 'Gamma', wins: 2, losses: 6, winRate: 0.2 }
     ];
-    assert.deepEqual(await party({ op: 'list' }), [200, { rooms: [], leaderboard: expected }]);
+    assert.deepEqual(await party({ op: 'list' }), [200, { rooms: [], leaderboard: expected, discordAvailable: false }]);
 
     const [, solo] = await lobby.call('/rooms', { map: 'ascent', mode: 'duels', bot: 'iron' });
     assert.equal((await lobby.call('/join', { code: solo.code, describe: true }))[1].bot, 'iron');
@@ -249,12 +250,12 @@ test('lists authoritative leader totals once and restores them after restart', a
     assert.equal((await party({ op: 'leave', code, ticket: guest.ticket }))[0], 200);
     expected[0] = { ...expected[0], wins: 7, winRate: 7 / 11 };
     expected[1] = { ...expected[1], losses: 7, winRate: 2 / 11 };
-    assert.deepEqual(await party({ op: 'list' }), [200, { rooms: [], leaderboard: expected }]);
+    assert.deepEqual(await party({ op: 'list' }), [200, { rooms: [], leaderboard: expected, discordAvailable: false }]);
     await lobby.close();
 
     const restarted = await fixture(t, { stateDirectory });
     assert.deepEqual(await restarted.call('/party', { op: 'list' }),
-        [200, { rooms: [], leaderboard: expected }]);
+        [200, { rooms: [], leaderboard: expected, discordAvailable: false }]);
 });
 
 test('quarantines a corrupt leaderboard and lists empty totals at startup', async t => {
@@ -266,7 +267,7 @@ test('quarantines a corrupt leaderboard and lists empty totals at startup', asyn
 
         const lobby = await fixture(t, { stateDirectory });
         assert.deepEqual(await lobby.call('/party', { op: 'list' }),
-            [200, { rooms: [], leaderboard: [] }]);
+            [200, { rooms: [], leaderboard: [], discordAvailable: false }]);
         assert.equal(existsSync(file), false);
         const backups = readdirSync(stateDirectory);
         assert.equal(backups.length, 1);

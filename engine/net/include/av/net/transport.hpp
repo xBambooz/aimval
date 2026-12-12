@@ -30,6 +30,7 @@ enum class Kind : std::uint8_t {
     adminHello, adminChallenge, createRoom, roomCreated, lookupRoom, roomStatus,
     sessionStatus, sessionReport, endSession, loadRoomMap, refreshScenes,
     roomError, sessionScene, sceneReport, listRooms, roomList,
+    arenaRoster, arenaChoice, arenaView, arenaName, arenaAgent, arenaKit, arenaCrosshair,
 };
 
 enum class RoomError : std::uint8_t {

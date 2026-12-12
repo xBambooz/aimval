@@ -1,0 +1,22 @@
+:root{color-scheme:dark;--base:#0e161f;--surface:#192632;--field:#101b24;--text:#eff3ef;--line:#465765;--accent:#70e2c4;--danger:#ff8186;font:16px/1.5 system-ui}
+body{background:var(--base);color:var(--text);margin:clamp(16px,4vw,56px)}
+header,div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}
+main{display:grid;grid-template-columns:minmax(340px,2fr) minmax(320px,3fr);gap:24px}
+[hidden]{display:none}
+form,section{background:var(--surface);padding:24px;border-radius:12px;min-width:0}
+h1,h2{margin:0 0 16px;font-weight:600}
+h2{font-size:20px}
+h2:not(:first-child){margin-top:28px}
+label{display:block;flex:1;margin-bottom:16px}
+input,select,button,pre{box-sizing:border-box;background:var(--field);border:1px solid var(--line);color:inherit;border-radius:6px;font:inherit;padding:10px}
+input:not([type=checkbox]),select{display:block;width:100%;margin-top:4px}
+input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px;vertical-align:middle;margin-right:10px}
+button{cursor:pointer;min-height:46px;padding-inline:18px}
+button:hover,:focus-visible{outline:2px solid var(--accent)}
+button:disabled{opacity:.55;cursor:default}
+#start,#accept,form>button{background:var(--accent);color:var(--base);font-weight:600}
+output{color:var(--accent)}
+#error,#stop{color:var(--danger)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;height:48vh;overflow:auto;font:14px/1.6 monospace}
+@media(max-width:760px){main{grid-template-columns:1fr}}

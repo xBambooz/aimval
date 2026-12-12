@@ -153,6 +153,8 @@ public:
                                         double sensitivity) const;
     void step(PlayerState& player, const MovementInput& input, const CollisionWorld& world,
               MovementModifiers modifiers) const;
+    [[nodiscard]] MovementInput movement_input(const PlayerInput& input) const;
+    [[nodiscard]] double gravity() const { return gravity_; }
     void step(PlayerState& player, const PlayerInput& input, const CollisionWorld& world,
               MovementModifiers modifiers) const;
     [[nodiscard]] MovementPose interpolate(const PlayerState& previous, const PlayerState& current,
