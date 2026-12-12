@@ -48,6 +48,8 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <unordered_set>
+#include <random>
 #include <glm/geometric.hpp>
 #include <limits>
 #include <memory>
@@ -459,6 +461,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
     // stays up on its last frame while the host quits, reloads and starts the round again.
     bool restart_hold = false;
     std::uint64_t restart_since = 0;
+    // restart-inplace-v1: on the restart bind the page answers "restart" (no quit and reload); the
+    // round is rebuilt here from the last loaded drill with a new seed, keeping map, guns and sounds.
+    nlohmann::json host_round_drill;
+    bool host_carry_loadout = false, host_loadout_changed = false, host_inplace_restart = false;
+    bool host_inplace_ready = false; // replay-inplace-v1: stop at "ready" instead of playing
     // Host rounds: the host's scene already carries its enemy rank (openVaim's server applies it), so
     // the round plays the scene as sent unless `load` names a rank (off, iron..radiant).
     std::optional<std::string> host_rank_id;
@@ -548,6 +555,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
     };
     std::array<std::shared_ptr<av::Viewmodel>, 3> slot_viewmodels;
     std::array<DrillSkin, 3> slot_skins;
+    // buy-async-v1 / buy-preload-v1: built gun models by pack + skin, kept for the session so a buy
+    // or a restart with a bought gun shows it at once.
+    std::unordered_map<std::string, std::shared_ptr<av::Viewmodel>> buy_cache;
+    const auto buy_cache_key = [](const DrillSkin& skin) {
+        return skin.pack.string() + "|" + skin.id;
+    };
     // ability-weapon-view-v1: guns an ability hands you (Chamber Headhunter / Tour de Force, Jett Blade
     // Storm) are not in a loadout slot, so they need their own viewmodels. Keyed by weapon id; a failed
     // load is cached as null so it is not retried every frame.
@@ -1195,8 +1208,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         }
                     }
                 }
+                if (!slot_viewmodels[slot]) {
+                    if (const auto hit = buy_cache.find(buy_cache_key(candidate));
+                        hit != buy_cache.end() && hit->second) {
+                        slot_viewmodels[slot] = hit->second;
+                    }
+                }
                 if (!slot_viewmodels[slot]) slot_viewmodels[slot] = std::make_shared<av::Viewmodel>(
                     renderer.device(), candidate.pack, root, candidate.id);
+                buy_cache[buy_cache_key(candidate)] = slot_viewmodels[slot];
                 slot_viewmodels[slot]->prepare(renderer.target(), renderer.width(), renderer.height());
             };
             try {
@@ -1268,6 +1288,203 @@ nlohmann::json run(const Options& options, const Settings& settings,
         for (const auto& [id, held] : ability_viewmodels) {
             if (held) held->preload_agent(arms, kit);
         }
+    };
+    // buy-async-v1: a bought gun is built on a worker (device calls only), so the round does not
+    // stall on the pack load; the slot shows its gun once ready. Guns bought before stay cached.
+    struct BuyLoad {
+        int slot = 0;
+        std::uint64_t generation = 0;
+        std::future<std::pair<DrillSkin, std::shared_ptr<av::Viewmodel>>> job;
+        std::string waiting_for; // a key the background preload is building
+        DrillSkin skin;
+    };
+    // buy-preload-v1: when a round with the shop starts, every shop gun (equipped skin) is built
+    // one by one on a worker, so a buy shows its model at once.
+    struct BuyPreloadShared {
+        std::mutex lock;
+        std::vector<std::pair<std::string, std::shared_ptr<av::Viewmodel>>> done;
+    };
+    auto buy_preload_shared = std::make_shared<BuyPreloadShared>();
+    std::unordered_set<std::string> buy_preload_pending;
+    std::future<void> buy_preload_job;
+    std::vector<BuyLoad> buy_loads;
+    std::array<std::uint64_t, 3> buy_generation{};
+    const auto start_buy_load = [&](int slot, av::sim::AgentId agent) {
+        const auto generation = ++buy_generation[std::size_t(slot)];
+        slot_viewmodels[std::size_t(slot)].reset();
+        slot_skins[std::size_t(slot)] = {};
+        slot_load_status[std::size_t(slot)] = {};
+        const auto preference = drill->skin_key(slot);
+        auto selected = active_ui_prefs().equipped_skin(preference);
+        if (preference == "melee" && selected == "default") selected.clear();
+        const auto weapon = drill->viewmodel_weapon(slot);
+        const std::wstring weapon_w(weapon.begin(), weapon.end());
+        auto skin = select_drill_skin(root, weapon_w, {selected.begin(), selected.end()});
+        if (skin.pack.empty()) return;
+        // The skin id is known now: sounds, tracers and the kill banner use it from the buy on,
+        // while the model may still be loading.
+        slot_skins[std::size_t(slot)] = skin;
+        if (buy_preload_pending.contains(buy_cache_key(skin))) {
+            BuyLoad wait{slot, generation, {}};
+            wait.waiting_for = buy_cache_key(skin);
+            wait.skin = skin;
+            buy_loads.push_back(std::move(wait));
+            return;
+        }
+        if (const auto hit = buy_cache.find(buy_cache_key(skin)); hit != buy_cache.end() && hit->second) {
+            slot_viewmodels[std::size_t(slot)] = hit->second;
+            slot_skins[std::size_t(slot)] = skin;
+            return;
+        }
+        for (std::size_t k = 0; k < slot_viewmodels.size(); ++k) {
+            if (slot_viewmodels[k] && slot_skins[k].pack == skin.pack && slot_skins[k].id == skin.id) {
+                slot_viewmodels[std::size_t(slot)] = slot_viewmodels[k];
+                slot_skins[std::size_t(slot)] = skin;
+                return;
+            }
+        }
+        using av::sim::AgentId;
+        const std::string arms = agent == AgentId::neon ? "neon-player-arms"
+            : agent == AgentId::chamber ? "chamber-player-arms"
+            : agent == AgentId::reyna ? "reyna-player-arms"
+            : agent == AgentId::iso ? "iso-player-arms"
+            : agent == AgentId::raze ? "raze-player-arms" : "jett-player-arms";
+        const std::string kit = agent == AgentId::reyna ? "reyna-kit"
+            : agent == AgentId::iso ? "iso-kit"
+            : agent == AgentId::raze ? "raze-kit"
+            : agent == AgentId::jett ? "jett-kit"
+            : agent == AgentId::neon ? "neon-kit" : "";
+        auto* device = renderer.device();
+        auto* target = renderer.target();
+        const auto width = renderer.width(), height = renderer.height();
+        const auto fallback = select_drill_skin(root, weapon_w, L"");
+        BuyLoad load{slot, generation, {}};
+        load.job = std::async(std::launch::async,
+            [device, target, width, height, root = root, skin, fallback, arms, kit]()
+                -> std::pair<DrillSkin, std::shared_ptr<av::Viewmodel>> {
+                const auto build = [&](const DrillSkin& from) {
+                    auto built = std::make_shared<av::Viewmodel>(device, from.pack, root, from.id);
+                    built->prepare(target, width, height);
+                    built->preload_agent(arms, kit);
+                    return built;
+                };
+                try {
+                    return {skin, build(skin)};
+                } catch (const std::exception& error) {
+                    av::log(av::LogLevel::warning, std::format("Bought viewmodel {} failed: {}",
+                                                               skin.pack.string(), error.what()));
+                }
+                if (!fallback.pack.empty() && fallback.pack != skin.pack) {
+                    try {
+                        return {fallback, build(fallback)};
+                    } catch (...) {
+                    }
+                }
+                return {DrillSkin{}, nullptr};
+            });
+        buy_loads.push_back(std::move(load));
+    };
+    // Called every frame: hand finished bought guns to their slot.
+    const auto finish_buy_loads = [&] {
+        if (!buy_preload_pending.empty()) {
+            std::vector<std::pair<std::string, std::shared_ptr<av::Viewmodel>>> done;
+            {
+                std::scoped_lock guard(buy_preload_shared->lock);
+                done.swap(buy_preload_shared->done);
+            }
+            for (auto& [key, built] : done) {
+                buy_preload_pending.erase(key);
+                if (built && !buy_cache.contains(key)) buy_cache[key] = std::move(built);
+            }
+        }
+        for (auto it = buy_loads.begin(); it != buy_loads.end();) {
+            if (!it->waiting_for.empty()) {
+                if (buy_preload_pending.contains(it->waiting_for)) {
+                    ++it;
+                    continue;
+                }
+                const auto slot = std::size_t(it->slot);
+                const auto hit = buy_cache.find(it->waiting_for);
+                if (hit != buy_cache.end() && hit->second && drill &&
+                    it->generation == buy_generation[slot]) {
+                    slot_viewmodels[slot] = hit->second;
+                    slot_skins[slot] = it->skin;
+                } else if (drill && it->generation == buy_generation[slot]) {
+                    it = buy_loads.erase(it);
+                    start_buy_load(int(slot), drill->round().ability_state().agent);
+                    continue;
+                }
+                it = buy_loads.erase(it);
+                continue;
+            }
+            if (it->job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                ++it;
+                continue;
+            }
+            auto [skin, built] = it->job.get();
+            const auto slot = std::size_t(it->slot);
+            if (built) buy_cache[buy_cache_key(skin)] = built;
+            if (built && drill && it->generation == buy_generation[slot]) {
+                const bool other_skin = slot_skins[slot].id != skin.id;
+                slot_viewmodels[slot] = std::move(built);
+                slot_skins[slot] = skin;
+                drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+                if (other_skin && audio) audio->preload(drill->slot_weapon(int(slot)), skin.id);
+            }
+            it = buy_loads.erase(it);
+        }
+    };
+    const auto start_buy_preload = [&](av::sim::AgentId agent) {
+        if (buy_preload_job.valid() &&
+            buy_preload_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        using av::sim::AgentId;
+        const std::string arms = agent == AgentId::neon ? "neon-player-arms"
+            : agent == AgentId::chamber ? "chamber-player-arms"
+            : agent == AgentId::reyna ? "reyna-player-arms"
+            : agent == AgentId::iso ? "iso-player-arms"
+            : agent == AgentId::raze ? "raze-player-arms" : "jett-player-arms";
+        const std::string kit = agent == AgentId::reyna ? "reyna-kit"
+            : agent == AgentId::iso ? "iso-kit"
+            : agent == AgentId::raze ? "raze-kit"
+            : agent == AgentId::jett ? "jett-kit"
+            : agent == AgentId::neon ? "neon-kit" : "";
+        const auto prefs = active_ui_prefs();
+        std::vector<std::pair<std::string, DrillSkin>> todo;
+        for (const auto& tile : buy_menu_tiles()) {
+            if (tile.gear) continue;
+            const std::string id(tile.id);
+            auto selected = prefs.equipped_skin(id);
+            const auto skin = select_drill_skin(root, std::wstring(id.begin(), id.end()),
+                                                {selected.begin(), selected.end()});
+            if (skin.pack.empty()) continue;
+            auto key = buy_cache_key(skin);
+            if (buy_cache.contains(key) || buy_preload_pending.contains(key)) continue;
+            buy_preload_pending.insert(key);
+            todo.emplace_back(std::move(key), skin);
+        }
+        if (todo.empty()) return;
+        auto* device = renderer.device();
+        auto* target = renderer.target();
+        const auto width = renderer.width(), height = renderer.height();
+        buy_preload_job = std::async(std::launch::async,
+            [shared = buy_preload_shared, todo = std::move(todo), device, target, width, height,
+             root = root, arms, kit] {
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                for (const auto& [key, skin] : todo) {
+                    std::shared_ptr<av::Viewmodel> built;
+                    try {
+                        built = std::make_shared<av::Viewmodel>(device, skin.pack, root, skin.id);
+                        built->prepare(target, width, height);
+                        built->preload_agent(arms, kit);
+                    } catch (const std::exception& error) {
+                        av::log(av::LogLevel::warning, std::format("Shop gun preload {} failed: {}",
+                                                                   skin.pack.string(), error.what()));
+                        built.reset();
+                    }
+                    std::scoped_lock guard(shared->lock);
+                    shared->done.emplace_back(key, std::move(built));
+                }
+            });
     };
     const auto preload_viewmodels = [&](const DrillSession& session) {
         preload_slot_viewmodels(
@@ -1469,7 +1686,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
     }
     bool first_game_frame = false;
     std::uint64_t previous_frame_time{};
-    // buy-menu-v1: web BuyMenuLayer. The buy key freezes the round and shows the shop over it.
+    // buy-menu-v1: web BuyMenuLayer. The buy key shows the shop over the round (buy-live-v1: the
+    // round keeps running behind it).
     bool buy_open = false;
     av::InputSample releases_only; // buy-release-v1
     std::string buy_notice, buy_hovered, buy_original_gun, buy_original_armor;
@@ -1642,9 +1860,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         return refuse(std::string("drill not readable: ") + bad.what());
                     }
                     menus->refresh_creator_drills();
+                    host_round_drill = message->at("drill");
                 } else {
                     file = message->at("file").get<std::string>();
+                    host_round_drill = nullptr;
                 }
+                host_loadout_changed = false;
+                host_carry_loadout = false;
                 menus->select_drill(file);
                 // Every load starts from the settings this process began with, then takes the
                 // host's values, so nothing carries over from an earlier round.
@@ -1693,6 +1915,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                     const auto& storage = message->at("storage");
                     const auto chosen = menus->selected();
+                    host_carry_loadout = !code.empty() && buy_menu && chosen.weapon != "melee";
                     if (!code.empty() && buy_menu && chosen.weapon != "melee" &&
                         storage.contains("al-workshop-loadout-v1") &&
                         storage["al-workshop-loadout-v1"].is_string()) {
@@ -1728,6 +1951,101 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             host_phase = HostPhase::loading;
             host->send("loading", {{"progress", 0}});
+            return MenuAction::start;
+        }
+        // restart-inplace-v1: same drill file with a new seed (web round-seed-v1); a bought gun
+        // carries over like the page's saveHostLoadout. Returns an error text, or nothing.
+        const auto prepare_inplace = [&]() -> std::optional<std::string> {
+            try {
+                auto next = host_round_drill;
+                std::random_device entropy;
+                next["scene"]["doc"]["meta"]["seed"] =
+                    static_cast<std::int64_t>(entropy() % 2147483647u);
+                const auto* appdata = _wgetenv(L"APPDATA");
+                if (!appdata || !*appdata) return std::string("APPDATA is not set");
+                const auto folder = std::filesystem::path(appdata) / "AimVal" / "creator";
+                std::filesystem::create_directories(folder);
+                std::ofstream out(folder / "host-round.json", std::ios::binary | std::ios::trunc);
+                out << next.dump();
+                if (!out) return std::string("cannot write the drill file");
+                out.close();
+                menus->refresh_creator_drills();
+                menus->select_drill("host-round.json");
+                // The page saved a bought gun (saveHostLoadout); a reload would start with it.
+                if (host_carry_loadout && host_loadout_changed) {
+                    const std::string own = menus->selected().weapon;
+                    const bool pistol = av::sim::is_pistol_weapon(own);
+                    const std::string own_main = pistol ? "" : own;
+                    const std::string own_side = pistol ? own : "classic";
+                    const auto main = drill->slot_weapon(0).empty() ? own_main
+                                                                    : std::string(drill->slot_weapon(0));
+                    const auto side = drill->slot_weapon(1).empty() ? own_side
+                                                                    : std::string(drill->slot_weapon(1));
+                    const bool new_main = !main.empty() && main != own_main;
+                    const bool new_side = side != own_side;
+                    av::sim::DrillLoadoutPick pick;
+                    if (new_main) {
+                        pick.gun = main;
+                        if (new_side) pick.other = side;
+                        if (drill->active_slot() == 1) pick.hold = "secondary";
+                    } else if (new_side) {
+                        pick.gun = side;
+                        if (!own_main.empty() && drill->active_slot() != 1) pick.hold = "primary";
+                    }
+                    if (pick.gun.empty()) {
+                        host_launch.reset();
+                    } else {
+                        const auto guns = av::sim::resolve_start_guns(own, pick);
+                        DrillLaunchConfig cfg;
+                        cfg.start_weapon = guns.first;
+                        cfg.secondary_weapon = guns.side;
+                        if (guns.main) cfg.primary_weapon = *guns.main;
+                        host_launch = std::move(cfg);
+                    }
+                    host_loadout_changed = false;
+                }
+            } catch (const std::exception& error) {
+                return std::string(error.what());
+            }
+            return std::nullopt;
+        };
+        if (type == "restart") {
+            // T in the round: rebuild and play at once, like a reload.
+            if (host_phase != HostPhase::paused || !restart_hold || !drill ||
+                !host_round_drill.is_object()) {
+                return refuse("restart is only valid right after the restart bind");
+            }
+            if (auto bad = prepare_inplace()) return refuse(*bad);
+            host_inplace_restart = true;
+            host_inplace_ready = false;
+            host_phase = HostPhase::loading;
+            return MenuAction::start;
+        }
+        if (type == "replay") {
+            // replay-inplace-v1: Play again after a result: rebuild here, then "ready" (no quit,
+            // no load message, no start picture); the page sends "start" as after a load.
+            if (host_phase != HostPhase::idle || !drill || !host_round_drill.is_object()) {
+                return refuse("replay needs a finished round");
+            }
+            if (message->contains("storage")) {
+                try {
+                    auto player = host_base_settings;
+                    auto prefs = host_base_prefs;
+                    host_apply_storage(message->at("storage"), player, prefs);
+                    player.rank = menus->settings().rank;
+                    if (const auto mode = static_cast<av::ReflexMode>(player.reflex); mode != reflex_mode) {
+                        reflex_mode = mode;
+                        pacing_configured = false;
+                    }
+                    menus->use_host_settings(std::move(player), std::move(prefs));
+                } catch (const std::exception& error) {
+                    return refuse(error.what());
+                }
+            }
+            if (auto bad = prepare_inplace()) return refuse(*bad);
+            host_inplace_restart = true;
+            host_inplace_ready = true;
+            host_phase = HostPhase::loading;
             return MenuAction::start;
         }
         if (type == "start" || type == "resume") {
@@ -2097,8 +2415,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             const bool keep_viewmodel = kept_viewmodel && !drill_skin.pack.empty()
                                 && drill_skin.pack == kept_skin.pack && drill_skin.id == kept_skin.id;
                             host_timings["viewmodelKept"] = keep_viewmodel;
+                            const auto cached = drill_skin.pack.empty() ? buy_cache.end()
+                                : buy_cache.find(buy_cache_key(drill_skin));
                             if (keep_viewmodel) {
                                 viewmodel = kept_viewmodel;
+                            } else if (cached != buy_cache.end() && cached->second) {
+                                viewmodel = cached->second; // buy-preload-v1
+                                host_timings["viewmodelKept"] = true;
                             } else if (!drill_skin.pack.empty()) {
                                 try {
                                     viewmodel = std::make_shared<av::Viewmodel>(renderer.device(),
@@ -2128,7 +2451,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                     }
                                 }
                             }
-                            crosshair.emplace(renderer.device(), root, true);
+                            if (!host_inplace_restart || !crosshair) { // restart-inplace-v1: same crosshair
+                                crosshair.emplace(renderer.device(), root, true);
+                            }
                             host_timings["viewmodelMs"] = std::chrono::duration<double, std::milli>(
                                 std::chrono::steady_clock::now() - skin_stage).count();
                         });
@@ -2169,6 +2494,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                             active_skin = drill_skin.id;
                             buy_open = false;
+                            for (auto& g : buy_generation) ++g; // a gun still loading is for the old round
                             buy_original_gun = drill->active_weapon();
                             buy_original_armor = std::string(drill->armor_kind());
                             if (!drill_draw) {
@@ -2316,7 +2642,35 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
                     wall_spray_renderer.clear(); // a new round starts without a spray
-                    if (host && host_phase == HostPhase::loading) {
+                    if (action == MenuAction::start && drill && menus->selected().buy_menu &&
+                        !options.play_test && !options.script) {
+                        start_buy_preload(drill->round().ability_state().agent); // buy-preload-v1
+                    }
+                    if (host && host_phase == HostPhase::loading && host_inplace_restart) {
+                        // restart-inplace-v1: no ready frame or "start" round trip; play at once.
+                        host_inplace_restart = false;
+                        restart_hold = false;
+                        if (std::exchange(host_inplace_ready, false)) {
+                            // replay-inplace-v1: frozen until "start", like a loaded round.
+                            stop_render_thread();
+                            if (audio) audio->mixer.stop();
+                            menus->set_screen(Screen::pause);
+                            host_phase = HostPhase::ready;
+                            host->send("ready", {{"drill", drill->id()}, {"map", menus->selected().map},
+                                {"rank", menus->settings().rank}, {"replay", true},
+                                {"loadMs", std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now() - host_load_started).count()},
+                                {"timings", host_timings}});
+                        } else {
+                        host_phase = HostPhase::playing;
+                        host_had_focus = false;
+                        host_pause_reason = "escape";
+                        host->send("restarted", {{"drill", drill->id()},
+                            {"loadMs", std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - host_load_started).count()},
+                            {"timings", host_timings}});
+                        }
+                    } else if (host && host_phase == HostPhase::loading) {
                         // Loaded but frozen, like a pause, until the host sends "start".
                         // start-preview-v1: first one frozen frame of the spawn view is drawn
                         // (synchronously, so it can be read back) and saved for the page's start
@@ -2341,6 +2695,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         drill.reset();
                         menus->set_screen(Screen::drills);
                         host_phase = HostPhase::idle;
+                        host_inplace_restart = false;
+                        host_inplace_ready = false;
                         if (std::exchange(restart_hold, false)) host_hide();
                         host->send("error", {{"msg", error.what()}, {"for", "load"}});
                     }
@@ -2445,6 +2801,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             ((flow_step == 1 && id == 7) || (flow_step == 2 && id == 13));
         // buy-menu-v1 (port: OkAdunfX.js BuyMenuLayer f/v): the buy key opens the shop and freezes
         // the round; a gun click buys and resumes, armor keeps it open, the key closes, Esc pauses.
+        if (!buy_loads.empty() || !buy_preload_pending.empty()) finish_buy_loads();
         const bool buy_allowed = menus && drill && !options.play_test && !options.script &&
             !drill->result().complete && !drill->result().playerDied && menus->selected().buy_menu;
         bool buy_to_pause = false;
@@ -2499,19 +2856,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 } else {
                     for (int slot = 0; slot < 2; ++slot) {
                         if (drill->slot_weapon(slot) == before[slot]) continue;
-                        const auto preferences = active_ui_prefs();
-                        preload_slot_viewmodels(
-                            [&](int s) -> std::string_view { return drill->slot_weapon(s); },
-                            [&](int s) { return drill->skin_key(s); },
-                            [&](int s) { return drill->viewmodel_weapon(s); },
-                            -1, preferences, slot);
-                        warm_agent_parts(drill->round().ability_state().agent, slot);
+                        // buy-async-v1: the gun model builds on a worker; no stall on the round.
+                        start_buy_load(slot, drill->round().ability_state().agent);
                         drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                         if (audio) audio->preload(drill->slot_weapon(slot), slot_skins[slot].id);
                         const auto bought = std::wstring(buy_hovered.begin(), buy_hovered.end());
                         if (av::sniper_scope(bought)) crosshair.emplace(renderer.device(), root, true);
                     }
                     (void)before_slot;
+                    host_loadout_changed = true;
                     if (host) {
                         host->send("loadout", {{"primary", drill->slot_weapon(0)},
                                                {"secondary", drill->slot_weapon(1)},
@@ -2680,8 +3033,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 const int previous_slot = drill->active_slot();
                 const bool fast_test = options.play_test && !options.smoke &&
                                        now - round_started > 2'500'000'000;
-                // buy-menu-v1: the drill buy menu freezes the round.
-                const auto elapsed = buy_open || host_ready_shot ? 0.0
+                // buy-live-v1: the shop no longer freezes the round (the web paused it to save
+                // frames); bots and the timer keep going, only the player's input is held.
+                const auto elapsed = host_ready_shot ? 0.0
                     : options.play_test_fixed_step || options.switch_test
                     ? av::sim::tick_seconds
                     : fast_test ? .1
