@@ -17,6 +17,8 @@ namespace aimval::discord {
 // The public Application ID of the AimVal app in the Discord developer portal.
 inline constexpr std::string_view default_application_id = "1580635420859826340";
 inline constexpr std::string_view large_image_key = "logo";
+// Clickable button other people see on the activity.
+inline constexpr std::string_view site_url = "https://bambooz.dev/aimval";
 
 enum class Opcode : std::uint32_t { handshake = 0, frame = 1, close = 2, ping = 3, pong = 4 };
 
