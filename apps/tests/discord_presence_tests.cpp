@@ -38,7 +38,7 @@ TEST_CASE("Discord SET_ACTIVITY names the mode, the elapsed start and the logo")
     CHECK(body["details"] == "Duel on Ascent");
     CHECK(body["timestamps"]["start"] == 1700000000);
     CHECK(body["assets"]["large_image"] == "logo");
-    CHECK(body["buttons"][0]["label"] == "Get AimVal");
+    CHECK(body["buttons"][0]["label"] == "Try AIMVAL");
     CHECK(body["buttons"][0]["url"] == "https://bambooz.dev/aimval");
 
     CHECK(describe({Place::Kind::menu, {}}, 0).details == "Main menu");
