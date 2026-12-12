@@ -314,13 +314,29 @@ void DrillShotEffects::configure(const nlohmann::json& headshot)
     max_bursts_ = std::max(1u, headshot.value("maxLive", 24u));
 }
 
+// openVaim OkAdunfX.js Ir/Zc: contrailBolt (Operator), contrailLever (Marshal), contrailDs
+// (Outlaw). Seconds match contrail_lifetime in contrail_vfx.cpp.
+static std::uint8_t contrail_class(std::string_view weapon)
+{
+    if (weapon == "operator") return 1;
+    if (weapon == "marshal") return 2;
+    if (weapon == "outlaw") return 3;
+    return 0;
+}
+
+static double contrail_life(std::uint8_t kind)
+{
+    return kind == 1 ? 1.5 : kind ? 1.0 : 0.0;
+}
+
 void DrillShotEffects::expire(double seconds)
 {
     std::erase_if(decals_, [seconds](const DrillDecal& decal) {
         return seconds - decal.seconds >= DrillDecal::lifetime;
     });
     std::erase_if(tracers_, [seconds](const DrillTracer& tracer) {
-        const double lifetime = tracer.style ? tracer.style->lifetime
+        const double lifetime = tracer.contrail ? contrail_life(tracer.contrail)
+            : tracer.style ? tracer.style->lifetime
             : (tracer.look ? tracer.look->lifetime : tracer_lifetime);
         return seconds - tracer.seconds >= lifetime;
     });
@@ -430,10 +446,15 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
     } else if (draw_tracer) {
         style = tracer_catalog_.skin_style(skin, weapon);
     }
+    // The default sniper trails (no skin tracer) draw as the VALORANT contrail.
+    const auto contrail = style && style->id.starts_with("sniper-") ? contrail_class(weapon)
+                                                                    : std::uint8_t{0};
     for (const auto& pellet : pellets) {
         const auto offset = forward * .42 + right * .17 - up * .18;
+        // A contrail that misses runs 200 m (openVaim OkAdunfX.js B1.add).
         const auto end = pellet.first ? pellet.first->point
-            : pellet.origin + pellet.direction * (look ? 200.0 : std::min(pellet.range, 100.0));
+            : pellet.origin + pellet.direction *
+                  (look || contrail ? 200.0 : std::min(pellet.range, 100.0));
         // Keep the start on the player's side of surfaces hit at point-blank range.
         const auto scale = std::min(1.0, glm::length(end - pellet.origin) / .6);
         if (draw_tracer) {
@@ -442,7 +463,8 @@ void DrillShotEffects::add(std::span<const PelletResult> pellets, ViewAngles aim
                 ? TracerCatalog::start_alpha(*style, id) *
                     static_cast<float>(TracerCatalog::intensity(*style, shot_index))
                 : 1.f;
-            add_tracer({id, pellet.origin + offset * scale, end, seconds, look, style, alpha});
+            add_tracer({id, pellet.origin + offset * scale, end, seconds, look, style, alpha, 0,
+                        contrail, pellet.first.has_value()});
         }
         for (const auto& impact : pellet.holes) {
             add_decal(impact, pellets.front().origin, seconds, predicted ? std::optional{shot_id}
