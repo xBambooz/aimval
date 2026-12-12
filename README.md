@@ -12,7 +12,7 @@
   </picture>
 </p>
 
-<p align="center">A free aim trainer for VALORANT players. Warm up on real maps, duel a friend and bring your own sens.</p>
+<p align="center">A free aim trainer for VALORANT players. Warm up on real maps or duel a friend in realistic in-game scenarios.</p>
 
 <p align="center">
   <a href="https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-ff5361?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
@@ -29,9 +29,9 @@
   <img src="https://bambooz.dev/aimval/images/readme-haven-long-18.webp" alt="Gameplay on Haven" width="100%">
 </p>
 
-## Warm up on real maps
+## Warm up playing Drills on real maps
 
-Pick a map and practice the fights you keep running into.
+Pick any map and practice the fights you keep running into.
 
 - Clear a site: Learn where to put your crosshair before you turn the corner.
 - Win the retake: Take the site back from bots that peek, hold angles and trade.
@@ -45,7 +45,7 @@ Send a friend a room code, jump into an angle you both know and see who gets the
 - Arena: Jump in and play whoever shows up next.
 - Solo Duels: Warm up against a bot that shoots back, ranked from Iron to Radiant.
 
-## Bring your own sens
+## Import your sensitivity directly from VALORANT
 
 Use your VALORANT sensitivity, scoped sensitivity, crosshair and binds. The import button copies them from the game, so the flick you practice here feels familiar when you queue up.
 
@@ -57,7 +57,7 @@ Run a Duels server for your friends, or make it public so anyone can find it in 
 2. Run start.bat, accept the terms in your browser, pick a map and settings, then press Start.
 3. Servers start private. To list yours publicly, choose Public and forward UDP port 7000.
 
-Linux ARM64 and Pelican or Pterodactyl panel files are on the [releases page](https://github.com/xBambooz/aimval/releases/latest).
+Linux ARM64, Pelican, and Pterodactyl panel files can be found on the [releases page](https://github.com/xBambooz/aimval/releases/latest).
 
 ## Get AimVal
 
@@ -65,17 +65,17 @@ Linux ARM64 and Pelican or Pterodactyl panel files are on the [releases page](ht
 2. The first install downloads about 2.5 GB and takes a few minutes.
 3. Pick a map and get some reps in. The launcher keeps AimVal up to date.
 
-You need Windows 10 or 11 (64-bit) and a graphics card that supports DirectX 11.
+You need Windows 10/11 (64-bit) and any gpu that supports DirectX 11.
 
 ## Common questions
 
-**Is it free?** Yes. The installer and every mode are free.
+**Is it free?** Yes, everything is and always will be free.
 
-**Do I need VALORANT installed?** No. AimVal is its own program and downloads what it needs.
+**Do I need VALORANT installed?** No. AimVal is its own program and downloads the required files that it needs.
 
-**Can I get banned?** AimVal never opens VALORANT, the Riot Client or Vanguard, and it does not touch your game files.
+**Can I get banned?** AIMVAL never opens VALORANT, the Riot Client or Vanguard, and will never touch your game files.
 
-More answers on the [website](https://bambooz.dev/aimval/#faq).
+More FAQ answers can be found [here](https://bambooz.dev/aimval/#faq).
 
 ## Credits
 
