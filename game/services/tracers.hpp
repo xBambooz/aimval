@@ -49,6 +49,39 @@ struct TracerStyle {
     std::array<double, 3> param{0, 0, 0};
 };
 
+// AimVal presentation: the existing 100 ms tracer fallback is also the visible window for
+// long, flat-alpha first-person beams. Catalog lifetime still drives cadence and removal.
+inline constexpr double tracer_presentation_seconds = .10;
+
+// True when every alpha module is constant over life, so the beam is a flat strip.
+inline bool tracer_flat_alpha(const TracerStyle& style)
+{
+    for (const auto& keys : style.alpha_scales) {
+        if (keys.empty()) continue;
+        const double first = keys.front().alpha;
+        for (const auto& key : keys) {
+            if (std::abs(key.alpha - first) > 1e-6) return false;
+        }
+    }
+    return true;
+}
+
+// Only long, flat-alpha first-person defaults fade; silenced, sniper, third-person and
+// custom effects keep their catalog alpha.
+inline bool tracer_presentation_fade(const TracerStyle& style)
+{
+    return !style.view_3p && style.lifetime > tracer_presentation_seconds &&
+           tracer_flat_alpha(style);
+}
+
+// Smooth full-to-zero fade over tracer_presentation_seconds, 1 for effects without a fade.
+inline double tracer_presentation_alpha(const TracerStyle& style, double age)
+{
+    if (!tracer_presentation_fade(style)) return 1;
+    const double t = std::clamp(age / tracer_presentation_seconds, 0., 1.);
+    return 1 - t * t * (3 - 2 * t);
+}
+
 inline double tracer_curve_weight(double t, double last)
 {
     if (t <= 0) return 0;
@@ -77,6 +110,15 @@ inline std::array<double, 3> tracer_color_at(const TracerStyle& style, double ag
         for (int c = 0; c < 3; ++c) color[std::size_t(c)] *= sample[std::size_t(c)];
     }
     return color;
+}
+
+// Final HDR beam color. tracer_color_at already multiplies start_color, so apply it once
+// and only add the material instance multiplier.
+inline std::array<double, 3> tracer_beam_color(const TracerStyle& style, double age)
+{
+    const auto color = tracer_color_at(style, age);
+    const double multiplier = std::max(style.multiplier, .0001);
+    return {color[0] * multiplier, color[1] * multiplier, color[2] * multiplier};
 }
 
 inline double tracer_alpha_at(const TracerStyle& style, double age)
@@ -138,7 +180,9 @@ struct TracerCatalog {
     {
         TracerStyle style = builtin("tracer-3p");
         style.view_3p = true;
-        style.depth_test = false;
+        // The third-person material enables depth fade and its parent has no depth-disable
+        // override, so the fallback keeps depth testing.
+        style.depth_test = true;
         style.lifetime = .05;
         style.width = .08;
         style.start_alpha = {.5, .8};
