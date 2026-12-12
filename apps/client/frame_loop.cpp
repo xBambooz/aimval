@@ -84,6 +84,7 @@ struct Frame {
     std::vector<DrillDecal> decals;
     std::vector<av::sim::DrillFlashThrow> flash_throws;
     std::vector<CloudburstVisual> clouds;
+    std::vector<av::sim::IsoOrb> iso_orbs;
     av::sim::DrillBlind blind;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
@@ -868,7 +869,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.blood_impacts, frame.effects_epoch,
                              frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
                                                    : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds, frame.agent_seconds);
+                             frame.player_floor, frame.clouds, frame.iso_orbs,
+                             frame.agent_seconds);
         };
         if (map) {
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
@@ -2817,6 +2819,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     * av::sim::tick_seconds;
                 frame.clouds.push_back({zone.position, cloud_rules.radius * scale, seconds,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
+            }
+            for (const auto& orb : drill->round().ability_state().iso.orbs) {
+                if (orb.until > static_cast<std::int64_t>(drill->round().tick())) {
+                    frame.iso_orbs.push_back(orb);
+                }
             }
             for (const auto& bot : drill->bots()) {
                 const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
