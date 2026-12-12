@@ -490,6 +490,23 @@ float4 cutout_ps(Pixel input, bool front : SV_IsFrontFace) : SV_Target {
     return shade(input, front, true);
 }
 
+// Offline depth attribution (AIMVAL_DEPTH_ATTRIBUTION): a solid batch writes one, so the
+// coverage count is independent of the material colour. Used only by the diagnostic pass.
+float4 coverage_ps(Pixel input) : SV_Target {
+    return float4(1, 1, 1, 1);
+}
+
+// Alpha-tested coverage keeps the colour pass clip and writes the same constant, so cutout
+// texels that the frame discards do not count as covered geometry.
+float4 cutout_coverage_ps(Pixel input) : SV_Target {
+    float4 color = baseColor * input.color;
+    if (flags.x & 1) {
+        color *= albedo.Sample(colorSampler, uv_for(input, 0));
+    }
+    clip(color.a - emissive.w);
+    return float4(1, 1, 1, 1);
+}
+
 float ssao_ps(ScreenVertex input) : SV_Target {
     return horizon_ssao(input.position.xy, ssaoParams);
 }

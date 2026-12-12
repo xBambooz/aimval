@@ -625,6 +625,107 @@ struct MapTarget {
     }
 };
 
+// Offline depth attribution targets. The reference depth is re-rendered from the frame's
+// submitted opaque batches because D3D11 cannot map or resolve a multisampled depth texture.
+// The coverage target matches the frame's sample count, then resolves to one sample for a
+// per-batch readback. Only created when AIMVAL_BATCH_DUMP and AIMVAL_DEPTH_ATTRIBUTION are set.
+struct AttributionTarget {
+    unsigned width{};
+    unsigned height{};
+    unsigned samples{};
+    ComPtr<ID3D11Texture2D> color;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11Texture2D> resolved;
+    ComPtr<ID3D11Texture2D> staging;
+    ComPtr<ID3D11Texture2D> depth;
+    ComPtr<ID3D11DepthStencilView> dsv;
+
+    void reset(ID3D11Device* device, unsigned w, unsigned h, unsigned sample_count)
+    {
+        if (w == width && h == height && sample_count == samples) {
+            return;
+        }
+        *this = {};
+        width = w;
+        height = h;
+        samples = sample_count;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = w;
+        desc.Height = h;
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.SampleDesc.Count = sample_count;
+        desc.Format = color_format;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        require(device->CreateTexture2D(&desc, nullptr, &color), "Create attribution colour");
+        require(device->CreateRenderTargetView(color.Get(), nullptr, &rtv),
+                "Create attribution RTV");
+        desc.Format = depth_format;
+        desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        require(device->CreateTexture2D(&desc, nullptr, &depth), "Create attribution depth");
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc{};
+        dsv_desc.Format = depth_format;
+        dsv_desc.ViewDimension = sample_count > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS
+                                                  : D3D11_DSV_DIMENSION_TEXTURE2D;
+        require(device->CreateDepthStencilView(depth.Get(), &dsv_desc, &dsv),
+                "Create attribution DSV");
+        if (sample_count > 1) {
+            desc = {};
+            desc.Width = w;
+            desc.Height = h;
+            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+            desc.Format = color_format;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            require(device->CreateTexture2D(&desc, nullptr, &resolved),
+                    "Create attribution resolve");
+        }
+        desc = {};
+        desc.Width = w;
+        desc.Height = h;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = color_format;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        require(device->CreateTexture2D(&desc, nullptr, &staging),
+                "Create attribution staging");
+    }
+
+    // Resolves the diagnostic colour, then counts covered samples. With MSAA the resolve
+    // averages 0/1 samples, so sum times the sample count recovers the sample total.
+    [[nodiscard]] unsigned read(ID3D11DeviceContext* context) const
+    {
+        if (resolved) {
+            context->ResolveSubresource(resolved.Get(), 0, color.Get(), 0, color_format);
+        }
+        context->CopyResource(staging.Get(), resolved ? resolved.Get() : color.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        require(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped),
+                "Map attribution staging");
+        unsigned long long sum = 0;
+        const auto* row = static_cast<const unsigned char*>(mapped.pData);
+        for (unsigned y = 0; y < height; ++y) {
+            for (unsigned x = 0; x < width; ++x) {
+                sum += row[x * 4];
+            }
+            row += mapped.RowPitch;
+        }
+        context->Unmap(staging.Get(), 0);
+        return static_cast<unsigned>((sum * samples + 127) / 255);
+    }
+};
+
+struct AttributionSample {
+    unsigned covered{};
+    unsigned visible{};
+};
+
+struct AttributionResult {
+    unsigned width{};
+    unsigned height{};
+    unsigned samples{};
+    double cpu_ms{};
+    std::vector<AttributionSample> per_batch;
+};
+
 struct VfxConstants {
     Float4 position_age;
     Float4 size_card;
@@ -660,6 +761,9 @@ struct StaticMap::Impl {
     void bind_full_stream(ID3D11DeviceContext* context) const;
     void fullscreen(ID3D11DeviceContext* context, ID3D11PixelShader* ps,
                     ID3D11ShaderResourceView* image) const;
+    [[nodiscard]] AttributionResult attribute_opaque_depth(ID3D11DeviceContext* context,
+                                                           unsigned width, unsigned height,
+                                                           unsigned sample_count);
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11VertexShader> vs;
@@ -670,6 +774,8 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> depth_vb;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11PixelShader> cutout_ps;
+    ComPtr<ID3D11PixelShader> coverage_ps;
+    ComPtr<ID3D11PixelShader> cutout_coverage_ps;
     ComPtr<ID3D11PixelShader> copy_ps;
     ComPtr<ID3D11PixelShader> sky_ps;
     ComPtr<ID3D11PixelShader> decode_ps;
@@ -734,6 +840,9 @@ struct StaticMap::Impl {
     // Offline capture only: the CPU geometry, kept so AIMVAL_BATCH_DUMP can classify submitted
     // triangles against the camera. Normal runs never copy it.
     std::optional<Geometry> audit_geometry;
+    // Offline capture only: diagnostic targets are reused between frames while the env switch
+    // is set. Normal runs never allocate or draw them.
+    std::optional<AttributionTarget> attribution;
     std::vector<unsigned> draw_materials;
     std::vector<unsigned> visual_materials;
     std::vector<MaterialDraw> materials;
@@ -994,6 +1103,8 @@ void StaticMap::Impl::create_pipeline()
     }
     create_ps("map_ps", ps);
     create_ps("cutout_ps", cutout_ps);
+    create_ps("coverage_ps", coverage_ps);
+    create_ps("cutout_coverage_ps", cutout_coverage_ps);
     create_ps("copy_ps", copy_ps);
     create_ps("sky_ps", sky_ps);
     create_ps("decode_ps", decode_ps);
@@ -1443,6 +1554,99 @@ std::array<float, 6> StaticMap::batch_bounds(unsigned batch) const
     const auto& box = impl_->batches.at(batch).box;
     return {box.Center.x, box.Center.y, box.Center.z,
             box.Extents.x, box.Extents.y, box.Extents.z};
+}
+
+AttributionResult StaticMap::Impl::attribute_opaque_depth(ID3D11DeviceContext* context,
+                                                           unsigned width, unsigned height,
+                                                           unsigned sample_count)
+{
+    // Offline only (AIMVAL_DEPTH_ATTRIBUTION with AIMVAL_BATCH_DUMP). It re-renders the frame's
+    // submitted opaque batches twice per batch at a reduced resolution, so it must never run in a
+    // normal frame. The sample counts answer the question the triangle audit cannot: a batch with
+    // no covered sample is zero coverage (offscreen or culled), while a batch that covers samples
+    // without the depth test but none against it is hidden by other opaque geometry.
+    AttributionResult result;
+    result.per_batch.resize(batches.size());
+    const auto started = std::chrono::steady_clock::now();
+    const unsigned aw = width <= 128 ? width : std::clamp(width / 4, 128u, 640u);
+    const unsigned ah = std::max(1u, static_cast<unsigned>(
+        std::lround(static_cast<double>(aw) * height / std::max(1u, width))));
+    result.width = aw;
+    result.height = ah;
+    result.samples = sample_count;
+    if (!attribution) {
+        attribution.emplace();
+    }
+    attribution->reset(device.Get(), aw, ah, sample_count);
+    auto& target = *attribution;
+    ID3D11RenderTargetView* rtv = target.rtv.Get();
+    ID3D11DepthStencilView* dsv = target.dsv.Get();
+
+    context->IASetInputLayout(layout.Get());
+    ID3D11Buffer* vertices = vb.Get();
+    constexpr UINT stride = sizeof(Geometry::Vertex);
+    constexpr UINT offset = 0;
+    context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+    context->IASetIndexBuffer(ib.Get(), DXGI_FORMAT_R32_UINT, 0);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(vs.Get(), nullptr, 0);
+    ID3D11Buffer* frame_buffer = frame.Get();
+    context->VSSetConstantBuffers(0, 1, &frame_buffer);
+    context->PSSetConstantBuffers(0, 1, &frame_buffer);
+
+    const auto bind_material = [&](unsigned index, ID3D11PixelShader* solid_shader) {
+        const auto& state = materials[material_index(index)];
+        ID3D11Buffer* value = state.constants.Get();
+        context->PSSetConstantBuffers(1, 1, &value);
+        const auto& views = valorant_lighting ? state.valorant_views : state.views;
+        const auto& filters = valorant_lighting ? state.valorant_samplers : state.samplers;
+        context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+        context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
+        context->RSSetState(raster[state.bias][state.two_sided].Get());
+        // Cutouts keep their real alpha clip in both passes. Solid batches use the constant
+        // coverage shader, or no shader at all for the depth-only reference.
+        context->PSSetShader(state.mask ? cutout_coverage_ps.Get() : solid_shader, nullptr, 0);
+        context->OMSetBlendState(blend[0].Get(), nullptr, UINT_MAX);
+    };
+
+    // Reference depth: the same submitted opaque batches, in the same order as the lit pass, with
+    // the frame's depth state. Cutouts clip through the coverage shader's real alpha test.
+    context->OMSetRenderTargets(0, nullptr, dsv);
+    context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 1, 0);
+    viewport(context, aw, ah);
+    context->OMSetDepthStencilState(depth[0].Get(), 0);
+    for (const auto index : visible_opaque) {
+        bind_material(index, nullptr);
+        context->DrawIndexed(batches[index].count, batches[index].start, 0);
+    }
+
+    const float clear[4]{0, 0, 0, 0};
+    for (const auto index : visible_opaque) {
+        // Covered samples with the depth test off: what the batch would rasterize if nothing
+        // stood in front of it.
+        context->OMSetRenderTargets(1, &rtv, nullptr);
+        context->ClearRenderTargetView(rtv, clear);
+        viewport(context, aw, ah);
+        context->OMSetDepthStencilState(depth[2].Get(), 0);
+        bind_material(index, coverage_ps.Get());
+        context->DrawIndexed(batches[index].count, batches[index].start, 0);
+        const unsigned covered = target.read(context);
+
+        // Samples that survive the frame's final opaque depth, less-equal and depth write off
+        // so the batch's own nearest surface still passes.
+        context->OMSetRenderTargets(1, &rtv, dsv);
+        context->ClearRenderTargetView(rtv, clear);
+        context->OMSetDepthStencilState(depth[1].Get(), 0);
+        bind_material(index, coverage_ps.Get());
+        context->DrawIndexed(batches[index].count, batches[index].start, 0);
+        const unsigned visible = target.read(context);
+
+        result.per_batch[index] = {covered, visible};
+    }
+
+    result.cpu_ms = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - started).count();
+    return result;
 }
 
 MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* output,
@@ -2030,8 +2234,33 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     if (owns_profile) {
         profiler->end_frame(context);
     }
+    // Offline depth attribution, opt in with AIMVAL_DEPTH_ATTRIBUTION while AIMVAL_BATCH_DUMP is
+    // set. It runs after the frame is complete, uses its own targets, and never changes the
+    // submitted draw list. The defaults keep it off, so a normal frame pays nothing.
+    const char* depth_attribution = batch_dump && *batch_dump
+        ? std::getenv("AIMVAL_DEPTH_ATTRIBUTION") : nullptr;
+    std::optional<AttributionResult> attribution;
+    if (depth_attribution && *depth_attribution && !recorded_seen.empty()) {
+        attribution = m.attribute_opaque_depth(context, w, h, m.target.samples);
+        ID3D11RenderTargetView* restore = output;
+        context->OMSetRenderTargets(1, &restore, nullptr);
+        viewport(context, width, height);
+    }
     if (!recorded_seen.empty()) {
         nlohmann::json list = nlohmann::json::array();
+        std::vector<bool> opaque_seen(m.batches.size(), false);
+        for (const auto index : m.visible_opaque) {
+            opaque_seen[index] = true;
+        }
+        const auto classify = [](unsigned covered, unsigned visible) {
+            if (covered == 0) {
+                return "zero_coverage";
+            }
+            if (visible == 0) {
+                return "hidden";
+            }
+            return visible < covered ? "partial" : "visible";
+        };
         const auto* audit = m.audit_geometry ? &*m.audit_geometry : nullptr;
         std::vector<float> toward;
         if (audit) {
@@ -2068,27 +2297,80 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                 behind_triangles += behind;
                 crossing_triangles += crossing;
             }
-            list.push_back({{"label", batch.label},
-                            {"center", {batch.box.Center.x, batch.box.Center.y,
-                                        batch.box.Center.z}},
-                            {"extents", {batch.box.Extents.x, batch.box.Extents.y,
-                                         batch.box.Extents.z}},
-                            {"triangles", batch.count / 3},
-                            {"behind_triangles", behind},
-                            {"crossing_triangles", crossing}});
+            nlohmann::json item{{"label", batch.label},
+                                {"center", {batch.box.Center.x, batch.box.Center.y,
+                                            batch.box.Center.z}},
+                                {"extents", {batch.box.Extents.x, batch.box.Extents.y,
+                                             batch.box.Extents.z}},
+                                {"triangles", batch.count / 3},
+                                {"behind_triangles", behind},
+                                {"crossing_triangles", crossing}};
+            if (attribution && opaque_seen[index]) {
+                const auto& sample = attribution->per_batch[index];
+                item["alpha_tested"] = m.materials[m.material_index(index)].mask;
+                item["covered_samples"] = sample.covered;
+                item["visible_samples"] = sample.visible;
+                item["attribution"] = classify(sample.covered, sample.visible);
+            }
+            list.push_back(std::move(item));
         }
-        std::ofstream(batch_dump) << nlohmann::json{{"eye", {camera.eye[0], camera.eye[1],
-                                                           camera.eye[2]}},
-                                                   {"yaw", camera.yaw},
-                                                   {"drawn_batches", recorded.size()},
-                                                   {"pvs_hidden", stats.pvs_hidden},
-                                                   {"frustum_hidden", stats.frustum_hidden},
-                                                   {"near_eye", stats.near_eye},
-                                                   {"drawn_triangles", drawn_triangles},
-                                                   {"behind_triangles", behind_triangles},
-                                                   {"crossing_triangles", crossing_triangles},
-                                                   {"batches", std::move(list)}}
-                                         .dump(2);
+        nlohmann::json root{{"eye", {camera.eye[0], camera.eye[1], camera.eye[2]}},
+                            {"yaw", camera.yaw},
+                            {"drawn_batches", recorded.size()},
+                            {"pvs_hidden", stats.pvs_hidden},
+                            {"frustum_hidden", stats.frustum_hidden},
+                            {"near_eye", stats.near_eye},
+                            {"drawn_triangles", drawn_triangles},
+                            {"behind_triangles", behind_triangles},
+                            {"crossing_triangles", crossing_triangles},
+                            {"batches", std::move(list)}};
+        if (attribution) {
+            unsigned covered_samples = 0;
+            unsigned visible_samples = 0;
+            unsigned hidden_samples = 0;
+            unsigned zero_coverage_batches = 0;
+            unsigned hidden_batches = 0;
+            unsigned partial_batches = 0;
+            unsigned visible_batches = 0;
+            unsigned long long zero_coverage_triangles = 0;
+            unsigned long long hidden_triangles = 0;
+            for (const auto index : m.visible_opaque) {
+                const auto& sample = attribution->per_batch[index];
+                const auto triangles = m.batches[index].count / 3;
+                covered_samples += sample.covered;
+                visible_samples += sample.visible;
+                hidden_samples += sample.covered - std::min(sample.covered, sample.visible);
+                const auto state = classify(sample.covered, sample.visible);
+                if (std::strcmp(state, "zero_coverage") == 0) {
+                    ++zero_coverage_batches;
+                    zero_coverage_triangles += triangles;
+                } else if (std::strcmp(state, "hidden") == 0) {
+                    ++hidden_batches;
+                    hidden_triangles += triangles;
+                } else if (std::strcmp(state, "partial") == 0) {
+                    ++partial_batches;
+                } else {
+                    ++visible_batches;
+                }
+            }
+            root["attribution"] = {
+                {"width", attribution->width},
+                {"height", attribution->height},
+                {"samples", attribution->samples},
+                {"cpu_ms", attribution->cpu_ms},
+                {"opaque_batches", m.visible_opaque.size()},
+                {"covered_samples", covered_samples},
+                {"visible_samples", visible_samples},
+                {"hidden_samples", hidden_samples},
+                {"zero_coverage_batches", zero_coverage_batches},
+                {"hidden_batches", hidden_batches},
+                {"partial_batches", partial_batches},
+                {"visible_batches", visible_batches},
+                {"zero_coverage_triangles", zero_coverage_triangles},
+                {"hidden_triangles", hidden_triangles},
+            };
+        }
+        std::ofstream(batch_dump) << root.dump(2);
     }
     return stats;
 }

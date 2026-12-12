@@ -129,7 +129,7 @@ TEST_CASE("Map, arena and agent shadow shaders compile")
     };
     for (const char* entry : {"map_vs", "screen_vs", "map_ps", "cutout_ps", "shadow_ps",
                               "copy_ps", "sky_ps", "decode_ps", "ssao_ps", "map_vfx_vs",
-                              "map_vfx_ps"}) {
+                              "map_vfx_ps", "coverage_ps", "cutout_coverage_ps"}) {
         compile(source, entry, std::string_view(entry).ends_with("_vs") ? "vs_5_0" : "ps_5_0");
     }
     for (const auto shader : {arena, agent}) {
@@ -272,6 +272,145 @@ TEST_CASE("map batch dump records bounds and submitted triangles")
     CHECK(batch.at("triangles").get<unsigned>() == 2);
     CHECK(batch.at("extents").size() == 3);
     CHECK(batch.at("center").size() == 3);
+}
+
+namespace {
+// Five coplanar panels at distinct depths, each with its own material so the importer keeps
+// them in separate draw batches. The camera looks down -Z from the origin.
+assets::Pack map_occlusion_fixture(std::string_view id)
+{
+    assets::Pack pack;
+    auto& mesh = pack.scene.meshes.emplace_back();
+    mesh.name = "panels";
+    const auto add_panel = [&](float z, float half, float alpha, bool cutout) {
+        const auto material_index = static_cast<unsigned>(pack.scene.materials.size());
+        auto& material = pack.scene.materials.emplace_back();
+        material.name = "panel" + std::to_string(material_index);
+        material.base_color = {0.2f + 0.1f * material_index, 0.2f, 0.2f, alpha};
+        if (cutout) {
+            material.alpha_mode = assets::AlphaMode::mask;
+            material.alpha_cutoff = 0.5f;
+        }
+        auto& primitive = mesh.primitives.emplace_back();
+        primitive.material = material_index;
+        for (const auto corner : std::array{
+                 std::array{-half, -half, z}, std::array{half, -half, z},
+                 std::array{half, half, z}, std::array{-half, half, z}}) {
+            auto& vertex = primitive.vertices.emplace_back();
+            vertex.position = corner;
+            vertex.normal = {0, 0, 1};
+        }
+        primitive.indices = {0, 1, 2, 0, 2, 3};
+    };
+    // Maps draw two-sided, so a reversed panel still covers samples. Zero geometric coverage
+    // comes from a degenerate panel instead: it is submitted by its box and rasterizes nothing.
+    add_panel(-4, 5, 1, false);   // visible
+    add_panel(-8, 2, 1, false);   // hidden behind the occluder
+    add_panel(-6, 0, 1, false);   // degenerate, zero coverage
+    add_panel(-5, 2, 0, true);    // cutout alpha 0, zero coverage
+    add_panel(-7, 2, 1, true);    // cutout alpha 1, hidden behind the occluder
+    auto& node = pack.scene.nodes.emplace_back();
+    node.name = "panels";
+    node.mesh = 0;
+    node.local = node.world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    pack.scene.roots = {0};
+    fixture_blob(pack, id, "lightmaps.json", R"({"inst":{},"atlases":{}})");
+    fixture_blob(pack, id, "pvs.json", R"({"cell":1,"layer":1,"batches":[],"cells":{}})");
+    fixture_blob(pack, id, "lights.json", R"({"lights":[],"fogs":[]})");
+    return pack;
+}
+} // namespace
+
+TEST_CASE("map occlusion depth attribution separates visible, hidden and zero coverage")
+{
+    auto pack = map_occlusion_fixture("occlusion-fixture");
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "occlusion-fixture.pack";
+    std::filesystem::create_directories(path.parent_path());
+    assets::write_pack(path, pack);
+    const auto dump = std::filesystem::path(AV_TEST_SCRATCH) / "occlusion-fixture-batches.json";
+    std::filesystem::remove(dump);
+    REQUIRE(_putenv_s("AIMVAL_BATCH_DUMP", dump.string().c_str()) == 0);
+    // The attribution re-renders submitted batches at a reduced resolution; it is opt in and
+    // never runs in a normal frame.
+    REQUIRE(_putenv_s("AIMVAL_DEPTH_ATTRIBUTION", "1") == 0);
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    constexpr unsigned size = 64;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    av::StaticMap map(device.Get(), path);
+    av::MapVideo video;
+    video.shadows = video.ssao = false;
+    av::MapCamera camera;
+    camera.eye = {0, 0, 0};
+    camera.yaw = 0;
+
+    const auto run = [&](unsigned samples) {
+        video.samples = samples;
+        (void)map.draw(context.Get(), target.Get(), size, size, camera, {}, video, true);
+        std::ifstream stream(dump);
+        REQUIRE(stream.good());
+        return nlohmann::json::parse(stream);
+    };
+    const auto find_panel = [](const nlohmann::json& report, float z) -> const nlohmann::json& {
+        for (const auto& batch : report.at("batches")) {
+            if (std::abs(batch.at("center")[2].get<float>() - z) < 0.01f) {
+                return batch;
+            }
+        }
+        throw std::runtime_error("missing panel at z " + std::to_string(z));
+    };
+
+    for (const unsigned samples : {1u, 4u}) {
+        CAPTURE(samples);
+        const auto report = run(samples);
+        REQUIRE(report.contains("attribution"));
+        const auto& attribution = report.at("attribution");
+        CHECK(attribution.at("width").get<unsigned>() == size);
+        CHECK(attribution.at("height").get<unsigned>() == size);
+        CHECK(attribution.at("samples").get<unsigned>() == samples);
+        CHECK(attribution.at("opaque_batches").get<unsigned>() == 5);
+        CHECK(attribution.at("zero_coverage_batches").get<unsigned>() >= 2);
+        CHECK(attribution.at("hidden_batches").get<unsigned>() >= 2);
+        CHECK(attribution.at("visible_samples").get<unsigned>() > 0);
+
+        const auto& visible = find_panel(report, -4);
+        CHECK(visible.at("attribution").get<std::string>() == "visible");
+        CHECK(visible.at("covered_samples").get<unsigned>() > 0);
+        CHECK(visible.at("visible_samples").get<unsigned>() > 0);
+        CHECK_FALSE(visible.at("alpha_tested").get<bool>());
+
+        const auto& hidden = find_panel(report, -8);
+        CHECK(hidden.at("attribution").get<std::string>() == "hidden");
+        CHECK(hidden.at("covered_samples").get<unsigned>() > 0);
+        CHECK(hidden.at("visible_samples").get<unsigned>() == 0);
+        CHECK_FALSE(hidden.at("alpha_tested").get<bool>());
+
+        const auto& degenerate = find_panel(report, -6);
+        CHECK(degenerate.at("attribution").get<std::string>() == "zero_coverage");
+        CHECK(degenerate.at("covered_samples").get<unsigned>() == 0);
+        CHECK(degenerate.at("visible_samples").get<unsigned>() == 0);
+
+        const auto& transparent = find_panel(report, -5);
+        CHECK(transparent.at("alpha_tested").get<bool>());
+        CHECK(transparent.at("attribution").get<std::string>() == "zero_coverage");
+        CHECK(transparent.at("covered_samples").get<unsigned>() == 0);
+
+        const auto& cutout = find_panel(report, -7);
+        CHECK(cutout.at("alpha_tested").get<bool>());
+        CHECK(cutout.at("attribution").get<std::string>() == "hidden");
+        CHECK(cutout.at("covered_samples").get<unsigned>() > 0);
+        CHECK(cutout.at("visible_samples").get<unsigned>() == 0);
+    }
+    REQUIRE(_putenv_s("AIMVAL_DEPTH_ATTRIBUTION", "") == 0);
+    REQUIRE(_putenv_s("AIMVAL_BATCH_DUMP", "") == 0);
 }
 
 TEST_CASE("Sky background leaves map lighting inputs unchanged")
