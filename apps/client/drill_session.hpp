@@ -110,6 +110,9 @@ struct DrillTracer {
     float alpha_scale{1};
     // Agent whose third-person muzzle the tracer starts from, 0 for none.
     std::uint32_t shooter{};
+    // Operator (1), Marshal (2) and Outlaw (3) default trails draw as contrails, 0 for none.
+    std::uint8_t contrail{};
+    bool contrail_hit{};
 };
 
 struct DrillDecal {
