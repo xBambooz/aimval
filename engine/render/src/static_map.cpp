@@ -731,6 +731,9 @@ struct StaticMap::Impl {
     std::map<std::pair<D3D11_TEXTURE_ADDRESS_MODE, D3D11_TEXTURE_ADDRESS_MODE>,
              ComPtr<ID3D11SamplerState>> valorant_samplers;
     std::vector<Batch> batches;
+    // Offline capture only: the CPU geometry, kept so AIMVAL_BATCH_DUMP can classify submitted
+    // triangles against the camera. Normal runs never copy it.
+    std::optional<Geometry> audit_geometry;
     std::vector<unsigned> draw_materials;
     std::vector<unsigned> visual_materials;
     std::vector<MaterialDraw> materials;
@@ -787,6 +790,9 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
                                positions.size() * sizeof(positions[0]), positions.data());
     }
     batches = geometry.batches;
+    if (const char* dump = std::getenv("AIMVAL_BATCH_DUMP"); dump && *dump) {
+        audit_geometry = geometry;
+    }
     pvs_names = geometry.pvs_total;
     pvs_missing = geometry.pvs_unmatched;
     pvs_dump = {geometry.pvs_baked_only, geometry.pvs_group_only};
@@ -1877,15 +1883,22 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     for (unsigned i = 0; i < m.batches.size(); ++i) {
         const auto& batch = m.batches[i];
         const bool forced = static_cast<int>(i) == extra_batch;
-        if (!Pvs::visible(mask, batch.pvs_bits) && !forced && !near_eye(batch.box)) {
+        const bool visible = Pvs::visible(mask, batch.pvs_bits) || forced;
+        if (!visible && !near_eye(batch.box)) {
             ++stats.pvs_hidden;
         } else if (!frustum.Intersects(batch.box)) {
             ++stats.frustum_hidden;
         } else if (m.materials[m.material_index(i)].blend) {
             const auto distance = XMVector3Dot(XMLoadFloat3(&batch.box.Center) - eye, forward);
             m.transparent.emplace_back(XMVectorGetX(distance), i);
+            if (!visible) {
+                ++stats.near_eye;
+            }
         } else {
             m.visible_opaque.push_back(i);
+            if (!visible) {
+                ++stats.near_eye;
+            }
         }
     }
     if (screen_space_ao) {
@@ -2019,15 +2032,61 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     }
     if (!recorded_seen.empty()) {
         nlohmann::json list = nlohmann::json::array();
+        const auto* audit = m.audit_geometry ? &*m.audit_geometry : nullptr;
+        std::vector<float> toward;
+        if (audit) {
+            toward.resize(audit->vertices.size());
+            for (std::size_t i = 0; i < toward.size(); ++i) {
+                const auto& p = audit->vertices[i].surface.position;
+                toward[i] = (p[0] - camera.eye[0]) * direction[0] +
+                            (p[1] - camera.eye[1]) * direction[1] +
+                            (p[2] - camera.eye[2]) * direction[2];
+            }
+        }
+        unsigned drawn_triangles = 0;
+        unsigned behind_triangles = 0;
+        unsigned crossing_triangles = 0;
         for (const auto index : recorded) {
             const auto& batch = m.batches[index];
+            unsigned behind = 0;
+            unsigned crossing = 0;
+            if (audit) {
+                const unsigned triangles = batch.count / 3;
+                for (unsigned t = 0; t < triangles; ++t) {
+                    const auto at = batch.start + t * 3;
+                    float lowest = toward[audit->indices[at]];
+                    float highest = lowest;
+                    for (unsigned k = 1; k < 3; ++k) {
+                        const auto value = toward[audit->indices[at + k]];
+                        lowest = std::min(lowest, value);
+                        highest = std::max(highest, value);
+                    }
+                    behind += highest <= 0;
+                    crossing += lowest <= 0 && highest > 0;
+                }
+                drawn_triangles += batch.count / 3;
+                behind_triangles += behind;
+                crossing_triangles += crossing;
+            }
             list.push_back({{"label", batch.label},
                             {"center", {batch.box.Center.x, batch.box.Center.y,
                                         batch.box.Center.z}},
-                            {"triangles", batch.count / 3}});
+                            {"extents", {batch.box.Extents.x, batch.box.Extents.y,
+                                         batch.box.Extents.z}},
+                            {"triangles", batch.count / 3},
+                            {"behind_triangles", behind},
+                            {"crossing_triangles", crossing}});
         }
         std::ofstream(batch_dump) << nlohmann::json{{"eye", {camera.eye[0], camera.eye[1],
                                                            camera.eye[2]}},
+                                                   {"yaw", camera.yaw},
+                                                   {"drawn_batches", recorded.size()},
+                                                   {"pvs_hidden", stats.pvs_hidden},
+                                                   {"frustum_hidden", stats.frustum_hidden},
+                                                   {"near_eye", stats.near_eye},
+                                                   {"drawn_triangles", drawn_triangles},
+                                                   {"behind_triangles", behind_triangles},
+                                                   {"crossing_triangles", crossing_triangles},
                                                    {"batches", std::move(list)}}
                                          .dump(2);
     }

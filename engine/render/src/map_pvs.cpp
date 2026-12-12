@@ -1,5 +1,7 @@
 #include "map_pvs.hpp"
 
+#include "av/render/ab_switch.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -94,10 +96,12 @@ std::span<const unsigned char> Pvs::mask(const std::array<float, 3>& eye) const
         return cached_mask_;
     }
     // The bake already dilates by one cell. Joining the neighbours again keeps small props
-    // and edge views that fall between sample points.
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            for (int z = -1; z <= 1; ++z) {
+    // and edge views that fall between sample points. Measure that margin with
+    // AIMVAL_AB=pvs_neighbors=0; it is only safe to drop if --verify-pvs shows no change.
+    static const int margin = render_ab::enabled("pvs_neighbors", true) ? 1 : 0;
+    for (int x = -margin; x <= margin; ++x) {
+        for (int y = -margin; y <= margin; ++y) {
+            for (int z = -margin; z <= margin; ++z) {
                 const auto found = cells_.find({cell[0] + x, cell[1] + y, cell[2] + z});
                 if (found == cells_.end()) {
                     continue;

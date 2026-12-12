@@ -12,11 +12,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <d3dcompiler.h>
 #include <d3d11sdklayers.h>
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
 #include <doctest/doctest.h>
+#include <fstream>
 #include <nlohmann/json.hpp>
 #include <ostream>
 #include <string_view>
@@ -224,6 +226,52 @@ TEST_CASE("map culling keeps a batch within one PVS cell of the eye")
                                    true);
     CHECK(far_view.pvs_hidden == 1);
     CHECK(far_view.drawn == 0);
+}
+
+TEST_CASE("map batch dump records bounds and submitted triangles")
+{
+    auto pack = map_fixture("dump-fixture");
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "dump-fixture.pack";
+    std::filesystem::create_directories(path.parent_path());
+    assets::write_pack(path, pack);
+    const auto dump = std::filesystem::path(AV_TEST_SCRATCH) / "dump-fixture-batches.json";
+    std::filesystem::remove(dump);
+    // The dump is an offline capture aid, so the map keeps CPU geometry only when this is set
+    // before construction.
+    REQUIRE(_putenv_s("AIMVAL_BATCH_DUMP", dump.string().c_str()) == 0);
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    av::StaticMap map(device.Get(), path);
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    av::MapVideo video;
+    video.shadows = video.ssao = false;
+    av::MapCamera camera;
+    camera.eye = {0, 0, 0};
+    camera.yaw = 0;
+    (void)map.draw(context.Get(), target.Get(), size, size, camera, {}, video, true);
+    REQUIRE(_putenv_s("AIMVAL_BATCH_DUMP", "") == 0);
+
+    std::ifstream stream(dump);
+    REQUIRE(stream.good());
+    const auto report = nlohmann::json::parse(stream);
+    CHECK(report.at("yaw").get<float>() == 0);
+    CHECK(report.at("drawn_batches").get<unsigned>() == 1);
+    CHECK(report.at("drawn_triangles").get<unsigned>() == 2);
+    CHECK(report.at("behind_triangles").get<unsigned>() == 0);
+    CHECK(report.at("crossing_triangles").get<unsigned>() == 0);
+    const auto& batch = report.at("batches").front();
+    CHECK(batch.at("triangles").get<unsigned>() == 2);
+    CHECK(batch.at("extents").size() == 3);
+    CHECK(batch.at("center").size() == 3);
 }
 
 TEST_CASE("Sky background leaves map lighting inputs unchanged")
