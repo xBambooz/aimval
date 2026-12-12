@@ -833,69 +833,12 @@ std::string read_text(const std::filesystem::path& path)
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-std::vector<std::filesystem::path> viewmodel_dirs(const std::filesystem::path& root)
+std::filesystem::path find_file(const av::FileLayers& layers, const std::string& name)
 {
-    std::vector<std::filesystem::path> dirs;
-    if (const auto file = av::FileLayers::upward(root).resolve("aim-viewmodel/flashfx.phx.json"))
-        dirs.push_back(file->parent_path());
-    return dirs;
-}
-
-std::filesystem::path find_file(const std::vector<std::filesystem::path>& dirs, const std::string& name)
-{
-    for (const auto& d : dirs) {
-        std::error_code ec;
-        if (std::filesystem::is_regular_file(d / name, ec)) return d / name;
-    }
-    return {};
+    return layers.resolve(std::filesystem::path("aim-viewmodel") / name).value_or(std::filesystem::path{});
 }
 
 using Path = std::function<V3(double)>;
-
-// The openVaim multi-agent flash shot. This sim only throws Phoenix flashes, which pop at
-// `target`, so the other agents' fields keep their defaults.
-struct Shot {
-    std::uint32_t id = 0;
-    V3 origin{}, target{};
-    double thrownAt = 0, detonateAt = 0, yaw = 0, scale = 1;
-    bool right = true;
-    std::string agent = "phoenix";
-    V3 boom{};
-    double teleAt = 0, endAt = 0;
-    V3 normal{0, 1, 0};
-    double swing = 0;
-    bool hasRebound = false;
-    V3 rebound{};
-    bool fizzle = false;
-    double brokenAt = -1;
-    bool kUnder = false;
-    double kBounce = -1;
-    std::vector<double> kpath;
-    bool flashed = false;
-};
-
-std::vector<Shot> shots_of(std::span<const av::sim::DrillFlashThrow> throws)
-{
-    std::vector<Shot> shots;
-    shots.reserve(throws.size());
-    for (const auto& t : throws) {
-        Shot s;
-        s.id = t.id;
-        s.origin = t.origin;
-        s.target = t.target;
-        s.boom = t.target;
-        s.thrownAt = t.thrownAt;
-        s.detonateAt = s.teleAt = s.endAt = t.detonateAt;
-        s.yaw = t.yaw;
-        s.scale = t.scale;
-        s.right = t.right;
-        shots.push_back(std::move(s));
-    }
-    return shots;
-}
-
-// Flight of the non-Phoenix agents; never reached for a Phoenix shot.
-V3 flash_agent_point(const Shot& n, double) { return n.target; }
 
 // One Zh item.
 struct Item {
@@ -1254,7 +1197,7 @@ Camera camera_of(const av::MapCamera& camera, unsigned width, unsigned height)
 }
 
 // __aimPhxSampler: 72 samples every 0.01 s up to the pop.
-Path phx_sampler(const av::sim::FlashRules& rules, const Shot& n)
+Path phx_sampler(const av::sim::FlashRules& rules, const av::sim::DrillFlashThrow& n)
 {
     auto a = std::make_shared<std::array<V3, 72>>();
     for (int i = 0; i < 72; ++i)
@@ -1270,7 +1213,7 @@ Path phx_sampler(const av::sim::FlashRules& rules, const Shot& n)
 }
 
 // Zh: the particle items of one shot.
-std::vector<Item> Zh(const Shot& n, const av::sim::FlashRules& rules, double now)
+std::vector<Item> Zh(const av::sim::DrillFlashThrow& n, const av::sim::FlashRules& rules, double now)
 {
     std::vector<Item> s;
     const double o = now - n.thrownAt;
@@ -1278,9 +1221,9 @@ std::vector<Item> Zh(const Shot& n, const av::sim::FlashRules& rules, double now
     const int r = int(n.id % 97) + 1;
     const std::optional<double> u = n.brokenAt >= 0 ? std::optional<double>(n.brokenAt - n.thrownAt) : std::nullopt;
     const double c = n.teleAt - n.thrownAt, l = n.detonateAt - n.thrownAt;
-    const auto shot = std::make_shared<Shot>(n);
+    const auto shot = std::make_shared<av::sim::DrillFlashThrow>(n);
     shot->kpath.clear();
-    const Path i = [shot](double h) { return flash_agent_point(*shot, h); };
+    const Path i = [shot](double h) { return av::sim::flash_agent_point(*shot, h); };
     const V3 boom = n.boom;
     const auto Do = [&](double t, V3 fallback) {
         const V3 a = i(std::max(0.0, t)), b = i(std::max(0.0, t) + .01);
@@ -1470,9 +1413,9 @@ struct FlashFx::Impl {
         C = make_target(s.first, s.second);
     }
 
-    void load_pack(const std::vector<std::filesystem::path>& dirs, const std::string& key)
+    void load_pack(const av::FileLayers& layers, const std::string& key)
     {
-        const auto file = find_file(dirs, "flashfx." + key + ".json");
+        const auto file = find_file(layers, "flashfx." + key + ".json");
         if (file.empty()) {
             av::log(av::LogLevel::warning, "flash fx: flashfx." + key + ".json not found");
             return;
@@ -1514,10 +1457,10 @@ FlashFx::FlashFx(ID3D11Device* device, const std::filesystem::path& root) : impl
     auto& I = *impl_;
     I.device = device;
     try {
-        const auto dirs = viewmodel_dirs(root);
-        for (const char* key : {"phx"}) {
+        const auto layers = av::FileLayers::upward(root);
+        for (const char* key : {"phx", "kyo", "rey", "brc", "sky", "yru"}) {
             try {
-                I.load_pack(dirs, key);
+                I.load_pack(layers, key);
             } catch (const std::exception& error) {
                 av::log(av::LogLevel::warning, std::string("flash fx pack ") + key + ": " + error.what());
             }
@@ -1533,7 +1476,7 @@ FlashFx::FlashFx(ID3D11Device* device, const std::filesystem::path& root) : impl
                     for (const char* t : mat->tex)
                         if (t) wanted.insert(t);
         for (const auto& name : wanted) {
-            const auto file = find_file(dirs, "flashfx.tex." + name + (jpg_texture(name) ? ".jpg" : ".png"));
+            const auto file = find_file(layers, "flashfx.tex." + name + (jpg_texture(name) ? ".jpg" : ".png"));
             if (file.empty()) {
                 av::log(av::LogLevel::warning, "flash fx: missing texture " + name);
                 continue;
@@ -1684,8 +1627,7 @@ FlashFx::FlashFx(ID3D11Device* device, const std::filesystem::path& root) : impl
         require(device->CreateRasterizerState(&r, &I.no_cull), "raster");
         r.CullMode = D3D11_CULL_BACK;
         require(device->CreateRasterizerState(&r, &I.back_cull), "raster");
-        // Without the Phoenix pack the caller keeps its own flash sprites.
-        I.ok = I.packs.count("phx") > 0;
+        I.ok = !I.packs.empty();
     } catch (const std::exception& error) {
         av::log(av::LogLevel::warning, std::string("flash fx disabled: ") + error.what());
     }
@@ -1694,14 +1636,14 @@ FlashFx::FlashFx(ID3D11Device* device, const std::filesystem::path& root) : impl
 FlashFx::~FlashFx() = default;
 
 bool FlashFx::ready() const { return impl_->ok; }
+bool FlashFx::has_pack(const std::string& agent) const { return impl_->packs.contains(pack_of(agent)); }
 
 void FlashFx::draw_trail(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                          ID3D11DepthStencilView* depth, unsigned width, unsigned height,
                          const av::MapCamera& camera, double now,
-                         std::span<const av::sim::DrillFlashThrow> sim_throws, const av::sim::FlashRules& rules)
+                         std::span<const av::sim::DrillFlashThrow> throws, const av::sim::FlashRules& rules)
 {
     auto& I = *impl_;
-    const auto throws = shots_of(sim_throws);
     if (!I.ok || !width || !height || !I.packs.count("phx")) return;
     const Camera cam = camera_of(camera, width, height);
     bool bound = false;
@@ -1761,11 +1703,10 @@ void FlashFx::draw_trail(ID3D11DeviceContext* context, ID3D11RenderTargetView* t
 
 void FlashFx::draw_particles(ID3D11DeviceContext* context, ID3D11RenderTargetView* target, unsigned width,
                              unsigned height, const av::MapCamera& camera, double now,
-                             std::span<const av::sim::DrillFlashThrow> sim_throws, const av::sim::FlashRules& rules,
+                             std::span<const av::sim::DrillFlashThrow> throws, const av::sim::FlashRules& rules,
                              bool nearsight, const Blocked& blocked)
 {
     auto& I = *impl_;
-    const auto throws = shots_of(sim_throws);
     if (!I.ok || !width || !height) return;
     const Camera cam = camera_of(camera, width, height);
 

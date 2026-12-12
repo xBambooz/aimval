@@ -1,11 +1,11 @@
 #pragma once
 
-// flash-fx-v1: Phoenix flash projectile, trail and pop from VALORANT's own particle systems,
+// flash-fx-v1: Agent flash projectiles, trails and pops from VALORANT's own particle systems,
 // a line-for-line port of the web player (app/site/next/js/OkAdunfX.js):
 //   Em (particle engine: pack, offscreen HDR target, bloom, composite), Am / xm / bm / km / Mm
 //   (particle list), the shader set (cm, um, dm, fm, pm.tex / phxrim / phxring, vm, ym, gm, wm),
-//   Zh "phoenix" items, Lm.apply sight test and ih Ct (trail-only ribbon).
-// Reads aim-viewmodel/flashfx.phx.json and flashfx.tex.<name>.png like the web.
+//   Zh agent items, Lm.apply sight test and ih Ct (trail-only ribbon).
+// Reads aim-viewmodel/flashfx.<agent>.json and flashfx.tex.<name>.png like the web.
 
 #include "av/render/static_map.hpp"
 #include "av/sim/drill_round.hpp"
@@ -25,6 +25,7 @@ public:
     FlashFx(ID3D11Device*, const std::filesystem::path& root);
     ~FlashFx();
     [[nodiscard]] bool ready() const;
+    [[nodiscard]] bool has_pack(const std::string& agent) const;
 
     // Blocked(camera, point): true when the sight line is blocked (web Lm.apply h(p, q)).
     using Blocked = std::function<bool(av::sim::Vec3, av::sim::Vec3)>;

@@ -77,21 +77,20 @@ public:
               // Clock for agent animation, render time like the poses. Negative uses `seconds`.
               double agent_seconds = -1,
               std::span<const RopeVisual> ropes = {});
-    // Phoenix flash projectile and pop particles, after the world and before the gun.
+    void draw_blind(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
+                    unsigned height, const av::MapCamera&, const av::sim::DrillBlind&, double now);
+    // Flash particles and nearsight, after the world and before the gun.
     void draw_flash_particles(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                               unsigned width, unsigned height, const av::MapCamera& camera,
                               double now, std::span<const av::sim::DrillFlashThrow> throws,
-                              const av::sim::FlashRules& rules, const FlashFx::Blocked& blocked)
+                              const av::sim::FlashRules& rules, bool nearsight,
+                              const FlashFx::Blocked& blocked)
     {
         if (flash_fx_) {
             flash_fx_->draw_particles(context, target, width, height, camera, now, throws, rules,
-                                      false, blocked);
+                                      nearsight, blocked);
         }
     }
-    // Blind whiteout. Drawn after the gun and crosshair so the flash covers them.
-    void draw_blind(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
-                    unsigned height, const av::MapCamera&, av::sim::Vec3 source,
-                    double amount);
     [[nodiscard]] std::size_t blood_live_count() const;
     // Poses of the actors that can be hit this frame, so their blood follows them.
     void set_blood_anchors(std::span<const BloodAnchorPose> poses)
@@ -169,6 +168,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> flash_constants_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> flash_blend_;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> flash_depth_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> flash_glow_;
+    double blind_key_{-1};
+    float blind_src_x_{.5f}, blind_src_y_{.5f}, blind_in_front_{};
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> flash_sampler_;
     Microsoft::WRL::ComPtr<ID3D11InputLayout> layout_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> decal_raster_;

@@ -533,12 +533,25 @@ TEST_CASE("Named movement rulesets match upstream movement")
     CHECK(upstream.min_friction_while_moving());
     CHECK(valorant.document().at("base").at("accel").get<double>() == 36.75);
     CHECK(upstream.document().at("base").at("accel").get<double>() == 36.75);
+    CHECK(upstream.document().at("base").at("braking").get<double>() == 30);
     CHECK(valorant.document().at("base") == upstream.document().at("base"));
 
     const auto world = flat_world();
     const auto valorantRamp = run_from_rest(valorant, 16, world);
     const auto upstreamRamp = run_from_rest(upstream, 16, world);
     CHECK(ground_speed(valorantRamp) == doctest::Approx(ground_speed(upstreamRamp)));
+    auto current = valorantRamp;
+    auto reference = upstreamRamp;
+    for (const int forward : {0, -1, 1, 0}) {
+        MovementInput input;
+        input.forward = forward;
+        for (int tick = 0; tick < 24; ++tick) {
+            valorant.step(current, input, world, {5.4});
+            upstream.step(reference, input, world, {5.4});
+            REQUIRE(current.velocity == reference.velocity);
+            REQUIRE(current.position == reference.position);
+        }
+    }
     CHECK_THROWS_AS(static_cast<void>(MovementRules::load_ruleset(rulesets, "bogus")),
                     std::invalid_argument);
 }
