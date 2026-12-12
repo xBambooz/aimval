@@ -1129,24 +1129,18 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             if (has_shield_sprites) {
                 std::array<float, 4> fill_col{0.925f, 0.914f, 0.886f, 0.0f};
                 std::array<float, 4> stroke_col{0.925f, 0.914f, 0.886f, 0.25f};
-                if (type == IngameHudData::ArmorType::heavy) {
-                    if (armor_val > 0) {
-                        // ArmorHUDElement_CharacterHUD_Standard: DefenderFillColor (7F2F8871) & DefenderStrokeColor (22FFC5).
-                        fill_col = {0.184f, 0.533f, 0.443f, 0.50f};
-                        stroke_col = {0.133f, 1.000f, 0.773f, 1.00f};
-                    } else {
-                        // MI_UI_Temp_FillableArmor: Destroyed_Fill_Color & Destroyed_Outline_Color.
-                        fill_col = {0.925f, 0.914f, 0.886f, 0.30f};
-                        stroke_col = {0.925f, 0.914f, 0.886f, 0.394f};
-                    }
-                } else if (type == IngameHudData::ArmorType::light) {
-                    if (armor_val > 0) {
-                        fill_col = {0.925f, 0.914f, 0.886f, 0.22f};
-                        stroke_col = {0.925f, 0.914f, 0.886f, 0.92f};
-                    } else {
-                        fill_col = {0.925f, 0.914f, 0.886f, 0.30f};
-                        stroke_col = {0.925f, 0.914f, 0.886f, 0.394f};
-                    }
+                // MI_UI_Temp_FillableArmor keeps its green fill and outline while any armor
+                // remains, light or heavy; only a destroyed shield falls back to warm white.
+                if (data.armor && armor_val > 0) {
+                    // ArmorHUDElement_CharacterHUD_Standard: DefenderFillColor (7F2F8871) &
+                    // DefenderStrokeColor (22FFC5).
+                    fill_col = {0.184f, 0.533f, 0.443f, 0.50f};
+                    stroke_col = {0.133f, 1.000f, 0.773f, 1.00f};
+                } else if (type == IngameHudData::ArmorType::heavy ||
+                           type == IngameHudData::ArmorType::light) {
+                    // MI_UI_Temp_FillableArmor: Destroyed_Fill_Color & Destroyed_Outline_Color.
+                    fill_col = {0.925f, 0.914f, 0.886f, 0.30f};
+                    stroke_col = {0.925f, 0.914f, 0.886f, 0.394f};
                 }
                 if (fill_col[3] > 0.0f) {
                     draw_sprite(ctx, armor_shield_fill_, shield_rect, width, height, fill_col);
