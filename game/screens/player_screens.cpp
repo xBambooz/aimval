@@ -313,6 +313,7 @@ PlayerScreens::PlayerScreens(Menus& menus, const av::D3D11Renderer& renderer)
       i18n_(I18nCatalog::load(data_, menus.ui_prefs_.language)),
       catalog_(CollectionCatalog::load(data_))
 {
+    ensure_playlist_elements_registered();
     register_creator_detail_element();
 }
 
@@ -1185,7 +1186,6 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     } else if (screen == Screen::drills) {
         // RmlUi still has the previous render timestamp during content preparation.
         update_lobby_motion(av::monotonic_ns() / 1e9);
-        fit_lobby_scene();
     }
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.

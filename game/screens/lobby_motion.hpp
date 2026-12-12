@@ -28,6 +28,29 @@ inline double clamp01(double t) { return std::clamp(t, 0.0, 1.0); }
 
 inline double linear(double t) { return clamp01(t); }
 
+// The scene is revealed along the same slanted line as the picker edge, so the
+// side and stage are wiped away instead of disappearing as the overlay mounts.
+// Endpoints are measured from the left edge of the lobby shell. The slash art
+// spans 240 units with the line running from x=235 at the top to x=5 at the
+// bottom, drawn into a 218 px wide edge at x=266.
+inline constexpr double scene_edge_left = 266.0;
+inline constexpr double scene_edge_width = 218.0;
+inline constexpr double scene_slash_top = 235.0 / 240.0;
+inline constexpr double scene_slash_bottom = 5.0 / 240.0;
+
+struct RevealLine {
+    double top{};
+    double bottom{};
+};
+
+inline RevealLine reveal_line(double wipe, double width)
+{
+    const double travel = std::max(0.0, width - scene_edge_left);
+    const double shift = travel * (1.0 - clamp01(wipe));
+    return {scene_edge_left + scene_edge_width * scene_slash_top + shift,
+            scene_edge_left + scene_edge_width * scene_slash_bottom + shift};
+}
+
 // One coordinate of a CSS cubic-bezier solved for t on the x axis.
 inline double bezier_axis(double t, double p1, double p2)
 {
