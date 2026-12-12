@@ -11,7 +11,7 @@ namespace {
 KillFeedEntry entry(double start)
 {
     KillFeedEntry e;
-    e.killer_name = "Ryan";
+    e.killer_name = "Player";
     e.victim_name = "Bot";
     e.weapon = "vandal";
     e.start = start;

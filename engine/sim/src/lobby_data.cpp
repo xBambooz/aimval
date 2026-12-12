@@ -1112,7 +1112,7 @@ std::string normalize_lobby_title(std::string_view raw)
         }
         out += static_cast<char>(c);
     }
-    // Sentence-case ALL-CAPS upstream titles (Ryan UI rule: no ALL CAPS labels).
+    // Sentence-case ALL-CAPS upstream titles.
     if (out == "BOT TRACKING") return "Bot tracking";
     if (out == "BOT TRACKING 360") return "Bot tracking 360";
     if (out == "AIR TRACKING") return "Air tracking";

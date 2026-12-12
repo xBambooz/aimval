@@ -1,5 +1,6 @@
 // Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.0.
 #include "../client/impact_emitters.hpp"
+#include "sim_drill_fixture.hpp"
 
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
@@ -19,7 +20,7 @@ using aimval::EmitterVertex;
 using aimval::ImpactEmitters;
 using aimval::Vec3;
 
-const fs::path kImpactRoot = "C:/Users/Ryan/.t3/upstream-150/open-aim/app/site/aim-impact";
+const fs::path kImpactRoot = av::sim::test::upstream() / "app/site/aim-impact";
 
 nlohmann::json load_blood_json(const char* folder)
 {
