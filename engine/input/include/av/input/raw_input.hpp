@@ -30,8 +30,10 @@ struct InputSample {
 namespace detail {
 class MouseClip {
 public:
-    void on_window_message(UINT message, WPARAM state,
-                           decltype(&ClipCursor) apply = ClipCursor) noexcept;
+    // True when a focus loss invalidates the current input sample.
+    bool on_window_message(UINT message, WPARAM state,
+                           decltype(&ClipCursor) apply = ClipCursor,
+                           decltype(&GetClipCursor) query = GetClipCursor) noexcept;
     void update(const RECT* bounds,
                 decltype(&ClipCursor) apply = ClipCursor,
                 decltype(&GetClipCursor) query = GetClipCursor) noexcept;
@@ -62,6 +64,8 @@ public:
 
     void begin_sample();
     void consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc);
+    // Cancel the in-progress sample, keeping one release per previously held key.
+    void release_state(std::int64_t qpc);
 
     [[nodiscard]] const InputSample& sample() const noexcept { return sample_; }
 
@@ -87,6 +91,7 @@ private:
     MouseRetimer retimer_;
     unsigned hidden_{};
     bool captured_{};
+    bool capture_interrupted_{};
     bool buffered_{false};
 };
 
