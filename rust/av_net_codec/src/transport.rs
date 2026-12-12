@@ -17,6 +17,7 @@ pub type Tag = [u8; 16];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
+    MovementReport = 33,
     Hello = 1,
     Challenge = 2,
     Connect = 3,
@@ -52,6 +53,7 @@ pub enum Kind {
 impl Kind {
     pub fn from_u8(v: u8) -> Option<Self> {
         match v {
+            33 => Some(Self::MovementReport),
             1 => Some(Self::Hello),
             2 => Some(Self::Challenge),
             3 => Some(Self::Connect),
