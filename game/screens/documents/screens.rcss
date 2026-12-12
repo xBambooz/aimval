@@ -91,8 +91,24 @@ body.tb-page { display: flex; flex-direction: column; }
     transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
 .st-tab-name, .st-tab-num { transition: color 0.1s; }
+body.es-ui-performance,
+body.vi-shade.es-ui-performance,
 body.es-ui-performance .st-shell,
-body.es-ui-performance .st-page.st-enter { animation: none; }
+body.es-ui-performance .st-page.st-enter,
+body.es-ui-performance .vi-panel,
+body.es-ui-performance .vi-ask { animation: none; }
+/* Windows reduced motion and AIMVAL_REDUCED_MOTION keep the final state only. */
+body.es-ui-reduced-motion,
+body.vi-shade.es-ui-reduced-motion,
+body.es-ui-reduced-motion .st-shell,
+body.es-ui-reduced-motion .st-page.st-enter,
+body.es-ui-reduced-motion .vi-panel,
+body.es-ui-reduced-motion .vi-ask { animation: none; }
+body.es-ui-reduced-motion .st-shell button,
+body.es-ui-reduced-motion .st-tab-name,
+body.es-ui-reduced-motion .st-tab-num,
+body.es-ui-reduced-motion .vi-body button,
+body.es-ui-reduced-motion .vi-drop { transition: none; }
 /* port: app/theme-esports.css settings rail and page @ e2f5531 */
 .st-rail {
     display: flex;
