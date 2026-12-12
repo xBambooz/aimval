@@ -1,4 +1,5 @@
 #include "client.hpp"
+#include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
@@ -1430,9 +1431,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
     // Map, viewmodel and collision loads take seconds. On the window thread they stop message
     // dispatch, so Windows marks the window "Not responding" after 5 s and tabbing out or
     // clicking freezes it. The work runs on a worker while this thread keeps dispatching messages.
-    // The worker only creates resources through the D3D device; the immediate context stays on this
-    // thread, which may present loading frames but never touches the worker's loaded state. Audio
-    // stays on the window thread (COM and device ownership).
+    // Leave loaded state to the worker. Loading frames share the immediate context with
+    // map and agent texture uploads. Audio stays on the window thread.
     bool quit_during_load = false;
     const auto load_off_window_thread = [&](auto work, std::function<void()> keepalive = {},
                                             std::function<void()> pump = {}) {
@@ -1454,7 +1454,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     if (dump_dir && *dump_dir) {
         loading_dump = std::filesystem::path(dump_dir);
     }
-    // Extra presents are a debug aid and change nothing else: smoke and menu-flow runs
+    // Smoke and menu-flow runs
     // stay deterministic, and an undumped play test exits as fast as before.
     const bool loading_frames = menus && !options.smoke && !options.menu_flow &&
         !(options.play_test && !loading_dump);
@@ -1471,14 +1471,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
         save_render_target_png(*loading_dump / name, renderer.device(), renderer.context(),
                                renderer.target());
     };
-    // Presents the loading screen at a natural staging boundary. The load workers in these
-    // routes create resources through the D3D device only; the immediate context stays on
-    // this thread, so a frame here is safe and never overlaps a worker's draw calls.
+    // Skip a frame during a texture decode so message dispatch and room updates keep running.
     const auto pump_loading_screen = [&](std::uint64_t started, int step, bool connecting,
                                          bool measurable) {
         if (!loading_frames) return;
         const auto now = av::monotonic_ns();
         if (last_loading_present_ns && now - last_loading_present_ns < 15'000'000) return;
+        std::unique_lock lock(av::upload_context_mutex, std::try_to_lock);
+        if (!lock) return;
         last_loading_present_ns = now;
         const auto elapsed = static_cast<double>(now - started) / 1e6;
         menus->loading_step = step;
@@ -1817,9 +1817,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 continue;
             }
             if (menus->connecting) {
-                // The map preload worker creates device resources only, so the immediate
-                // context stays free. Keep the waiting sweep moving; the room result below
-                // still decides when the map may appear.
+                // The room result below still decides when the map may appear.
                 pump_loading_screen(connect_started.value_or(av::monotonic_ns()), 0, true, false);
             }
             MenuAction action = MenuAction::none;
