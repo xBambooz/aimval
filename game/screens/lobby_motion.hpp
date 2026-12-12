@@ -130,6 +130,65 @@ inline void aim(Eased& timer, double now, double to, double seconds,
     timer.retarget(now, to, seconds, ease);
 }
 
+// The picker fan answers input as soon as the picker opens. The stage scene
+// joins the same wipe only once its first prepared image exists, so a cold
+// cache leaves the lobby visible instead of opening onto a flat panel and
+// then popping the artwork in. Closing reverses both from their displayed
+// values. A scene that arrives after the picker closed never starts a wipe.
+struct Intro {
+    Eased fan;
+    Eased scene;
+    bool scene_started{};
+
+    void open(double now, bool scene_ready, bool animate)
+    {
+        const double duration = animate ? picker_wipe : 0.0;
+        fan.set(now, 0.0);
+        fan.retarget(now, 1.0, duration, wipe_ease);
+        scene.set(now, 0.0);
+        scene_started = false;
+        if (scene_ready) start_scene(now, animate);
+    }
+
+    // Returns true only on the call that starts the scene wipe.
+    bool start_scene(double now, bool animate)
+    {
+        if (scene_started) return false;
+        scene_started = true;
+        scene.retarget(now, 1.0, animate ? picker_wipe : 0.0, wipe_ease);
+        return true;
+    }
+
+    void close(double now, bool animate)
+    {
+        // A per-frame caller must not restart the reversal every frame.
+        if (fan.to == 0.0 && scene.to == 0.0) return;
+        const double duration = animate ? picker_wipe : 0.0;
+        fan.retarget(now, 0.0, duration, wipe_ease);
+        scene.retarget(now, 0.0, duration, wipe_ease);
+    }
+
+    // Rapid reversal: reopen from the displayed values instead of starting over.
+    // A scene that never appeared stays held for its first prepared image.
+    void reopen(double now, bool animate)
+    {
+        const double duration = animate ? picker_wipe : 0.0;
+        fan.retarget(now, 1.0, duration, wipe_ease);
+        if (scene_started || scene.value(now, wipe_ease) > 0.001)
+            scene.retarget(now, 1.0, duration, wipe_ease);
+    }
+
+    [[nodiscard]] double fan_at(double now) const { return fan.value(now, wipe_ease); }
+    [[nodiscard]] double scene_at(double now) const { return scene.value(now, wipe_ease); }
+
+    // True once both layers have finished reversing out of view.
+    [[nodiscard]] bool settled_closed(double now) const
+    {
+        return !fan.moving(now) && !scene.moving(now) &&
+               fan_at(now) <= 0.001 && scene_at(now) <= 0.001;
+    }
+};
+
 // Only the newest request may reach the screen. Older asynchronous image
 // completions are dropped even when they finish after the newer one.
 struct RequestGate {
