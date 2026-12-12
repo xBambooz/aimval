@@ -1454,8 +1454,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     if (dump_dir && *dump_dir) {
         loading_dump = std::filesystem::path(dump_dir);
     }
-    // Smoke and menu-flow runs
-    // stay deterministic, and an undumped play test exits as fast as before.
+    // Keep automated runs deterministic unless a play test requests loading captures.
     const bool loading_frames = menus && !options.smoke && !options.menu_flow &&
         !(options.play_test && !loading_dump);
     std::uint64_t last_loading_present_ns = 0;
@@ -1812,9 +1811,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             input.drain(false);
             if (background_cap && !minimized) latency.sleep();
-            if (!renderer.resize()) {
-                Sleep(25);
-                continue;
+            {
+                // Resizing can unbind the target while a room's map is preloading.
+                std::unique_lock lock(av::upload_context_mutex, std::defer_lock);
+                if (map_preload.valid()) lock.lock();
+                if (!renderer.resize()) {
+                    if (lock.owns_lock()) lock.unlock();
+                    Sleep(25);
+                    continue;
+                }
             }
             if (menus->connecting) {
                 // The room result below still decides when the map may appear.
