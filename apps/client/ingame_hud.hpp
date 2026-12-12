@@ -179,6 +179,10 @@ struct IngameHudData {
     int soul_orbs{};
     double soul_soonest_seconds{};
     float overheal{};
+    // Iso: live Double Tap orbs, the soonest expiry, and the one hit shield.
+    int iso_orbs{};
+    double iso_orb_soonest_seconds{};
+    bool iso_shield{};
 
     // Top to bottom: melee, secondary, primary (empty slots omitted).
     std::vector<WeaponSlotHud> weapons;

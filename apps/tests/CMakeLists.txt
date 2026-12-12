@@ -51,6 +51,7 @@ if(NOT AIMVAL_HEADLESS)
     target_link_libraries(aimval_tests PRIVATE av_ui)
     target_sources(aimval_tests PRIVATE
         ui_rml_screens2_tests.cpp
+        loading_motion_tests.cpp
         ../../game/screens/i18n.cpp
         ../../game/screens/ui_preferences.cpp
         ../../game/screens/sens_tools.cpp

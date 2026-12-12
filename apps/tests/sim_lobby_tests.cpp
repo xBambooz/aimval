@@ -4,6 +4,7 @@
 #include "av/sim/drill_history.hpp"
 #include "av/sim/drill_round.hpp"
 #include "av/sim/lobby_data.hpp"
+#include "../../game/screens/lobby_motion.hpp"
 
 #include <filesystem>
 #include <vector>
@@ -250,4 +251,133 @@ TEST_CASE("Aim Rush picks, start weapon toggle, and DrillPlan builder")
     CHECK(guns.first == "phantom");
     pick = av::sim::toggle_start_gun("vandal", pick, "reset");
     CHECK(pick == av::sim::DrillLoadoutPick{});
+}
+
+TEST_CASE("Lobby picker motion reverses cleanly and drops stale completions")
+{
+    using namespace aimval::lobby_motion;
+    CHECK(wipe_ease(0.0) == doctest::Approx(0.0));
+    CHECK(wipe_ease(1.0) == doctest::Approx(1.0));
+    double previous = -1.0;
+    for (int i = 0; i <= 10; ++i) {
+        const double value = wipe_ease(i / 10.0);
+        CHECK(value >= previous);
+        previous = value;
+    }
+
+    // A reversal starts from the displayed value, not from the start or the target.
+    Eased timer;
+    timer.retarget(0.0, 1.0, picker_wipe, wipe_ease);
+    const double shown = timer.value(0.20, wipe_ease);
+    CHECK(shown > 0.0);
+    CHECK(shown < 1.0);
+    timer.retarget(0.20, 0.0, picker_wipe, wipe_ease);
+    CHECK(timer.value(0.20, wipe_ease) == doctest::Approx(shown));
+    CHECK(timer.value(0.20 + picker_wipe, wipe_ease) == doctest::Approx(0.0));
+
+    // A zero-duration retarget snaps so reduced motion reaches the same final state.
+    Eased snapped;
+    snapped.set(1.0, 0.0);
+    snapped.retarget(1.0, 1.0, 0.0, wipe_ease);
+    CHECK(snapped.value(1.0, wipe_ease) == doctest::Approx(1.0));
+
+    RequestGate gate;
+    const auto older = gate.issue();
+    const auto newer = gate.issue();
+    CHECK_FALSE(gate.is_latest(older));
+    CHECK(gate.is_latest(newer));
+    gate.reset();
+    CHECK_FALSE(gate.is_latest(newer));
+}
+
+TEST_CASE("Lobby scene reveal follows the picker edge for touch and reversal")
+{
+    using namespace aimval::lobby_motion;
+    constexpr double width = 1280.0;
+    const double rest_top = scene_edge_left + scene_edge_width * scene_slash_top;
+    const double rest_bottom = scene_edge_left + scene_edge_width * scene_slash_bottom;
+    const double slant = rest_top - rest_bottom;
+
+    // Fully open: the whole shell is covered. Fully closed: the line sits past
+    // the right edge and the side and stage stay untouched.
+    const auto open = reveal_line(1.0, width);
+    CHECK(open.top == doctest::Approx(rest_top));
+    CHECK(open.bottom == doctest::Approx(rest_bottom));
+    CHECK(reveal_line(0.0, width).bottom > width);
+
+    // The line moves left as the picker opens and keeps the picker slant.
+    double previous_top = width * 2;
+    for (int i = 0; i <= 10; ++i) {
+        const auto line = reveal_line(i / 10.0, width);
+        CHECK(line.top <= previous_top);
+        CHECK(line.top - line.bottom == doctest::Approx(slant));
+        CHECK(line.top >= line.bottom);
+        previous_top = line.top;
+    }
+
+    // A retarget reversed mid wipe reads the same line for the same progress.
+    Eased timer;
+    timer.retarget(0.0, 1.0, picker_wipe, wipe_ease);
+    const double shown = timer.value(0.18, wipe_ease);
+    const auto before = reveal_line(shown, width);
+    timer.retarget(0.18, 0.0, picker_wipe, wipe_ease);
+    const auto after = reveal_line(timer.value(0.18, wipe_ease), width);
+    CHECK(after.top == doctest::Approx(before.top));
+    CHECK(after.bottom == doctest::Approx(before.bottom));
+
+    // Windows narrower than the fan clamp travel instead of placing the line left.
+    const auto narrow = reveal_line(1.0, 200.0);
+    CHECK(narrow.top == doctest::Approx(rest_top));
+    CHECK(narrow.bottom == doctest::Approx(rest_bottom));
+}
+
+TEST_CASE("Lobby scene queue coalesces hover storms and survives reset")
+{
+    using namespace aimval::lobby_motion;
+    SceneQueue queue;
+
+    queue.request("ascent");
+    CHECK(queue.has_work());
+    CHECK(queue.next() == "ascent");
+    CHECK_FALSE(queue.has_work());
+    CHECK(queue.finish("ascent"));
+    CHECK(queue.take() == "ascent");
+    CHECK_FALSE(queue.has_result());
+
+    // A B A while A is still running must not start a second A build.
+    queue.request("ascent");
+    CHECK(queue.next() == "ascent");
+    queue.request("bonsai");
+    queue.request("ascent");
+    CHECK_FALSE(queue.has_work());
+    CHECK(queue.finish("ascent"));
+    CHECK(queue.take() == "ascent");
+
+    // A completion for an older target is stale once another row is wanted.
+    queue.request("ascent");
+    CHECK(queue.next() == "ascent");
+    queue.request("bonsai");
+    CHECK_FALSE(queue.finish("ascent"));
+    CHECK_FALSE(queue.has_result());
+    CHECK(queue.has_work());
+    CHECK(queue.next() == "bonsai");
+
+    // Reset drops the target but keeps the running build, so asking for the
+    // same scene reuses it instead of writing the cache file twice.
+    queue.reset();
+    CHECK_FALSE(queue.has_work());
+    queue.request("bonsai");
+    CHECK_FALSE(queue.has_work());
+    CHECK(queue.finish("bonsai"));
+    CHECK(queue.take() == "bonsai");
+
+    // A discarded result can be prepared again.
+    CHECK(queue.finish("bonsai"));
+    queue.discard_result();
+    CHECK_FALSE(queue.has_result());
+    CHECK(queue.has_work());
+
+    queue.reset();
+    queue.request("");
+    CHECK(queue.next() == "all");
 }
