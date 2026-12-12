@@ -96,6 +96,7 @@ struct Frame {
     std::vector<RopeVisual> ropes;
     std::vector<av::sim::IsoOrb> iso_orbs;
     av::sim::DrillBlind blind;
+    bool nearsight = false;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
     std::vector<DrillBloodImpact> blood_impacts;
@@ -965,7 +966,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             drill_draw->draw_flash_particles(
                 renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
                 frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
-                [sight](av::sim::Vec3 from, av::sim::Vec3 to) {
+                frame.nearsight, [sight](av::sim::Vec3 from, av::sim::Vec3 to) {
                     return sight && !sight->sight_clear(from, to);
                 });
         }
@@ -1013,6 +1014,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
         gpu_pass_end();
         gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
+        // Whiteout covers the scene and viewmodel. The HUD stays legible above it.
+        if (drill_draw && frame.flash_rules && !frame.combat_report && frame.fade == 0 &&
+            frame.blind.from >= 0) {
+            const double age = frame.drill_seconds - frame.blind.from;
+            if (age >= 0 && age < frame.blind.seconds + .05) {
+                drill_draw->draw_blind(renderer.context(), hud_target, hud_w, hud_h,
+                                       frame.map_camera, frame.blind, frame.drill_seconds);
+            }
+        }
         if (crosshair && !frame.combat_report && frame.fade == 0) {
             auto hud = frame.hud;
             hud.stretch = static_cast<float>(screen.stretch_x);
@@ -1023,15 +1033,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         if (ingame_hud && frame.ingame_hud.active && frame.fade < 1) {
             ingame_hud->draw(renderer.context(), hud_target, hud_w, hud_h, frame.ingame_hud);
-        }
-        // M5.6: the flash whiteout sits over the gun and crosshair, like the real flash.
-        if (drill_draw && frame.flash_rules && !frame.combat_report && frame.fade == 0 &&
-            frame.blind.active(frame.drill_seconds)) {
-            const double fade = std::min(.35, std::max(.05, frame.blind.seconds));
-            const double amount = std::clamp(
-                (frame.blind.until - frame.drill_seconds) / fade, 0., 1.);
-            drill_draw->draw_blind(renderer.context(), hud_target, hud_w, hud_h,
-                                   frame.map_camera, frame.blind.source, amount);
         }
         // The kill banner and the combat report never show together, so the banner draws
         // first and stays inside the game frame.
@@ -2998,6 +2999,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             frame.agent_seconds = tick_time ? -1 : drill->render_seconds(alpha);
             frame.flash_rules = flash_rules;
             frame.blind = drill->blind();
+            frame.nearsight = drill->nearsight();
             const auto throws = drill->flash_throws();
             frame.flash_throws.assign(throws.begin(), throws.end());
             const auto xray_id = drill->next_bot_xray_id(presentation->hud.bot_order);
@@ -3558,6 +3560,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
             frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom;
             frame.ingame_hud.minimap_centered = menus->settings().minimap_centered;
+            frame.ingame_hud.blinded = frame.blind.active(frame.drill_seconds);
             frame.ingame_hud.minimap_size = menus->settings().minimap_size;
             frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
             {
