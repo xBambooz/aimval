@@ -2120,6 +2120,22 @@ TEST_CASE("Ingame HUD killfeed plates are flat and low ammo keeps the white read
     row.alpha = 1.f;
     data.killfeed.push_back(row);
 
+    // Second row: both duel KAY/O portraits in their picked Vulcan colors.
+    KillFeedRow color_row;
+    color_row.killer_name = "Bambooz";
+    color_row.victim_name = "Opponent";
+    color_row.killer_agent = "kayo";
+    color_row.victim_agent = "kayo";
+    color_row.killer_color = 0;
+    color_row.victim_color = 1;
+    color_row.weapon = "vandal";
+    color_row.killer_side = KillFeedSide::self;
+    color_row.victim_side = KillFeedSide::enemy;
+    color_row.alpha = 1.f;
+    data.killfeed.push_back(color_row);
+    data.ally_portraits.push_back({HudPortraitKind::kayo, true, 0});
+    data.enemy_portraits.push_back({HudPortraitKind::kayo, true, 1});
+
     hud.draw(ctx.Get(), rtv.Get(), w, h, data);
 
     td.Usage = D3D11_USAGE_STAGING;
