@@ -231,7 +231,7 @@ private:
         std::string src;
         std::uint64_t request{};
     };
-    lobby_motion::Eased lobby_wipe_;
+    lobby_motion::Intro lobby_intro_;
     lobby_motion::Eased lobby_caption_;
     lobby_motion::Eased lobby_scene_fade_;
     lobby_motion::Eased lobby_stats_fade_;
