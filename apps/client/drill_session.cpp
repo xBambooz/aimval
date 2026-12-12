@@ -1725,6 +1725,16 @@ SessionPresentation DrillSession::presentation() const
         h.abilities[2] = {as.iso.charges, 1, av.enabled && as.iso.charges > 0,
                           av.isoFocused || av.isoShield, false, "E"};
         h.abilities[3] = {0, 1, false, false, false, "X"};
+        h.iso_orbs = static_cast<int>(as.iso.orbs.size());
+        h.iso_shield = av.isoShield;
+        if (!as.iso.orbs.empty()) {
+            double soonest = 1e9;
+            for (const auto& orb : as.iso.orbs) {
+                soonest = std::min(soonest, static_cast<double>(orb.until) * av::sim::tick_seconds
+                                               - r.result().time);
+            }
+            h.iso_orb_soonest_seconds = std::max(0.0, soonest);
+        }
     }
     const bool show_minimap_order = route_session_ && route_session_->ready() &&
         angle_aids_.kill_order && !result().complete && !result().playerDied;

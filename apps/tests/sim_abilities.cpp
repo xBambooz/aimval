@@ -713,6 +713,63 @@ TEST_CASE("Reyna Dismiss is protected only while the ability runs")
     CHECK_FALSE(ability_protected(state, 150));
 }
 
+TEST_CASE("Iso Focus spawns an orb on a kill and a shot refreshes Focus and the shield")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::iso;
+    state.enabled = true;
+    state.iso.charges = 0;
+    state.iso.focusUntil = 5000;
+    state.iso.shield = false;
+    std::vector<AbilityEvent> events;
+    const AbilityKill kill{42, {1.0, 2.0, 3.0}};
+    const Vec3 eye{1.0, 3.6, 9.0};
+    ability_on_kill(state, rules, 200, 1, events, {&kill, 1}, eye);
+    REQUIRE(state.iso.orbs.size() == 1);
+    CHECK(state.iso.orbs[0].id == 1);
+    CHECK(state.iso.orbs[0].until == 200 + 384);
+    const Vec3 victim{1.0, 2.0 + rules.iso.victimHeight, 3.0};
+    CHECK(glm::length(state.iso.orbs[0].position - victim)
+          == doctest::Approx(rules.iso.orbMaxMeters - rules.iso.orbSize));
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().reason == "isoOrbSpawn");
+
+    // A kill outside Focus counts toward the recharge but creates no orb.
+    state.iso.focusUntil = -1;
+    const AbilityKill second{43, {2.0, 0.0, 0.0}};
+    ability_on_kill(state, rules, 201, 1, events, {&second, 1}, eye);
+    CHECK(state.iso.orbs.size() == 1);
+
+    // A shot through the orb pops it, forms the shield and restarts the 12 s Focus.
+    state.iso.focusUntil = 5000;
+    events.clear();
+    const Vec3 delta = state.iso.orbs[0].position - eye;
+    const Vec3 direction = delta / glm::length(delta);
+    CHECK(ability_iso_orb_hit(state, rules, 210, eye, direction, 100, events));
+    CHECK(state.iso.orbs.empty());
+    CHECK(state.iso.shield);
+    CHECK(state.iso.shieldAt == 210);
+    CHECK(state.iso.focusUntil == 210 + 1536);
+    REQUIRE(events.size() == 3);
+    CHECK(events[0].reason == "isoFocusRefresh");
+    CHECK(events[1].reason == "isoOrbPop");
+    CHECK(events[2].reason == "isoShieldForm");
+
+    // The next orb refresh reports the existing shield rather than a new form.
+    state.iso.orbs.push_back({7, eye + Vec3{0, 0, -5}, 9999});
+    events.clear();
+    CHECK(ability_iso_orb_hit(state, rules, 220, eye, {0, 0, -1}, 100, events));
+    REQUIRE(events.size() == 3);
+    CHECK(events[2].reason == "isoShieldRefresh");
+
+    // A wall before the orb stops the shot.
+    state.iso.orbs.push_back({8, eye + Vec3{0, 0, -5}, 9999});
+    CHECK_FALSE(ability_iso_orb_hit(state, rules, 230, eye, {0, 0, -1}, 1.0, events));
+    CHECK_FALSE(ability_iso_orb_hit(state, rules, 9999, eye, {0, 0, -1}, 10.0, events));
+    CHECK(state.iso.orbs.size() == 1);
+}
+
 TEST_CASE("Iso Double Tap casts Focus, a one hit shield and recharges on two kills")
 {
     const auto rules = loaded_rules();
