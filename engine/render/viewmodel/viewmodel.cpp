@@ -1504,6 +1504,7 @@ struct Viewmodel::Impl {
     Rig gun;
     ArmIkRig ik;
     FpGraphState graph_state;
+    ReloadBlend reload_blend;
     GunMotionTuning tuning;
     MeleeAirborneState melee_airborne;
     float breath_blend{0.f};
@@ -2221,7 +2222,8 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         (equipping(arm_equip) || equipping(gun_equip));
     // ADS ends the draw pose: the sim zooms during equip, so the gun must follow the zoom into
     // the ADS placement instead of staying in the draw clip until it finishes.
-    if (input.equip_seconds < last_equip_seconds) equip_ads_cut = false;
+    const bool equip_restarted = input.equip_seconds < last_equip_seconds;
+    if (equip_restarted) equip_ads_cut = false;
     last_equip_seconds = input.equip_seconds;
     if (equip_active && ads > 0.f) equip_ads_cut = true;
     const bool equip = equip_active && !inspect_since_equip && !equip_ads_cut;
@@ -2409,15 +2411,6 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     const float slot_ads = equip || reload || (!native_frame && ads_pose.empty()) ? 0.f : ads;
     if (!native_frame && slot_ads > 0) blend_pose(a, ads_pose, slot_ads);
 
-    if (effects) {
-        // Equip, reload and fire clips carry every gun bone, which would freeze the orb and the
-        // turbine. Those bones keep the looping idle motion, like the game's additive idle layer.
-        for (const auto& name : effects->idle_bones()) {
-            if (const auto bone = gun.index(name); bone >= 0) {
-                g[static_cast<std::size_t>(bone)] = idle_gun[static_cast<std::size_t>(bone)];
-            }
-        }
-    }
     glm::mat4 rig_motion{1};
     if (native_frame) {
         const auto lean = procedural_lean(input.forward_speed, input.right_speed,
@@ -2442,6 +2435,21 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     EvaluatedPose pose;
     pose.idle = !equip && !reload && !inspect && !swing && !gun_firing &&
         !melee_swinging && !active_gunfire;
+    // Both clients clear reload_seconds at the simulation boundary. Blend after
+    // locomotion and IK so the switch back to the native graph is continuous.
+    using Phase = ReloadBlend::Phase;
+    const bool resume_idle = pose.idle && !first_frame && !equip_restarted &&
+        ads <= 0.f && input.warmup_seconds <= 0.f;
+    reload_blend.update(input.seconds, reload ? Phase::reload :
+        (resume_idle ? Phase::idle : Phase::interrupt), a, g, rig_motion);
+    if (effects) {
+        // Animated idle bones (orb and turbine) keep looping through the entire fade.
+        for (const auto& name : effects->idle_bones()) {
+            if (const auto bone = gun.index(name); bone >= 0) {
+                g[static_cast<std::size_t>(bone)] = idle_gun[static_cast<std::size_t>(bone)];
+            }
+        }
+    }
     if (pose.idle && equip_duration > 0.f && input.equip_seconds >= equip_duration &&
         !shot_since_equip) {
         pose.post_equip_seconds = input.equip_seconds - equip_duration;
@@ -2504,8 +2512,13 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
             input.cam_follow_yaw, input.zoom_scale, input.fire_seconds,
             input.fire_cycle_seconds}) * pose.mount;
     }
-    const int gun_bone = native_frame ? ik.wgo : attach_bone;
-    pose.gun_mount = pose.mount * pose.aw[static_cast<std::size_t>(gun_bone)] * attachment;
+    // Reload uses the authored socket. Native idle can use a different parent,
+    // so fading just the local poses would still leave a one-frame mount jump.
+    const auto& socket = pose.aw[static_cast<std::size_t>(attach_bone)];
+    const auto parent = native_frame && ik.wgo != attach_bone
+        ? reload_blend.blend_socket(pose.aw[static_cast<std::size_t>(ik.wgo)], socket)
+        : socket;
+    pose.gun_mount = pose.mount * parent * attachment;
     pose.ads = ads;
     if (sight) {
         sight_open.update(ads, input.seconds);
