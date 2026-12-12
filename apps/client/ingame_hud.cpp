@@ -605,27 +605,17 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         const float arrow_x = left + killer_w;
         const float victim_x = arrow_x + arrow;
 
-        // Reference plate colors are strongest at the seam and opaque across the row.
+        // Flat participant plates. VALORANT paints each half one colour (solid green and red in a
+        // reference capture), so the plate keeps the average tone of the former gradient ramp.
         const float band_top = top + scale, band_bottom = bottom - scale;
+        const int plate_alpha = static_cast<int>(std::clamp(a, 0.f, 1.f) * 255.f + .5f);
         const auto plate = [&](KillFeedSide side) {
-            const std::array<std::array<float, 3>, 4> samples = side == KillFeedSide::enemy
-                ? std::array<std::array<float, 3>, 4>{{{198, 98, 81}, {222, 99, 85}, {247, 95, 87}, {255, 92, 103}}}
-                : std::array<std::array<float, 3>, 4>{{{123, 148, 121}, {110, 156, 126}, {120, 192, 170}, {137, 211, 188}}};
-            std::array<ImU32, 4> result{};
-            for (std::size_t i = 0; i < samples.size(); ++i) {
-                const auto& rgb = samples[i];
-                result[i] = color({rgb[0] / 255.f, rgb[1] / 255.f, rgb[2] / 255.f}, a);
-            }
-            return result;
+            return side == KillFeedSide::enemy ? IM_COL32(231, 96, 89, plate_alpha)
+                                               : IM_COL32(122, 177, 151, plate_alpha);
         };
-        const auto kp = plate(row.killer_side), vp = plate(row.victim_side);
-        for (int i = 0; i < 3; ++i) {
-            const float t0 = i / 3.f, t1 = (i + 1) / 3.f;
-            dl->AddRectFilledMultiColor({left + (arrow_x - left) * t0, top},
-                {left + (arrow_x - left) * t1, bottom}, kp[i], kp[i + 1], kp[i + 1], kp[i]);
-            dl->AddRectFilledMultiColor({arrow_x + (right_edge - arrow_x) * t0, top},
-                {arrow_x + (right_edge - arrow_x) * t1, bottom}, vp[3 - i], vp[2 - i], vp[2 - i], vp[3 - i]);
-        }
+        const ImU32 kp = plate(row.killer_side), vp = plate(row.victim_side);
+        dl->AddRectFilled({left, top}, {arrow_x, bottom}, kp);
+        dl->AddRectFilled({arrow_x, top}, {right_edge, bottom}, vp);
 
         // Self marker: accent bar at the outer edge, top and bottom lines fading inward, diamond.
         const auto marker = [&](bool on_left, float x0, float x1) {
@@ -698,7 +688,7 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         // Arrow in the killer's color, pointing at the victim.
         if (killfeed_point_.view) {
             dl->AddImage(tex(killfeed_point_), {arrow_x, top}, {arrow_x + arrow, bottom}, {0.f, 0.f}, {1.f, 1.f},
-                         kp.back());
+                         kp);
         }
 
         // Victim half, mirrored: name then portrait at the outer edge.
@@ -1426,7 +1416,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const auto mag_str = std::format("{}", std::max(0, data.magazine));
             draw_right_text(dl, f_big, 36.f * scale,
                             {cx + 361.f * scale, readout_y},
-                            data.magazine <= 5 ? IM_COL32(255, 198, 72, 255) : IM_COL32(246, 248, 250, 250),
+                            IM_COL32(246, 248, 250, 250),
                             mag_str.c_str());
             const auto res_str = std::format("{}", std::max(0, data.reserve));
             draw_right_text(dl, f_small, 16.f * scale,
