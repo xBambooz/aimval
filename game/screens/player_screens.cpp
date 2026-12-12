@@ -33,7 +33,26 @@
 #include <utility>
 
 namespace aimval {
+
+// Windows asks apps to skip non-essential motion; AIMVAL_REDUCED_MOTION overrides it.
+bool ui_reduced_motion()
+{
+    if (const char* value = std::getenv("AIMVAL_REDUCED_MOTION"); value && *value) {
+        if (std::string_view(value) == "0") return false;
+        if (std::string_view(value) == "1") return true;
+    }
+    BOOL animations = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) && !animations;
+}
+
 namespace {
+
+// port: app/theme-esports.css prefers-reduced-motion and AimVal's performance mode.
+void apply_motion_classes(Rml::ElementDocument* document, bool performance)
+{
+    document->SetClass("es-ui-performance", performance);
+    document->SetClass("es-ui-reduced-motion", ui_reduced_motion());
+}
 
 constexpr std::array<const char*, 5> type_names{"All types", "Aim", "Hold", "Flash", "Moment"};
 constexpr std::array<std::string_view, 5> type_ids{"", "aim", "hold", "flash", "moment"};
@@ -524,16 +543,8 @@ void PlayerScreens::update_loading()
 // The frame loop owns progress. Only the decorative motion uses wall time.
 void PlayerScreens::tick_loading_motion()
 {
-    const bool motion = [] {
-        if (const char* forced = std::getenv("AIMVAL_REDUCED_MOTION"); forced && *forced) {
-            return false;
-        }
-        BOOL enabled = TRUE;
-        if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) {
-            enabled = TRUE;
-        }
-        return enabled != FALSE;
-    }();
+    const bool motion = !ui_reduced_motion() &&
+        menus_.settings_.interface_mode != InterfaceMode::performance;
     const auto now = std::chrono::steady_clock::now();
 
     const bool room = screen_ == Screen::connecting;
@@ -918,8 +929,7 @@ void PlayerScreens::update_duel_panel()
 void PlayerScreens::update_content()
 {
     if (document_) {
-        document_->SetClass("es-ui-performance",
-                            menus_.settings_.interface_mode == InterfaceMode::performance);
+        apply_motion_classes(document_, menus_.settings_.interface_mode == InterfaceMode::performance);
     }
     if (i18n_.code() != menus_.ui_prefs_.language) {
         i18n_ = I18nCatalog::load(data_, menus_.ui_prefs_.language);
@@ -1135,8 +1145,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             loading_destination_.clear();
             loading_started_at_ = {};
         }
-        document_->SetClass("es-ui-performance",
-                            menus_.settings_.interface_mode == InterfaceMode::performance);
+        apply_motion_classes(document_,
+                             menus_.settings_.interface_mode == InterfaceMode::performance);
         if (screen == Screen::agent_picker) {
             agent_focus_ = 0;
             for (size_t i = 0; i < catalog_.agents.size(); ++i) {
@@ -1311,6 +1321,20 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     }
     ui_.render(int(renderer.width()), int(renderer.height()));
+    // A rebuilt body only knows its scroll height after this layout, so reapply the
+    // category scroll here when the pre-layout restore clamped to the old height.
+    if (pending_scroll_ >= 0.0f) {
+        Rml::Element* element = nullptr;
+        if (import_.document) {
+            element = import_.document->GetElementById("vi-body");
+        } else if (document_) {
+            element = document_->GetElementById("st-body");
+        }
+        if (element) {
+            element->SetScrollTop(pending_scroll_);
+            pending_scroll_ = -1.0f;
+        }
+    }
     return std::exchange(action_, MenuAction::none);
 }
 

@@ -108,6 +108,22 @@ void PlayerScreens::update_settings()
         }
     }
     const int active_tab = std::clamp(menus_.settings_tab_, 0, int(settings_tabs.size()) - 1);
+    auto* scroll_body = document_->GetElementById("st-body");
+    const bool tab_changed = active_tab != settings_scroll_tab_;
+    if (tab_changed) {
+        if (scroll_body) {
+            settings_scroll_[settings_scroll_tab_] = scroll_body->GetScrollTop();
+            pending_scroll_ = settings_scroll_[active_tab];
+        }
+        settings_scroll_tab_ = active_tab;
+    }
+    // Keep text typed into a numeric field when the page rebuilds or the category changes.
+    if (!num_edit_field_.empty()) {
+        if (auto* input = dynamic_cast<Rml::ElementFormControl*>(
+                document_->GetElementById("active-num-input"))) {
+            num_edit_text_ = input->GetValue();
+        }
+    }
     std::string tabs_rml;
     const auto icon_cache = lobby_cache_dir();
     for (int row = 0; row < int(settings_tab_order.size()); ++row) {
@@ -136,7 +152,7 @@ void PlayerScreens::update_settings()
             ctrl = std::format(
                 "<input id='active-num-input' type='text' field='{}' class='st-input es-input' value='{}'/>"
                 "<button action='num-cancel' class='es-control'>{}</button>",
-                markup(id), markup(edit_value), t("Cancel"));
+                markup(id), markup(num_edit_text_.value_or(edit_value)), t("Cancel"));
         } else {
             ctrl = std::format(
                 "<button action='num-step' field='{}' step='{:.6g}' class='st-step es-control'>-</button>"
@@ -1060,7 +1076,13 @@ void PlayerScreens::update_settings()
             t("VALORANT Training"), t("Collection"), t("Settings"), t("Quick start"));
     }
 
-    set_text(document_, "st-body", body);
+    set_text(document_, "st-body",
+             std::format("<div class='st-page{}'>{}</div>",
+                         settings_enter_ ? " st-enter" : "", body));
+    settings_enter_ = false;
+    if (tab_changed && scroll_body) {
+        scroll_body->SetScrollTop(settings_scroll_[active_tab]);
+    }
     if (!num_edit_field_.empty()) {
         if (auto* input = document_->GetElementById("active-num-input")) {
             input->Focus();
@@ -1123,16 +1145,18 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "st-tab" && index >= 0 && index < int(settings_tabs.size())) {
         menus_.settings_tab_ = index;
-        num_edit_field_.clear();
+        settings_enter_ = true;
         menus_.binding_.clear();
         return true;
     }
     if (action == "num-edit" && !field.empty()) {
         num_edit_field_ = field;
+        num_edit_text_.reset();
         return true;
     }
     if (action == "num-cancel") {
         num_edit_field_.clear();
+        num_edit_text_.reset();
         return true;
     }
     if (action == "num-step" && !field.empty()) {
@@ -1271,6 +1295,7 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "xh-scope" && !field.empty()) {
         xh_scope_ = field;
+        settings_enter_ = true;
         num_edit_field_.clear();
         return true;
     }

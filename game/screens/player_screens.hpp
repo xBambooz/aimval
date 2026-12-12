@@ -16,6 +16,7 @@
 #include <RmlUi/Core/EventListener.h>
 
 #include <optional>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <future>
@@ -31,6 +32,9 @@ class CreatorDetailed;
 void register_creator_detail_element();
 
 bool has_imgui_preference(const std::filesystem::path& settings);
+
+// Windows motion preference; AIMVAL_REDUCED_MOTION=1 forces motion off, 0 forces it on.
+[[nodiscard]] bool ui_reduced_motion();
 
 // S12 (Playlists) seam: disabled until S12 merges into sync/1.5.0.
 struct LobbyPlaylistsHook {
@@ -257,12 +261,19 @@ private:
 
     // Sensitivity tools & numeric inline-edit state
     std::string num_edit_field_;
+    std::optional<std::string> num_edit_text_;
     bool tracer_controls_open_{};
     bool suppress_blur_commit_{};
     double sens_other_value_{1.2};
     std::string sens_other_game_{"cs2"};
     std::string sens_status_;
     std::string sens_edit_target_;
+    // Settings page motion and per-category scroll (screen_settings.cpp)
+    bool settings_enter_{};
+    int settings_scroll_tab_{};
+    std::array<float, 6> settings_scroll_{};
+    // Scroll to apply after the next layout, when a rebuild changes the content height.
+    float pending_scroll_{-1.0f};
 
     // Crosshair editor state
     std::string xh_scope_{"primary"};
@@ -281,6 +292,8 @@ private:
         std::vector<ValorantAccountFiles> accounts;
         std::optional<ImportPreview> preview;
         std::string status;
+        // Status text already on screen, so its reveal does not replay on rebuilds.
+        std::string status_shown;
         bool help_open{true};
         bool details_open{};
         bool restart_pending{};
