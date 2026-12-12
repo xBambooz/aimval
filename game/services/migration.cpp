@@ -17,12 +17,14 @@
 #include <cstring>
 #include <cwchar>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace aimval {
@@ -41,6 +43,29 @@ struct Timed {
     bool deleted{};
     std::string value;
 };
+
+// Roll back only the files this migration actually committed. Unrelated profile
+// data (for example a corrupt draft) must not block recovery of changed files.
+void undo_migration_write(const fs::path& path, const fs::path& backup, bool existed)
+{
+    if (!existed) {
+        if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+            throw std::runtime_error("Cannot remove " + utf8_path(path));
+        }
+        return;
+    }
+    auto temp = path;
+    temp += L"." + std::to_wstring(GetCurrentProcessId()) + L".rollback.tmp";
+    fs::copy_file(backup / path.filename(), temp);
+    if (!MoveFileExW(temp.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const auto error = GetLastError();
+        std::error_code ignored;
+        fs::remove(temp, ignored);
+        throw std::system_error(error, std::system_category(),
+                                "Cannot recover " + utf8_path(path));
+    }
+}
 
 std::string read_bytes(const fs::path& path)
 {
@@ -407,6 +432,139 @@ const std::map<std::string, std::string, std::less<>>& skin_keys()
     return keys;
 }
 
+// openVaim 1.5.1 @ e2f5531, app/video-settings.js:101-144 and
+// app/interface-mode.js:11-27. Only choices with a direct native equivalent.
+struct VideoPreference {
+    std::string_view storage;
+    const char* field;
+    std::string_view first;
+    std::string_view second;
+};
+constexpr VideoPreference video_preferences[] = {
+    {interface_mode_key, "interface_mode", "enhanced", "performance"},
+    {map_lamps_key, "map_lamps", "all", "few"},
+    {map_textures_key, "map_textures", "normal", "flat"},
+    {map_culling_key, "map_culling", "on", "off"},
+    {smooth_aim_key, "smooth_aim", "on", "off"},
+    {bot_ragdoll_key, "bot_ragdoll", "on", "off"},
+    {sky_background_key, nullptr, "original", "autumn"},
+};
+
+bool preview_video(MigrationPreview& preview, const StorageEntry& entry)
+{
+    const auto option = std::ranges::find(video_preferences, std::string_view(entry.key),
+                                           &VideoPreference::storage);
+    if (option == std::end(video_preferences)) return false;
+    if (entry.value != option->first && entry.value != option->second) {
+        ++preview.skipped;
+        preview.warnings.push_back("Invalid openVaim video choice for " + entry.key + ".");
+        return true;
+    }
+    if (!option->field) {
+        // Sky background keeps the original key at the top level of settings.json.
+        preview.settings[entry.key] = entry.value;
+    } else if (option->first == "on") {
+        preview.settings["video"][option->field] = entry.value == "on";
+    } else {
+        preview.settings["video"][option->field] = entry.value;
+    }
+    ++preview.recognized;
+    return true;
+}
+
+// openVaim 1.5.1 @ e2f5531, app/playlist.js:14-22,39-44,67-84,140-142.
+// Import local playlist definitions only. Do not transfer a live queue, run
+// history, selection, or Workshop content. The client resolves codes at play time.
+constexpr auto playlist_filename = L"es-playlists-v1.json";
+
+bool playlist_key(const json& value, std::size_t minimum)
+{
+    if (!value.is_string()) return false;
+    const auto& text = value.get_ref<const std::string&>();
+    return text.size() >= minimum && text.size() <= 40 &&
+        std::ranges::all_of(text, [](unsigned char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                   (c >= '0' && c <= '9') || c == '-' || c == '_';
+        });
+}
+
+bool compatible_playlist(const json& list)
+{
+    if (!list.contains("id") || !playlist_key(list.at("id"), 1) ||
+        !list.contains("name") || !list.at("name").is_string() ||
+        !list.contains("items") || !list.at("items").is_array()) return false;
+    const auto& name = list.at("name").get_ref<const std::string&>();
+    if (name.empty() || std::ranges::any_of(name, [](unsigned char c) { return c < 32; }) ||
+        std::ranges::count_if(name, [](unsigned char c) { return (c & 0xc0) != 0x80; }) > 40)
+        return false;
+    if (const auto options = list.find("opts"); options != list.end()) {
+        if (!options->is_object()) return false;
+        for (const auto* key : {"auto", "shuffle"}) {
+            if (options->contains(key) && !options->at(key).is_boolean()) return false;
+        }
+    }
+    // Match the native reader's 1–9 repeats and max_hours_round_seconds.
+    // A malformed row invalidates the list rather than silently changing the queue.
+    for (const auto& row : list.at("items")) {
+        if (!row.contains("code") || !playlist_key(row.at("code"), 4) ||
+            !row.contains("rounds")) return false;
+        const auto& rounds = row.at("rounds");
+        if (!rounds.is_number_integer() || rounds.get<double>() < 1 ||
+            rounds.get<double>() > 9) return false;
+        if (const auto secs = row.find("secs"); secs != row.end() &&
+            (!secs->is_number_integer() || secs->get<double>() < 0 ||
+             secs->get<double>() > 1800)) return false;
+    }
+    return true;
+}
+
+json playlist_additions(const json& incoming, const json& existing)
+{
+    if (!existing.is_array()) throw std::runtime_error("Expected an AimVal playlist array.");
+    std::unordered_set<std::string> ids;
+    for (const auto& list : existing) {
+        if (list.contains("id") && list.at("id").is_string())
+            ids.insert(list.at("id").get<std::string>());
+    }
+    auto additions = json::array();
+    for (const auto& list : incoming) {
+        if (compatible_playlist(list) && ids.insert(list.at("id").get<std::string>()).second)
+            additions.push_back(list);
+    }
+    return additions;
+}
+
+void preview_playlists(MigrationPreview& preview, const StorageEntry& entry, const fs::path& root)
+{
+    auto lists = json::parse(entry.value, nullptr, false);
+    if (lists.is_discarded()) {
+        // Chromium's one-byte localStorage representation can contain Latin-1 names.
+        std::string utf8;
+        for (unsigned char c : entry.value) append_utf8(utf8, c);
+        lists = json::parse(utf8, nullptr, false);
+    }
+    if (!lists.is_array()) {
+        ++preview.skipped;
+        preview.warnings.push_back("The openVaim playlist catalog was invalid.");
+        return;
+    }
+    ++preview.recognized;
+    const auto path = root / playlist_filename;
+    try {
+        auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+        for (const auto& accepted : preview.playlists) existing.push_back(accepted);
+        auto additions = playlist_additions(lists, existing);
+        const auto skipped = lists.size() - additions.size();
+        preview.playlists_skipped += static_cast<int>(skipped);
+        if (skipped) preview.warnings.push_back("Skipped " + std::to_string(skipped) +
+            " unsupported or duplicate playlists. Existing playlist IDs are kept.");
+        for (auto& list : additions) preview.playlists.push_back(std::move(list));
+    } catch (const std::exception&) {
+        preview.playlists_skipped += static_cast<int>(lists.size());
+        preview.warnings.push_back("Cannot read the AimVal playlist file. It will be left unchanged.");
+    }
+}
+
 }  // namespace
 
 std::string snappy_decompress(std::string_view input, std::size_t expected_size)
@@ -595,8 +753,8 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
     }
     preview.source_hash = fnv1a(hash_input);
 
-    const auto marker_path = migration_marker_path(
-        aimval_root.empty() ? player_data_root() : aimval_root);
+    const auto target_root = aimval_root.empty() ? player_data_root() : aimval_root;
+    const auto marker_path = migration_marker_path(target_root);
     try {
         if (fs::exists(marker_path)) {
             const auto marker = av::read_json(marker_path);
@@ -612,6 +770,11 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
     nlohmann::json skins = json::object();
     for (const auto& entry : entries) {
         const auto& key = entry.key;
+        if (key == "es-playlists-v1") {
+            preview_playlists(preview, entry, target_root);
+            continue;
+        }
+        if (preview_video(preview, entry)) continue;
         if (key == "al-sensitivity-v1") {
             double value = 0;
             if (numeric(entry.value, .001, 10., value)) {
@@ -678,29 +841,44 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
     }
     // Report conflicts instead of choosing a policy. The preview still shows incoming values,
     // and the caller decides whether to keep AimVal's value or take openVaim's.
-    const auto settings_path =
-        (aimval_root.empty() ? player_data_root() : aimval_root) / L"settings.json";
+    if (!preview.playlists.empty()) {
+        preview.warnings.push_back("Playlist drills must already be available in AimVal. "
+                                   "No Workshop downloads or playlist history are imported.");
+        if (preview.applied) {
+            preview.warnings.push_back("This source was already imported. --force adds missing "
+                                       "playlists and reapplies supported settings.");
+        }
+    }
+    const auto settings_path = target_root / L"settings.json";
     try {
         if (fs::exists(settings_path)) {
             const auto current = av::read_json(settings_path);
             if (current.is_object()) {
-                for (const auto* field : {"sensitivity", "dpi"}) {
-                    const std::string key(field);
-                    if (!preview.settings.contains(key) || !current.contains(key)) continue;
-                    const auto incoming = preview.settings.at(key);
-                    const auto existing = current.at(key);
+                auto check = [&](const std::string& key, const json& existing, const json& incoming) {
                     bool same = existing == incoming;
                     if (existing.is_number() && incoming.is_number()) {
                         same = std::abs(existing.get<double>() - incoming.get<double>()) <
                             1e-9;
                     }
-                    if (same) continue;
+                    if (same) return;
                     preview.conflicts.push_back({{"field", key},
                                                  {"current", existing},
                                                  {"incoming", incoming}});
                     preview.warnings.push_back(
                         "AimVal already has a different " + key +
                         " value; importing would replace it.");
+                };
+                for (const auto& [key, incoming] : preview.settings.items()) {
+                    if (!current.contains(key)) continue;
+                    const auto& existing = current.at(key);
+                    if (key == "video" && existing.is_object()) {
+                        for (const auto& [field, choice] : incoming.items()) {
+                            if (existing.contains(field))
+                                check("video." + field, existing.at(field), choice);
+                        }
+                    } else {
+                        check(key, existing, incoming);
+                    }
                 }
             }
         }
@@ -719,7 +897,15 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
 {
     if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
     if (preview.applied && !force) return {false, 0, 0, migration_marker_path(aimval_root)};
-    if (preview.settings.empty() && preview.ui.empty()) {
+    const auto playlist_path = aimval_root / playlist_filename;
+    auto playlists = json::array();
+    const bool playlists_existed = !preview.playlists.empty() && fs::exists(playlist_path);
+    if (playlists_existed) playlists = av::read_json(playlist_path);
+    // Recheck IDs in case the user edited the target between preview and apply.
+    const auto additions = playlist_additions(preview.playlists, playlists);
+    if (preview.settings.empty() && preview.ui.empty() && additions.empty()) {
+        if (!preview.playlists.empty() || preview.playlists_skipped)
+            return {false, 0, 0, migration_marker_path(aimval_root)};
         throw std::runtime_error("The openVaim profile has no supported values to import.");
     }
     const auto backup = create_player_backup(aimval_root, "pre-import");
@@ -730,11 +916,20 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     const auto ui_path = aimval_root / L"settings.ui.json";
     const bool settings_existed = fs::exists(settings_path);
     const bool ui_existed = fs::exists(ui_path);
+    bool wrote_settings = false;
+    bool wrote_ui = false;
+    bool wrote_playlists = false;
+    auto check_backup = [&](const fs::path& path) {
+        if (backup.empty() || !fs::is_regular_file(backup / path.filename())) {
+            throw std::runtime_error("Pre-import backup is missing " + utf8_path(path));
+        }
+    };
 
     try {
         if (!preview.settings.empty()) {
             json document = json::object();
-            if (fs::exists(settings_path)) {
+            if (settings_existed) {
+                check_backup(settings_path);
                 const auto existing = av::read_json(settings_path);
                 if (!existing.is_object()) {
                     throw std::runtime_error("The AimVal settings file is not an object.");
@@ -742,14 +937,26 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                 document = existing;
             }
             for (const auto& [key, value] : preview.settings.items()) {
-                document[key] = value;
-                ++result.settings_written;
+                if (key == "video" && value.is_object()) {
+                    // Retain all unrelated native settings, including future fields.
+                    if (!document.contains(key)) document[key] = json::object();
+                    if (!document.at(key).is_object()) {
+                        throw std::runtime_error("AimVal video settings are not an object.");
+                    }
+                    document[key].update(value);
+                    result.settings_written += static_cast<int>(value.size());
+                } else {
+                    document[key] = value;
+                    ++result.settings_written;
+                }
             }
             save_player_json(settings_path, document);
+            wrote_settings = true;
         }
         if (!preview.ui.empty()) {
             json document = json::object();
-            if (fs::exists(ui_path)) {
+            if (ui_existed) {
+                check_backup(ui_path);
                 const auto existing = av::read_json(ui_path);
                 if (!existing.is_object()) {
                     throw std::runtime_error(
@@ -769,12 +976,20 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                 ++result.ui_written;
             }
             save_player_json(ui_path, document);
+            wrote_ui = true;
+        }
+        if (!additions.empty()) {
+            if (playlists_existed) check_backup(playlist_path);
+            for (const auto& list : additions) playlists.push_back(list);
+            save_player_json(playlist_path, playlists);
+            wrote_playlists = true;
+            result.playlists_written = static_cast<int>(additions.size());
         }
 
         json marker{
             {"format", "aimval-migration"},
             {"formatVersion", 1},
-            {"source", preview.source.string()},
+            {"source", utf8_path(preview.source)},
             {"sourceHash", hex64(preview.source_hash)},
             {"sections", json::array()},
             {"skipped", preview.skipped},
@@ -782,28 +997,24 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
         };
         if (!preview.settings.empty()) marker["sections"].push_back("settings");
         if (!preview.ui.empty()) marker["sections"].push_back("ui");
+        if (wrote_playlists) marker["sections"].push_back("playlists");
         save_player_json(result.marker, marker);
     } catch (const std::exception& problem) {
-        // A marker is written only after both files, so a failed second write would leave a
-        // half import. Restore the pre-import settings instead of accepting that state.
-        if (!backup.empty() && fs::exists(backup / L"backup.json")) {
+        std::string rollback_errors;
+        auto undo = [&](const fs::path& path, bool existed) {
             try {
-                const auto bundle = validate_player_bundle(backup);
-                restore_player_bundle(aimval_root, bundle,
-                                      categories(PlayerCategory::settings));
+                undo_migration_write(path, backup, existed);
             } catch (const std::exception& restore_problem) {
-                throw std::runtime_error(
-                    std::string(problem.what()) +
-                    "; restoring the pre-import backup also failed: " +
-                    restore_problem.what());
+                rollback_errors += std::string("; ") + restore_problem.what();
             }
+        };
+        if (wrote_playlists) undo(playlist_path, playlists_existed);
+        if (wrote_ui) undo(ui_path, ui_existed);
+        if (wrote_settings) undo(settings_path, settings_existed);
+        if (!rollback_errors.empty()) {
+            throw std::runtime_error(std::string(problem.what()) +
+                "; migration rollback was incomplete" + rollback_errors);
         }
-        // A settings file that did not exist before the import must not survive it. The
-        // pre-import backup can hold other categories and no settings at all, in which case
-        // restore_player_bundle returns without touching the file the import created.
-        std::error_code ignored;
-        if (!settings_existed) fs::remove(settings_path, ignored);
-        if (!ui_existed) fs::remove(ui_path, ignored);
         throw;
     }
     result.imported = true;
