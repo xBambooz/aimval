@@ -49,4 +49,17 @@ inline float sweep_percent(float elapsed_seconds, bool motion)
     return -100.f + 330.f * ease_in_out(t);
 }
 
+struct SweepBounds {
+    float left;
+    float right;
+};
+
+// Clip before drawing. A transformed child can escape the track's overflow clip.
+inline SweepBounds visible_sweep(float elapsed_seconds, bool motion)
+{
+    constexpr float width = .45f;
+    const float start = width * sweep_percent(elapsed_seconds, motion) / 100.f;
+    return {std::clamp(start, 0.f, 1.f), std::clamp(start + width, 0.f, 1.f)};
+}
+
 } // namespace aimval::loading
