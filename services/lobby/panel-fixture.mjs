@@ -27,8 +27,8 @@ if (mode === 'listed') {
     const host = (name, map, weapon) => party({ op: 'host', name, map, weapon });
     const { code, ticket } = await host('Player', 'ascent', 'vandal');
     const other = await party({ op: 'join', code, name: 'Jordan' });
-    await party({ op: 'update', code, ticket, name: 'Player', ready: true });
-    await party({ op: 'update', code, ticket: other.ticket, name: 'Jordan', ready: true });
+    await party({ op: 'update', code, ticket, name: 'Player', ready: true, revision: other.revision });
+    await party({ op: 'update', code, ticket: other.ticket, name: 'Jordan', ready: true, revision: other.revision });
     await party({ op: 'poll', code, ticket });
     await host('Jordan', 'ascent', 'vandal');
     await host('Alex', 'bind', 'ghost');

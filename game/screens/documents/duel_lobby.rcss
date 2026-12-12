@@ -80,3 +80,44 @@
 .update-toast { position: absolute; right: 27px; bottom: 27px; padding: 16px; z-index: 90; }
 .update-toast-actions { display: flex; gap: 8px; margin-top: 12px; }
 .update-toast-actions button { height: 36px; line-height: 34px; }
+
+/* Home screen Duels column. */
+#duels button { text-align: center; }
+#duels .dh-head, #duels .dh-section { display: block; flex: 0 0 auto; }
+#duels .dh-section { padding-top: 12px; border-top-width: 1px; }
+#duels h2 { margin: 0; font-size: 16px; font-weight: bold; }
+#duels .dh-head h2 { font-size: 22px; }
+#duels .dh-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+#duels .dh-tools { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+#duels .dh-small { box-sizing: border-box; height: 28px; line-height: 26px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+#duels .dh-account { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+#duels .dh-account-name { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#duels .dh-field { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+#duels .dh-field label { display: block; flex: 0 0 58px; margin: 0; }
+#duels .dh-field select { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: 30px; padding: 4px 8px; }
+#duels .dh-field input { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: 34px; padding: 0 9px; }
+#duels .dh-field button, #duels .dh-actions button { box-sizing: border-box; height: 34px; line-height: 32px; white-space: nowrap; }
+#duels .dh-field button { flex: 0 0 72px; }
+#duels .dh-code { margin-bottom: 8px; }
+#duels .dh-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+#duels .dh-actions button { flex: 1 1 0; min-width: 0; }
+#duels .dh-note { padding: 6px 0; }
+#duels #panel-lobbies .server-row { gap: 8px; padding: 5px 8px; }
+#duels #panel-lobbies .server-row + .server-row { margin-top: 4px; }
+#duels #panel-lobbies .server-thumb { flex: 0 0 52px; width: 52px; height: 30px; }
+#duels #panel-lobbies .server-map { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; }
+#duels #panel-lobbies .server-map strong { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+#duels #panel-lobbies .server-map span { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+#duels #panel-lobbies .server-count { flex: 0 0 auto; width: auto; font-size: 13px; }
+#duels #panel-lobbies .server-row button { flex: 0 0 56px; width: 56px; height: 28px; line-height: 26px; padding: 0; font-size: 13px; }
+#duels #panel-lobbies .server-blocked { flex: 0 0 auto; max-width: 72px; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#duels .dh-stat-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 13px; }
+#duels .dh-stat-row span { flex: 1 1 0; text-align: right; }
+#duels .dh-stat-row span:first-child { flex-grow: 2; text-align: left; }
+#duels #panel-history { max-height: 252px; overflow-y: auto; }
+#duels .dh-hist { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 6px 8px; border-top-width: 1px; text-align: left; font-size: 13px; }
+#duels .dh-hist:first-child { border-top-width: 0; }
+#duels .dh-hist-result { flex: 0 0 58px; font-weight: bold; }
+#duels .dh-hist-main { flex: 1 1 0; min-width: 0; }
+#duels .dh-hist-main span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#duels .dh-hist-scene { font-size: 12px; }
