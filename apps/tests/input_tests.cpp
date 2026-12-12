@@ -16,11 +16,19 @@
 namespace {
 unsigned clip_calls{};
 bool mouse_clipped{};
+RECT current_clip{};
+
+BOOL WINAPI read_clip(RECT* bounds)
+{
+    *bounds = current_clip;
+    return TRUE;
+}
 
 BOOL WINAPI record_clip(const RECT* bounds)
 {
     ++clip_calls;
     mouse_clipped = bounds != nullptr;
+    if (bounds) current_clip = *bounds;
     return TRUE;
 }
 }
@@ -30,19 +38,122 @@ TEST_CASE("Raw input releases mouse clipping on focus loss and minimize")
     av::detail::MouseClip clip;
     const RECT bounds{0, 0, 128, 128};
     clip_calls = 0;
-    clip.update(&bounds, record_clip);
+    clip.update(&bounds, record_clip, read_clip);
     REQUIRE(mouse_clipped);
-    clip.on_window_message(WM_ACTIVATE, WA_INACTIVE, record_clip);
+    CHECK(clip.on_window_message(WM_ACTIVATE, WA_INACTIVE, record_clip, read_clip));
     CHECK_FALSE(mouse_clipped);
-    clip.update(&bounds, record_clip);
+    clip.update(&bounds, record_clip, read_clip);
     REQUIRE(mouse_clipped);
-    clip.on_window_message(WM_SIZE, SIZE_MINIMIZED, record_clip);
+    CHECK(clip.on_window_message(WM_SIZE, SIZE_MINIMIZED, record_clip, read_clip));
     CHECK_FALSE(mouse_clipped);
-    clip.update(&bounds, record_clip);
+    clip.update(&bounds, record_clip, read_clip);
     REQUIRE(mouse_clipped);
-    clip.on_window_message(WM_ENTERMENULOOP, 0, record_clip);
+    CHECK_FALSE(clip.on_window_message(WM_ENTERMENULOOP, 0, record_clip, read_clip));
     CHECK_FALSE(mouse_clipped);
     CHECK(clip_calls == 6);
+}
+
+TEST_CASE("Raw input leaves a replacement cursor clip owned by the new foreground window")
+{
+    av::detail::MouseClip clip;
+    const RECT bounds{50, 50, 200, 200};
+    clip_calls = 0;
+    clip.update(&bounds, record_clip, read_clip);
+    const RECT replacement{300, 30, 600, 200};
+    current_clip = replacement;
+    CHECK(clip.on_window_message(WM_ACTIVATEAPP, FALSE, record_clip, read_clip));
+    CHECK(clip.on_window_message(WM_KILLFOCUS, 0, record_clip, read_clip));
+    CHECK_FALSE(clip.on_window_message(WM_ACTIVATEAPP, TRUE, record_clip, read_clip));
+    CHECK(clip_calls == 1);
+    CHECK(EqualRect(&current_clip, &replacement));
+    // Reacquisition must actually install our own clip again.
+    clip.update(&bounds, record_clip, read_clip);
+    CHECK(clip_calls == 2);
+    CHECK(EqualRect(&current_clip, &bounds));
+}
+
+TEST_CASE("Raw input releases held keys only once and discards partial wheel notches")
+{
+    av::RawInput input(nullptr);
+    std::array<RAWINPUT, 2> records{};
+    records[0].header = {RIM_TYPEMOUSE, sizeof(RAWINPUT)};
+    records[0].data.mouse.usButtonFlags = RI_MOUSE_WHEEL | RI_MOUSE_LEFT_BUTTON_DOWN;
+    records[0].data.mouse.usButtonData = WHEEL_DELTA / 2;
+    records[1].header = {RIM_TYPEKEYBOARD, sizeof(RAWINPUT)};
+    records[1].data.keyboard.VKey = 'W';
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{records}), 2, 10);
+    REQUIRE(input.sample().edges.size() == 2);
+    CHECK(input.sample().wheel == 0);
+    input.begin_sample();
+    input.release_state(11);
+    input.release_state(12);
+    REQUIRE(input.sample().edges.size() == 2);
+    CHECK(input.sample().edges[0].key == VK_LBUTTON);
+    CHECK(input.sample().edges[1].key == 'W');
+    for (const auto& edge : input.sample().edges) {
+        CHECK_FALSE(edge.down);
+        CHECK(edge.qpc == 11);
+    }
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{records}), 2, 13);
+    CHECK(input.sample().edges.size() == 2);
+    CHECK(input.sample().wheel == 0);
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{records}), 2, 14);
+    CHECK(input.sample().edges.empty());
+    CHECK(input.sample().wheel == 1);
+}
+
+TEST_CASE("Focus loss mid-drain cancels new presses and preserves earlier releases")
+{
+    av::RawInput input(nullptr);
+    const auto key = [&](USHORT code, USHORT flags, std::int64_t qpc) {
+        RAWINPUT record{};
+        record.header = {RIM_TYPEKEYBOARD, sizeof(RAWINPUT)};
+        record.data.keyboard.VKey = code;
+        record.data.keyboard.Flags = flags;
+        input.consume(std::as_bytes(std::span{&record, 1}), 1, qpc);
+    };
+    input.begin_sample();
+    key('W', 0, 1);
+    key('A', 0, 1);
+
+    input.begin_sample();
+    key('W', RI_KEY_BREAK, 2);
+    key('W', 0, 3);
+    key('E', 0, 3);
+    key('E', RI_KEY_BREAK, 3);
+    RAWINPUT mouse{};
+    mouse.header = {RIM_TYPEMOUSE, sizeof(RAWINPUT)};
+    mouse.data.mouse.lLastX = 13;
+    mouse.data.mouse.lLastY = -8;
+    mouse.data.mouse.usButtonFlags = RI_MOUSE_WHEEL | RI_MOUSE_LEFT_BUTTON_DOWN;
+    mouse.data.mouse.usButtonData = WHEEL_DELTA + WHEEL_DELTA / 2;
+    input.consume(std::as_bytes(std::span{&mouse, 1}), 1, 4);
+    input.release_state(5);
+    input.release_state(6);
+
+    const auto& sample = input.sample();
+    CHECK(sample.dx == 0);
+    CHECK(sample.dy == 0);
+    CHECK(sample.wheel == 0);
+    REQUIRE(sample.edges.size() == 2);
+    CHECK(sample.edges[0].key == 'W');
+    CHECK_FALSE(sample.edges[0].down);
+    CHECK(sample.edges[0].qpc == 2);
+    CHECK(sample.edges[1].key == 'A');
+    CHECK_FALSE(sample.edges[1].down);
+    CHECK(sample.edges[1].qpc == 5);
+
+    input.begin_sample();
+    mouse.data.mouse.usButtonData = WHEEL_DELTA / 2;
+    input.consume(std::as_bytes(std::span{&mouse, 1}), 1, 7);
+    key('W', 0, 7);
+    CHECK(input.sample().wheel == 0);
+    REQUIRE(input.sample().edges.size() == 2);
+    CHECK(input.sample().edges[0].key == VK_LBUTTON);
+    CHECK(input.sample().edges[1].key == 'W');
 }
 
 TEST_CASE("Buffered raw input preserves 64-bit counts and timestamped edges")
@@ -407,6 +518,79 @@ TEST_CASE("Disabling smooth aim flushes pending movement without dropping counts
     CHECK_FALSE(retimer.enabled());
     const auto delta = retimer.take(0.0);
     CHECK(delta.dx == 100);
+}
+
+TEST_CASE("Smooth aim starts a fresh timing span after capture is released")
+{
+    av::MouseRetimer retimer;
+    retimer.set_enabled(true);
+    retimer.feed(100, 20, 1000.0);
+    retimer.clear();
+    retimer.feed(8, 0, 1004.0);
+    CHECK(retimer.take(1002.0).dx == 0);
+    const auto delta = retimer.take(1004.0);
+    CHECK(delta.dx == 8);
+    CHECK(delta.dy == 0);
+}
+
+TEST_CASE("Rapid smoothing toggles deliver a pending flush exactly once")
+{
+    av::MouseRetimer retimer;
+    retimer.set_enabled(true);
+    retimer.feed(13, -6, 1000.0);
+    retimer.set_enabled(false);
+    retimer.feed(2, 1, 1001.0);
+    retimer.set_enabled(true);
+    retimer.feed(4, 0, 1004.0);
+    const auto delta = retimer.take(1002.0);
+    CHECK(delta.dx == 15);
+    CHECK(delta.dy == -5);
+    CHECK(retimer.take(1004.0).dx == 4);
+    CHECK(retimer.take(1005.0).dx == 0);
+}
+
+TEST_CASE("Smooth aim preserves signed counts when a report splits into thirds")
+{
+    av::MouseRetimer retimer;
+    retimer.set_enabled(true);
+    retimer.feed(0, 0, 1000.0);
+    retimer.feed(5, -2, 1003.0);
+    retimer.feed(0, 0, 1004.0); // the queue still has work after the split report
+    av::MouseRetimer::Delta total;
+    for (int t = 1001; t <= 1003; ++t) {
+        const auto delta = retimer.take(t);
+        total.dx += delta.dx;
+        total.dy += delta.dy;
+    }
+    CHECK(total.dx == 5);
+    CHECK(total.dy == -2);
+}
+
+TEST_CASE("Smooth aim conserves signed counts across fractional frame boundaries")
+{
+    av::MouseRetimer retimer;
+    retimer.set_enabled(true);
+    for (int count = -128; count <= 128; ++count) {
+        for (int span = 2; span <= 8; ++span) {
+            for (int steps = 2; steps <= 16; ++steps) {
+                retimer.clear();
+                retimer.feed(0, 0, 1000.0);
+                retimer.feed(count, -count, 1000.0 + span);
+                retimer.feed(0, 0, 1001.0 + span);
+                av::MouseRetimer::Delta total;
+                for (int step = 1; step <= steps; ++step) {
+                    const auto delta = retimer.take(1000.0 + double(span * step) / steps);
+                    total.dx += delta.dx;
+                    total.dy += delta.dy;
+                }
+                CAPTURE(count);
+                CAPTURE(span);
+                CAPTURE(steps);
+                REQUIRE(total.dx == count);
+                REQUIRE(total.dy == -count);
+            }
+        }
+    }
 }
 
 TEST_CASE("Smooth aim preserves total movement across many reports")

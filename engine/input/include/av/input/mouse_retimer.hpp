@@ -34,6 +34,7 @@ public:
             const Delta delta = emit_pending_(std::numeric_limits<double>::infinity());
             immediate_dx_ += delta.dx;
             immediate_dy_ += delta.dy;
+            last_at_ = std::numeric_limits<double>::lowest();
         }
         enabled_ = enabled;
     }
@@ -64,13 +65,17 @@ public:
     // applied (a mouse press, pointer-lock loss, or disabling smooth aim).
     Delta take(double until_ms, bool flush = false) noexcept
     {
-        if (!enabled_) {
-            const Delta out{immediate_dx_, immediate_dy_};
-            immediate_dx_ = 0;
-            immediate_dy_ = 0;
-            return out;
+        // A second settings change before the next drain must not strand a flush.
+        Delta out{immediate_dx_, immediate_dy_};
+        immediate_dx_ = 0;
+        immediate_dy_ = 0;
+        if (enabled_) {
+            const auto pending =
+                emit_pending_(flush ? std::numeric_limits<double>::infinity() : until_ms);
+            out.dx += pending.dx;
+            out.dy += pending.dy;
         }
-        return emit_pending_(flush ? std::numeric_limits<double>::infinity() : until_ms);
+        return out;
     }
 
     // Discards all pending and immediate movement. Used when input is dropped,
@@ -78,6 +83,7 @@ public:
     void clear() noexcept
     {
         pending_.clear();
+        last_at_ = std::numeric_limits<double>::lowest();
         immediate_dx_ = 0;
         immediate_dy_ = 0;
         frac_dx_ = 0.0;
@@ -94,29 +100,29 @@ private:
 
     Delta emit_pending_(double until) noexcept
     {
-        double sx = 0.0;
-        double sy = 0.0;
-        while (!pending_.empty()) {
-            Report& report = pending_.front();
-            if (report.end <= until) {
-                sx += report.dx;
-                sy += report.dy;
+        // At every report boundary the cumulative displacement is integral.
+        // Correct split-rounding error before sampling the next report, even
+        // when the queue never empties (e.g. continuous zero-delta frames).
+        if (!pending_.empty() && pending_.front().end <= until) {
+            do {
+                frac_dx_ += pending_.front().dx;
+                frac_dy_ += pending_.front().dy;
                 pending_.pop_front();
-                continue;
-            }
-            if (report.start >= until) break;
+            } while (!pending_.empty() && pending_.front().end <= until);
+            frac_dx_ = std::round(frac_dx_);
+            frac_dy_ = std::round(frac_dy_);
+        }
+        if (!pending_.empty() && pending_.front().start < until) {
+            Report& report = pending_.front();
             const double fraction = (until - report.start) / (report.end - report.start);
             const double ux = report.dx * fraction;
             const double uy = report.dy * fraction;
-            sx += ux;
-            sy += uy;
+            frac_dx_ += ux;
+            frac_dy_ += uy;
             report.dx -= ux;
             report.dy -= uy;
             report.start = until;
-            break;
         }
-        frac_dx_ += sx;
-        frac_dy_ += sy;
         Delta out;
         out.dx = static_cast<std::int64_t>(std::floor(frac_dx_));
         out.dy = static_cast<std::int64_t>(std::floor(frac_dy_));
