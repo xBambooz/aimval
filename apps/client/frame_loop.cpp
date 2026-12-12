@@ -1428,10 +1428,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
     // Map, viewmodel and collision loads take seconds. On the window thread they stop message
     // dispatch, so Windows marks the window "Not responding" after 5 s and tabbing out or
     // clicking freezes it. The work runs on a worker while this thread keeps dispatching messages.
-    // The worker owns the D3D device and the loaded state until it returns; this thread does not
-    // draw or touch them meanwhile. Audio stays on the window thread (COM and device ownership).
+    // The worker only creates resources through the D3D device; the immediate context stays on this
+    // thread, which may present loading frames but never touches the worker's loaded state. Audio
+    // stays on the window thread (COM and device ownership).
     bool quit_during_load = false;
-    const auto load_off_window_thread = [&](auto work, std::function<void()> keepalive = {}) {
+    const auto load_off_window_thread = [&](auto work, std::function<void()> keepalive = {},
+                                            std::function<void()> pump = {}) {
         auto done = std::async(std::launch::async, std::move(work));
         while (done.wait_for(std::chrono::milliseconds(15)) != std::future_status::ready) {
             if (!window.pump_messages()) {
@@ -1439,42 +1441,79 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             input.drain(false);
             if (keepalive) keepalive();
+            if (pump) pump();
         }
         done.get();
+    };
+    // AIMVAL_LOADING_DUMP=<dir> saves presented loading frames with their elapsed
+    // milliseconds. A play test then keeps the real hold so the frames are native.
+    const char* dump_dir = std::getenv("AIMVAL_LOADING_DUMP");
+    std::optional<std::filesystem::path> loading_dump;
+    if (dump_dir && *dump_dir) {
+        loading_dump = std::filesystem::path(dump_dir);
+    }
+    // Extra presents are a debug aid and change nothing else: smoke and menu-flow runs
+    // stay deterministic, and an undumped play test exits as fast as before.
+    const bool loading_frames = menus && !options.smoke && !options.menu_flow &&
+        !(options.play_test && !loading_dump);
+    std::uint64_t last_loading_present_ns = 0;
+    int last_loading_dump_ms = -1;
+    const auto save_loading_frame = [&](int elapsed_ms, int step) {
+        if (!loading_dump) return;
+        // Create the folder with the first frame: the capture script waits for this path
+        // to appear before it reads the frames.
+        std::filesystem::create_directories(*loading_dump);
+        char name[80];
+        std::snprintf(name, sizeof name, "loading-%04dms-step%d-fill%03d.png", elapsed_ms,
+                      step, static_cast<int>(menus->loading_fill * 100.f));
+        save_render_target_png(*loading_dump / name, renderer.device(), renderer.context(),
+                               renderer.target());
+    };
+    // Presents the loading screen at a natural staging boundary. The load workers in these
+    // routes create resources through the D3D device only; the immediate context stays on
+    // this thread, so a frame here is safe and never overlaps a worker's draw calls.
+    const auto pump_loading_screen = [&](std::uint64_t started, int step, bool connecting,
+                                         bool measurable) {
+        if (!loading_frames) return;
+        const auto now = av::monotonic_ns();
+        if (last_loading_present_ns && now - last_loading_present_ns < 15'000'000) return;
+        last_loading_present_ns = now;
+        const auto elapsed = static_cast<double>(now - started) / 1e6;
+        menus->loading_step = step;
+        // Past the fill and hold bound the route has no further progress events, so keep
+        // the sweep moving instead of resting on a full bar for the rest of the stage.
+        menus->loading_fill = loading::stage_fill(
+            elapsed, measurable && !loading::local_complete(elapsed));
+        if (connecting) {
+            menus->draw_connecting(renderer);
+        } else {
+            menus->draw_loading(renderer);
+        }
+        if (loading_dump && (last_loading_dump_ms < 0 ||
+                             elapsed - last_loading_dump_ms >= 250.0)) {
+            last_loading_dump_ms = static_cast<int>(elapsed);
+            save_loading_frame(last_loading_dump_ms, step);
+        }
     };
     // openVaim app/site/next/js/ChJ6FlD4.js @e2f5531: the bar fills no faster than 900 ms
     // (z7) and the screen holds 280 ms (j7) after the fill reaches 100.
     const auto finish_loading = [&](std::uint64_t started, int step) {
-        // AIMVAL_LOADING_DUMP=<dir> saves presented loading frames with their elapsed
-        // milliseconds. A play test then keeps the real hold so the frames are native.
-        const char* dump_dir = std::getenv("AIMVAL_LOADING_DUMP");
-        if (!menus || options.smoke || options.menu_flow || (options.play_test && !dump_dir)) return;
-        std::optional<std::filesystem::path> loading_dump;
-        if (dump_dir && *dump_dir) {
-            loading_dump = std::filesystem::path(dump_dir);
-            std::filesystem::create_directories(*loading_dump);
-        }
-        int last_dump_ms = -1;
+        if (!loading_frames) return;
         menus->loading_step = step;
         for (;;) {
             const auto elapsed = static_cast<double>(av::monotonic_ns() - started) / 1e6;
             menus->loading_fill = loading::local_fill(elapsed);
             menus->draw_loading(renderer);
             const bool complete = loading::local_complete(elapsed);
-            if (loading_dump && (last_dump_ms < 0 || elapsed - last_dump_ms >= 100.0 ||
-                                 complete)) {
-                last_dump_ms = static_cast<int>(elapsed);
+            if (loading_dump && (last_loading_dump_ms < 0 ||
+                                 elapsed - last_loading_dump_ms >= 100.0 || complete)) {
+                last_loading_dump_ms = static_cast<int>(elapsed);
                 if (complete) {
                     // The PNG readback returns the last presented frame. Present the
                     // completion state once more so the final dump shows it.
                     menus->draw_loading(renderer);
                 }
-                char name[80];
-                std::snprintf(name, sizeof name, "loading-%04dms-step%d-fill%03d.png",
-                              last_dump_ms, step,
-                              static_cast<int>(menus->loading_fill * 100.f));
-                save_render_target_png(*loading_dump / name, renderer.device(),
-                                       renderer.context(), renderer.target());
+                save_loading_frame(last_loading_dump_ms, step);
             }
             if (complete) break;
             if (!window.pump_messages()) {
@@ -1483,6 +1522,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             input.drain(false);
             Sleep(15);
+        }
+        if (loading_dump) {
+            // Marker for the capture script: this load has presented its final frame. Written
+            // after the hold so a slow load is not cut off by a fixed sleep.
+            std::ofstream(*loading_dump / "loading-done.txt") << last_loading_dump_ms << "\n";
         }
         menus->loading_fill = -1;
     };
@@ -1648,7 +1692,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             next_map = std::make_unique<av::StaticMap>(renderer.device(),
                                 map_pack(root, map_id), map_sky(root, map_id));
                             next_env = next_pose.environment;
-                        });
+                        }, {}, [&] { pump_loading_screen(load_started, 0, false, true); });
                         if (quit_during_load) break;
                         map = std::move(next_map);
                         loaded_map = target_map;
@@ -1664,7 +1708,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                     drill_draw.emplace(renderer.device(), root);
                                 }
                                 drill_draw->reset(target_map);
-                            });
+                            }, {}, [&] { pump_loading_screen(load_started, 1, false, true); });
                             if (quit_during_load) break;
                             flash_rules = std::make_shared<const av::sim::FlashRules>(
                                 drill->flash_rules());
@@ -1691,6 +1735,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         first_game_frame = true;
                     } catch (const std::exception& error) {
                         menus->connecting_map.clear();
+                        menus->loading_fill = -1;
                         menus->set_match_controls(local_match_controls(error.what()));
                         if (options.threaded && !render_thread) {
                             start_render_thread(id - 1);
@@ -1769,9 +1814,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 Sleep(25);
                 continue;
             }
+            if (menus->connecting) {
+                // The map preload worker creates device resources only, so the immediate
+                // context stays free. Keep the waiting sweep moving; the room result below
+                // still decides when the map may appear.
+                pump_loading_screen(connect_started.value_or(av::monotonic_ns()), 0, true, false);
+            }
             MenuAction action = MenuAction::none;
-            // The map preload worker owns the D3D immediate context while connecting. Keep pumping
-            // messages but leave the connecting screen on screen until the worker returns.
+            // While connecting, the loop shows the waiting screen and ignores menu input.
             if (!menus->connecting) {
                 if (online_in_summary) online->poll_history(menus->settings().profile_directory);
                 if (online && menus->match_settings()) {
@@ -2127,6 +2177,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                 [&](int slot) { return loadout.viewmodel_weapon(slot); });
                             warm_buy_viewmodels(preferences);
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
+                        }, {}, [&] {
+                            pump_loading_screen(waited_from, 1, true, false);
                         });
                         if (quit_during_load) break;
                         av::log(av::LogLevel::info, std::format(
@@ -2168,6 +2220,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 } catch (const std::exception& error) {
                     if (options.smoke || duel_smoke || (solo && !options.capture)) throw;
                     online.reset();
+                    menus->loading_fill = -1;
                     if (map_preload.valid()) {
                         load_off_window_thread([&] {
                             try {
@@ -2268,7 +2321,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                 }
                             }
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
-                        });
+                        }, {}, [&] { pump_loading_screen(load_started, 0, false, true); });
                         if (quit_during_load) break;
                     } else if (!drill) {
                         continue;
@@ -2302,7 +2355,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                 drill_draw.emplace(renderer.device(), root);
                             }
                             drill_draw->reset(chosen.map);
-                        });
+                        }, {}, [&] { pump_loading_screen(load_started, 1, false, true); });
                         if (quit_during_load) break;
                         flash_rules = std::make_shared<const av::sim::FlashRules>(
                             drill->flash_rules());
@@ -2338,6 +2391,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (options.menu_flow || options.play_test) {
                         throw;
                     }
+                    menus->loading_fill = -1;
                     menus->error(error.what());
                 }
             }
@@ -2900,6 +2954,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     menus->loading_step = 1;
                     menus->loading_fill = -1;
                     menus->draw_connecting(renderer);
+                    const auto staged_started = av::monotonic_ns();
                     std::shared_ptr<av::net::MovementMap> terrain;
                     try {
                         const std::wstring map_id(staged_online_name.begin(), staged_online_name.end());
@@ -2913,7 +2968,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                             online->step({}, menus->settings(), settings,
                                 static_cast<double>(update - previous_frame_time) / 1e9, {}, false);
                             previous_frame_time = update;
-                        });
+                        }, [&] { pump_loading_screen(staged_started, 1, true, false); });
                         if (quit_during_load) break;
                         online->stage_map(attempted_online_load, staged_online_name, std::move(terrain));
                     } catch (const std::exception& error) {
@@ -2921,6 +2976,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         online->fail_map_load(attempted_online_load);
                         av::log(av::LogLevel::warning, error.what());
                         menus->connecting_map = online->map();
+                        menus->loading_fill = -1;
                     }
                     menus->loading_step = 2;
                     if (options.threaded) start_render_thread(id - 1);
