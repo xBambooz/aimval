@@ -1,5 +1,6 @@
 #include "menus.hpp"
 #include "buy_menu_input.hpp"
+#include "loading_motion.hpp"
 #include "online_session.hpp"
 #include "player_screens.hpp"
 
@@ -1772,7 +1773,8 @@ void Menus::draw_load_screen(av::D3D11Renderer& renderer, Screen screen)
     draw_load_fallback(renderer);
 }
 
-// Plain centered text for when the RmlUi screens cannot start.
+// Plain fallback for when the RmlUi screens cannot start. It keeps the destination,
+// progress source and sweep so a failed UI start does not look frozen during a load.
 void Menus::draw_load_fallback(av::D3D11Renderer& renderer)
 {
     constexpr float background[4]{.043f, .051f, .071f, 1};
@@ -1786,6 +1788,26 @@ void Menus::draw_load_fallback(av::D3D11Renderer& renderer)
                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
     ImGui::TextUnformatted("Loading");
     if (!connecting_map.empty()) ImGui::TextUnformatted(map_name(connecting_map));
+    constexpr float bar_width = 280.f;
+    constexpr float bar_height = 4.f;
+    const ImVec2 bar = ImGui::GetCursorScreenPos();
+    auto* list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(bar, {bar.x + bar_width, bar.y + bar_height},
+                        ImGui::GetColorU32(ink(theme::raised)));
+    if (loading_fill >= 0.f) {
+        list->AddRectFilled(bar, {bar.x + bar_width * std::clamp(loading_fill, 0.f, 1.f),
+                                  bar.y + bar_height}, ImGui::GetColorU32(ink(theme::accent)));
+    } else {
+        const auto seconds = std::chrono::duration<float>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const float head = (aimval::loading::sweep_percent(seconds, true) + 100.f) / 330.f;
+        const float left = std::clamp(head, 0.f, 1.f);
+        const float right = std::clamp(head + .45f, 0.f, 1.f);
+        list->AddRectFilled({bar.x + bar_width * left, bar.y},
+                            {bar.x + bar_width * right, bar.y + bar_height},
+                            ImGui::GetColorU32(ink(theme::accent)));
+    }
+    ImGui::Dummy({bar_width, bar_height});
     ImGui::End();
     ImGui::Render();
     auto* target = renderer.target();

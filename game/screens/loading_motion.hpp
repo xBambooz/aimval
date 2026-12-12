@@ -24,6 +24,14 @@ inline bool local_complete(double elapsed_ms)
     return elapsed_ms >= fill_ms + hold_ms;
 }
 
+// A staging boundary can present a frame before the route knows a percentage. Local
+// loads advance their own fill; online room and map work reports no measurable
+// progress, so the track stays in the unknown state with a sweeping segment.
+inline float stage_fill(double elapsed_ms, bool measurable)
+{
+    return measurable ? local_fill(elapsed_ms) : -1.f;
+}
+
 inline float ease_in_out(float t)
 {
     t = std::clamp(t, 0.f, 1.f);
