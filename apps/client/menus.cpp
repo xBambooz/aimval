@@ -1752,8 +1752,10 @@ void Menus::draw_load_screen(av::D3D11Renderer& renderer, Screen screen)
             if (!player_screens_) {
                 player_screens_ = std::make_unique<PlayerScreens>(*this, renderer);
             }
-            auto key = std::format("{}|{}|{}|{}", static_cast<int>(screen), connecting_map,
-                                   loading_step, loading_fill);
+            // The fill width changes every frame; the motion tick writes it. Only
+            // content inputs belong in the key, so the step list is not rebuilt per frame.
+            auto key = std::format("{}|{}|{}", static_cast<int>(screen), connecting_map,
+                                   loading_step);
             if (key != load_key_) {
                 load_key_ = std::move(key);
                 player_screens_->invalidate();
