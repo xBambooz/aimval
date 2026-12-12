@@ -10,8 +10,11 @@
 #include <format>
 #include <fstream>
 #include <set>
+#include <system_error>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace av::sim {
 namespace {
@@ -83,12 +86,9 @@ void write_json_atomic(const fs::path& file, const json& doc)
     std::error_code rename_error;
     fs::rename(temp, file, rename_error);
     if (rename_error) {
-        fs::remove(file, ignored);
-        fs::rename(temp, file, rename_error);
-        if (rename_error) {
-            fs::remove(temp, ignored);
-            throw std::runtime_error("Cannot replace " + file.filename().string());
-        }
+        // A failed replacement must leave the previous profile intact.
+        fs::remove(temp, ignored);
+        throw std::system_error(rename_error, "Cannot replace " + file.filename().string());
     }
 }
 
@@ -103,6 +103,26 @@ json read_json_or_null(const fs::path& file)
     } catch (const std::exception&) {
         return json();
     }
+}
+
+// json::value throws on an unexpected type and can silently narrow numbers.
+// Discard only the mistyped preference, keeping the rest of the profile usable.
+template<class T>
+T profile_field(const json& object, const char* key, T fallback)
+{
+    const auto it = object.find(key);
+    if (it == object.end()) return fallback;
+    if constexpr (std::is_same_v<T, std::string>) {
+        if (!it->is_string()) return fallback;
+    } else if constexpr (std::is_same_v<T, bool>) {
+        if (!it->is_boolean()) return fallback;
+    } else {
+        static_assert(std::is_integral_v<T>);
+        if (!it->is_number_integer()) return fallback;
+        if (it->is_number_unsigned() ? !std::in_range<T>(it->get<std::uint64_t>())
+                                     : !std::in_range<T>(it->get<std::int64_t>())) return fallback;
+    }
+    return it->get<T>();
 }
 
 bool is_duel_code(std::string_view code)
@@ -351,7 +371,7 @@ std::string strip_map_prefix_for_group_name(std::string_view base)
             auto prefix = std::string_view(name).substr(0, pos);
             if (!prefix.empty() && prefix.back() == ',') prefix.remove_suffix(1);
             const auto suffix = std::string_view(name).substr(pos + 8); // " (...)"
-            name = trim(prefix) + " " + std::string(suffix);
+            name = trim(prefix) + std::string(suffix);
         }
     }
     return name;
@@ -426,7 +446,7 @@ HoursPlayed load_or_seed_hours_played(const fs::path& file, const DrillHistory* 
                 }
             }
         }
-        hours.lastRunId = doc.value("lastRunId", std::int64_t{0});
+        hours.lastRunId = profile_field(doc, "lastRunId", std::int64_t{0});
         return hours;
     }
 
@@ -436,7 +456,8 @@ HoursPlayed load_or_seed_hours_played(const fs::path& file, const DrillHistory* 
             add_round_hours(seeded, run.drill, run.time, run.playedAt, true, run.id);
         }
     }
-    if (!file.empty()) {
+    // A temporarily unavailable database must not permanently seed an empty cache.
+    if (history && !file.empty()) {
         save_hours_played(file, seeded);
     }
     return seeded;
@@ -531,12 +552,12 @@ DrillTweaksMap load_drill_tweaks(const fs::path& file)
     for (const auto& [code, val] : doc.items()) {
         if (!valid_drill_code(code) || !val.is_object()) continue;
         DrillTweaks raw;
-        raw.seconds = val.value("seconds", 0);
-        raw.heads = val.value("heads", false);
-        raw.trSpeed = val.value("trSpeed", std::string());
-        raw.trDist = val.value("trDist", std::string());
-        raw.trMove = val.value("trMove", std::string());
-        raw.trBots = val.value("trBots", std::string());
+        raw.seconds = profile_field(val, "seconds", 0);
+        raw.heads = profile_field(val, "heads", false);
+        raw.trSpeed = profile_field(val, "trSpeed", std::string());
+        raw.trDist = profile_field(val, "trDist", std::string());
+        raw.trMove = profile_field(val, "trMove", std::string());
+        raw.trBots = profile_field(val, "trBots", std::string());
         const auto cleaned = clean_drill_tweaks(raw);
         if (cleaned != DrillTweaks{}) {
             out[code] = cleaned;
@@ -711,8 +732,8 @@ AimRushMap load_aim_rush_picks(const fs::path& file)
     for (const auto& [code, val] : doc.items()) {
         if (!is_aim_rush_card(code) || !val.is_object()) continue;
         AimRushPick p;
-        p.bots = val.value("bots", 5);
-        p.mirror = val.value("mirror", false);
+        p.bots = profile_field(val, "bots", 5);
+        p.mirror = profile_field(val, "mirror", false);
         out[code] = clean_aim_rush_pick(p);
     }
     return out;
@@ -928,16 +949,16 @@ DrillLoadoutMap load_drill_loadouts(const fs::path& file)
 {
     DrillLoadoutMap out;
     const auto doc = read_json_or_null(file);
-    if (!doc.is_object() || doc.value("v", 0) != 1 || !doc.contains("projects") ||
+    if (!doc.is_object() || profile_field(doc, "v", 0) != 1 || !doc.contains("projects") ||
         !doc["projects"].is_object()) {
         return out;
     }
     for (const auto& [code, val] : doc["projects"].items()) {
         if (!valid_drill_code(code) || !val.is_object()) continue;
         DrillLoadoutPick p;
-        p.gun = val.value("gun", std::string());
-        p.other = val.value("other", std::string());
-        p.hold = val.value("hold", std::string());
+        p.gun = profile_field(val, "gun", std::string());
+        p.other = profile_field(val, "other", std::string());
+        p.hold = profile_field(val, "hold", std::string());
         if (!p.gun.empty() || !p.other.empty() || !p.hold.empty()) {
             out[code] = std::move(p);
         }
@@ -1138,6 +1159,57 @@ std::string lobby_map_key(std::string_view map_label, std::string_view map_id)
     return map_id.empty() ? "range" : std::string(map_id);
 }
 
+// Port: match-lobby.js runsOf and the moment scoring rule in BZb782s6.js @ e2f5531.
+// Index the fixed catalog once. The card, stats drawer and playlists share a snapshot.
+void apply_lobby_history(std::vector<LobbyDrillEntry>& entries,
+                         const std::vector<DrillHistory::RunSummary>& runs)
+{
+    std::unordered_map<std::string_view, LobbyDrillEntry*> by_code;
+    by_code.reserve(entries.size());
+    for (auto& entry : entries) {
+        entry.timeBased = entry.type == "moment";
+        entry.lastRunId = 0;
+        entry.bestTime.reset();
+        entry.bestScore.reset();
+        entry.bestDisplay.clear();
+        by_code.emplace(entry.code, &entry);
+    }
+    for (const auto& run : runs) {
+        const auto it = by_code.find(run.drill);
+        if (it == by_code.end()) continue;
+        auto& entry = *it->second;
+        entry.lastRunId = std::max(entry.lastRunId, run.id);
+        const auto value = run.value(entry.timeBased);
+        if (!value) continue;
+        auto& best = entry.timeBased ? entry.bestTime : entry.bestScore;
+        if (!best || (entry.timeBased ? *value < *best : *value > *best)) best = value;
+    }
+}
+
+std::vector<DrillHistory::RunSummary> recent_lobby_runs(
+    const LobbyDrillEntry& entry, const std::vector<DrillHistory::RunSummary>& runs,
+    std::size_t limit)
+{
+    // all_runs() is chronological. Filter before limiting so failed attempts
+    // do not displace completed runs from a timed chart.
+    std::vector<DrillHistory::RunSummary> recent;
+    recent.reserve(std::min(limit, runs.size()));
+    for (auto it = runs.rbegin(); it != runs.rend() && recent.size() < limit; ++it) {
+        if (it->drill == entry.code && it->value(entry.timeBased)) recent.push_back(*it);
+    }
+    std::ranges::reverse(recent);
+    return recent;
+}
+
+void toggle_lobby_favorite(const LobbyDrillGroup& group, std::vector<std::string>& favorites)
+{
+    // Favorites are displayed per group but persisted as individual drill codes.
+    const auto removed = std::erase_if(favorites, [&](const auto& code) {
+        return std::ranges::any_of(group.versions, [&](const auto& v) { return v.code == code; });
+    });
+    if (!removed && !group.code.empty()) favorites.push_back(group.code);
+}
+
 std::vector<LobbyDrillGroup> build_lobby_groups(
     const std::vector<LobbyDrillEntry>& entries,
     const std::map<std::string, std::string>& version_picks,
@@ -1191,10 +1263,9 @@ std::vector<LobbyDrillGroup> build_lobby_groups(
             g.name = normalize_lobby_title(strip_map_prefix_for_group_name(base));
             if (!entry.typeLabel.empty() && g.name.size() > entry.typeLabel.size() + 2 &&
                 lower_ascii(g.name).ends_with(lower_ascii(entry.typeLabel))) {
-                auto cut = std::string_view(g.name).substr(0, g.name.size() - entry.typeLabel.size());
-                cut = trim(cut);
+                auto cut = trim(std::string_view(g.name).substr(0, g.name.size() - entry.typeLabel.size()));
                 if (!cut.empty() && cut.back() == ',') {
-                    cut.remove_suffix(1);
+                    cut.pop_back();
                     g.name = trim(cut);
                 }
             }
@@ -1223,15 +1294,14 @@ std::vector<LobbyDrillGroup> build_lobby_groups(
             g.lastRunId = std::max(g.lastRunId, e->lastRunId);
             g.totalPlays += e->playCount;
             g.fav = g.fav || e->fav;
-            g.played = g.played || e->lastRunId > 0 || e->bestScore.has_value();
+            g.played = g.played || e->lastRunId > 0 || e->bestScore.has_value() || e->bestTime.has_value();
         }
         std::string pickedCode;
         if (const auto op = opened_picks.find(g.key); op != opened_picks.end()) {
             pickedCode = op->second;
-        } else if (g.explore) {
-            if (const auto vp = version_picks.find(g.key); vp != version_picks.end()) {
-                pickedCode = vp->second;
-            }
+        } else if (const auto vp = version_picks.find(g.key); vp != version_picks.end()) {
+            // The native lobby exposes both Easy/Hard and Play/Explore switches.
+            pickedCode = vp->second;
         }
         auto pickIt = std::ranges::find_if(g.versions, [&](const auto& v) {
             return !pickedCode.empty() && v.code == pickedCode;
@@ -1337,6 +1407,17 @@ std::vector<const LobbyDrillGroup*> filter_and_sort_groups(
     return list;
 }
 
+const LobbyDrillGroup* lobby_selection(
+    const std::vector<const LobbyDrillGroup*>& shown, std::string_view current, int step)
+{
+    if (shown.empty()) return nullptr;
+    auto it = std::ranges::find(shown, current, &LobbyDrillGroup::key);
+    if (it == shown.end()) return shown.front();
+    if (step < 0 && it != shown.begin()) --it;
+    if (step > 0 && it + 1 != shown.end()) ++it;
+    return *it;
+}
+
 std::vector<LobbyMapItem> build_lobby_map_picker(
     const std::vector<LobbyDrillGroup>& groups,
     const std::map<std::string, LobbyDrillEntry>& by_code,
@@ -1387,12 +1468,12 @@ LobbyPicks load_lobby_picks(const fs::path& file)
     LobbyPicks picks;
     const auto doc = read_json_or_null(file);
     if (!doc.is_object()) return picks;
-    picks.sel = doc.value("sel", std::string());
-    picks.map = doc.value("map", std::string());
-    picks.type = doc.value("type", std::string());
-    picks.sort = doc.value("sort", std::string("rec"));
+    picks.sel = profile_field(doc, "sel", std::string());
+    picks.map = profile_field(doc, "map", std::string());
+    picks.type = profile_field(doc, "type", std::string());
+    picks.sort = profile_field(doc, "sort", std::string("rec"));
     if (picks.sort != "rec" && picks.sort != "pop" && picks.sort != "az") picks.sort = "rec";
-    picks.only = doc.value("only", std::string());
+    picks.only = profile_field(doc, "only", std::string());
     if (picks.only != "fav" && picks.only != "new") picks.only.clear();
     if (doc.contains("ver") && doc["ver"].is_object()) {
         for (const auto& [k, v] : doc["ver"].items()) {
