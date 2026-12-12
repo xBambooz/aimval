@@ -98,6 +98,12 @@ public:
     [[nodiscard]] const std::string& mode() const { return connection_.mode; }
     [[nodiscard]] const std::string& map() const { return connection_.map; }
     [[nodiscard]] const std::string& code() const { return connection_.code; }
+    // Duel progress for Discord: phase and score (own, other) from the latest snapshot.
+    [[nodiscard]] std::optional<av::net::DuelState> duel_state() const { return client_.latest().duel; }
+    [[nodiscard]] std::string opponent_label() const
+    {
+        return !opponent_name_.empty() ? opponent_name_ : connection_.bot ? "Bot" : std::string{};
+    }
     [[nodiscard]] const std::string& weapon() const { return loadout_.weapon().id; }
     [[nodiscard]] std::string_view start_weapon() const { return loadout_.start_weapon(); }
     [[nodiscard]] std::string_view slot_weapon(int slot) const;

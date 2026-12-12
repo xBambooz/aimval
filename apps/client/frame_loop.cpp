@@ -1899,6 +1899,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (online) {
                     place.kind = online->mode() == "arena" ? discord::Place::Kind::arena : discord::Place::Kind::duel;
                     place.name = online->map();
+                    if (place.kind == discord::Place::Kind::duel) {
+                        place.opponent = online->opponent_label();
+                        if (const auto duel = online->duel_state()) {
+                            if (!duel->map.empty()) place.name = duel->map;
+                            place.waiting = duel->phase == av::net::DuelPhase::waiting && duel->round == 0;
+                            if (duel->round != 0) {
+                                place.score = std::pair{duel->score[duel->slot], duel->score[1 - duel->slot]};
+                            }
+                        }
+                    }
                 } else if (drill) {
                     place.kind = discord::Place::Kind::drill;
                     place.name = menus->selected().name;

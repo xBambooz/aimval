@@ -46,6 +46,20 @@ TEST_CASE("Discord SET_ACTIVITY names the mode, the elapsed start and the logo")
     CHECK_FALSE(nlohmann::json::parse(activity_payload(1, "2", std::nullopt))["args"].contains("activity"));
 }
 
+TEST_CASE("Discord duel state shows the score and opponent")
+{
+    Place duel{Place::Kind::duel, "bind"};
+    duel.waiting = true;
+    CHECK(describe(duel, 0).state == "Waiting for opponent");
+    duel.waiting = false;
+    duel.opponent = "Bot";
+    CHECK(describe(duel, 0).state == "vs Bot");
+    duel.score = std::pair{7u, 5u};
+    CHECK(describe(duel, 0).state == "7 - 5 vs Bot");
+    CHECK(nlohmann::json::parse(activity_payload(1, "3", describe(duel, 0)))["args"]["activity"]["state"] == "7 - 5 vs Bot");
+    CHECK(describe({Place::Kind::drill, "Gridshot"}, 0).state.empty());
+}
+
 TEST_CASE("Discord presence stays silent without an Application ID")
 {
     Presence presence{""};
