@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ability_screen_fx.hpp"
 #include "player_settings.hpp"
 #include "shot_error_graph.hpp"
 #include "angle_aids.hpp"
@@ -183,6 +184,8 @@ struct IngameHudData {
     int iso_orbs{};
     double iso_orb_soonest_seconds{};
     bool iso_shield{};
+    // Tailwind, Dismiss, Devour and Iso shield edges, drawn under the HUD.
+    AbilityScreenFxInput screen_fx;
 
     // Top to bottom: melee, secondary, primary (empty slots omitted).
     std::vector<WeaponSlotHud> weapons;

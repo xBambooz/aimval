@@ -1765,6 +1765,42 @@ SessionPresentation DrillSession::presentation() const
             h.iso_orb_soonest_seconds = std::max(0.0, soonest);
         }
     }
+    {
+        // Ability screen edges (openVaim screen-fx-v1, reyna-display.mjs and iso-display.mjs).
+        auto& fx = h.screen_fx;
+        const auto now_tick = static_cast<std::int64_t>(r.tick());
+        const auto since = [now_tick](std::int64_t at) {
+            return at < 0 ? -1.f
+                          : static_cast<float>(static_cast<double>(now_tick - at) * av::sim::tick_seconds);
+        };
+        fx.enabled = av.enabled;
+        fx.time = static_cast<float>(r.result().time);
+        if (av.agent == av::sim::AgentId::jett) {
+            fx.jett_phase = as.tailwindPhase;
+            fx.jett_phase_seconds = std::max(0.f, since(as.tailwindSince));
+            fx.jett_dir_x = static_cast<float>(as.tailwindDirX);
+            fx.jett_dir_z = static_cast<float>(as.tailwindDirZ);
+            fx.jett_yaw = static_cast<float>(r.player().view.yaw);
+        } else if (av.agent == av::sim::AgentId::reyna) {
+            if (av.reynaDismissing && as.reyna.dismissAt >= 0) {
+                fx.reyna_dismiss = std::min(1.f, std::max(0.f, since(as.reyna.dismissAt)) / .08f) *
+                                   std::min(1.f, static_cast<float>(av.reynaDismissSeconds) / .15f);
+            }
+            if (as.reyna.healUntil > now_tick) {
+                fx.reyna_devour = std::clamp(
+                    static_cast<float>(static_cast<double>(as.reyna.healUntil - now_tick) *
+                                       av::sim::tick_seconds) / .2f, 0.f, 1.f);
+            }
+        } else if (av.agent == av::sim::AgentId::iso) {
+            fx.iso_shield = av.isoShield ? 1.f : 0.f;
+            if (const float t = since(as.iso.shieldAt); t >= 0.f && t < .45f) {
+                fx.iso_form = (1.f - t / .45f) * (1.f - t / .45f);
+            }
+            if (const float t = since(as.iso.breakAt); t >= 0.f && t < .35f) {
+                fx.iso_break = (1.f - t / .35f) * (1.f - t / .35f);
+            }
+        }
+    }
     const bool show_minimap_order = route_session_ && route_session_->ready() &&
         angle_aids_.kill_order && !result().complete && !result().playerDied;
     write_minimap_markers(h.markers, show_minimap_order);
