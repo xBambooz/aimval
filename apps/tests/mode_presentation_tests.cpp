@@ -989,6 +989,107 @@ TEST_CASE("D7 shot confirmation preserves the predicted tracer and corrects the 
     CHECK(effects.bursts().front().headshot);
 }
 
+TEST_CASE("D7 online tracer selection advances once per shot id")
+{
+    const av::net::ShotEvent base{5, 1, 1, {0, 0, 0}, {0, 0, -1}, {0, 0, -4}, {0, 0, 1}, 5, true};
+
+    SUBCASE("pellets reuse the decision and cycle index but keep their own endpoint and alpha")
+    {
+        DrillShotEffects effects;
+        effects.add_authoritative(base, .01, false);
+        auto sibling = base;
+        sibling.impact = {1, 0, -4};
+        effects.add_authoritative(sibling, .01, false);
+        REQUIRE(effects.tracers().size() == 2);
+        CHECK(effects.tracers()[0].end.x == doctest::Approx(0));
+        CHECK(effects.tracers()[1].end.x == doctest::Approx(1));
+        const auto& style = *effects.tracer_catalog().enemy_style();
+        for (const auto& tracer : effects.tracers()) {
+            const float alpha = TracerCatalog::start_alpha(style, tracer.id) *
+                static_cast<float>(TracerCatalog::intensity(style, 0));
+            CHECK(tracer.alpha_scale == doctest::Approx(alpha));
+        }
+        // The next shot moves the cycle on by one.
+        auto next = base;
+        next.shot = 6;
+        effects.add_authoritative(next, .02, false);
+        REQUIRE(effects.tracers().size() == 3);
+        const auto& last = effects.tracers().back();
+        CHECK(last.alpha_scale == doctest::Approx(
+            TracerCatalog::start_alpha(style, last.id) *
+            static_cast<float>(TracerCatalog::intensity(style, 1))));
+    }
+
+    SUBCASE("custom frequency advances once per shot and resets")
+    {
+        TracerSettings settings;
+        settings.custom = true;
+        settings.enemy.enabled = true;
+        settings.enemy.random = false;
+        settings.enemy.frequency = 2;
+        DrillShotEffects effects;
+        effects.set_tracer_settings(settings);
+        // Shot 5 is selected at count 0; its siblings reuse the decision.
+        effects.add_authoritative(base, .01, false);
+        effects.add_authoritative(base, .01, false);
+        effects.add_authoritative(base, .01, false);
+        CHECK(effects.tracers().size() == 3);
+        // Contact-only wall events never advance.
+        auto hole = base;
+        hole.contactOnly = true;
+        effects.add_authoritative(hole, .01, false);
+        CHECK(effects.tracers().size() == 3);
+        // Shot 6 lands on count 1 and is skipped.
+        auto next = base;
+        next.shot = 6;
+        effects.add_authoritative(next, .02, false);
+        CHECK(effects.tracers().size() == 3);
+        // Shot 7 lands on count 2 and draws, advancing once for both pellets.
+        next.shot = 7;
+        effects.add_authoritative(next, .03, false);
+        effects.add_authoritative(next, .03, false);
+        CHECK(effects.tracers().size() == 5);
+        // A settings refresh drops the cached decision; the counter stays at 3.
+        effects.set_tracer_settings(settings);
+        effects.add_authoritative(next, .04, false);
+        CHECK(effects.tracers().size() == 5);
+        // Clear resets the counters, so shot 5 selects again.
+        effects.clear();
+        effects.add_authoritative(base, .05, false);
+        CHECK(effects.tracers().size() == 1);
+    }
+
+    SUBCASE("zero shot id is never cached")
+    {
+        DrillShotEffects effects;
+        auto shot = base;
+        shot.shot = 0;
+        effects.add_authoritative(shot, .01, false);
+        effects.add_authoritative(shot, .02, false);
+        REQUIRE(effects.tracers().size() == 2);
+        const auto& style = *effects.tracer_catalog().enemy_style();
+        for (std::size_t i = 0; i < effects.tracers().size(); ++i) {
+            const auto& tracer = effects.tracers()[i];
+            const float alpha = TracerCatalog::start_alpha(style, tracer.id) *
+                static_cast<float>(TracerCatalog::intensity(style, static_cast<std::uint32_t>(i)));
+            CHECK(tracer.alpha_scale == doctest::Approx(alpha));
+        }
+    }
+
+    SUBCASE("missed own prediction uses the local weapon style and predictions do not draw")
+    {
+        DrillShotEffects effects;
+        const av::net::ShotEvent own{9, 0, 1, {0, 0, 0}, {0, 0, -1}, {}, {}, 0, false};
+        effects.add_authoritative(own, .01, true, false, "vandal");
+        CHECK(effects.tracers().empty());
+        effects.add_authoritative(own, .02, false, false, "vandal");
+        REQUIRE(effects.tracers().size() == 1);
+        CHECK(effects.tracers().front().shooter == 0);
+        REQUIRE(effects.tracers().front().style != nullptr);
+        CHECK(effects.tracers().front().style->id == "tracer-1p");
+    }
+}
+
 TEST_CASE("D9 both Duel clients route positioned audio over loopback")
 {
     using namespace av::net;

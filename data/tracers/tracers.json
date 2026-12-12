@@ -801,8 +801,8 @@
           ]
         ]
       ],
-      "depth_test": false,
-      "evidence": "Tracer_3P_VFX system and Tracer3P_MI exports",
+      "depth_test": true,
+      "evidence": "Tracer_3P_VFX system and Tracer3P_MI exports (depth fade enabled, parent has no depth-disable override)",
       "id": "tracer-3p",
       "intensity_cycle": [
         1.0
