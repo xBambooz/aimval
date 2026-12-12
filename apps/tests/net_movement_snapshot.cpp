@@ -105,7 +105,7 @@ TEST_CASE("Two full player deltas pack the largest event burst across the UDP bu
 
     reader = Reader(payload);
     Tick tick = 0;
-    std::uint64_t baseline = 0, mask = 0;
+    std::uint64_t baseline = 0, mask = 0, mask_high = 0;
     std::uint32_t generation = 0;
     std::uint8_t flags = 0;
     REQUIRE(reader.get(tick));
@@ -113,8 +113,10 @@ TEST_CASE("Two full player deltas pack the largest event burst across the UDP bu
     REQUIRE(reader.get(generation));
     REQUIRE(reader.get(flags));
     REQUIRE(read_events(reader, tick, generation, batch));
+    // AV20: two mask words cover both players' fields (rope state widened the player).
     REQUIRE(reader.get(mask));
-    CHECK(std::popcount(mask) == 60);
+    REQUIRE(reader.get(mask_high));
+    CHECK(std::popcount(mask) + std::popcount(mask_high) == 60);
 }
 
 TEST_CASE("Duel result round trips D13 first shot and zone stats")
