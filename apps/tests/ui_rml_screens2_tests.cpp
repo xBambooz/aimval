@@ -377,7 +377,7 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
         picker->Close();
     }
     verify_doc("ui/screens/lobby.rml", {"brand-title", "nav-collection", "nav-settings",
-                                        "ml-scene-img", "ml-scene-img-next", "ml-scene-head",
+                                        "ml-scene", "ml-scene-head",
                                         "ml-stats-scrim"});
     verify_doc("ui/screens/pause.rml", {"pause-title", "btn-agent", "btn-settings"});
     verify_doc("ui/screens/match_overlay.rml",

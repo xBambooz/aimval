@@ -55,25 +55,6 @@ bool lobby_animations_enabled()
     return enabled;
 }
 
-// The picker scene art is 1660x1020. Scale it to cover the area right of the fan (screen width
-// minus 260, height minus the 64 px top bar) and crop the overflow at the right and bottom, so
-// it reaches the right edge at any window size without stretching.
-void fit_scene_image(Rml::Element* image)
-{
-    constexpr float art_w = 1660.f, art_h = 1020.f, fan_w = 260.f, bar_h = 64.f;
-    auto* context = image ? image->GetContext() : nullptr;
-    if (!context) return;
-    const auto size = context->GetDimensions();
-    if (size.x <= 1 || size.y <= 1) return;
-    const float area_w = std::max(1.f, float(size.x) - fan_w);
-    const float area_h = std::max(1.f, float(size.y) - bar_h);
-    const float scale = std::max(area_w / art_w, area_h / art_h);
-    const auto width = std::format("{:.0f}px", art_w * scale);
-    const auto height = std::format("{:.0f}px", art_h * scale);
-    if (image->GetProperty<Rml::String>("width") != width) image->SetProperty("width", width);
-    if (image->GetProperty<Rml::String>("height") != height) image->SetProperty("height", height);
-}
-
 namespace fs = std::filesystem;
 
 class PlaylistArc : public Rml::Element {
@@ -140,6 +121,94 @@ public:
         }
         auto geometry = GetRenderManager()->MakeGeometry(std::move(mesh));
         geometry.Render(GetAbsoluteOffset());
+    }
+};
+
+// The picker scene used to be two <img> layers, so the opaque overlay covered
+// the side and stage on its first frame. RmlUi has no clip-path in this build,
+// so the scene quad carries the picker's diagonal itself: everything right of
+// the red edge is painted and the lobby stays visible to its left, and the wipe
+// reverses along the same line when the picker closes.
+class SlantScene : public Rml::Element {
+public:
+    explicit SlantScene(const Rml::String& tag) : Element(tag) {}
+
+    void OnRender() override
+    {
+        const float wipe = std::clamp(GetAttribute("wipe", 0.0f), 0.0f, 1.0f);
+        const float width = GetClientWidth();
+        const float height = GetClientHeight();
+        if (wipe <= 0.0f || width < 2.0f || height < 2.0f) return;
+
+        const auto line = lobby_motion::reveal_line(wipe, width);
+        const float top = static_cast<float>(line.top);
+        const float bottom = static_cast<float>(line.bottom);
+        if (bottom >= width) return;
+
+        // Same cover crop as the old `.ml-scene-img` element.
+        constexpr float art_w = 1660.0f, art_h = 1020.0f, fan_w = 260.0f;
+        const float scale = std::max((width - fan_w) / art_w, height / art_h);
+        const float img_w = art_w * std::max(0.01f, scale);
+        const float img_h = art_h * std::max(0.01f, scale);
+
+        // Shade under the artwork matches es-bg, so a late or missing texture
+        // still reads as the picker instead of the old stage showing through.
+        Rml::Mesh cover;
+        const Rml::ColourbPremultiplied shade{9, 11, 15, 255};
+        AddQuad(cover,
+            {std::clamp(top, 0.0f, width), 0.0f, 0.0f, 0.0f},
+            {width, 0.0f, 0.0f, 0.0f},
+            {width, height, 0.0f, 0.0f},
+            {std::clamp(bottom, 0.0f, width), height, 0.0f, 0.0f},
+            shade);
+        GetRenderManager()->MakeGeometry(std::move(cover)).Render(GetAbsoluteOffset());
+
+        DrawLayer("base", 1.0f, top, bottom, width, height, img_w, img_h, fan_w);
+        const float fade = std::clamp(GetAttribute("fade", 0.0f), 0.0f, 1.0f);
+        if (fade > 0.0f)
+            DrawLayer("next", fade, top, bottom, width, height, img_w, img_h, fan_w);
+    }
+
+private:
+    struct Corner {
+        float x{};
+        float y{};
+        float u{};
+        float v{};
+    };
+
+    static void AddQuad(Rml::Mesh& mesh, Corner a, Corner b, Corner c, Corner d,
+                        Rml::ColourbPremultiplied colour)
+    {
+        const int base = static_cast<int>(mesh.vertices.size());
+        for (const Corner& p : {a, b, c, d})
+            mesh.vertices.push_back({{p.x, p.y}, colour, {p.u, p.v}});
+        mesh.indices.insert(mesh.indices.end(),
+            {base, base + 1, base + 2, base, base + 2, base + 3});
+    }
+
+    void DrawLayer(const char* attribute, float alpha, float top, float bottom,
+                   float width, float height, float img_w, float img_h, float img_x)
+    {
+        const Rml::String src = GetAttribute<Rml::String>(attribute, "");
+        if (src.empty()) return;
+        const float left = std::clamp(img_x, 0.0f, width);
+        if (img_w <= left) return;
+        Rml::Texture texture = GetRenderManager()->LoadTexture(src);
+        if (!texture) return;
+        const auto channel = static_cast<Rml::byte>(
+            std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+        const Rml::ColourbPremultiplied tint{channel, channel, channel, channel};
+        const float x_top = std::max(top, left);
+        const float x_bottom = std::max(bottom, left);
+        Rml::Mesh mesh;
+        AddQuad(mesh,
+            {x_top, 0.0f, (x_top - left) / img_w, 0.0f},
+            {width, 0.0f, (width - left) / img_w, 0.0f},
+            {width, height, (width - left) / img_w, height / img_h},
+            {x_bottom, height, (x_bottom - left) / img_w, height / img_h},
+            tint);
+        GetRenderManager()->MakeGeometry(std::move(mesh)).Render(GetAbsoluteOffset(), texture);
     }
 };
 
@@ -600,8 +669,10 @@ void PlayerScreens::ensure_playlist_elements_registered()
     static bool registered = [] {
         static Rml::ElementInstancerGeneric<PlaylistArc> arc_instancer;
         static Rml::ElementInstancerGeneric<PlaylistDashedBorder> dashed_instancer;
+        static Rml::ElementInstancerGeneric<SlantScene> scene_instancer;
         Rml::Factory::RegisterElementInstancer("playlistarc", &arc_instancer);
         Rml::Factory::RegisterElementInstancer("playlistdashed", &dashed_instancer);
+        Rml::Factory::RegisterElementInstancer("slantscene", &scene_instancer);
         return true;
     }();
     (void)registered;
@@ -968,11 +1039,9 @@ void PlayerScreens::pump_lobby_scene(double now)
     const std::string& target = lobby_scene_queue_.wanted_id();
     if (!target.empty() && target == lobby_scene_shown_) {
         if (!lobby_scene_next_id_.empty()) {
-            if (auto* next = document_->GetElementById("ml-scene-img-next")) {
-                next->SetProperty("opacity", "0");
-            }
-            if (auto* base = document_->GetElementById("ml-scene-img")) {
-                base->SetProperty("opacity", "1");
+            if (auto* scene = document_->GetElementById("ml-scene")) {
+                scene->SetAttribute("next", Rml::String());
+                scene->SetAttribute("fade", 0.0f);
             }
             lobby_scene_next_id_.clear();
             lobby_scene_next_src_.clear();
@@ -998,35 +1067,27 @@ void PlayerScreens::pump_lobby_scene(double now)
 void PlayerScreens::show_lobby_scene(std::string id, std::string src, double now)
 {
     if (src.empty()) return;
-    auto* base = document_->GetElementById("ml-scene-img");
-    auto* next = document_->GetElementById("ml-scene-img-next");
-    if (!base) return;
+    auto* scene = document_->GetElementById("ml-scene");
+    if (!scene) return;
     if (lobby_scene_shown_ == id && lobby_scene_next_id_.empty()) return;
     if (id == lobby_scene_next_id_) return;
 
     if (lobby_scene_shown_.empty()) {
-        base->SetAttribute("src", "/" + src);
-        fit_scene_image(base);
-        base->SetProperty("visibility", "visible");
-        base->SetProperty("opacity", "1");
+        scene->SetAttribute("base", "/" + src);
+        scene->SetAttribute("next", Rml::String());
+        scene->SetAttribute("fade", 0.0f);
         lobby_scene_shown_ = id;
     } else {
         // Finish an in-flight blend on the base layer before starting the next one so
         // a rapid sequence never leaves the two layers out of sync.
         if (!lobby_scene_next_id_.empty()) {
-            base->SetAttribute("src", "/" + lobby_scene_next_src_);
-            fit_scene_image(base);
-            base->SetProperty("opacity", "1");
+            scene->SetAttribute("base", "/" + lobby_scene_next_src_);
             lobby_scene_shown_ = lobby_scene_next_id_;
         }
         lobby_scene_next_id_ = id;
         lobby_scene_next_src_ = src;
-        if (next) {
-            next->SetAttribute("src", "/" + src);
-            fit_scene_image(next);
-            next->SetProperty("visibility", "visible");
-            next->SetProperty("opacity", "0");
-        }
+        scene->SetAttribute("next", "/" + src);
+        scene->SetAttribute("fade", 0.0f);
         lobby_scene_fade_.set(now, 0.0);
         lobby_scene_fade_.retarget(now, 1.0,
             lobby_motion_enabled_ ? lobby_motion::preview_fade : 0.0,
@@ -1123,7 +1184,6 @@ void PlayerScreens::update_lobby_motion(double now)
     const double wipe = lobby_wipe_.value(now, lobby_motion::wipe_ease);
     if (auto* picker = document_->GetElementById("ml-picker")) {
         toggle_hidden(picker, !(open || lobby_picker_visible_));
-        picker->SetClass("es-bg", !lobby_scene_shown_.empty());
         picker->SetProperty("pointer-events", lobby_picker_closing_ ? "none" : "auto");
     }
     if (auto* fan = document_->GetElementById("ml-fan")) {
@@ -1188,23 +1248,20 @@ void PlayerScreens::update_lobby_motion(double now)
     // reach the screen; a completion that is no longer wanted is dropped.
     pump_lobby_scene(now);
 
-    if (auto* base = document_->GetElementById("ml-scene-img")) {
-        if (auto* next = document_->GetElementById("ml-scene-img-next")) {
-            if (!lobby_scene_next_id_.empty()) {
-                const double fade = lobby_scene_fade_.value(now, lobby_motion::linear);
-                next->SetProperty("opacity", std::format("{:.3f}", fade));
-                // Keep the opaque base under the incoming layer to avoid a dark midpoint.
-                if (!lobby_scene_fade_.moving(now)) {
-                    base->SetAttribute("src", "/" + lobby_scene_next_src_);
-                    fit_scene_image(base);
-                    base->SetProperty("visibility", "visible");
-                    base->SetProperty("opacity", "1");
-                    next->SetProperty("opacity", "0");
-                    lobby_scene_shown_ = lobby_scene_next_id_;
-                    lobby_scene_next_id_.clear();
-                    lobby_scene_next_src_.clear();
-                    lobby_scene_fade_.set(now, 0.0);
-                }
+    if (auto* scene = document_->GetElementById("ml-scene")) {
+        scene->SetAttribute("wipe", static_cast<float>(wipe));
+        if (!lobby_scene_next_id_.empty()) {
+            const double fade = lobby_scene_fade_.value(now, lobby_motion::linear);
+            scene->SetAttribute("fade", static_cast<float>(fade));
+            // Keep the opaque base under the incoming layer to avoid a dark midpoint.
+            if (!lobby_scene_fade_.moving(now)) {
+                scene->SetAttribute("base", "/" + lobby_scene_next_src_);
+                scene->SetAttribute("next", Rml::String());
+                scene->SetAttribute("fade", 0.0f);
+                lobby_scene_shown_ = lobby_scene_next_id_;
+                lobby_scene_next_id_.clear();
+                lobby_scene_next_src_.clear();
+                lobby_scene_fade_.set(now, 0.0);
             }
         }
     }
@@ -1254,13 +1311,6 @@ void PlayerScreens::update_lobby_motion(double now)
         const double fade = lobby_nav_fade_.value(now, lobby_motion::linear);
         list->SetProperty("opacity", std::format("{:.3f}", fade));
     }
-}
-
-void PlayerScreens::fit_lobby_scene()
-{
-    // The context is resized after the screen builds, so refit every frame.
-    fit_scene_image(document_->GetElementById("ml-scene-img"));
-    fit_scene_image(document_->GetElementById("ml-scene-img-next"));
 }
 
 void PlayerScreens::update_lobby()

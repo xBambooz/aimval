@@ -783,17 +783,16 @@
     display: none;
 }
 
-.ml-scene-img {
+/* The picker scene reveals along the red diagonal instead of switching at once.
+   SlantScene draws the covered side and stage away under the wipe line. */
+.ml-scene {
     position: absolute;
     top: 0;
-    left: 260px;
-    width: 1660px;
-    height: 1020px;
-    visibility: hidden;
-}
-
-.ml-scene-next {
-    opacity: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: block;
+    pointer-events: none;
 }
 
 .ml-fan {
