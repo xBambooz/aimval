@@ -7,6 +7,8 @@
 #include "../../game/screens/lobby_motion.hpp"
 
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -53,6 +55,8 @@ TEST_CASE("Hours played enforces 1800s cap, excludes incomplete runs, and seeds 
     history.append("drill-b", r2);
 
     const fs::path hours_file = dir / "hours-played.json";
+    CHECK(av::sim::load_or_seed_hours_played(hours_file, nullptr).total == 0);
+    CHECK_FALSE(fs::exists(hours_file));
     auto hours = av::sim::load_or_seed_hours_played(hours_file, &history);
     CHECK(hours.total == doctest::Approx(1845.0));
     CHECK(hours.codes.at("drill-a") == doctest::Approx(45.0));
@@ -81,6 +85,48 @@ TEST_CASE("Hours played enforces 1800s cap, excludes incomplete runs, and seeds 
     CHECK(av::sim::format_hours_played(30.0) == "<1 min");
     CHECK(av::sim::format_hours_played(900.0) == "15 min");
     CHECK(av::sim::format_hours_played(5400.0) == "1.5 h");
+}
+
+TEST_CASE("Lobby restores valid preferences alongside mistyped or out-of-range values")
+{
+    using namespace av::sim;
+    const auto dir = lobby_scratch("partial-settings");
+    const auto file = dir / "preferences.json";
+    std::ofstream(file) << R"({"map":"Ascent","only":null,"sort":42,"type":{},"sel":false})";
+    const auto picks = load_lobby_picks(file);
+    CHECK(picks.map == "Ascent");
+    CHECK(picks.sort == "rec");
+    CHECK(picks.only.empty());
+    CHECK(picks.type.empty());
+    CHECK(picks.sel.empty());
+    std::ofstream(file) << R"({"d":{"seconds":4294967356,"heads":true,"trBots":4,"trMove":"smooth"}})";
+    const auto tweaks = load_drill_tweaks(file);
+    REQUIRE(tweaks.contains("d"));
+    CHECK(tweaks.at("d").seconds == 0);
+    CHECK(tweaks.at("d").heads);
+    CHECK(tweaks.at("d").trBots.empty());
+    CHECK(tweaks.at("d").trMove == "smooth");
+    std::ofstream(file) << R"({"a17a005000000110":{"mirror":true,"bots":3.5}})";
+    const auto rush = load_aim_rush_picks(file);
+    REQUIRE(rush.contains("a17a005000000110"));
+    CHECK(rush.at("a17a005000000110").mirror);
+    CHECK(rush.at("a17a005000000110").bots == 5);
+    std::ofstream(file) << R"({"total":124.5,"lastRunId":"legacy"})";
+    const auto hours = load_or_seed_hours_played(file, nullptr);
+    CHECK(hours.total == 124.5);
+    CHECK(hours.lastRunId == 0);
+    std::ofstream(file) << R"({"v":null,"projects":{}})";
+    CHECK(load_drill_loadouts(file).empty());
+}
+
+TEST_CASE("Lobby never removes a destination when atomic replacement fails")
+{
+    const auto dir = lobby_scratch("replace-error");
+    const auto destination = dir / "occupied.json";
+    fs::create_directory(destination);
+    CHECK_THROWS(av::sim::save_lobby_picks(destination, {}));
+    CHECK(fs::is_directory(destination));
+    CHECK_FALSE(fs::exists(dir / "occupied.json.tmp"));
 }
 
 TEST_CASE("Drill tweaks round trip storage and apply cleanly to SceneDoc")
@@ -120,6 +166,68 @@ TEST_CASE("Drill tweaks round trip storage and apply cleanly to SceneDoc")
     CHECK(av::sim::heads_allowed(drill.doc, "Aim Rush - Layout 1"));
     CHECK(av::sim::heads_allowed(drill.doc, "Aim Reflex Rush"));
     CHECK_FALSE(av::sim::heads_allowed(drill.doc, "Ascent A Main"));
+}
+
+TEST_CASE("Lobby scores Aim Rush by points and moments by completed times only")
+{
+    using namespace av::sim;
+    std::vector<LobbyDrillEntry> entries(3);
+    entries[0].code = "a17a005000000110";
+    entries[0].type = "hold";
+    entries[0].fullName = "Aim Rush - Layout 1";
+    entries[1].code = "d91e59534def4218";
+    entries[1].type = "moment";
+    entries[1].fullName = "Ascent HOLD A SITE";
+    entries[2].code = "custom";
+    entries[2].type = "aim";
+    entries[2].fullName = "Clear The Site";
+
+    const std::vector<DrillHistory::RunSummary> runs{
+        {1, entries[0].code, "gold", 320, 150, "", "died"},
+        {2, entries[0].code, "gold", 220, 50, "", "time"},
+        {3, entries[1].code, "gold", 200, 12, "", "cleared"},
+        {4, entries[1].code, "gold", 300, 16, "", "cleared"},
+        {5, entries[1].code, "gold", 500, 1, "", "died"},
+        {6, entries[1].code, "gold", 600, 2, "", "time"},
+        {7, entries[2].code, "gold", 0, 20, "", "time"},
+        {8, entries[1].code, "gold", 0, std::numeric_limits<double>::infinity(), "", "cleared"},
+        {9, "removed", "gold", 900, 1, "", "cleared"}
+    };
+    apply_lobby_history(entries, runs);
+    CHECK_FALSE(entries[0].timeBased);
+    CHECK(entries[0].bestScore == 320);
+    CHECK(entries[1].timeBased);
+    CHECK(entries[1].bestTime == 12);
+    CHECK(entries[1].lastRunId == 8);
+    CHECK_FALSE(entries[2].timeBased);
+    CHECK(entries[2].bestScore == 0);
+    const auto recent = recent_lobby_runs(entries[1], runs);
+    REQUIRE(recent.size() == 2);
+    CHECK(recent.front().id == 3);
+    CHECK(recent.back().id == 4);
+    const auto last = recent_lobby_runs(entries[1], runs, 1);
+    REQUIRE(last.size() == 1);
+    CHECK(last.front().id == 4);
+    CHECK(recent_lobby_runs(entries[1], runs, 0).empty());
+
+    apply_lobby_history(entries, {runs[4]});
+    CHECK_FALSE(entries[1].bestTime);
+    CHECK(entries[1].lastRunId == 5);
+    CHECK_FALSE(entries[0].bestScore);
+}
+
+TEST_CASE("Lobby titles keep their storage when stripping type labels and pre-aim suffixes")
+{
+    av::sim::LobbyDrillEntry a, b;
+    a.code = "a";
+    a.fullName = "Ascent - Long route through the courtyard, Angle holding";
+    a.typeLabel = "Angle holding";
+    b.code = "b";
+    b.fullName = "Mid pre-aim (left)";
+    const auto groups = av::sim::build_lobby_groups({a, b}, {});
+    REQUIRE(groups.size() == 2);
+    CHECK(groups.front().name == "Long route through the courtyard");
+    CHECK(groups.back().name == "Mid (left)");
 }
 
 TEST_CASE("Lobby grouping, filtering per tab, and map picker ordering match openVaim")
@@ -172,6 +280,19 @@ TEST_CASE("Lobby grouping, filtering per tab, and map picker ordering match open
     CHECK(groups[0].versions[0].label == "Easy");
     CHECK(groups[0].versions[1].label == "Hard");
 
+    const auto& key = groups[0].key;
+    const auto switched = av::sim::build_lobby_groups(entries, {{key, "ascent-hard"}});
+    REQUIRE(switched.size() == 2);
+    REQUIRE(switched[0].code == "ascent-hard");
+    std::vector<std::string> favorites{"bonsai-hold", "ascent-easy"};
+    av::sim::toggle_lobby_favorite(switched[0], favorites);
+    CHECK(favorites == std::vector<std::string>{"bonsai-hold"});
+    av::sim::toggle_lobby_favorite(switched[0], favorites);
+    CHECK(favorites == std::vector<std::string>{"bonsai-hold", "ascent-hard"});
+    favorites.push_back("ascent-easy");
+    av::sim::toggle_lobby_favorite(switched[0], favorites);
+    CHECK(favorites == std::vector<std::string>{"bonsai-hold"});
+
     const auto ascent_tabs = av::sim::lobby_tabs_for_map(groups, by_code, "Ascent");
     REQUIRE(ascent_tabs.size() == 1);
     CHECK(ascent_tabs[0] == "Pre-aim");
@@ -186,6 +307,19 @@ TEST_CASE("Lobby grouping, filtering per tab, and map picker ordering match open
     const auto only_fav = av::sim::filter_and_sort_groups(groups, by_code, "", "", "fav", "rec", "");
     REQUIRE(only_fav.size() == 1);
     CHECK(only_fav[0]->code == "bonsai-hold");
+
+    // A pending keystroke can change the results before the next frame is drawn.
+    const auto both = av::sim::filter_and_sort_groups(groups, by_code, "", "", "", "rec", "");
+    REQUIRE(both.size() == 2);
+    CHECK(av::sim::lobby_selection(both, both[0]->key, 1) == both[1]);
+    CHECK(av::sim::lobby_selection(both, both[1]->key, 1) == both[1]);
+    CHECK(av::sim::lobby_selection(both, both[1]->key, -1) == both[0]);
+    CHECK(av::sim::lobby_selection(both, both[0]->key, -1) == both[0]);
+    CHECK(av::sim::lobby_selection(both, "deleted", 1) == both[0]);
+    CHECK(av::sim::lobby_selection(only_fav, key) == only_fav[0]);
+    const auto none = av::sim::filter_and_sort_groups(groups, by_code, "", "", "", "rec", "no such drill");
+    CHECK(av::sim::lobby_selection(none, key) == nullptr);
+    CHECK(av::sim::lobby_selection(none, key, 1) == nullptr);
 
     const auto picker = av::sim::build_lobby_map_picker(groups, by_code, true, 3);
     REQUIRE(picker.size() == 5);

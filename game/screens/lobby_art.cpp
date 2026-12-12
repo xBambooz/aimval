@@ -223,7 +223,8 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
 {
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
-    const fs::path temp = path.string() + ".tmp";
+    auto temp = path;
+    temp += L".tmp";
 
     std::vector<std::uint8_t> bgra(rgba.size());
     for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
@@ -266,11 +267,7 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
     }
     if (ok) {
         fs::rename(temp, path, ec);
-        if (ec) {
-            fs::remove(path, ec);
-            fs::rename(temp, path, ec);
-        }
-        return !ec;
+        if (!ec) return true;
     }
     fs::remove(temp, ec);
     return false;
@@ -287,14 +284,16 @@ std::optional<av::assets::Texture> load_image_from_layers(
     if (!in) {
         return std::nullopt;
     }
-    const auto size = static_cast<std::size_t>(in.tellg());
+    const auto end = in.tellg();
+    if (end <= 0) return std::nullopt;
+    const auto size = static_cast<std::size_t>(end);
     in.seekg(0);
     std::vector<std::byte> bytes(size);
     if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) {
         return std::nullopt;
     }
     try {
-        return av::assets::decode_image(bytes, resolved->string(), av::assets::ImageUsage::color);
+        return av::assets::decode_image(bytes, rel_path, av::assets::ImageUsage::color);
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -429,11 +428,19 @@ std::string ensure_drill_plan_png(
     std::uint64_t h = fnv1a_bytes(code);
     h = fnv1a_val(whole_map, h);
     if (plan.map) h = fnv1a_bytes(*plan.map, h);
-    for (const auto& s : plan.starts) h = fnv1a_val(s, h);
-    for (const auto& b : plan.boxes) h = fnv1a_val(b, h);
-    for (const auto& bot : plan.bots) {
-        for (const auto& pt : bot) h = fnv1a_val(pt, h);
-    }
+    // Group boundaries matter. One patrol and two stationary points with
+    // identical coordinates draw different previews.
+    const auto hash_list = [&](const auto& items) {
+        h = fnv1a_val(items.size(), h);
+        for (const auto& item : items) h = fnv1a_val(item, h);
+    };
+    hash_list(plan.starts);
+    hash_list(plan.boxes);
+    hash_list(plan.floor);
+    hash_list(plan.holes);
+    h = fnv1a_val(plan.spots > plan.count, h);
+    h = fnv1a_val(plan.bots.size(), h);
+    for (const auto& bot : plan.bots) hash_list(bot);
     const std::string fname = std::format("plan_{}_{:016x}.png", safe_key(code), h);
     const fs::path out = cache_dir / fname;
     if (png_signature_ok(out)) {

@@ -1836,7 +1836,7 @@ av::InputSample DrillSession::scripted_input(const PlayerSettings& player,
 }
 
 DrillResult save_drill_result(std::string_view id, const av::sim::DrillResult& result,
-                              const fs::path& history_dir)
+                              const fs::path& history_dir, bool timed)
 {
     DrillResult summary{result.time, result.score, result.hit_rate()};
     summary.kills = result.kills;
@@ -1861,8 +1861,9 @@ DrillResult save_drill_result(std::string_view id, const av::sim::DrillResult& r
     HoursPlayed hours = hours_file.empty() ? HoursPlayed{} : load_or_seed_hours_played(hours_file, &history);
     if (result.complete) {
         history.append(id, result);
+        const auto recent = history.drill_runs(id, 1);
+        if (!recent.empty()) summary.saved_run = recent.front();
         if (!hours_file.empty()) {
-            const auto recent = history.drill_runs(id, 1);
             const auto run_id = recent.empty() ? std::int64_t{0} : recent.front().id;
             std::string day;
             if (!recent.empty() && recent.front().playedAt.size() >= 10) {
@@ -1872,9 +1873,11 @@ DrillResult save_drill_result(std::string_view id, const av::sim::DrillResult& r
             save_hours_played(hours_file, hours);
         }
     }
+    summary.timed_records = timed;
+    const auto records = history.rank_bests(id, timed);
     for (std::size_t i = 0; i < rank_ids.size(); ++i) {
-        if (const auto best = history.record(id, rank_ids[i])) {
-            summary.best_scores[i] = best->score;
+        if (const auto it = records.find(rank_ids[i]); it != records.end()) {
+            summary.best_scores[i] = it->second;
         }
     }
     return summary;

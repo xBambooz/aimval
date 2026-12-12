@@ -495,6 +495,6 @@ private:
 };
 
 DrillResult save_drill_result(std::string_view id, const av::sim::DrillResult&,
-                              const std::filesystem::path& history_dir);
+                              const std::filesystem::path& history_dir, bool timed = false);
 
 }

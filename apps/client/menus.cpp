@@ -31,6 +31,12 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 namespace aimval {
+
+std::string DrillResult::record_text(double value) const
+{
+    return timed_records ? std::format("{:.2f} s", value) : std::format("{:.0f}", value);
+}
+
 namespace {
 namespace theme = av::installer::theme;
 constexpr const char* ranks[]{
@@ -1610,7 +1616,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
             ImGui::TextUnformatted("Rank records");
             for (std::size_t i = 0; i < result_.best_scores.size(); ++i) {
                 if (const auto best = result_.best_scores[i]) {
-                    ImGui::Text("%s   %.0f", ranks[i], *best);
+                    ImGui::Text("%s   %s", ranks[i], result_.record_text(*best).c_str());
                 }
             }
         } else {
