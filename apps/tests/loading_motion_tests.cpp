@@ -32,3 +32,17 @@ TEST_CASE("loading sweep crosses the track in 1.1 s")
     CHECK(sweep_percent(0.55f + 1.1f, true) == doctest::Approx(65.f));
     CHECK(sweep_percent(0.4f, false) == doctest::Approx(0.f));
 }
+
+TEST_CASE("loading sweep stays inside both track edges")
+{
+    for (int ms = 0; ms <= 1100; ++ms) {
+        const auto [left, right] = visible_sweep(ms / 1000.f, true);
+        CHECK(left >= 0.f);
+        CHECK(left <= right);
+        CHECK(right <= 1.f);
+        CHECK(right - left <= .45001f);
+    }
+    CHECK(visible_sweep(.1f, true).left == 0.f);
+    CHECK(visible_sweep(.9f, true).right == 1.f);
+    CHECK(visible_sweep(.9f, false).right == doctest::Approx(.45f));
+}
