@@ -1,7 +1,10 @@
 import { createLobby } from './lobby.mjs';
+import { readFileSync } from 'node:fs';
 
 try {
+    const catalog = process.env.AIMVAL_APPROVED_CATALOG;
     const lobby = createLobby({
+        approvedHashes: catalog ? JSON.parse(readFileSync(catalog, 'utf8')).hashes : undefined,
         secret: process.env.AIMVAL_LOBBY_SECRET,
         address: process.env.AIMVAL_GAME_ADDRESS,
         gamePort: Number(process.env.AIMVAL_GAME_PORT ?? '7000'),

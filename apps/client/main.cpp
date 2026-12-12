@@ -268,7 +268,7 @@ Options parse(int argc, wchar_t** argv)
                 result.menu_capture = Screen::creator;
             } else if (value == L"online") {
                 result.menu_capture = Screen::online;
-            } else if (value == L"servers") {
+            } else if (value == L"servers" || value == L"standings" || value == L"profile") {
                 result.menu_capture = Screen::servers;
             } else if (value == L"duel-setups") {
                 result.menu_capture = Screen::duel_setups;
@@ -594,9 +594,11 @@ Options parse(int argc, wchar_t** argv)
         result.select_capture_monitor();
     }
     Menus::configure_duel_panel(result.online.lobby,
-        result.menu_capture == Screen::drills && !result.online.lobby.empty(), menu_size);
+        result.menu_capture == Screen::servers ||
+            (result.menu_capture == Screen::drills && !result.online.lobby.empty()), menu_size);
     Menus::configure_lobby_capture(
-        (menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
+        (menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
+         menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
          menu_screen_name == L"playlist-result")
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())

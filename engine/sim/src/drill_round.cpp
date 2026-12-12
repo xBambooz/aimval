@@ -1106,7 +1106,6 @@ struct DrillRound::State {
             health = std::clamp(health + abilityStep.healthGain, 0.0, std::max(cap, health));
             ability.reyna.overheal = std::max(0.0, health - 100.0);
         }
-        apply_ability_weapon(abilityStep.weapon);
         for (const auto& event : abilityStep.events) {
             abilityEvents.push_back(event);
         }

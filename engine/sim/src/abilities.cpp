@@ -1344,6 +1344,9 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
     AbilityView view;
     view.agent = state.agent;
     view.enabled = state.enabled;
+    view.updraftCharges = state.updraftCharges;
+    view.tailwindCharges = state.tailwindCharges;
+    view.cloudburstCharges = state.cloudburst.charges;
     view.tailwindPrimed = state.tailwindPhase == 2;
     view.tailwindDashing = state.tailwindPhase == 3;
     view.updraftActive = state.updraftAt >= 0

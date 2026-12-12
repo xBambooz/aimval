@@ -21,6 +21,12 @@ class CombatLoadout {
 public:
     CombatLoadout(const sim::WeaponRules& weapons, const PlayerLoadoutRules& rules);
     void reset(std::string_view weapon);
+    void equip_kit(std::string_view weapon, int ammo)
+    {
+        reset(weapon);
+        gun_.magazine = ammo;
+        gun_.equipReadyTick = static_cast<std::int64_t>(std::ceil(this->weapon().equipReadySeconds / sim::tick_seconds - 1e-9));
+    }
     // A new Duel scene: same as reset, but a weapon that stays in hand keeps its equip age, so
     // the client does not replay the equip. Returns true when the held weapon changed.
     bool rearm(std::string_view weapon);

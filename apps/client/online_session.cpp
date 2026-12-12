@@ -1,4 +1,6 @@
 #include "online_session.hpp"
+#include "observer_crosshair.hpp"
+#include "lobby_http.hpp"
 #include "combat_report.hpp"
 #include "crouch_toggle.hpp"
 #include "scroll_input.hpp"
@@ -13,7 +15,6 @@
 #include "av/net/lobby_protocol.hpp"
 
 #include <glm/geometric.hpp>
-#include <winhttp.h>
 
 #include <algorithm>
 #include <charconv>
@@ -62,142 +63,6 @@ av::net::DuelControl flag_control(av::net::DuelFlagReason reason)
     }
     return av::net::DuelControl::flagOther;
 }
-
-struct HttpClose {
-    void operator()(HINTERNET handle) const { WinHttpCloseHandle(handle); }
-};
-using Http = std::unique_ptr<void, HttpClose>;
-
-std::wstring lobby_key(const std::filesystem::path& root)
-{
-    std::string key;
-    if (const auto* key_file = _wgetenv(L"AIMVAL_LOBBY_KEY_FILE")) {
-        std::ifstream source{std::filesystem::path(key_file)};
-        if (!std::getline(source, key)) throw std::runtime_error("Could not read AimVal access key");
-    } else {
-        auto launch_settings = root.parent_path().parent_path() / "launcher.json";
-        if (root.parent_path().filename() != "versions") {
-            const auto* local = _wgetenv(L"LOCALAPPDATA");
-            if (!local) return {};
-            launch_settings = std::filesystem::path(local) / "Programs/AimVal/launcher.json";
-        }
-        if (!std::filesystem::is_regular_file(launch_settings)) return {};
-        key = av::read_json(launch_settings).value("key", std::string{});
-        if (key.empty()) return {};
-    }
-    if (key.empty() || key.size() > 32 || key.find_first_not_of(
-        "0123456789abcdefABCDEF") != key.npos) {
-        throw std::runtime_error("Invalid AimVal access key");
-    }
-    return {key.begin(), key.end()};
-}
-
-class Lobby {
-public:
-    Lobby(const std::filesystem::path& root, std::wstring_view lobby_override)
-    {
-        const auto url = lobby_url(lobby_override, _wgetenv(L"AIMVAL_LOBBY_URL"));
-        URL_COMPONENTS parts{sizeof(parts)};
-        parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
-        if (!WinHttpCrackUrl(url.c_str(), 0, ICU_REJECT_USERPWD, &parts) ||
-            !parts.dwHostNameLength || parts.dwExtraInfoLength) {
-            throw std::runtime_error("Invalid lobby URL");
-        }
-        const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
-        secure_ = parts.nScheme == INTERNET_SCHEME_HTTPS;
-        if (!secure_ && (parts.nScheme != INTERNET_SCHEME_HTTP || host != L"127.0.0.1")) {
-            throw std::runtime_error("Lobby requires HTTPS");
-        }
-        if (parts.dwUrlPathLength) path_.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
-        if (path_.ends_with(L'/')) path_.pop_back();
-        session_.reset(WinHttpOpen(L"AimVal", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-        if (!session_ || !WinHttpSetTimeouts(session_.get(), 5000, 5000, 5000, 30000)) {
-            throw std::runtime_error("Could not initialize the lobby connection");
-        }
-        connection_.reset(WinHttpConnect(session_.get(), host.c_str(), parts.nPort, 0));
-        if (!connection_) throw std::runtime_error("Could not connect to the lobby");
-        headers_ = L"Content-Type: application/json\r\n";
-        if (host == L"bambooz.dev" && secure_) {
-            const auto key = lobby_key(root);
-            if (!key.empty()) headers_ += L"X-AimVal-Key: " + key + L"\r\n";
-        }
-    }
-
-    nlohmann::json post(std::wstring_view route, const nlohmann::json& payload)
-    {
-        return exchange(route, &payload);
-    }
-
-    void check_protocols()
-    {
-        av::net::require_lobby_protocols(exchange(L"/health", nullptr));
-    }
-
-private:
-    nlohmann::json exchange(std::wstring_view route, const nlohmann::json* payload)
-    {
-        const auto path = path_ + std::wstring(route);
-        Http request(WinHttpOpenRequest(connection_.get(), payload ? L"POST" : L"GET", path.c_str(),
-            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-            secure_ ? WINHTTP_FLAG_SECURE : 0));
-        DWORD disable = WINHTTP_DISABLE_REDIRECTS;
-        auto body = payload ? payload->dump() : std::string{};
-        const auto size = static_cast<DWORD>(body.size());
-        // A cold local Debug server can take longer than 30 seconds to load collision.
-        // The lobby waits up to 240 seconds for room creation, including the map load.
-        const auto operation = payload ? payload->value("op", std::string{}) : std::string{};
-        const bool local_create = !secure_ && (route == L"/rooms" || operation == "update");
-        const bool session_action = operation == "reconnect" || operation == "finish" ||
-                                    operation == "results";
-        if (!request || !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE,
-                                          &disable, sizeof(disable)) ||
-            (local_create && !WinHttpSetTimeouts(request.get(), 5000, 5000, 5000, 245000)) ||
-            (session_action && !WinHttpSetTimeouts(request.get(), 2000, 2000, 2000, 5000)) ||
-            !WinHttpSendRequest(request.get(), headers_.c_str(), DWORD(-1),
-                                payload ? body.data() : nullptr, size, size, 0)
-            || !WinHttpReceiveResponse(request.get(), nullptr)) {
-            throw std::runtime_error(std::format("Lobby connection failed (WinHTTP {})", GetLastError()));
-        }
-        DWORD status = 0, length = sizeof(status);
-        if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &length,
-                                 WINHTTP_NO_HEADER_INDEX)) {
-            throw std::runtime_error("Invalid lobby response");
-        }
-        std::array<char, 8193> response;
-        DWORD used = 0;
-        while (used < response.size()) {
-            DWORD count = 0;
-            if (!WinHttpReadData(request.get(), response.data() + used,
-                                 static_cast<DWORD>(response.size() - used), &count)) {
-                throw std::runtime_error("Could not read lobby response");
-            }
-            if (!count) break;
-            used += count;
-        }
-        if (used == response.size()) throw std::runtime_error("Lobby response is too large");
-        auto json = nlohmann::json::parse(response.data(), response.data() + used, nullptr, false);
-        if (status >= 300) {
-            if (status == 401 || status == 403) throw std::runtime_error("Lobby access denied");
-            if (!payload && status == 404) return nullptr;
-            if (json.is_object() && json.contains("error") && json["error"].is_string()) {
-                if (status == 404 && route == L"/party" && payload && payload->at("op") == "join" &&
-                    json["error"] == "Route not found") {
-                    return {{"legacy", true}, {"code", payload->at("code")}};
-                }
-                throw std::runtime_error(json["error"].get<std::string>());
-            }
-            throw std::runtime_error(std::format("Lobby request failed ({})", status));
-        }
-        if (payload && !json.is_object()) throw std::runtime_error("Invalid lobby response");
-        return json;
-    }
-
-    Http session_, connection_;
-    std::wstring path_, headers_;
-    bool secure_{};
-};
 
 av::net::RoomToken parse_token(std::string_view hex)
 {
@@ -513,7 +378,14 @@ void OnlineSession::sync_duel(const std::optional<av::net::DuelState>& duel)
     using namespace std::chrono_literals;
     const auto now = std::chrono::steady_clock::now();
     const auto status = client_.status();
-    if (duel && duel->result.round && !preview()) record_result(duel->result, duel->slot);
+    if (client_.latest().arenaWaiting) return;
+    if (duel && duel->result.round && !preview()) {
+        if (client_.in_arena()) {
+            auto result = duel->result;
+            result.round = client_.latest().generation;
+            record_result(result, duel->slot);
+        } else record_result(duel->result, duel->slot);
+    }
 
     if (duel && duel->phase == DuelPhase::complete) {
         if (!handles_disconnect()) duel_sync_ = DuelSync::completed;
@@ -762,6 +634,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             return key && key < held_.size() && held_[key];
         });
     };
+    if (client_.watching()) active = false;
     if (!active) {
         held_.reset();
         if (!player.ads_toggle) desired_zoom_ = 0;
@@ -938,7 +811,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         client_.map_ready(0);
     }
     const auto round = duel ? duel->round : 0;
-    if (round_ != round && client_.id() && (!duel || round)) {
+    if ((round_ != round || (client_.in_arena() && combat_generation_ != snapshot.generation))
+        && client_.id() && (!duel || round || client_.in_arena())) {
         const auto self = std::ranges::find(snapshot.players, client_.id(), &av::net::PlayerState::id);
         if (self != snapshot.players.end()) {
             view_.yaw = self->movement.view.yaw / radians;
@@ -981,7 +855,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     const auto self_it = std::ranges::find(snapshot.players, client_.id(), &av::net::PlayerState::id);
     const bool local_dead = self_it != snapshot.players.end() &&
                             self_it->weapon.slot != 0 && self_it->weapon.health == 0;
-    if (active && !local_dead) {
+    if (client_.watching()) {
+        set_view_angles(client_.predicted().movement.view.yaw / radians,
+                        client_.predicted().movement.view.pitch / radians);
+    } else if (active && !local_dead) {
         view_.apply_look(sample, settings.yaw_per_count * player.sensitivity,
             settings.pitch_limit,
             av::sim::look_sensitivity(gun_, loadout_.weapon(), desired_zoom_, player.ads,
@@ -1020,6 +897,23 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     if (crouch_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::crouch);
     if (walk_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::walk);
     // Held Use grabs a rope, then drops it once the rope's minimum attach time has passed.
+    if (abilities_enabled()) {
+        for (std::size_t i = 0; i < replicated_abilities_.size(); ++i) {
+            auto& audioKit = replicated_abilities_[i];
+            audioKit.view = client_.kits().seats[i];
+            audioKit.state.agent = audioKit.view.agent;
+            audioKit.state.enabled = audioKit.view.enabled;
+            audioKit.state.highGear = audioKit.view.highGear;
+            audioKit.state.bladestormActive = audioKit.view.bladestormActive;
+            audioKit.state.chamberActive = audioKit.view.chamberActive;
+        }
+    }
+    if (abilities_enabled() && !client_.watching() && duel
+        && (duel->phase == DuelPhase::fight || duel->phase == DuelPhase::death)) {
+        constexpr const char* bindings[]{"ability1", "ability2", "ability3", "ultimate", "ads", "fire", "jump"};
+        for (unsigned bit = 0; bit < std::size(bindings); ++bit)
+            if (pressed(bindings[bit])) input.buttons |= 1u << (16 + bit);
+    }
     if (pressed("use")) input.buttons |= static_cast<std::uint32_t>(MoveButton::use);
     if ((auto_move_[0] || auto_move_[1]) && auto_buttons_) input.buttons |= auto_buttons_;
     bool fired = false;
@@ -1137,6 +1031,25 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             (void)local->rooms->step(tick_, receive);
         } else if (socket_ && !packet.empty()) {
             (void)socket_->send(connection_.server, packet);
+            if (pending_choice_) {
+                auto& pending = *pending_choice_;
+                if (pending.generation != client_.latest().generation || pending.retries >= 4) {
+                    pending_choice_.reset();
+                } else if (tick_ - pending.sent >= av::net::tickRate / 4) {
+                    const auto retry = client_.arena_choice(pending.choice, pending.target);
+                    if (!retry.empty()) (void)socket_->send(connection_.server, retry);
+                    pending.sent = tick_;
+                    ++pending.retries;
+                }
+            }
+            if (tick_ % av::net::tickRate == 0) {
+                const auto name = client_.arena_name(own_name_);
+                if (!name.empty()) (void)socket_->send(connection_.server, name);
+                if (client_.in_arena()) {
+                    const auto packetProfile = client_.arena_crosshair(encode_observer_crosshair(player.crosshair));
+                    if (!packetProfile.empty()) (void)socket_->send(connection_.server, packetProfile);
+                }
+            }
         }
     }
     if (audio) audio->set_announcer_volume(player.announcer_volume);
@@ -1175,8 +1088,10 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
     if (!client_.id() || self == snapshot.players.end()) return;
     const auto seat = static_cast<std::size_t>(self - snapshot.players.begin());
     if (combat_generation_ != snapshot.generation) {
-        if (dead_since_[0] || dead_since_[1] || scene_fade_hold_) reveal_tick_ = snapshot.tick;
+        if (client_.in_arena()) reveal_tick_.reset();
+        else if (dead_since_[0] || dead_since_[1] || scene_fade_hold_) reveal_tick_ = snapshot.tick;
         combat_generation_ = snapshot.generation;
+        shot_holes_ = {};
         combat_participant_ = {};
         death_kill_.reset();
         dead_since_ = {};
@@ -1292,15 +1207,15 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
                 if (holes.shot != shot->shot) holes = {shot->shot, {}};
                 holes.points.push_back(shot->impact);
             }
-            if (audio && shot->shooter != seat && !shot->contactOnly) {
+            if (audio && (shot->shooter != seat || client_.watching()) && !shot->contactOnly) {
                 auto& heard = enemy_audio_ids_[shot->shot % enemy_audio_ids_.size()];
                 if (heard != shot->shot) {
                     heard = shot->shot;
-                    enemy_fire(remote_slot_weapon(int(shot->slot) - 1), shot->origin, shot->direction);
+                    enemy_fire(weapon, shot->origin, shot->direction);
                 }
             }
         } else if (const auto* foley = std::get_if<FoleyEvent>(&event.payload);
-                   audio && foley && foley->seat != seat) {
+                   audio && foley && (foley->seat != seat || client_.watching())) {
             const auto& remote_ability = replicated_abilities_[foley->seat];
             const bool neon_foley_active = remote_ability.state.enabled &&
                 remote_ability.state.agent == av::sim::AgentId::neon &&
@@ -1347,7 +1262,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
         } else if (const auto* kill = std::get_if<KillEvent>(&event.payload)) {
             if (dead_since_[kill->victim]) dead_since_[kill->victim] = event.tick;
             if (kill->victim == seat && dead_since_[seat]) death_kill_ = *kill;
-            if (kill->killer == seat && !kill->weapon.empty()) {
+            if (!client_.watching() && kill->killer == seat && !kill->weapon.empty()) {
                 kill_streak_ = std::min(kill_streak_ + 1, 5u);
                 kills_.push_back({seconds(), kill->headshot, kill_streak_, kill->skin});
                 if (audio) audio->confirm_kill(kill->weapon, kill->skin, kill_streak_);
@@ -1424,11 +1339,26 @@ void OnlineSession::round_audio(DrillAudio& audio, const av::net::Snapshot& snap
     if (duel.phase == DuelPhase::fight && !std::exchange(fight_cue_played_, true)) {
         audio.round_cue(Cue::fight);
     }
-    if (duel.result.round == duel.round && duel.result.winner &&
+    if (!client_.watching() && duel.result.round == duel.round && duel.result.winner &&
         !std::exchange(result_cue_played_, true)) {
         audio.round_cue(duel.result.winner == duel.slot + 1 ? Cue::win : Cue::loss);
     }
-    announcer_.update(snapshot, audio);
+    if (!client_.watching()) announcer_.update(snapshot, audio);
+}
+
+void OnlineSession::select_agent(av::sim::AgentId agent)
+{
+    const auto packet = client_.select_agent(agent);
+    if (socket_ && !packet.empty()) (void)socket_->send(connection_.server, packet);
+}
+
+void OnlineSession::arena_choice(av::net::ArenaChoice choice, std::uint64_t target)
+{
+    const auto packet = client_.arena_choice(choice, target);
+    if (socket_ && !packet.empty()) {
+        pending_choice_ = PendingArenaChoice{choice, target, client_.latest().generation, tick_};
+        (void)socket_->send(connection_.server, packet);
+    }
 }
 
 void OnlineSession::set_view_angles(double yaw, double pitch)
@@ -1486,7 +1416,7 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         std::lerp(previous_movement_.velocity.z, cur_move.velocity.z, interp),
     };
     av::ViewmodelInput model;
-    model.kayo_arms_enabled = kayo_arms_;
+    model.kayo_arms_enabled = force_default_model() || (kayo_arms_ && agent() == av::sim::AgentId::none);
     const double prev_sec = previous_gun_.tick * av::sim::tick_seconds;
     const double cur_sec = gun_.tick * av::sim::tick_seconds;
     model.seconds = model.equip_seconds = static_cast<float>(std::lerp(prev_sec, cur_sec, interp));
@@ -1565,6 +1495,14 @@ void OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t seat)
 {
     if (kill.weapon.empty() || kill.killer > 1 || kill.victim > 1 || kill.killer == kill.victim) return;
     const auto name = [&](std::size_t who) -> std::string {
+        if (client_.in_arena()) {
+            const auto id = who == seat && client_.watching() ? client_.watching() :
+                client_.latest().players[who].id;
+            const auto& rows = client_.roster();
+            const auto row = std::ranges::find(rows, id, &av::net::ArenaRow::session);
+            if (row != rows.end() && !row->name.empty()) return row->name;
+            if (client_.watching()) return std::format("Player {:04X}", id & 0xffff);
+        }
         if (who == seat) return own_name_.empty() ? "Player" : own_name_;
         if (!opponent_name_.empty()) return opponent_name_;
         return connection_.bot || connection_.local ? "Bot" : "Opponent";
@@ -1572,7 +1510,12 @@ void OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t seat)
     KillFeedEntry entry;
     entry.killer_name = name(kill.killer);
     entry.victim_name = name(kill.victim);
-    entry.killer_agent = entry.victim_agent = std::string(duel_agent_id);
+    const auto look = [&](std::size_t who) {
+        const auto id = agent(who != seat);
+        return id == av::sim::AgentId::none ? duel_agent_id : av::sim::agent_name(id);
+    };
+    entry.killer_agent = look(kill.killer);
+    entry.victim_agent = look(kill.victim);
     entry.killer_side = kill.killer == seat ? KillFeedSide::self : KillFeedSide::enemy;
     entry.victim_side = kill.victim == seat ? KillFeedSide::self : KillFeedSide::enemy;
     entry.weapon = kill.weapon;
@@ -1635,6 +1578,43 @@ SessionPresentation OnlineSession::presentation(
     }
     out.damage_angle = shot_effects_.damage_angle(camera, seconds());
     auto& h = out.hud;
+    const auto& kit = ability_view();
+    h.agent = kit.agent;
+    h.abilities_enabled = kit.enabled;
+    if (kit.enabled) {
+        using enum av::sim::AgentId;
+        auto& slots = h.abilities;
+        slots[1].key = "Q";
+        slots[2].key = "E";
+        slots[3].key = "X";
+        switch (kit.agent) {
+        case jett:
+            slots[0] = {kit.cloudburstCharges, 2, kit.cloudburstCharges > 0, false, false, "C"};
+            slots[1] = {kit.updraftCharges, 1, kit.updraftCharges > 0, kit.updraftActive, false, "Q"};
+            slots[2] = {kit.tailwindCharges, 1, kit.tailwindCharges > 0, kit.tailwindDashing, kit.tailwindPrimed, "E"};
+            slots[3] = {kit.blades, 5, kit.blades > 0, kit.bladestormActive, false, "X"};
+            break;
+        case neon:
+            slots[2] = {1, 1, true, kit.highGear || kit.sprinting, kit.sliding, "E"};
+            break;
+        case chamber:
+            slots[1] = {kit.headhunterAmmo, 8, kit.headhunterAmmo > 0, kit.chamberWeapon == "headhunter", false, "Q"};
+            slots[3] = {kit.tourdeforceAmmo, 5, kit.tourdeforceAmmo > 0, kit.chamberWeapon == "tourdeforce", false, "X"};
+            break;
+        case reyna:
+            slots[1] = {kit.reynaCharges, 2, kit.reynaCharges > 0 && !kit.reynaOrbs.empty(), kit.reynaOverheal > 0, false, "Q"};
+            slots[2] = {kit.reynaCharges, 2, slots[1].available, kit.reynaDismissing, false, "E"};
+            break;
+        case iso:
+            slots[2] = {kit.isoCharges, 1, kit.isoCharges > 0, kit.isoFocused, kit.isoShield, "E"};
+            break;
+        case raze:
+            slots[1] = {kit.razeCharges, 2, kit.razeCharges > 0 || kit.razeSatchelActive, kit.razeSatchelActive, kit.razeSatchelArmed, "Q"};
+            slots[3] = {kit.razeUltUsed ? 0 : 1, 1, !kit.razeUltUsed, kit.razeLauncher, false, "X"};
+            break;
+        default: break;
+        }
+    }
     h.shot_errors = shot_errors_;
     h.map_id = map();
     h.player_x = camera.eye[0];
@@ -1670,7 +1650,8 @@ SessionPresentation OnlineSession::presentation(
                      : max_armor > 0.0   ? IngameHudData::ArmorType::light
                                          : IngameHudData::ArmorType::none;
         const auto seat = static_cast<std::size_t>(self - snapshot.players.begin());
-        if (dead_since_[seat] && (!snapshot.duel || snapshot.duel->phase != av::net::DuelPhase::complete)) {
+        if (!client_.watching() && dead_since_[seat] &&
+            (!snapshot.duel || snapshot.duel->phase != av::net::DuelPhase::complete)) {
             const auto& enemy = snapshot.players[1 - seat];
             const auto beginning = snapshot.duel && snapshot.duel->deathTick
                 ? snapshot.duel->deathTick : *dead_since_[seat];
@@ -1682,7 +1663,8 @@ SessionPresentation OnlineSession::presentation(
             row.player_name = !opponent_name_.empty() ? opponent_name_ :
                 connection_.bot || connection_.local ? "Bot" : "Opponent";
             if (snapshot.duel) {
-                row.agent_id = std::string(duel_agent_id);
+                row.agent_id = agent(true) == av::sim::AgentId::none ?
+                    duel_agent_id : av::sim::agent_name(agent(true));
                 row.agent_name = combat_display_name(row.agent_id);
                 row.damage_dealt = snapshot.duel->result.damage[seat] / 100.0;
                 row.damage_taken = snapshot.duel->result.damage[1 - seat] / 100.0;
@@ -1749,7 +1731,8 @@ SessionPresentation OnlineSession::presentation(
                 continue;
             }
             const bool enemy_alive = !dead_since_[i] && p.weapon.health > 0;
-            h.enemy_portraits.push_back({HudPortraitKind::kayo, enemy_alive});
+            h.enemy_portraits.push_back({agent(true) == av::sim::AgentId::none ?
+                HudPortraitKind::kayo : portrait_for_agent(agent(true)), enemy_alive});
         }
     }
     const auto opp_death = opponent_death_age();
@@ -1843,7 +1826,14 @@ std::string OnlineSession::status() const
         return "Connection lost";
     }
     if (!client_.snapshot_count()) return "Connecting";
-    if (snapshot.arenaWaiting) return "Waiting for opponent";
+    if (client_.watching()) {
+        const auto& rows = client_.roster();
+        const auto target = std::ranges::find(rows, client_.watching(), &av::net::ArenaRow::session);
+        const auto name = target != rows.end() && !target->name.empty() ? target->name :
+            std::format("Player {:04X}", client_.watching() & 0xffff);
+        return std::format("Watching {} | Tab to switch | Esc to queue", name);
+    }
+    if (snapshot.arenaWaiting) return snapshot.duel ? "Bot practice | Tab to switch" : "Free roam | Queued | Hold Tab for practice or watch";
     if (!snapshot.duel) return "PvP";
     const auto& duel = *snapshot.duel;
     if (duel.phase == DuelPhase::waiting) {

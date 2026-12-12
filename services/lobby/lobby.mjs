@@ -6,6 +6,10 @@ import { join } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { queryGameStatus } from './game-status.mjs';
+import { directory, RequestError } from './directory.mjs';
+import { accountsService } from './accounts.mjs';
+import { communityPath } from './community.mjs';
+import { website } from './website.mjs';
 import {
     adminProtocolVersion, arenaRoomId, createRoom, endRoomSession, issueRoomToken, listRooms,
     roomSessionStatus,
@@ -33,13 +37,6 @@ const chatKeep = 20;
 const chatBurst = 5;
 const chatBurstMs = 10_000;
 const chatGapMs = 400;
-
-class RequestError extends Error {
-    constructor(status, message) {
-        super(message);
-        this.status = status;
-    }
-}
 
 async function readBody(request, response) {
     if (Number(request.headers['content-length']) > bodyLimit) {
@@ -82,7 +79,7 @@ export function createLobby({
     maxCodes = 128, rateLimit = 30, sweepMs = 1000,
     create = createRoom, status = roomSessionStatus, end = endRoomSession,
     scene = roomSessionScene, listGameRooms = listRooms, now = Date.now, launchRetryMs = 250,
-    stateDirectory = process.env.STATE_DIRECTORY
+    stateDirectory = process.env.STATE_DIRECTORY, discord, approvedHashes
 }) {
     if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32
         || Buffer.byteLength(secret) > 1024) {
@@ -129,6 +126,8 @@ export function createLobby({
     let pending = 0;
     let creating = 0;
     let cursor = codes.entries();
+    const accounts = accountsService({ now, stateDirectory, discord });
+    const community = directory({ now, nextCode, secret, arena, accounts, approvedHashes });
 
     function rateAllowed(request, route) {
         const peer = request.socket.remoteAddress;
@@ -142,7 +141,8 @@ export function createLobby({
             limit = { until: time + rateWindowMs, requests: 0 };
             addresses.set(ip, limit);
         }
-        return ++limit.requests <= (route === 'party' ? rateLimit * 12 :
+        return ++limit.requests <= (route === 'community' ? rateLimit * 120 :
+            route === 'party' || route === 'website' ? rateLimit * 12 :
             route === 'health' ? rateLimit * 4 : rateLimit);
     }
 
@@ -183,6 +183,7 @@ export function createLobby({
         for (const entry of codes.values()) players += entry.players?.size ?? 0;
         const standing = await arena();
         players += Number.isSafeInteger(standing?.humans) ? standing.humans : 0;
+        for (const room of community.list()) players += room.count;
         onlineCache = { at: now(), value: players };
         return players;
     }
@@ -192,7 +193,7 @@ export function createLobby({
         do {
             code = Array.from({ length: 6 },
                 () => alphabet[randomInt(alphabet.length)]).join('');
-        } while (codes.has(code) || summaries.has(code));
+        } while (code === arenaCode || community.has(code) || codes.has(code) || summaries.has(code));
         return code;
     }
 
@@ -454,8 +455,12 @@ export function createLobby({
                     image: null };
                 rooms.push({ code: arenaCode, map: info.id, name: 'Arena', image: info.image,
                     weapon: standing.weapon ?? 'vandal', count: standing.humans,
-                    capacity: standing.capacity, arena: true });
+                    capacity: standing.capacity, arena: true, address, port: gamePort,
+                    abilities: standing.abilities, allowedAgents: standing.allowedAgents,
+                    forceDefaultModel: standing.forceDefaultModel, secondsLeft: standing.secondsLeft,
+                    gameUdpVersion: standing.gameUdpVersion });
             }
+            rooms.push(...community.list());
             for (const [code, entry] of codes) {
                 if (!entry.players || entry.room || entry.launching || entry.bot) continue;
                 expireParty(code, entry);
@@ -465,20 +470,25 @@ export function createLobby({
                     rooms.push({ code, map: info.id, name: info.name, image: info.image,
                         weapon: entry.weapon, count: 1 });
                 }
-                if (rooms.length === 32) break;
+                if (rooms.length >= 32) break;
             }
             const leaderboard = [...totals].sort(([a, left], [b, right]) =>
                 right.wins - left.wins || left.losses - right.losses || a.localeCompare(b))
                 .slice(0, 10).map(([name, { wins, losses, draws }]) => ({
                     name, wins, losses, winRate: wins / (wins + losses + draws)
                 }));
-            return { rooms, leaderboard };
+            return { rooms, leaderboard, discordAvailable: accounts.discordAvailable };
         }
 
         const name = typeof body.name === 'string' ? body.name.trim() : '';
         if ((op === 'host' || op === 'join' || op === 'update')
             && (!name || Array.from(name).length > 24 || /[\p{C}\u2028\u2029]/u.test(name))) {
             throw new RequestError(400, 'Enter a display name of 1 to 24 characters');
+        }
+        if (op === 'join' && typeof body.code === 'string') {
+            const room = community.join(roomCode(body));
+            if (room) return { started: true, code: room.code, map: room.map, mode: 'duels',
+                weapon: room.weapon };
         }
         if (op === 'join' && typeof body.code === 'string' && roomCode(body) === arenaCode) {
             const info = await openArena();
@@ -723,9 +733,14 @@ export function createLobby({
         connectionsCheckingInterval: 1000
     }, async (request, response) => {
         const partyRoute = request.url === '/aimval/lobby/party';
+        const accountRoute = request.url === '/aimval/lobby/account';
+        const dashboard = request.url === '/aimval/lobby/manage';
+        const hostRoute = request.url === communityPath || dashboard;
         const healthRoute = request.method === 'GET' && request.url === '/aimval/lobby/health';
         const onlineRoute = request.method === 'GET' && request.url === '/aimval/lobby/online';
-        if (!rateAllowed(request, healthRoute || onlineRoute ? 'health' : partyRoute ? 'party' : 'room')) {
+        const websiteRead = request.method === 'GET' && request.url.startsWith('/aimval/lobby/');
+        if (!rateAllowed(request, healthRoute || onlineRoute ? 'health' : hostRoute ? 'community'
+            : partyRoute || accountRoute ? 'party' : websiteRead ? 'website' : 'room')) {
             return reply(response, 429, { error: 'Too many requests' });
         }
         if (onlineRoute) {
@@ -751,9 +766,17 @@ export function createLobby({
                     adminProtocolVersion: null, error: 'Game server unavailable' });
             }
         }
+        if (websiteRead) {
+            try {
+                if (await website(request, response, accounts)) return;
+            } catch (error) {
+                return reply(response, error.status ?? 500, { error: error instanceof RequestError
+                    ? error.message : 'Page unavailable' });
+            }
+        }
         const createRoute = request.url === '/aimval/lobby/rooms';
         if (request.method !== 'POST'
-            || (!createRoute && !partyRoute && request.url !== '/aimval/lobby/join')) {
+            || (!createRoute && !partyRoute && !hostRoute && !accountRoute && request.url !== '/aimval/lobby/join')) {
             return reply(response, 404, { error: 'Route not found' });
         }
         if (pending >= maxPending) return reply(response, 503, { error: 'Lobby busy' });
@@ -761,7 +784,11 @@ export function createLobby({
         try {
             const body = await readBody(request, response);
             if (!body) return;
-            if (partyRoute) {
+            if (hostRoute) {
+                reply(response, 200, await community.handle(body, request, dashboard));
+            } else if (accountRoute) {
+                reply(response, 200, accounts.account(body, request));
+            } else if (partyRoute) {
                 reply(response, 200, await party(body));
             } else if (createRoute) {
                 const map = mapInfo(body.map);
@@ -804,14 +831,15 @@ export function createLobby({
                 }
             } else {
                 const code = roomCode(body);
+                const listed = community.join(code);
+                if (listed) return reply(response, 200, { ...listed, mode: 'duels', players: listed.count,
+                    ...(body.describe === true ? {} : community.ticket(code, request)) });
                 if (code === arenaCode) {
                     const info = await openArena();
                     return reply(response, 200, { address, port: gamePort, map: info.map,
                         mode: 'duels', weapon: info.weapon ?? 'vandal', players: info.humans,
                         capacity: info.capacity,
-                        ...(body.describe === true ? {} : {
-                            token: issueRoomToken({ secret, room: arenaRoomId })
-                        })
+                        ...(body.describe === true ? {} : community.ticket(code, request))
                     });
                 }
                 const entry = codes.get(code);
@@ -858,6 +886,7 @@ export function createLobby({
     });
     server.maxConnections = 128;
     const sweep = setInterval(() => {
+        community.sweep();
         const time = now();
         for (const [ip, limit] of addresses) {
             if (limit.until <= time) addresses.delete(ip);

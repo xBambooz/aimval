@@ -73,6 +73,7 @@ void validate_duel_spawns(const nlohmann::json& doc, std::string_view map,
 struct DuelRules {
     explicit DuelRules(const std::filesystem::path& root);
     sim::WeaponRules weapons;
+    sim::AbilityRules abilities;
     sim::DrillBodies bodies;
     PlayerLoadoutRules loadout;
     double health, armor, absorption;

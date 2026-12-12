@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AimVal server</title><link rel="stylesheet" href="style.css"><script defer src="ui.js"></script></head>
+<body><header><h1>AimVal server</h1><output id="state" aria-live="polite"></output></header>
+<p role="alert" id="error"></p>
+<section hidden id="terms"><label><input type="checkbox" id="agree"><span id="copy"></span></label>
+<button id="accept" disabled>Continue</button></section>
+<main hidden>
+<form id="editor"><h2>Server settings</h2>
+<label>Name<input name="name" required maxlength="80"></label>
+<div><label>UDP port<input type="number" name="port" min="1024" max="65535" required></label>
+<label>Visibility<select name="visibility"><option value="private">Private</option><option value="public">Public</option></select></label></div>
+<div><label>Map<select name="map"></select></label>
+<label>Players<input type="number" name="capacity" min="2" required></label></div>
+<label><input type="checkbox" name="forceDefaultModel">Force default model</label>
+<label><input type="checkbox" name="abilities">Abilities</label>
+<label>Allowed agents<select name="allowedAgents" multiple></select></label>
+<button>Apply settings</button>
+<h2>Presets</h2>
+<label>Preset name<input id="preset" list="names" maxlength="40"></label><datalist id="names"></datalist>
+<div><button type="button" id="load">Load</button><button type="button" id="save">Save preset</button></div>
+</form>
+<section><h2>Controls</h2><div><button id="start">Start</button><button id="restart">Restart</button><button id="stop">Stop</button></div>
+<p id="network"></p><label><input type="checkbox" id="management">Allow remote management</label>
+<h2>Console</h2><pre tabindex="0" id="log"></pre></section></main></body></html>

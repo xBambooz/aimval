@@ -68,6 +68,26 @@ std::string hex_tag(const av::net::Tag& tag)
     return text;
 }
 
+void emit_arena_result(const av::net::Tag& id,
+                       const std::array<av::net::Tag, av::net::roomCapacity>& sessions,
+                       const av::net::DuelResult& result)
+{
+    auto players = nlohmann::json::array();
+    for (std::size_t i = 0; i < sessions.size(); ++i) {
+        const auto& hits = result.shots[i].zoneHits;
+        const bool won = result.winner == i + 1;
+        const bool lost = result.winner && !won;
+        const bool elimination = result.reason == av::net::DuelEnd::elimination;
+        players.push_back({{"session", hex_tag(sessions[i])}, {"wins", int(won)}, {"losses", int(lost)},
+                           {"draws", int(!result.winner)}, {"kills", int(elimination && won)},
+                           {"deaths", int(elimination && lost)}, {"headshots", hits[0]},
+                           {"hits", hits[0] + hits[1] + hits[2]}});
+    }
+    const nlohmann::json scene{{"sceneId", hex_tag(id)}, {"completed", true},
+                               {"practice", false}, {"players", std::move(players)}};
+    std::cout << "AimVal result " + scene.dump() << std::endl;
+}
+
 std::filesystem::path config_path()
 {
 #ifdef _WIN32
@@ -113,13 +133,17 @@ av::net::ArenaConfig parse_arena(const nlohmann::json& json)
                != std::string::npos)) {
         throw std::runtime_error("arena.weapon must name a loadout");
     }
-    // The arena has no scene limit: a pod that completed would end its players' sessions.
+    // Rooms rotates the pod when the first scene's presentation ends.
     arena.mode = arena.weapon != "vandal" ? "duels-" + arena.weapon : "duels";
-    const auto capacity = json.value("capacity", static_cast<int>(av::net::maxArenaCapacity));
-    if (capacity < 2 || capacity > static_cast<int>(av::net::maxArenaCapacity)) {
-        throw std::runtime_error("arena.capacity must be 2 to 8");
+    arena.forceDefaultModel = json.value("forceDefaultModel", false);
+    arena.abilities = json.value("abilities", false);
+    arena.allowedAgents = json.value("allowedAgents", std::vector<std::string>{});
+    (void)arena.agent_mask();
+    const auto capacity = json.contains("capacity") ? json.at("capacity") : nlohmann::json(arena.capacity);
+    if (!capacity.is_number_integer() || capacity < 2 || capacity > av::net::maxArenaCapacity) {
+        throw std::runtime_error("arena.capacity must be 2 to 64");
     }
-    arena.capacity = static_cast<std::size_t>(capacity);
+    arena.capacity = capacity.get<std::size_t>();
     return arena;
 }
 
@@ -326,6 +350,8 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
         });
     if (settings.arena) {
         if (!roomsEnabled) throw std::runtime_error("The arena needs a lobby secret");
+        maps.prepare_arena(*settings.arena);
+        settings.arena->completed = emit_arena_result;
         rooms.enable_arena(*settings.arena);
         std::cout << "AimVal arena ready on " << settings.arena->map << " for up to "
                   << settings.arena->capacity << " players" << std::endl;

@@ -386,6 +386,7 @@ DuelRules::DuelRules(const std::filesystem::path& root)
     : weapons(sim::WeaponRules::load(
           require_ruleset_file(require_ruleset_dir(root) / "upstream-weapons.json"),
           require_ruleset_file(root / "upstream.json"))),
+      abilities(sim::AbilityRules::load(read_json(root / "upstream.json"))),
       bodies(sim::DrillBodies::load(require_ruleset_file(root / "upstream-drills.json"))),
       loadout(PlayerLoadoutRules::load(require_ruleset_file(root / "player-loadout.json")))
 {

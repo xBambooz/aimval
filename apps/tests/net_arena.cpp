@@ -1,7 +1,9 @@
 #include "av/net/client.hpp"
+#include "av/net/duel_bot.hpp"
 #include "av/net/duels.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/net/rooms.hpp"
+#include "../client/observer_crosshair.hpp"
 
 #include <doctest/doctest.h>
 
@@ -30,9 +32,11 @@ struct ArenaNet {
     std::vector<bool> active;
     std::vector<std::vector<RoomEvent>> events;
     Tick now = 0;
+    std::set<Tag> completed;
 
     explicit ArenaNet(std::size_t capacity = 8, std::uint16_t scenes = 0, std::uint32_t seed = 7,
-                      Tick freeze = 1, Tick limit = 2)
+                      Tick freeze = 1, Tick limit = 20 * tickRate, bool forceDefault = false,
+                      std::vector<std::string> agents = {})
         : sceneLimit(scenes)
     {
         const av::sim::Vec3 a(0, 0, 2), b(0, 0, -2);
@@ -47,11 +51,20 @@ struct ArenaNet {
                 if (mode == "pvp") return make_pvp_simulation(map, movement, rules);
                 return make_duel_simulation(map, movement, rules, setups, 105, "vandal",
                                             sceneLimit);
+            }, RewindMode::enabled, [this](std::string_view rank) {
+                return std::make_unique<DuelBot>(BotProfile::load(data / "duels/bot-ranks.json", rank), 42);
             });
         ArenaConfig config;
         config.map = "ascent";
         config.capacity = capacity;
         config.seed = seed;
+        config.forceDefaultModel = forceDefault;
+        config.abilities = !agents.empty();
+        config.allowedAgents = std::move(agents);
+        config.completed = [this](const Tag& id, const auto& sessions, const DuelResult&) {
+            CHECK(sessions[0] != sessions[1]);
+            CHECK(completed.insert(id).second);
+        };
         rooms->enable_arena(config);
     }
 
@@ -88,6 +101,13 @@ struct ArenaNet {
     }
 
     void silence(std::size_t i) { active[i] = false; }
+
+    void choose(std::size_t i, ArenaChoice choice, std::uint64_t target = 0)
+    {
+        const auto packet = clients[i]->arena_choice(choice, target);
+        REQUIRE_FALSE(packet.empty());
+        rooms->receive(endpoints[i], packet, now, 1000, send);
+    }
 
     // Runs ticks. A hook can set each client's input.
     template <class Input>
@@ -204,6 +224,266 @@ TEST_CASE("Arena with 8 players runs 4 independent duels and pairs everyone once
         seen.insert(i);
     }
     CHECK(seen.size() == 8);
+}
+
+TEST_CASE("Arena runs at configured capacity and reuses a departing player's place")
+{
+    CHECK(ArenaConfig{}.capacity == 8);
+    for (const auto capacity : {2u, 3u, 8u, 50u, 64u}) {
+        CAPTURE(capacity);
+        ArenaNet net(capacity, 0, 7, 1, 20 * tickRate);
+        for (unsigned i = 0; i < capacity; ++i) net.add();
+        net.run(settle);
+        REQUIRE(net.duel_pods() == capacity / 2);
+        const auto extra = net.add();
+        net.run(settle);
+        REQUIRE(net.rooms->arena_players() == capacity);
+        REQUIRE(net.clients[0]->roster().size() == capacity);
+        CHECK(net.clients[extra]->status() != Client::Status::connected);
+        net.silence(extra);
+        const auto next = net.rejoin_as_new(0);
+        net.run(settle);
+        CHECK(net.clients[next]->status() == Client::Status::connected);
+        CHECK(net.rooms->arena_players() == capacity);
+        CHECK(net.duel_pods() == capacity / 2);
+    }
+}
+
+TEST_CASE("Arena rotates simultaneous draws without a simulation scene limit")
+{
+    ArenaNet net(8, 0, 7, 1, 2);
+    for (int i = 0; i < 4; ++i) net.add();
+    net.run(settle);
+    REQUIRE(net.duel_pods() == 2);
+    const auto first = net.opponents();
+    for (Tick t = 0; t < 10 * tickRate && net.duel_pods(); ++t) net.run(1);
+    REQUIRE(net.duel_pods() == 0);
+    CHECK(net.completed.size() == 2);
+    net.run(arenaPairDelay);
+    REQUIRE(net.duel_pods() == 2);
+    const auto next = net.opponents();
+    for (unsigned i = 0; i < 4; ++i) CHECK(next[i] != first[i]);
+    REQUIRE(net.clients[0]->roster().size() == 4);
+    for (const auto& row : net.clients[0]->roster()) {
+        CHECK(row.draws == 1);
+        CHECK(row.kills == 0);
+        CHECK(row.wins == 0);
+    }
+}
+
+TEST_CASE("Arena observer crosshair limits data to renderer settings")
+{
+    using namespace aimval;
+    const nlohmann::json profile{{"name", "private"}, {"centerDot", true}, {"color", "#ff9900"},
+        {"innerLength", 5}, {"ads", {{"innerLines", false}}}};
+    const auto wire = encode_observer_crosshair(profile);
+    CHECK(wire.find("private") == std::string::npos);
+    auto expected = profile;
+    expected.erase("name");
+    CHECK(decode_observer_crosshair(wire) == expected);
+    CHECK(decode_observer_crosshair("[]").is_null());
+    CHECK(decode_observer_crosshair(std::string(769, 'x')).is_null());
+    auto invalid = nlohmann::json::parse(wire);
+    invalid[0] = "true";
+    CHECK(decode_observer_crosshair(invalid.dump()).is_null());
+}
+
+TEST_CASE("Arena active observer leaves the pairing pool until returning to queue")
+{
+    ArenaNet net(8, 0, 7, 1, 30 * tickRate);
+    for (int i = 0; i < 4; ++i) net.add();
+    net.run(settle);
+    const auto opponent = net.opponents()[0];
+    REQUIRE(opponent < 4);
+    const auto target = opponent == 1 ? 2u : 1u;
+    const auto id = net.clients[target]->id();
+    const auto profile = net.clients[target]->arena_crosshair("[true]");
+    REQUIRE_FALSE(profile.empty());
+    net.rooms->receive(net.endpoints[target], profile, net.now, 1000, net.send);
+    net.choose(0, ArenaChoice::watch, net.clients[opponent]->id());
+    net.run(5);
+    CHECK(net.opponents()[0] == opponent);
+    net.choose(0, ArenaChoice::watch, id);
+    net.run(settle);
+    REQUIRE(net.clients[0]->watching() == id);
+    CHECK(net.clients[0]->observed_crosshair() == "[true]");
+    CHECK(net.clients[opponent]->latest().arenaWaiting);
+    CHECK(net.completed.empty());
+    net.choose(0, ArenaChoice::roam);
+    net.run(settle);
+    CHECK(net.clients[0]->watching() == 0);
+    CHECK(net.clients[0]->observed_crosshair().empty());
+    CHECK(net.opponents()[0] == opponent);
+}
+
+TEST_CASE("Arena waiting modes keep the human queue and never control the observed pod")
+{
+    ArenaNet net(8, 0, 7, 1, 30 * tickRate);
+    net.add();
+    net.add();
+    net.run(settle);
+    const auto viewer = net.add();
+    net.run(settle);
+    CHECK(net.clients[viewer]->arena_name("<bad>").empty());
+    const auto name = net.clients[viewer]->arena_name("Guest 7");
+    REQUIRE_FALSE(name.empty());
+    net.rooms->receive(net.endpoints[viewer], name, net.now, 1000, net.send);
+    net.choose(viewer, ArenaChoice::practice);
+    net.run(tickRate / 2);
+    REQUIRE(net.clients[0]->roster().size() == 3);
+    CHECK(net.clients[0]->roster().back().name == "Guest 7");
+    REQUIRE(net.clients[viewer]->latest().duel);
+    CHECK(net.clients[viewer]->latest().arenaWaiting);
+    CHECK(net.rooms->arena_players() == 3);
+    for (const auto target : {0u, 1u}) {
+        net.choose(viewer, ArenaChoice::watch, net.clients[target]->id());
+        net.run(12, [&](std::size_t i) {
+            av::sim::PlayerInput input;
+            if (i == viewer) input.shotCount = 1;
+            return input;
+        });
+        REQUIRE(net.clients[viewer]->watching() == net.clients[target]->id());
+        CHECK(net.clients[viewer]->seat() == net.clients[target]->seat());
+        CHECK(net.clients[viewer]->predicted().movement.view.yaw ==
+              net.clients[target]->latest().players[net.clients[target]->seat()].movement.view.yaw);
+        CHECK(net.rooms->peer_count() == 3);
+        CHECK(net.rooms->hit_count() == 0);
+        CHECK(net.opponents()[0] == 1);
+    }
+    net.leave(1);
+    net.run(4);
+    CHECK(net.clients[viewer]->watching() == 0);
+    net.choose(viewer, ArenaChoice::practice);
+    net.run(settle);
+    CHECK(net.opponents()[viewer] == 0);
+    CHECK(net.rooms->peer_count() == 2);
+    CHECK(net.completed.empty());
+    CHECK_FALSE(net.clients[viewer]->latest().arenaWaiting);
+}
+
+TEST_CASE("Arena model policy applies at join and to later skin updates")
+{
+    for (bool forced : {false, true}) {
+        ArenaNet net(8, 0, 7, 1, 20 * tickRate, forced);
+        net.add();
+        net.add();
+        SlotSkins skins{};
+        skins[playerModelSlot] = "tung";
+        net.clients[0]->set_skins(skins);
+        net.run(settle);
+        CHECK(net.clients[1]->remote_skins()[playerModelSlot] == (forced ? "" : "tung"));
+        net.clients[0]->set_skins({});
+        net.run(10);
+        CHECK(net.clients[1]->remote_skins()[playerModelSlot].empty());
+        net.clients[0]->set_skins(skins);
+        net.run(10);
+        CHECK(net.clients[1]->remote_skins()[playerModelSlot] == (forced ? "" : "tung"));
+    }
+}
+
+TEST_CASE("Arena abilities require a supported nonempty allowlist and default off")
+{
+    ArenaConfig config;
+    CHECK(config.agent_mask() == 0);
+    config.abilities = true;
+    CHECK_THROWS_AS((void)config.agent_mask(), std::invalid_argument);
+    config.allowedAgents = {"unknown"};
+    CHECK_THROWS_AS((void)config.agent_mask(), std::invalid_argument);
+    config.allowedAgents = {"iso", "iso"};
+    CHECK_THROWS_AS((void)config.agent_mask(), std::invalid_argument);
+    ArenaNet net;
+    net.add();
+    net.add();
+    net.run(settle);
+    net.run(20, [](std::size_t) {
+        av::sim::PlayerInput input;
+        input.buttons = kitButtons;
+        return input;
+    });
+    for (const auto& client : net.clients) {
+        CHECK(client->kits().mask == 0);
+        CHECK(client->select_agent(av::sim::AgentId::jett).empty());
+        for (const auto& kit : client->kits().seats) CHECK_FALSE(kit.enabled);
+    }
+}
+
+TEST_CASE("Arena abilities replicate selected kit to opponent and viewer and reset on pod change")
+{
+    using av::sim::AgentId;
+    ArenaNet net(8, 0, 7, 1, 20 * tickRate, false, {"iso", "jett"});
+    net.add();
+    net.run(20);
+    auto& player = *net.clients[0];
+    REQUIRE(player.kits().mask == 34);
+    CHECK(player.select_agent(AgentId::neon).empty());
+    const auto request = player.select_agent(AgentId::jett);
+    REQUIRE_FALSE(request.empty());
+    net.rooms->receive(net.endpoints[0], request, net.now, 1000, net.send);
+    net.add();
+    net.run(settle);
+    const auto viewer = net.add();
+    net.run(20);
+    net.choose(viewer, ArenaChoice::watch, player.id());
+    net.run(10);
+    REQUIRE(net.clients[viewer]->watching() == player.id());
+    const auto seat = player.seat();
+    net.run(16, [](std::size_t i) {
+        av::sim::PlayerInput input;
+        if (i != 1) input.buttons = 2u << 16;
+        return input;
+    });
+    for (const auto& client : net.clients) {
+        const auto& kits = client->kits();
+        REQUIRE(kits.seats[seat].agent == AgentId::jett);
+        CHECK(kits.seats[seat].updraftActive);
+        CHECK(kits.buttons[seat] == 2);
+        CHECK(kits.seats[1 - seat].agent == AgentId::iso);
+        CHECK(kits.buttons[1 - seat] == 0);
+    }
+    const auto stale = player.select_agent(AgentId::iso);
+    REQUIRE_FALSE(stale.empty());
+    net.leave(1);
+    net.run(10);
+    net.rooms->receive(net.endpoints[0], stale, net.now, 1000, net.send);
+    net.run(8);
+    CHECK(player.kits().selected == AgentId::jett);
+    CHECK_FALSE(player.kits().seats[player.seat()].updraftActive);
+    CHECK(player.kits().buttons[player.seat()] == 0);
+    player.reconnect(issue_token(net.secret, arenaRoomId, 1000 + maxTokenLifetime / 2));
+    CHECK(player.kits().mask == 0);
+    CHECK(player.kits().selected == AgentId::none);
+}
+
+TEST_CASE("Arena abilities use drill actions and lock selection through the fight")
+{
+    using av::sim::AgentId;
+    for (auto id : {AgentId::neon, AgentId::iso, AgentId::chamber, AgentId::raze, AgentId::reyna}) {
+        CAPTURE(static_cast<int>(id));
+        ArenaNet net(8, 0, 7, 1, 20 * tickRate, false, {std::string(av::sim::agent_name(id)), "jett"});
+        net.add();
+        net.add();
+        net.run(settle);
+        auto& player = *net.clients[0];
+        const auto request = player.select_agent(AgentId::jett);
+        REQUIRE_FALSE(request.empty());
+        net.rooms->receive(net.endpoints[0], request, net.now, 1000, net.send);
+        net.run(20, [id](std::size_t i) {
+            av::sim::PlayerInput input;
+            if (!i) input.buttons = (id == AgentId::neon || id == AgentId::iso ? 4u : 2u) << 16;
+            return input;
+        });
+        CHECK(player.kits().selected == AgentId::jett);
+        const auto& view = net.clients[1]->kits().seats[player.seat()];
+        REQUIRE(view.agent == id);
+        if (id == AgentId::neon) CHECK(view.highGear);
+        if (id == AgentId::iso) CHECK(view.isoShield);
+        if (id == AgentId::chamber) {
+            CHECK(view.chamberWeapon == "headhunter");
+            CHECK(player.latest().duel->weapon == "headhunter");
+        }
+        if (id == AgentId::raze) CHECK(view.razeSatchelActive);
+        if (id == AgentId::reyna) CHECK_FALSE(view.reynaHandsBusy);
+    }
 }
 
 TEST_CASE("Arena refuses a 9th player")
@@ -323,7 +603,7 @@ TEST_CASE("Arena pairs the orphan of a left duel with the next joiner")
 
 TEST_CASE("Arena rotates 3 players so the waiter gets the next duel")
 {
-    ArenaNet net(8, 1);
+    ArenaNet net(8, 0, 7, 1, 2);
     for (int i = 0; i < 3; ++i) net.add();
     net.run(settle);
     REQUIRE(net.duel_pods() == 1);
@@ -345,10 +625,14 @@ TEST_CASE("Arena rotates 3 players so the waiter gets the next duel")
             }
             if (changed) break;
         }
-        net.run(settle + 2 * arenaPairDelay);
+        net.run(settle);
         opponents = net.opponents();
+        REQUIRE(opponents[waiter] != net.clients.size());
         for (std::size_t i = 0; i < 3; ++i) {
-            if (opponents[i] == net.clients.size()) waiters.insert(i);
+            if (opponents[i] == net.clients.size()) {
+                waiters.insert(i);
+                waiter = i;
+            }
         }
     }
     CHECK(waiters.size() == 3);
@@ -359,7 +643,7 @@ TEST_CASE("Arena retries pairing after a busy map and a rejoin gets a fresh pod"
     ArenaNet net;
     net.add();
     net.add();
-    net.run(arenaPairDelay + 10);
+    net.run(arenaPairDelay - 10);
     net.busy = 2;
     net.run(3 * tickRate);
     net.run(settle);

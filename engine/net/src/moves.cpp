@@ -157,7 +157,7 @@ sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views)
         const auto input = slot->input;
         held_ = input;
         held_.buttons &= ~(static_cast<std::uint32_t>(sim::MoveButton::jump) | reloadButton |
-                           alternateButton);
+                           alternateButton | kitButtons);
         held_.shotCount = 0;
         if (views) *views = slot->views;
         slot.reset();

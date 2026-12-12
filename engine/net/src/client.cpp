@@ -1,3 +1,4 @@
+#include "arena_kits.hpp"
 #include "av/net/client.hpp"
 
 #include <algorithm>
@@ -39,6 +40,13 @@ void Client::reconnect(RoomToken token)
     snapshots_ = 0;
     previous_ = {};
     latest_ = {};
+    rosterTick_ = 0;
+    kits_ = {};
+    kitSequence_ = 0;
+    watching_ = 0;
+    observedCrosshair_.clear();
+    roster_.clear();
+    pendingRoster_.clear();
     ring_.clear();
     history_ = {};
     batch_ = {};
@@ -375,7 +383,7 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
     }
 
     input.tick = nextMove_++;
-    if (spawned_ && (!latest_.duel || latest_.duel->phase == DuelPhase::fight ||
+    if (!watching_ && spawned_ && (!latest_.duel || latest_.duel->phase == DuelPhase::fight ||
                      (rebaseWeapon_ && (latest_.duel->phase == DuelPhase::freeze ||
                                         latest_.duel->phase == DuelPhase::death ||
                                         latest_.duel->phase == DuelPhase::result)))) {
@@ -453,6 +461,39 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
     return packet;
 }
 
+std::string Client::arena_name(std::string_view name)
+{
+    if (status_ != Status::connected || token_.room != arenaRoomId || !valid_arena_name(name)) return {};
+    const auto row = std::ranges::find(roster_, session_, &ArenaRow::session);
+    if (row != roster_.end() && !row->name.empty()) return {};
+    return seal(Kind::arenaName, {session_, ++sequence_, snapshotAck_}, name, key_);
+}
+
+std::string Client::select_agent(sim::AgentId agent)
+{
+    const auto id = static_cast<std::uint8_t>(agent);
+    if (status_ != Status::connected || !in_arena() || id >= 8 || !(kits_.mask & (1u << id))) return {};
+    Writer body;
+    body.put(id);
+    return seal(Kind::arenaAgent, {session_, ++sequence_, snapshotAck_}, body.data, key_);
+}
+
+std::string Client::arena_crosshair(std::string_view profile)
+{
+    if (status_ != Status::connected || !in_arena() || profile.empty() || profile.size() > 768) return {};
+    return seal(Kind::arenaCrosshair, {session_, ++sequence_, snapshotAck_}, profile, key_);
+}
+
+std::string Client::arena_choice(ArenaChoice choice, std::uint64_t target)
+{
+    if (status_ != Status::connected || !in_arena() ||
+        (!latest_.arenaWaiting && choice != ArenaChoice::watch)) return {};
+    Writer body;
+    body.put(static_cast<std::uint8_t>(choice));
+    body.put(target);
+    return seal(Kind::arenaChoice, {session_, ++sequence_, snapshotAck_}, body.data, key_);
+}
+
 void Client::receive(std::string_view packet, Tick localTick)
 {
     Reader body(packet);
@@ -493,9 +534,56 @@ void Client::receive(std::string_view packet, Tick localTick)
         // The welcome tick predates one inbound leg. Budget one RTT plus four
         // redundant commands so loss can be repaired before a move is due.
         nextMove_ = tick + std::min(maxMoveLead - 1, localTick - firstConnect_ + moveRedundancy);
-    } else if (status_ == Status::connected && kind == Kind::snapshot
+    } else if (status_ == Status::connected && kind == Kind::arenaCrosshair && watching_
+               && open(*kind, packet, key_, header, body) && header.session == session_
+               && header.ack == watching_ && header.sequence == snapshotAck_ && body.rest.size() <= 768) {
+        observedCrosshair_ = body.rest;
+    } else if (status_ == Status::connected && kind == Kind::arenaKit && in_arena()
+               && open(*kind, packet, key_, header, body) && header.session == session_
+               && header.sequence == snapshotAck_ && header.sequence > kitSequence_) {
+        ArenaKits kits;
+        if (!decode_kits(body, kits)) return;
+        kits_ = std::move(kits);
+        kitSequence_ = header.sequence;
+    } else if (status_ == Status::connected && kind == Kind::arenaRoster
+               && token_.room == arenaRoomId && open(*kind, packet, key_, header, body)
+               && header.session == session_ && header.sequence >= rosterTick_) {
+        std::uint8_t start = 0, total = 0;
+        if (!body.get(start) || !body.get(total) || total > maxArenaCapacity || start >= total
+            || start % arenaPageSize) return;
+        std::array<ArenaRow, arenaPageSize> rows{};
+        const auto count = std::min<std::size_t>(arenaPageSize, total - start);
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& row = rows[i];
+            if (!body.get(row.session) || !row.session || !body.get(row.opponent) || !body.get(row.watching)
+                || !body.get(row.kills) || !body.get(row.deaths) || !body.get(row.streak)
+                || !body.get(row.headshots) || !body.get(row.hits) || !body.get(row.wins)
+                || !body.get(row.losses) || !body.get(row.draws) || !body.get(row.ping)) return;
+            std::uint8_t length = 0;
+            if (!body.get(length) || length > body.rest.size()) return;
+            row.name = body.rest.substr(0, length);
+            if (length && !valid_arena_name(row.name)) return;
+            body.rest.remove_prefix(length);
+        }
+        if (!body.rest.empty()) return;
+        if (header.sequence > rosterTick_) {
+            pendingRoster_.assign(total, {});
+            rosterTick_ = header.sequence;
+        }
+        if (pendingRoster_.size() != total) return;
+        std::copy_n(rows.begin(), count, pendingRoster_.begin() + start);
+        if (std::ranges::all_of(pendingRoster_, &ArenaRow::session)) {
+            roster_ = pendingRoster_;
+            const auto waiting = std::stable_partition(roster_.begin(), roster_.end(),
+                [](const ArenaRow& row) { return row.opponent != 0; });
+            std::stable_partition(waiting, roster_.end(), [](const ArenaRow& row) { return !row.watching; });
+        }
+    } else if (status_ == Status::connected && (kind == Kind::snapshot
+               || (kind == Kind::arenaView && token_.room == arenaRoomId))
                && open(*kind, packet, key_, header, body)
                && header.session == session_) {
+        const auto target = kind == Kind::arenaView ? header.ack : 0;
+        if (kind == Kind::arenaView) header.ack = 0;
         record_snapshot(header, now_());
         if (header.sequence <= snapshotAck_) {
             return;
@@ -509,11 +597,25 @@ void Client::receive(std::string_view packet, Tick localTick)
         if (!snapshot || (snapshots_ != 0 && snapshot->tick <= latest_.tick)) {
             return;
         }
+        if (kind == Kind::arenaView && (!target || !snapshot->arenaWaiting || !snapshot->duel
+            || std::ranges::find(snapshot->players, target, &PlayerState::id) == snapshot->players.end())) return;
         history_.save(header.sequence, *snapshot);
         previousSequence_ = snapshotAck_;
         snapshotAck_ = header.sequence;
         previous_ = latest_;
         latest_ = *snapshot;
+        if (watching_ != target || latest_.generation != previous_.generation
+            || (latest_.duel && (!previous_.duel || latest_.duel->round != previous_.duel->round))) {
+            kits_.seats = {};
+            kits_.buttons = {};
+        }
+        if (watching_ != target) {
+            observedCrosshair_.clear();
+            roomSkins_ = {};
+        }
+        watching_ = target;
+        // Use the local camera path only in the presentation copy. The signed baseline stays intact.
+        if (watching_) std::ranges::find(latest_.players, watching_, &PlayerState::id)->id = session_;
         // The arena moves a session between pods, so its seat can change mid-connection.
         for (std::size_t i = 0; i < latest_.players.size(); ++i) {
             if (latest_.players[i].id == session_) seat_ = static_cast<std::uint8_t>(i);
@@ -547,7 +649,12 @@ void Client::receive(std::string_view packet, Tick localTick)
             ring_.pop_front();
         }
         ring_.push_back({header.sequence, latest_});
-        reconcile(latest_);
+        if (watching_) {
+            predicted_ = latest_.players[seat_];
+            if (rebaseWeapon_) rebaseWeapon_(latest_, predicted_);
+            pending_.clear();
+            nextMove_ = std::max(nextMove_, latest_.tick + 1);
+        } else reconcile(latest_);
         lastPacket_ = localTick;
         ++snapshots_;
     }
