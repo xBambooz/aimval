@@ -216,6 +216,14 @@ TEST_CASE("Cloudburst audio follows cast, flight, zone and equip")
     CHECK(audio.remote_ability_requested.empty());
 }
 
+TEST_CASE("Scene smoke plays the form hit and the holding tone")
+{
+    aimval::DrillAudio audio(test::root, false);
+    audio.scene_smoke({1, 0, -2}, 0.25);
+    CHECK(audio.ability_requested["aim-audio/jett/smoke-form.wav"] == 1);
+    CHECK(audio.ability_requested["aim-audio/jett/smoke-loop.wav"] == 1);
+}
+
 TEST_CASE("Neon foley follows movement transitions and step clock")
 {
     aimval::DrillAudio audio(test::root, false);

@@ -205,6 +205,7 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/src/static_map.cpp
         engine/render/src/map_vfx.cpp
         engine/render/src/scene_target.cpp
+        engine/render/src/smoke_effect.cpp
         engine/render/viewmodel/rig.cpp
         engine/render/viewmodel/fpgraph.cpp
         engine/render/viewmodel/procedural.cpp

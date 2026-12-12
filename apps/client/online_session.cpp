@@ -1019,6 +1019,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     walk_held_ = pressed("walk") != player.default_to_walk;
     if (crouch_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::crouch);
     if (walk_held_) input.buttons |= static_cast<std::uint32_t>(MoveButton::walk);
+    // Held Use grabs a rope, then drops it once the rope's minimum attach time has passed.
+    if (pressed("use")) input.buttons |= static_cast<std::uint32_t>(MoveButton::use);
     if ((auto_move_[0] || auto_move_[1]) && auto_buttons_) input.buttons |= auto_buttons_;
     bool fired = false;
     for (int n = ticks_.advance(elapsed); n > 0; --n) {
@@ -1394,6 +1396,23 @@ void OnlineSession::round_audio(DrillAudio& audio, const av::net::Snapshot& snap
         audio_generation_ = snapshot.generation;
         countdown_second_.reset();
         fight_cue_played_ = result_cue_played_ = false;
+        scene_smoke_form_.fill(0);
+        scene_smoke_round_ = 0;
+    }
+    if (duel.round != scene_smoke_round_) {
+        scene_smoke_round_ = duel.round;
+        scene_smoke_form_.fill(0);
+    }
+    for (std::size_t i = 0; i < duel.smokes.size() && i < scene_smoke_form_.size(); ++i) {
+        const auto& smoke = duel.smokes[i];
+        if (scene_smoke_form_[i] == smoke.form) continue;
+        scene_smoke_form_[i] = smoke.form;
+        const auto* kind = smoke_table_.find(smoke.agent);
+        if (!kind) continue;
+        const double age = (static_cast<double>(snapshot.tick) - smoke.form) * av::sim::tick_seconds;
+        if (age < 0 || age >= kind->duration + kind->contract) continue;
+        audio.scene_smoke({smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                           smoke.position[2] / 1000.0}, age);
     }
     if (duel.phase == DuelPhase::freeze && duel.deadline > snapshot.tick) {
         const auto second = (duel.deadline - snapshot.tick - 1) / av::net::tickRate + 1;
@@ -1751,6 +1770,20 @@ std::optional<av::net::RemoteView> OnlineSession::remote_view() const
 {
     const auto fraction = static_cast<std::uint16_t>(std::clamp(ticks_.alpha() * 65536, 0.0, 65535.0));
     return client_.remote_view(fraction);
+}
+
+std::optional<av::sim::Vec3> OnlineSession::rope_grip() const
+{
+    const auto& snapshot = client_.latest();
+    const auto remote = std::ranges::find_if(snapshot.players, [&](const auto& state) {
+        return state.id != 0 && state.id != client_.id();
+    });
+    if (remote == snapshot.players.end() || remote->movement.ropeIndex < 0) {
+        return std::nullopt;
+    }
+    const auto view = remote_view();
+    if (!view) return std::nullopt;
+    return av::sim::Vec3{view->player.x, view->player.y, view->player.z};
 }
 
 std::optional<double> OnlineSession::opponent_death_age() const
