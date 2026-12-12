@@ -20,7 +20,7 @@ namespace {
 
 class FrameClock final : public Rml::SystemInterface {
 public:
-    double GetElapsedTime() override { return double(time_) / 1'000'000'000; }
+    double GetElapsedTime() override { return double(monotonic_ns()) / 1'000'000'000; }
 
     void SetClipboardText(const Rml::String& text) override
     {
@@ -61,11 +61,6 @@ public:
         log(type <= Rml::Log::LT_ERROR ? LogLevel::error : LogLevel::warning, message);
         return true;
     }
-
-    void sample() { time_ = monotonic_ns(); }
-
-private:
-    std::uint64_t time_ = monotonic_ns();
 };
 
 std::vector<FileLayers> build_content_layers(const std::filesystem::path& data)
@@ -328,7 +323,6 @@ void RmlContext::render(int width, int height)
     if (width <= 0 || height <= 0) {
         return;
     }
-    impl_->clock.sample();
     const Rml::Vector2i size(width, height);
     if (context().GetDimensions() != size) {
         context().SetDimensions(size);

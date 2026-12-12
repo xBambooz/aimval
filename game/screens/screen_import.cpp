@@ -72,6 +72,10 @@ void PlayerScreens::open_import_wizard()
     if (!import_.document) {
         throw std::runtime_error("Could not load the settings import screen");
     }
+    // The import panel is its own document, so it carries the motion classes itself.
+    import_.document->SetClass("es-ui-performance",
+                               menus_.settings_.interface_mode == InterfaceMode::performance);
+    import_.document->SetClass("es-ui-reduced-motion", ui_reduced_motion());
     for (const char* event : {"click", "change"}) {
         import_.document->AddEventListener(event, this);
     }
@@ -229,8 +233,11 @@ void PlayerScreens::update_import_wizard()
                             t("Restart AimVal to apply VSync."));
     }
     if (!import_.status.empty()) {
-        body += std::format("<p class='es-red-2 vi-note vi-ask'>{}</p>", markup(import_.status));
+        body += std::format("<p class='es-red-2 vi-note{}'>{}</p>",
+                            import_.status == import_.status_shown ? "" : " vi-ask",
+                            markup(import_.status));
     }
+    import_.status_shown = import_.status;
     body += std::format(
         "<button action='vi-hide' class='vi-hide es-quiet'>"
         "<span class='inline vi-check es-line-2 {}'></span>{}</button>",
@@ -239,6 +246,7 @@ void PlayerScreens::update_import_wizard()
     set_text(document, "vi-body", body);
     if (auto* body_element = document->GetElementById("vi-body")) {
         body_element->SetScrollTop(scroll);
+        pending_scroll_ = scroll;
     }
 }
 
