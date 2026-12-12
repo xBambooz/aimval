@@ -31,6 +31,9 @@ struct Activity {
 struct Place {
     enum class Kind { menu, drill, duel, arena, other } kind{Kind::menu};
     std::string name; // Drill name or map id.
+    std::string opponent; // Duel opponent, empty when unknown.
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> score; // Own, other.
+    bool waiting = false; // Duel lobby before the first round.
 };
 
 [[nodiscard]] std::string encode_frame(Opcode opcode, std::string_view payload);

@@ -140,6 +140,17 @@ Activity describe(const Place& place, std::int64_t start)
     case Place::Kind::arena: activity.details = place.name.empty() ? "Arena" : "Arena on " + title_case(place.name); break;
     case Place::Kind::other: activity.details = "Playing"; break;
     }
+    if (place.kind == Place::Kind::duel) {
+        if (place.waiting) {
+            activity.state = "Waiting for opponent";
+        } else if (place.score) {
+            activity.state = std::to_string(place.score->first) + " - " + std::to_string(place.score->second);
+            if (!place.opponent.empty()) activity.state += " vs " + place.opponent;
+        } else if (!place.opponent.empty()) {
+            activity.state = "vs " + place.opponent;
+        }
+        if (activity.state.size() > 128) activity.state.resize(128);
+    }
     return activity;
 }
 
