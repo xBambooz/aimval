@@ -1855,6 +1855,174 @@ TEST_CASE("Naru Kami FX timeline and renderer follow form, equip, inspect, attac
     }
 }
 
+TEST_CASE("viewmodel reload fades the actual last sample and its socket into live idle")
+{
+    using av::vm::Pose;
+    using av::vm::ReloadBlend;
+    using Phase = ReloadBlend::Phase;
+    ReloadBlend blend;
+    Pose arms(1), gun(1);
+    glm::mat4 motion{1};
+    glm::mat4 socket = glm::mat4_cast(glm::angleAxis(glm::radians(90.f), glm::vec3{0, 1, 0}));
+    socket[3].x = 8.f;
+    arms[0].position.x = 2.f;
+    blend.update(0.f, Phase::reload, arms, gun, motion);
+    arms[0].position.x = 4.f;
+    gun[0].scale.y = .2f;
+    motion[3].z = 2.f;
+    blend.update(.5f, Phase::reload, arms, gun, motion);
+    const auto idle = [&](float seconds, float x) {
+        arms = Pose(1);
+        arms[0].position.x = x;
+        gun = Pose(1);
+        motion = glm::mat4{1};
+        blend.update(seconds, Phase::idle, arms, gun, motion);
+        return blend.blend_socket(glm::mat4{1}, socket);
+    };
+    CHECK(idle(.5f, 0.f) == socket);
+    CHECK(arms[0].position.x == 4.f);
+    CHECK(gun[0].scale.y == doctest::Approx(.2f));
+    CHECK(motion[3].z == 2.f);
+    const auto halfway = idle(.56f, 2.f);
+    CHECK(arms[0].position.x == doctest::Approx(3.f));
+    CHECK(gun[0].scale.y == doctest::Approx(.6f));
+    CHECK(motion[3].z == doctest::Approx(1.f));
+    CHECK(halfway[3].x == doctest::Approx(4.f));
+    CHECK(halfway[0].x == doctest::Approx(std::sqrt(.5f)));
+    CHECK(glm::length(glm::vec3{halfway[0]}) == doctest::Approx(1.f));
+    CHECK(idle(.56f, 2.f) == halfway); // paused clock
+    CHECK(idle(.63f, 3.f) == glm::mat4{1});
+    CHECK(arms[0].position.x == 3.f);
+    CHECK(gun[0].scale.y == 1.f);
+    CHECK(motion[3].z == 0.f);
+}
+
+TEST_CASE("viewmodel reload fade is time based and cannot reappear after interruption")
+{
+    using av::vm::Pose;
+    using av::vm::ReloadBlend;
+    using Phase = ReloadBlend::Phase;
+    for (const int fps : {30, 60, 120, 144, 240, 480}) {
+        CAPTURE(fps);
+        ReloadBlend blend;
+        Pose arms(1), gun(1);
+        glm::mat4 motion{1};
+        const auto sample = [&](float seconds, Phase phase, float x) {
+            arms[0].position.x = x;
+            blend.update(seconds, phase, arms, gun, motion);
+            return arms[0].position.x;
+        };
+        float last = sample(0.f, Phase::reload, 1.f);
+        for (int frame = 1; frame <= std::ceil(.12f * fps); ++frame) {
+            const float seconds = static_cast<float>(frame) / fps;
+            const float value = sample(seconds, Phase::idle, 0.f);
+            CHECK(value < last);
+            CHECK(last - value < .45f);
+            if (seconds < .12f) CHECK(value > 0.f);
+            last = value;
+        }
+        CHECK(last == 0.f);
+        CHECK(sample(1.f, Phase::reload, 4.f) == 4.f);
+        CHECK(sample(1.04f, Phase::reload, 2.f) == 2.f);
+        CHECK(sample(1.04f, Phase::idle, 0.f) == 2.f);
+        CHECK(sample(1.05f, Phase::interrupt, 5.f) == 5.f);
+        CHECK(sample(1.06f, Phase::idle, 0.f) == 0.f);
+        CHECK(sample(2.f, Phase::reload, 1.f) == 1.f);
+        CHECK(sample(1.99f, Phase::idle, 0.f) == 0.f); // clock rewind
+        CHECK(sample(2.01f, Phase::idle, 0.f) == 0.f);
+    }
+}
+
+TEST_CASE("viewmodel reload fade stays continuous across a half turn in live idle")
+{
+    using av::vm::ReloadBlend;
+    ReloadBlend blend;
+    av::vm::Pose arms(1), gun(1);
+    glm::mat4 motion{1};
+    blend.update(0.f, ReloadBlend::Phase::reload, arms, gun, motion);
+    const auto idle = [&](float seconds, float degrees) {
+        arms[0].rotation = glm::angleAxis(glm::radians(degrees), glm::vec3{0, 1, 0});
+        blend.update(seconds, ReloadBlend::Phase::idle, arms, gun, motion);
+        return arms[0].rotation;
+    };
+    const auto before = idle(.059f, 179.9f);
+    const auto after = idle(.061f, -179.9f);
+    CHECK(std::abs(glm::dot(before, after)) > .995f);
+    CHECK(glm::length(after) == doctest::Approx(1.f));
+}
+
+TEST_CASE("viewmodel reload keeps motion and a moving socket on the same arc through a half turn")
+{
+    using av::vm::ReloadBlend;
+    ReloadBlend blend;
+    av::vm::Pose arms(1), gun(1);
+    glm::mat4 motion{1};
+    blend.update(0.f, ReloadBlend::Phase::reload, arms, gun, motion);
+    const auto idle = [&](float seconds, float degrees) {
+        const auto live = glm::mat4_cast(glm::angleAxis(glm::radians(degrees), glm::vec3{0, 1, 0}));
+        motion = live;
+        blend.update(seconds, ReloadBlend::Phase::idle, arms, gun, motion);
+        return blend.blend_socket(glm::mat4{1}, live);
+    };
+    const auto socket_before = idle(.059f, 179.9f);
+    const auto motion_before = motion;
+    const auto socket_after = idle(.061f, -179.9f);
+    CHECK(glm::dot(socket_before[0], socket_after[0]) > .99f);
+    CHECK(glm::dot(motion_before[0], motion[0]) > .99f);
+    CHECK(idle(.13f, 90.f) == glm::mat4{1});
+}
+
+TEST_CASE("viewmodel reload keeps the attachment continuous when the client clears its timer")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    for (const auto* id : {"default-vandal", "prelude-chaos-vandal-standard",
+                           "prelude-chaos-vandal-green", "prelude-chaos-vandal-white",
+                           "prelude-chaos-vandal-blue"}) {
+        CAPTURE(std::string(id));
+        const auto filename = std::string(id) + ".pack";
+        std::filesystem::path path;
+        for (const auto& root : {av::pack_root(source), source / "content", source / "assets-local/content"}) {
+            const auto candidate = root / "viewmodels" / filename;
+            if (std::filesystem::is_regular_file(candidate)) { path = candidate; break; }
+        }
+        if (path.empty()) continue; // Optional local packs. The math tests above always run.
+        if (!gpu) {
+            REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+                0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+        }
+        av::Viewmodel model(gpu.Get(), path, source, id);
+        av::ViewmodelInput in;
+        in.native_graph_frame = true;
+        in.seconds = 3.f;
+        model.prepare(in);
+        const auto idle = model.muzzle_view_position();
+        REQUIRE(idle);
+        in.reload_seconds = 1.f; // End partway through a clip to expose any reset to bind or idle.
+        model.prepare(in);
+        const auto before = model.muzzle_view_position();
+        REQUIRE(before);
+        REQUIRE(*before != *idle);
+        in.reload_seconds = -1.f;
+        model.prepare(in); // The exact same timestamp must preserve the last rendered pose.
+        const auto after = model.muzzle_view_position();
+        REQUIRE(after);
+        for (int axis = 0; axis < 3; ++axis) {
+            CHECK(std::abs((*after)[axis] - (*before)[axis]) < .0001f);
+        }
+        in.seconds += .06f;
+        model.prepare(in);
+        const auto middle = model.muzzle_view_position();
+        REQUIRE(middle);
+        CHECK(*middle != *after);
+        in.seconds += .07f;
+        model.prepare(in);
+        const auto settled = model.muzzle_view_position();
+        REQUIRE(settled);
+        CHECK(*settled != *middle);
+    }
+}
+
 TEST_CASE("viewmodel idle breathing sways gently in idle and blends out on active states")
 {
     // Pure math check: 0 at seconds == 0 and blend == 0; millimetres and fraction of a degree in idle.

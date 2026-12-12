@@ -28,6 +28,27 @@ void blend_pose(Pose& pose, const Pose& target, float weight);
 void apply_delta(Pose& pose, const Pose& delta, const Rig& rig, float weight, bool local = false);
 void apply_equip(Pose& pose, const PackedClip& clip, float seconds);
 
+// The simulation can finish a reload before the clip's last sample. Retain the
+// last rendered pose, then fade it over live idle without extending game time.
+class ReloadBlend {
+public:
+    enum class Phase { reload, idle, interrupt };
+    void update(float seconds, Phase phase, Pose& arms, Pose& gun, glm::mat4& motion);
+    [[nodiscard]] glm::mat4 blend_socket(const glm::mat4& live, const glm::mat4& authored);
+
+private:
+    [[nodiscard]] glm::mat4 blend_transform(const glm::mat4& current, const glm::mat4& previous,
+                                            glm::quat& last_offset) const;
+    std::optional<float> sampled_at_;
+    Pose arms_;
+    Pose gun_;
+    glm::mat4 motion_{1};
+    glm::quat motion_offset_{1, 0, 0, 0};
+    glm::quat socket_offset_{1, 0, 0, 0};
+    float weight_{};
+    bool first_idle_{};
+};
+
 struct FpGraphState {
     float crouch_blend{};
     float move_blend{};

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -119,6 +120,159 @@ TEST_CASE("Creator compile matches upstream for range fixtures")
             MESSAGE("actual:   " << actual.dump());
             MESSAGE("expected: " << expected.dump());
         }
+    }
+}
+
+TEST_CASE("Creator restores legacy Holders with spawn points for both turn orders")
+{
+    CHECK(av::sim::new_bot("holder", point(0, 0, 0)).at("move") == "still");
+    auto draft = load_fixture("range-onebyone");
+    draft["items"][0]["move"] = "holder"; // the original Add Holder button
+    draft["round"]["gap"] = 0;
+    for (const auto* order : {"random", "inOrder"}) {
+        CAPTURE(order);
+        draft["round"]["order"] = order;
+        const auto drill = av::sim::import_creator_draft(draft);
+        CHECK(av::sim::item_name(drill, drill["items"][0]) == "Holder 1");
+        const auto compiled = av::sim::compile(drill);
+        const auto queues = av::sim::drill_detail::make_dispatchers(compiled.doc, {42});
+        REQUIRE(queues.size() == 1);
+        const auto& queue = queues.front();
+        REQUIRE(queue.routes.size() == 2);
+        CHECK(queue.routes.front().point);
+        CHECK(queue.interval.min == 0);
+        CHECK(queue.interval.max == 0);
+        const bool random = std::string_view(order) == "random";
+        CHECK(queue.repeat == random);
+        CHECK(queue.order == (random ? "shuffle" : "sequence"));
+        const auto exported = av::sim::export_scenario(drill);
+        const auto imported = av::sim::import_drill(av::sim::parse_drill(exported, "turns"));
+        CHECK(imported["round"]["order"] == order);
+        CHECK(imported["round"]["gap"] == 0);
+    }
+}
+
+TEST_CASE("Creator turn controls match the scheduler and cannot produce a negative pause")
+{
+    auto drill = load_fixture("range-onebyone");
+    auto& bot = drill["items"][0];
+    CHECK(av::sim::takes_turn(drill, bot));
+    bot["tradeOf"] = drill["items"][1]["id"];
+    CHECK_FALSE(av::sim::takes_turn(drill, bot));
+    bot["tradeOf"] = nullptr;
+    bot["trigger"] = av::sim::new_trigger(bot, point(0, 0, 8));
+    CHECK_FALSE(av::sim::takes_turn(drill, bot));
+    bot["trigger"] = nullptr;
+    drill["round"]["goal"] = "track";
+    CHECK_FALSE(av::sim::takes_turn(drill, bot));
+    drill["round"]["goal"] = "score";
+    drill["round"]["gap"] = -3;
+    const auto doc = av::sim::to_json(av::sim::compile(drill).doc);
+    CHECK(doc.at("dispatchers").at(0).at("interval") == nlohmann::json::array({0, 0}));
+}
+
+TEST_CASE("Creator wave setup keeps existing bots and applies membership only to the chosen group")
+{
+    auto drill = load_fixture("range-onebyone");
+    drill["items"].push_back(av::sim::new_block("box", point(3, 0, 1)));
+    const auto bot = drill["items"][0]["id"].get<std::string>();
+    av::sim::enable_waves(drill);
+    auto& settings = drill["round"]["waves"];
+    REQUIRE(settings["waves"].size() == 1);
+    CHECK(settings.at("ammo") == true);
+    auto& groups = settings["waves"][0]["groups"];
+    REQUIRE(groups[0]["bots"].size() == 2);
+    const auto initial = groups[0];
+    groups.push_back(initial);
+    av::sim::toggle_wave_bot(drill, 0, 1, bot);
+    CHECK(groups[0] == initial);
+    CHECK(groups[1]["bots"].size() == 1);
+    av::sim::enable_waves(drill); // selecting Waves again must not reset the plan
+    CHECK(groups[1]["bots"].size() == 1);
+    av::sim::toggle_wave_bot(drill, 0, 1, bot);
+    CHECK(groups[1]["bots"].size() == 2);
+    settings["first"] = 0;
+    settings["pause"] = 0;
+    settings["groupPause"] = 0;
+    settings["repeat"] = true;
+    const auto compiled = av::sim::to_json(av::sim::compile(drill).doc);
+    const auto& waves = compiled.at("waves");
+    CHECK(waves.at("count") == 0);
+    CHECK_FALSE(waves.contains("endRound"));
+    CHECK(waves.at("first") == 0);
+    REQUIRE(waves.at("plans").size() == 2);
+    CHECK(waves.at("plans").at(0).at("gap") == 0);
+    CHECK(waves.at("plans").at(1).at("gap") == 0);
+}
+
+TEST_CASE("Creator editing a legacy wave plan preserves its original groups and delays")
+{
+    using nlohmann::json;
+    auto draft = load_fixture("range-waves");
+    auto& w = draft["round"]["waves"];
+    json plans = json::array();
+    for (const auto& wave : w["waves"]) {
+        plans.push_back({{"id", wave["id"]}, {"name", wave["name"]},
+            {"bots", wave["groups"][0]["bots"]}});
+    }
+    w["plans"] = plans;
+    w.erase("waves");
+    auto drill = av::sim::import_creator_draft(draft);
+    const auto& waves = drill["round"]["waves"]["waves"];
+    REQUIRE(waves.size() == 2);
+    const auto bot = drill["items"][0]["id"].get<std::string>();
+    av::sim::toggle_wave_bot(drill, 1, 0, bot);
+    CHECK(waves[0]["groups"][0]["bots"] == plans[0]["bots"]);
+    const auto& group = waves[1]["groups"][0];
+    REQUIRE(group["bots"].size() == 2);
+    CHECK(group["bots"][0]["at"] == 1.5);
+    CHECK(group["bots"][1]["bot"] == bot);
+    const auto round_trip = av::sim::import_creator_draft(av::sim::export_creator_draft(drill));
+    CHECK(round_trip["round"]["waves"]["waves"] == waves);
+}
+
+TEST_CASE("Creator HUD counts playable waves and groups in numeric playback order")
+{
+    auto drill = load_fixture("range-waves");
+    auto& waves = drill["round"]["waves"]["waves"];
+    const auto first = waves.at(0);
+    while (waves.size() < 11) waves.push_back(first);
+    // A removed bot leaves its group empty. Only live groups count, per play.
+    auto& third = waves[2];
+    third["plays"] = 2;
+    third["groups"].push_back(first["groups"][0]);
+    third["groups"].push_back(waves[1]["groups"][0]);
+    third["groups"][0]["bots"][0]["bot"] = "deleted";
+    const auto doc = av::sim::to_json(av::sim::compile(drill).doc);
+    const auto& wave = doc.at("waves");
+    const auto& plans = wave.at("plans");
+    CHECK(wave.at("total") == 11);
+    REQUIRE(plans.size() == 14);
+    CHECK(plans.at(1).at("w") == 2);
+    for (int i = 0; i < 4; ++i) {
+        const auto& plan = plans.at(i + 2);
+        CHECK(plan.at("w") == 3);
+        CHECK(plan.at("g") == 1 + i % 2);
+        CHECK(plan.at("gs") == 2);
+        CHECK(plan.at("pl") == 1 + i / 2);
+    }
+    CHECK(plans.back().at("w") == 11);
+}
+
+TEST_CASE("Creator exports Unicode notes without splitting UTF-8 or surrogate pairs")
+{
+    auto drill = load_fixture("range-onebyone");
+    const auto prefix = std::string(159, 'a');
+    const std::string accent = "\xc3\xa9";
+    const std::string emoji = "\xf0\x9f\x8c\x8e";
+    for (const auto& suffix : {accent, emoji}) {
+        drill["note"] = prefix + suffix + "more";
+        const auto file = av::sim::export_scenario(drill);
+        const auto parsed = nlohmann::json::parse(file.dump());
+        const auto expected = prefix + (suffix == accent ? accent : "") + " ";
+        const auto description = parsed.at("item").at("description").get<std::string>();
+        CHECK(description.starts_with(expected));
+        CHECK(parsed.at("scene").at("description") == description);
     }
 }
 
@@ -433,11 +587,11 @@ TEST_CASE("Creator import keeps independent spawners")
     CHECK_FALSE(flash_doc["rules"].contains("spawnerPick"));
 }
 
-TEST_CASE("Creator export accepts wave drills")
+TEST_CASE("Creator export and import preserve waves, trades and first spawns")
 {
     // Upstream names wave actors "Holder 0" because the dispatcher gets a
     // detached item copy; the exporter must match them through dispatcher-<n>.
-    for (const auto* name : {"range-waves", "range-waves-trade"}) {
+    for (const auto* name : {"range-waves", "range-waves-trade", "range-waves-trade-start"}) {
         CAPTURE(name);
         const auto drill = load_fixture(name);
         const auto exported = av::sim::export_scenario(drill);
@@ -445,7 +599,66 @@ TEST_CASE("Creator export accepts wave drills")
         const auto parsed = av::sim::parse_drill(exported, "creator-waves");
         CHECK(parsed.doc.extras.contains("waves"));
         CHECK(parsed.doc.extras.contains("dispatchers"));
+        const auto restored = av::sim::import_drill(parsed);
+        CHECK(restored.at("round").at("order") == "waves");
+        if (std::string_view(name) == "range-waves-trade-start") {
+            CHECK(restored.at("items").at(1).at("tradeStart") == true);
+        }
+        const auto again = av::sim::to_json(av::sim::compile(restored).doc);
+        CHECK(again.at("waves") == parsed.doc.extras.at("waves"));
     }
+}
+
+TEST_CASE("Creator keeps Dot positions and sizes through repeated turn and wave imports")
+{
+    for (const auto* order : {"inOrder", "waves"}) {
+        CAPTURE(order);
+        auto drill = load_fixture("range-dot");
+        drill["items"][0]["dotHeight"] = 2.75;
+        drill["items"][1]["dotSize"] = "large";
+        drill["round"]["order"] = order;
+        if (std::string_view(order) == "waves") av::sim::enable_waves(drill);
+        const auto expected = av::sim::to_json(av::sim::compile(drill).doc).at("dispatchers");
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto parsed = av::sim::parse_drill(av::sim::export_scenario(drill), "dots");
+            drill = av::sim::import_drill(parsed);
+            REQUIRE(drill["items"].size() == 2);
+            CHECK(av::sim::is_dot(drill["items"][0]));
+            CHECK(drill["items"][1]["dotSize"] == "large");
+            const auto actual = av::sim::to_json(av::sim::compile(drill).doc).at("dispatchers");
+            REQUIRE(actual.size() == expected.size());
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                const auto& routes = actual.at(i).at("routes");
+                const auto& original = expected.at(i).at("routes");
+                REQUIRE(routes.size() == original.size());
+                for (std::size_t j = 0; j < routes.size(); ++j) {
+                    CHECK(routes.at(j).at("at") == original.at(j).at("at"));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Creator import reconstructs repeated groups and rejects broken wave references")
+{
+    auto drill = load_fixture("range-waves");
+    auto& settings = drill["round"]["waves"];
+    auto& waves = settings["waves"];
+    waves[0]["plays"] = 2;
+    waves[0]["groups"].push_back(waves[1]["groups"][0]);
+    settings["groupPause"] = 0;
+    settings["repeat"] = true;
+    auto parsed = av::sim::parse_drill(av::sim::export_scenario(drill), "wave-repeat");
+    const auto restored = av::sim::import_drill(parsed);
+    const auto again = av::sim::to_json(av::sim::compile(restored).doc);
+    CHECK(again.at("waves") == parsed.doc.extras.at("waves"));
+
+    auto& plan = parsed.doc.extras["waves"];
+    plan["count"] = 1;
+    CHECK_THROWS_AS((void)av::sim::import_drill(parsed), std::runtime_error);
+    plan["count"] = 0;
+    plan["plans"][0]["bots"][0]["d"] = "deleted";
+    CHECK_THROWS_AS((void)av::sim::import_drill(parsed), std::runtime_error);
 }
 
 TEST_CASE("Creator import keeps peek spots, runner spots and random peeks stable")

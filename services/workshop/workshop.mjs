@@ -2,6 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
+import { createCatalog, creatorDownload, publicItem } from './catalog.mjs';
+import { browseCatalog, browseDrill } from './browse.mjs';
 
 const bodyLimit = 128 * 1024;
 const docLimit = 100 * 1024;
@@ -78,21 +80,13 @@ function iso(now) {
     return now().toISOString();
 }
 
-function publicItem(row, likes) {
-    return {
-        shareCode: row.share_code,
-        name: row.title,
-        title: row.title,
-        description: row.description,
-        mapId: row.map_id,
-        type: 'aim',
-        sceneKey: `set-${row.share_code}`,
-        status: row.status,
-        likes,
-        playCount: 0,
-        createTime: row.created_at,
-        updateTime: row.updated_at
-    };
+function pageNumber(params) {
+    const value = params.get('page') ?? '1';
+    const page = Number(value);
+    if (!/^\d+$/.test(value) || page < 1 || !Number.isSafeInteger(page * pageSize)) {
+        throw new RequestError(400, 'Expected a positive integer page');
+    }
+    return page;
 }
 
 function moderationItem(row) {
@@ -122,6 +116,7 @@ function leaderboardRow(row) {
 export function createWorkshop({
     dbPath = ':memory:',
     maps = [],
+    mapNames = {},
     discord = {},
     adminToken = '',
     exchange = null,
@@ -189,6 +184,7 @@ export function createWorkshop({
 
     const allowedMaps = new Set(maps);
     const addresses = new Map();
+    const catalog = createCatalog(database);
 
     const statements = {
         user: database.prepare(
@@ -204,7 +200,7 @@ export function createWorkshop({
         dropSession: database.prepare('DELETE FROM sessions WHERE token_hash = ?'),
         cleanSessions: database.prepare('DELETE FROM sessions WHERE expires_at < ?'),
         recentUploads: database.prepare(
-            'SELECT COUNT(*) AS count FROM drills WHERE owner_id = ? AND created_at >= ?'),
+            'SELECT COUNT(*) AS count FROM drills WHERE owner_id = ? AND created_at > ?'),
         codeTaken: database.prepare('SELECT 1 FROM drills WHERE share_code = ?'),
         insertDrill: database.prepare(
             'INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, ' +
@@ -212,14 +208,11 @@ export function createWorkshop({
         drillByCode: database.prepare(
             'SELECT d.*, u.name AS author, u.public_id AS author_public FROM drills d ' +
             'JOIN users u ON u.discord_id = d.owner_id WHERE d.share_code = ?'),
-        approvedCount: database.prepare("SELECT COUNT(*) AS count FROM drills WHERE status = 'approved'"),
-        approvedPage: database.prepare(
-            "SELECT d.* FROM drills d WHERE d.status = 'approved' " +
-            'ORDER BY d.updated_at DESC, d.id DESC LIMIT ? OFFSET ?'),
         pendingCount: database.prepare(
             "SELECT COUNT(*) AS count FROM drills WHERE status = 'pending'"),
         pendingPage: database.prepare(
-            "SELECT d.*, u.name AS author, u.public_id AS author_public FROM drills d " +
+            "SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.created_at, " +
+            "u.name AS author, u.public_id AS author_public FROM drills d " +
             "JOIN users u ON u.discord_id = d.owner_id WHERE d.status = 'pending' " +
             "ORDER BY d.created_at ASC, d.id ASC LIMIT ? OFFSET ?"),
         userByPublic: database.prepare(
@@ -330,8 +323,8 @@ export function createWorkshop({
         if (Buffer.byteLength(encoded) > docLimit) {
             throw new RequestError(413, 'Drill document is too large');
         }
-        if (doc.environment?.map !== undefined && doc.environment.map !== null &&
-            !allowedMaps.has(String(doc.environment.map))) {
+        const map = doc.environment?.map;
+        if (map != null && (typeof map !== 'string' || !allowedMaps.has(map))) {
             throw new RequestError(400, 'Unknown map in the drill document');
         }
         return { encoded, hash: createHash('sha256').update(encoded).digest('hex') };
@@ -389,31 +382,44 @@ export function createWorkshop({
             }
             return reply(response, 200, { ok: true });
         }
-        if (request.method === 'GET' && url.pathname === '/v1/workshop') {
-            const page = Math.max(1, Math.min(1000, Number(url.searchParams.get('page') ?? '1') || 1));
-            const total = statements.approvedCount.get().count;
-            const rows = statements.approvedPage.all(pageSize, (page - 1) * pageSize);
-            return reply(response, 200, {
-                page,
-                pageSize,
-                total,
-                items: rows.map(row => publicItem(row, countLikes(row.id)))
-            });
+        if (request.method === 'GET' && (url.pathname === '/v1/workshop' || url.pathname === '/browse')) {
+            const page = pageNumber(url.searchParams);
+            const q = text(url.searchParams.get('q') ?? '', 0, 128);
+            const map = text(url.searchParams.get('map') ?? '', 0, 32);
+            const sort = url.searchParams.get('sort') ?? 'newest';
+            if (q === null || map === null || (sort !== 'newest' && sort !== 'popular')) {
+                throw new RequestError(400, 'Invalid workshop filters');
+            }
+            const filters = { q, map, sort, page };
+            if (url.pathname === '/browse' && url.searchParams.has('drill')) {
+                const row = visible(url.searchParams.get('drill'));
+                const file = row && creatorDownload(row, { doc: JSON.parse(row.doc_json) });
+                return browseDrill(response, row, file, filters, mapNames);
+            }
+            const results = catalog({ ...filters, pageSize });
+            if (url.pathname === '/browse') {
+                return browseCatalog(response, results, filters, allowedMaps, mapNames);
+            }
+            return reply(response, 200, results);
         }
         if (segments[0] === 'v1' && segments[1] === 'scenes' && segments.length === 3 &&
             request.method === 'GET') {
             const row = visible(segments[2]);
             if (!row) throw new RequestError(404, 'Drill not found');
-            return reply(response, 200, {
-                item: publicItem(row, countLikes(row.id)),
-                scene: {
-                    authorNickname: row.author,
-                    authorUid: row.author_public,
-                    blockCount: Array.isArray(JSON.parse(row.doc_json).blocks)
-                        ? JSON.parse(row.doc_json).blocks.length : 0,
-                    doc: JSON.parse(row.doc_json)
-                }
-            });
+            const doc = JSON.parse(row.doc_json);
+            const scene = {
+                authorNickname: row.author,
+                authorUid: row.author_public,
+                blockCount: Array.isArray(doc.blocks) ? doc.blocks.length : 0,
+                doc
+            };
+            if (url.searchParams.get('format') === 'drill') {
+                const file = creatorDownload(row, scene);
+                if (!file) throw new RequestError(422, 'Incomplete Creator document');
+                response.setHeader('Content-Disposition', `attachment; filename="${file.item.sceneKey}.json"`);
+                return reply(response, 200, file);
+            }
+            return reply(response, 200, { item: publicItem(row, countLikes(row.id)), scene });
         }
         if (request.method === 'POST' && url.pathname === '/v1/workshop') {
             const account = user(request);
@@ -422,9 +428,8 @@ export function createWorkshop({
             const body = await readJson(request);
             const title = text(body.title, 1, 80);
             const description = text(body.description ?? '', 0, 500, { multiline: true });
-            const mapId = body.mapId === null || body.mapId === undefined
-                ? null : text(String(body.mapId), 1, 32);
-            if (!title || description === null || (mapId !== null && !allowedMaps.has(mapId))) {
+            const mapId = body.mapId == null ? null : text(body.mapId, 1, 32);
+            if (!title || description === null || (body.mapId != null && !allowedMaps.has(mapId))) {
                 throw new RequestError(400, 'Invalid drill details');
             }
             const { encoded, hash } = validateDoc(body.doc);
@@ -519,8 +524,7 @@ export function createWorkshop({
             segments[1] === 'moderation' && segments[2] === 'pending' &&
             segments.length === 3) {
             if (!admin(request)) throw new RequestError(403, 'Moderator token required');
-            const page = Math.max(1, Math.min(1000,
-                Number(url.searchParams.get('page') ?? '1') || 1));
+            const page = pageNumber(url.searchParams);
             const total = statements.pendingCount.get().count;
             const rows = statements.pendingPage.all(pageSize, (page - 1) * pageSize);
             return reply(response, 200, {

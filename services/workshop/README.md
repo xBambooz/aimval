@@ -1,21 +1,41 @@
 # AimVal Workshop service
 
-Community drills for AimVal on the VPS. This service owns AimVal publishing, likes and
-leaderboards with Discord sign in. Upstream openVaim read access is a separate concern and
-is currently blocked, see the handoff.
+This service manages AimVal publishing, likes and leaderboards with Discord sign in.
+It uses its own catalog and does not contact the upstream openVaim service.
+
+## Browse and import
+
+Open `/browse` on the local service or `/aimval/workshop/browse` behind the supplied
+nginx configuration. This read-only HTML view needs no client scripts, account or
+external resources. Search approved drills by name, author or code and filter by map.
+Open a drill, choose **Download JSON**, then select **Creator → Import drill** in AimVal.
+Older uploads that lack required fields are marked **Preview only**.
 
 ## Contract
 
-All responses are JSON under `https://bambooz.dev/aimval/workshop/`.
+All `/v1` responses are JSON under `https://bambooz.dev/aimval/workshop/`.
 
 - `GET /v1/health` public status, never includes secrets.
 - `GET /v1/auth/discord/url?state=&challenge=` public PKCE authorize URL for the desktop client.
 - `POST /v1/auth/discord/exchange` `{code, verifier}` returns an opaque session token.
 - `POST /v1/auth/logout` with `Authorization: Bearer <token>`.
-- `GET /v1/workshop?page=1` approved drills, 50 per page.
+- `GET /v1/workshop?page=1` lists approved drills, 50 per page. Optional `q` matches
+  a literal substring of the title, creator name or share code (up to 128 characters,
+  ASCII case-insensitive). Use `map` for an exact map ID and `sort=popular` for most
+  likes first. The default is `sort=newest`. Filters apply before pagination and
+  `total` counts all matches. Public and moderation pages start at 1. An invalid
+  page number returns 400 and a valid page beyond the last result returns an empty list.
 - `GET /v1/scenes/<16 hex>` `{item, scene}` for an approved drill.
-- `POST /v1/workshop` publish `{title, description, mapId, doc, shareCode?}`. New drills are
-  `pending` until a moderator approves them. Ten uploads per account per day.
+- `GET /v1/scenes/<16 hex>?format=drill` downloads an approved drill as
+  `set-<code>.json` for Creator's Import command. It uses numeric status and
+  includes the native drill metadata. Incomplete legacy documents return 422.
+  The desktop parser still validates the full scene on import. The ordinary
+  scene endpoint retains its string status and original response shape.
+- `POST /v1/workshop` publishes `{title, description, mapId, doc}`. The service assigns
+  the share code. Both `mapId` and `doc.environment.map` must identify the same map
+  by string ID, or both be absent or null for a mapless drill.
+  New drills are `pending` until a moderator approves them. Each account
+  can make ten uploads in a rolling 24-hour window.
 - `GET /v1/workshop/<code>/like` public count; `PUT` and `DELETE` toggle one like per account.
 - `GET /v1/workshop/<code>/scores` top five plus the caller's best;
   `POST` submits `{score, seconds, accuracy, killed, total}` and keeps the best per account.
@@ -49,7 +69,8 @@ exact redirect URI are set. Do not reuse upstream openVaim's Discord application
 1. Copy the repo to `/opt/aimval` and create `/srv/aimval-workshop` owned by www-data (0700).
 2. Install `deploy/aimval-workshop.service` in `/etc/systemd/system`, `daemon-reload`, enable
    and start it.
-3. Add `include /etc/nginx/snippets/aimval-workshop.conf;` inside the bambooz.dev TLS block,
+3. Copy `deploy/nginx.conf` to `/etc/nginx/snippets/aimval-workshop.conf`.
+   Add `include /etc/nginx/snippets/aimval-workshop.conf;` inside the bambooz.dev TLS block,
    run `nginx -t`, then reload nginx.
 4. Verify `curl -s https://bambooz.dev/aimval/workshop/v1/health` and one loopback request.
 5. Back up the SQLite database daily with an online backup to

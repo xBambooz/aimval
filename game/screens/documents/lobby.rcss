@@ -394,6 +394,29 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
+.playlist-picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 6px;
+}
+.playlist-attempts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 6px;
+    font-size: 16px;
+}
+.playlist-picks .ml-step-txt {
+    min-width: 76px;
+    text-align: center;
+}
+.playlist-actions {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 8px;
+}
 .playlist-step {
     display: flex;
     align-items: center;

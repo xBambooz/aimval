@@ -1,6 +1,9 @@
 #include "creator_map.hpp"
 #include "creator_detailed.hpp"
+#include "player_settings.hpp"
+#include "av/core/json.hpp"
 #include "av/sim/collision.hpp"
+#include "av/sim/studio.hpp"
 
 #include <doctest/doctest.h>
 
@@ -9,7 +12,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <system_error>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -21,6 +26,33 @@
 #include <objbase.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+
+TEST_CASE("Creator persistence reports failed replacement and preserves the previous draft")
+{
+    namespace fs = std::filesystem;
+    const auto folder = fs::path(AV_TEST_SCRATCH) /
+        ("creator-save-" + std::to_string(GetCurrentProcessId()));
+    const auto path = folder / "draft.json";
+    auto first = av::sim::new_drill();
+    first["name"] = "Keep this drill";
+    const auto saved = av::sim::export_creator_draft(first);
+    aimval::save_player_json(path, saved);
+    auto next = saved;
+    next["drill"]["name"] = "New name";
+    {
+        // Simulate another program holding the destination without delete sharing.
+        const auto file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        REQUIRE(file != INVALID_HANDLE_VALUE);
+        const std::unique_ptr<void, decltype(&CloseHandle)> lock(file, CloseHandle);
+        CHECK_THROWS_AS(aimval::save_player_json(path, next), std::system_error);
+    }
+    CHECK(av::read_json(path) == saved);
+    aimval::save_player_json(path, next);
+    CHECK(av::read_json(path) == next);
+    fs::remove(path);
+    CHECK(fs::remove(folder));
+}
 
 TEST_CASE("Creator detailed view loads the map and agent packs" * doctest::timeout(120))
 {

@@ -64,6 +64,8 @@ private:
     void handle_input_commit(Rml::Element* element, bool blur_only);
 
     void update_content();
+    [[nodiscard]] std::filesystem::path lobby_data_dir() const;
+    static std::string format_score(double value, bool time_based);
     void lobby_load_state();
     void update_lobby();
     void update_lobby_motion(double now);
@@ -75,18 +77,24 @@ private:
     void show_lobby_scene(std::string id, std::string src, double now);
     void update_lobby_caption(std::string_view id);
     void update_playlists();
+    void update_playlist_history(const av::sim::Playlist& playlist);
+    void leave_playlist_history();
     bool handle_playlist_action(const std::string& action, Rml::Element* element);
     bool handle_playlist_input(Rml::Element* element, bool commit);
     void handle_playlist_drag(Rml::Event& event);
     void launch_playlist_round();
     void advance_playlist();
+    void retry_playlist_round();
     void update_playlist_results();
+    const av::sim::DrillFile* cached_lobby_drill(const av::sim::LobbyDrillEntry& entry);
     std::string playlist_drill_thumb(const av::sim::LobbyDrillEntry& entry);
     static void ensure_playlist_elements_registered();
-    void sync_lobby_launch_config();
+    bool sync_lobby_launch_config(const av::sim::PlaylistItem* row = nullptr);
     bool handle_lobby_action(const std::string& action, Rml::Element* element);
     bool handle_lobby_input(Rml::Element* element, bool commit_or_enter);
     bool handle_lobby_keydown(Rml::Event& event);
+    void handle_lobby_search_keydown(Rml::Event& event);
+    void select_lobby_result(int step, bool start);
     void handle_lobby_hover(Rml::Element* element);
     void initialize_duel_panel();
     void update_duel_panel();
@@ -131,13 +139,12 @@ private:
 
     void creator_new();
     void creator_load();
-    void creator_save_draft();
+    bool creator_save_draft();
     void creator_export();
     void creator_import();
     void creator_import_run();
     void creator_add_bot(std::string_view move);
     void creator_remember_top();
-    void creator_ensure_wave();
     [[nodiscard]] std::string creator_view_markup();
     [[nodiscard]] std::string creator_items_markup();
     [[nodiscard]] std::string creator_props_markup();
@@ -182,9 +189,10 @@ private:
     LobbyPlaylistsHook lobby_playlists_;
     std::vector<av::sim::Playlist> playlists_;
     std::vector<av::sim::DrillHistory::RunSummary> playlist_drill_runs_;
-    nlohmann::json playlist_runs_ = nlohmann::json::array();
+    av::sim::PlaylistHistory playlist_runs_;
     std::string playlist_selected_;
     std::string playlist_run_id_;
+    std::string playlist_run_name_;
     std::string playlist_pick_map_;
     bool playlist_editing_{};
     bool playlist_picking_{};
@@ -193,12 +201,13 @@ private:
     bool playlist_running_{};
     bool playlist_paused_{};
     bool playlist_recorded_{};
-    bool playlist_summary_{};
+    bool playlist_history_open_{};
+    std::optional<av::sim::PlaylistRun> playlist_summary_;
     bool playlist_auto_{};
     bool playlist_card_hidden_{};
     std::optional<double> playlist_prior_best_;
     std::vector<av::sim::PlaylistItem> playlist_queue_;
-    std::vector<std::vector<std::optional<double>>> playlist_scores_;
+    std::vector<av::sim::PlaylistRunItem> playlist_scores_;
     std::size_t playlist_index_{};
     int playlist_round_{};
     std::chrono::steady_clock::time_point playlist_started_;
@@ -211,6 +220,7 @@ private:
     av::sim::EnemyRankMap lobby_ranks_;
     std::string lobby_menu_;        // "", "map", "sort", "gun"
     std::string lobby_search_;
+    bool lobby_reveal_selection_{};
     std::string lobby_hovered_map_;
     bool lobby_full_map_{};
     bool lobby_stats_open_{};
@@ -328,6 +338,7 @@ private:
     std::chrono::steady_clock::time_point creator_fly_last_{};
     std::string creator_place_loaded_;
     int creator_selected_{-1};
+    std::vector<std::filesystem::path> creator_run_files_;
     bool creator_hunter_dragging_{};
     av::sim::ScenePoint2 creator_hunter_drag_from_{};
     std::array<av::sim::ScenePoint, 2> creator_hunter_drag_line_{};

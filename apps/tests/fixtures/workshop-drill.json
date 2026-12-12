@@ -1,0 +1,42 @@
+{
+  "item": {
+    "shareCode": "abcd1234abcd1234",
+    "name": "Circle test",
+    "description": "Offline Creator fixture",
+    "mapId": null,
+    "type": "basic",
+    "sceneKey": "set-abcd1234abcd1234",
+    "sort": 1,
+    "featured": false,
+    "status": 1,
+    "playCount": 0,
+    "createTime": "2026-12-01T12:00:00.000Z",
+    "updateTime": "2026-12-01T12:00:00.000Z"
+  },
+  "scene": {
+    "authorNickname": "Fixture Player",
+    "authorUid": "0123456789abcdef",
+    "blockCount": 0,
+    "description": "Offline Creator fixture",
+    "doc": {
+      "schemaVersion": 2,
+      "meta": {"id":"basic-test","name":"Circle test","seed":7,"createdAt":0},
+      "environment": {
+        "skyColor":"#112233","fogNear":15,"fogFar":70,"ambientIntensity":1,
+        "keyLightIntensity":2,"fogEnabled":false,"map":null
+      },
+      "blocks": [],
+      "playerSpawn": {"position":{"x":0,"y":0,"z":0},"yaw":0},
+      "spawners": [{
+        "id":"s1","kind":"fixed","actorTemplateId":"a1","position":{"x":1,"y":0,"z":5},
+        "size":{"x":0,"y":0,"z":0},"maxAlive":1,"spawnDelay":[0,0],
+        "faceTarget":true,"groundSnap":true,"name":"Spawn 1"
+      }],
+      "actors": [{
+        "id":"a1","name":"Circle","color":"#ff5566",
+        "body":{"shape":"sphere","radius":0.25,"headSize":0.25},"behaviors":[]
+      }],
+      "rules": {"duration":60,"scoring":"clicking","weapon":"vandal","fireMode":"hold"}
+    }
+  }
+}

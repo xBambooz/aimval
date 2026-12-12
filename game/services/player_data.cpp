@@ -15,20 +15,49 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <system_error>
 
 namespace aimval {
 namespace fs = std::filesystem;
 using nlohmann::json;
-namespace {
-
-constexpr std::uint64_t max_member_bytes = 64ull * 1024 * 1024;
 
 std::string utf8_path(const fs::path& path)
 {
     const auto text = path.generic_u8string();
     return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
+
+namespace {
+
+constexpr std::uint64_t max_member_bytes = 64ull * 1024 * 1024;
+
+// Keep classification and discovery in lockstep. Only explicit profile files
+// belong here, never launcher configuration, credentials or migration markers.
+struct ProfileFile {
+    std::string_view name;
+    PlayerCategory category;
+};
+constexpr ProfileFile profile_files[] = {
+    {"settings.json", PlayerCategory::settings},
+    {"settings.ui.json", PlayerCategory::settings},
+    {"settings.import-backup.json", PlayerCategory::settings},
+    {"lobby-picks.json", PlayerCategory::settings},
+    {"drill-tweaks.json", PlayerCategory::settings},
+    {"aim-rush.json", PlayerCategory::settings},
+    {"start-weapons.json", PlayerCategory::settings},
+    {"enemy-ranks.json", PlayerCategory::settings},
+    {"es-playlists-v1.json", PlayerCategory::settings},
+    {"es-playlist-sel-v1.json", PlayerCategory::settings},
+    {"drills.sqlite3", PlayerCategory::history},
+    {"hours-played.json", PlayerCategory::history},
+    {"es-playlist-runs-v1.json", PlayerCategory::history},
+};
+
+fs::path member_path(std::string_view name)
+{
+    return fs::path(std::u8string(name.begin(), name.end()));
 }
 
 std::string lower(std::string_view value)
@@ -54,12 +83,13 @@ std::vector<std::string_view> segments(std::string_view path)
 bool safe_relative(std::string_view path)
 {
     if (path.empty() || path.size() > 240) return false;
-    if (path.find('\\') != std::string_view::npos ||
+    if (path.find('\0') != std::string_view::npos ||
+        path.find('\\') != std::string_view::npos ||
         path.find(':') != std::string_view::npos || path.front() == '/') {
         return false;
     }
     for (const auto segment : segments(path)) {
-        if (segment.empty() || segment == "." || segment == "..") return false;
+        if (segment.empty() || segment.back() == '.' || segment.back() == ' ') return false;
     }
     return true;
 }
@@ -81,7 +111,8 @@ void read_json_file(const fs::path& path, json& value)
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open " + utf8_path(path));
     try {
-        input >> value;
+        // The stream extraction operator accepts a valid prefix and ignores trailing junk.
+        value = json::parse(input);
     } catch (const json::exception& error) {
         throw std::runtime_error("Invalid JSON in " + utf8_path(path) + ": " + error.what());
     }
@@ -141,7 +172,7 @@ bool snapshot_sqlite(const fs::path& source, const fs::path& target)
 void copy_player_file(const fs::path& source, const fs::path& target)
 {
     fs::create_directories(target.parent_path());
-    if (source.filename() == L"drills.sqlite3") {
+    if (lower(utf8_path(source.filename())) == "drills.sqlite3") {
         // A raw copy can miss a live WAL. Fail loudly instead of exporting incomplete history.
         if (!snapshot_sqlite(source, target)) {
             throw std::runtime_error("Cannot snapshot " + utf8_path(source) +
@@ -184,6 +215,29 @@ void move_file(const fs::path& source, const fs::path& target)
     if (!MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
         throw std::system_error(GetLastError(), std::system_category(),
                                 "Cannot move " + utf8_path(source));
+    }
+}
+
+// A member can replace a regular file only. In particular, never move a
+// directory into .old where normal staging cleanup would erase its contents.
+void check_member_path(const fs::path& root, const fs::path& relative,
+                       bool expect_directory = false)
+{
+    fs::path current = root;
+    for (auto it = relative.begin(); it != relative.end(); ++it) {
+        current /= *it;
+        const DWORD attributes = GetFileAttributesW(current.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return;
+            throw std::system_error(error, std::system_category(),
+                                    "Cannot inspect " + utf8_path(current));
+        }
+        const bool directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            directory != (expect_directory || std::next(it) != relative.end())) {
+            throw std::runtime_error("Unexpected file or folder at " + utf8_path(current));
+        }
     }
 }
 
@@ -305,11 +359,9 @@ std::string sha256_file(const std::filesystem::path& path)
 PlayerCategories category_of_path(std::string_view relative)
 {
     const auto key = lower(relative);
-    if (key == "settings.json" || key == "settings.ui.json" ||
-        key == "settings.import-backup.json") {
-        return categories(PlayerCategory::settings);
+    for (const auto& file : profile_files) {
+        if (key == file.name) return categories(file.category);
     }
-    if (key == "drills.sqlite3") return categories(PlayerCategory::history);
     if (key.starts_with("creator/") && key.ends_with(".json")) {
         return categories(PlayerCategory::creator);
     }
@@ -323,12 +375,13 @@ std::vector<PlayerFile> player_inventory(const std::filesystem::path& root,
                                          PlayerCategories selected)
 {
     std::vector<PlayerFile> files;
-    collect(root, L"settings.json", selected, files);
-    collect(root, L"settings.ui.json", selected, files);
-    collect(root, L"settings.import-backup.json", selected, files);
-    collect(root, L"drills.sqlite3", selected, files);
-    collect(root, L"creator", selected, files);
-    collect(root, L"duels", selected, files);
+    for (const auto& file : profile_files) {
+        if (categories(file.category) & selected) {
+            collect(root, member_path(file.name), selected, files);
+        }
+    }
+    if (categories(PlayerCategory::creator) & selected) collect(root, L"creator", selected, files);
+    if (categories(PlayerCategory::duels) & selected) collect(root, L"duels", selected, files);
     std::ranges::sort(files, {}, &PlayerFile::path);
     return files;
 }
@@ -357,13 +410,14 @@ std::filesystem::path create_player_backup(const std::filesystem::path& root,
         std::vector<PlayerFile> copied;
         json errors = json::array();
         for (const auto& file : files) {
+            const auto relative = member_path(file.path);
             try {
-                copy_player_file(root / fs::path(file.path), stage / fs::path(file.path));
-                copied.push_back({file.path, fs::file_size(stage / fs::path(file.path)),
-                                  sha256_file(stage / fs::path(file.path))});
+                copy_player_file(root / relative, stage / relative);
+                copied.push_back({file.path, fs::file_size(stage / relative),
+                                  sha256_file(stage / relative)});
             } catch (const std::exception& problem) {
                 std::error_code remove_error;
-                fs::remove(stage / fs::path(file.path), remove_error);
+                fs::remove(stage / relative, remove_error);
                 errors.push_back({{"path", file.path}, {"error", problem.what()}});
             }
         }
@@ -475,10 +529,10 @@ std::filesystem::path export_player_bundle(const std::filesystem::path& root,
     try {
         auto copied = files;
         for (auto& file : copied) {
-            copy_player_file(root / fs::path(file.path),
-                             destination / fs::path(file.path));
-            file.bytes = fs::file_size(destination / fs::path(file.path));
-            file.sha256 = sha256_file(destination / fs::path(file.path));
+            const auto relative = member_path(file.path);
+            copy_player_file(root / relative, destination / relative);
+            file.bytes = fs::file_size(destination / relative);
+            file.sha256 = sha256_file(destination / relative);
         }
         auto manifest = manifest_json(player_bundle_format, player_bundle_version, copied);
         manifest["createdUtc"] = player_timestamp();
@@ -542,7 +596,9 @@ PlayerBundle validate_player_bundle(const std::filesystem::path& directory)
         if (bytes == 0 || bytes > max_member_bytes || hash.size() != 64) {
             throw std::runtime_error("Invalid export entry: " + path);
         }
-        const auto file = directory / fs::path(path);
+        const auto relative = member_path(path);
+        check_member_path(directory, relative);
+        const auto file = directory / relative;
         std::error_code error;
         if (!fs::is_regular_file(file, error) || fs::file_size(file, error) != bytes) {
             throw std::runtime_error("Export file is missing or truncated: " + path);
@@ -550,11 +606,11 @@ PlayerBundle validate_player_bundle(const std::filesystem::path& directory)
         if (sha256_file(file) != hash) {
             throw std::runtime_error("Export file hash mismatch: " + path);
         }
-        if (file.extension() == L".json") {
+        if (key.ends_with(".json")) {
             json ignored;
             read_json_file(file, ignored);
         }
-        if (file.filename() == L"drills.sqlite3" && !integrity_ok(file)) {
+        if (key == "drills.sqlite3" && !integrity_ok(file)) {
             throw std::runtime_error("Export drill history failed its integrity check.");
         }
         bundle.files.push_back({path, bytes, hash});
@@ -571,45 +627,56 @@ void restore_player_bundle(const std::filesystem::path& root, const PlayerBundle
         if (category_of_path(file.path) & selected) chosen.push_back(file);
     }
     if (chosen.empty()) return;
-    const auto stage = root / "restore-staging" /
-                       ("restore-" + player_timestamp() + "-" +
-                        std::to_string(GetCurrentProcessId()));
+    const auto staging = root / "restore-staging";
+    const auto name = "restore-" + player_timestamp() + "-" +
+                      std::to_string(GetCurrentProcessId());
+    check_member_path(root, "restore-staging", true);
+    fs::create_directories(staging);
+    // A previous rollback may have preserved the only copy in this directory.
+    // Even a retry in the same process during the same second needs a fresh one.
+    auto stage = staging / name;
+    for (unsigned suffix = 2; !fs::create_directory(stage); ++suffix) {
+        stage = staging / (name + "-" + std::to_string(suffix));
+    }
     std::error_code ignored;
-    fs::remove_all(stage, ignored);
-    fs::create_directories(stage);
     bool preserve_stage = false;
     std::vector<fs::path> staged;
     try {
         for (const auto& file : chosen) {
-            copy_player_file(checked.directory / fs::path(file.path), stage / fs::path(file.path));
-            staged.push_back(fs::path(file.path));
+            const auto relative = member_path(file.path);
+            check_member_path(root, relative);
+            copy_player_file(checked.directory / relative, stage / relative);
+            staged.push_back(relative);
         }
         create_player_backup(root, "pre-restore");
 
         struct Move {
-            fs::path live;
+            fs::path relative;
             fs::path old;
         };
         std::vector<Move> completed;
+        completed.reserve(staged.size());
         try {
             for (const auto& relative : staged) {
+                check_member_path(root, relative);
                 const auto live = root / relative;
-                fs::path old;
+                Move move{relative, {}};
                 if (fs::exists(live)) {
-                    old = stage / ".old" / relative;
-                    move_file(live, old);
+                    move.old = stage / ".old" / relative;
+                    move_file(live, move.old);
                 }
                 try {
                     if (!policy.block_live_path.empty() &&
-                        relative.generic_string() == policy.block_live_path) {
+                        utf8_path(relative) == policy.block_live_path) {
                         // Test hook: a directory at the live path makes both moves below fail.
                         fs::create_directories(live);
                     }
                     move_file(stage / relative, live);
                 } catch (...) {
-                    if (!old.empty()) {
+                    if (!move.old.empty()) {
                         try {
-                            move_file(old, live);
+                            check_member_path(root, relative);
+                            move_file(move.old, live);
                         } catch (const std::exception&) {
                             // The old file is still under stage/.old. Keep the whole staging
                             // folder instead of deleting the only copy on rollback.
@@ -621,7 +688,7 @@ void restore_player_bundle(const std::filesystem::path& root, const PlayerBundle
                     }
                     throw;
                 }
-                completed.push_back({live, old});
+                completed.push_back(std::move(move));
                 if (policy.fail_after_moves > 0 &&
                     completed.size() == static_cast<std::size_t>(policy.fail_after_moves) &&
                     completed.size() < staged.size()) {
@@ -631,13 +698,21 @@ void restore_player_bundle(const std::filesystem::path& root, const PlayerBundle
         } catch (...) {
             bool rollback_failed = false;
             for (auto it = completed.rbegin(); it != completed.rend(); ++it) {
-                std::error_code move_error;
-                fs::remove(it->live, move_error);
-                if (move_error) rollback_failed = true;
-                if (!it->old.empty()) {
-                    std::error_code restore_error;
-                    fs::rename(it->old, it->live, restore_error);
-                    if (restore_error) rollback_failed = true;
+                try {
+                    check_member_path(root, it->relative);
+                    const auto live = root / it->relative;
+                    if (!it->old.empty()) {
+                        // Atomic replacement leaves the restored file intact if the
+                        // original cannot be returned. Preserve .old for recovery.
+                        if (!MoveFileExW(it->old.c_str(), live.c_str(),
+                                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                            rollback_failed = true;
+                        }
+                    } else if (!DeleteFileW(live.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+                        rollback_failed = true;
+                    }
+                } catch (const std::exception&) {
+                    rollback_failed = true;
                 }
             }
             if (rollback_failed) {

@@ -59,6 +59,8 @@ std::filesystem::path player_data_root();
 // UTC timestamp in the launch-YYYYMMDDTHHMMSSZ form.
 std::string player_timestamp();
 
+// Profile manifests and the maintenance CLI use UTF-8 regardless of Windows locale.
+std::string utf8_path(const std::filesystem::path& path);
 std::string sha256_file(const std::filesystem::path& path);
 
 // Copies the mutable profile into root/backups/<reason>-<stamp>/ with backup.json written

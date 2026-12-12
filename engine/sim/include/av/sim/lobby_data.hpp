@@ -173,6 +173,13 @@ struct LobbyDrillGroup {
     std::size_t order = 0;
 };
 
+void apply_lobby_history(std::vector<LobbyDrillEntry>& entries,
+                         const std::vector<DrillHistory::RunSummary>& runs);
+[[nodiscard]] std::vector<DrillHistory::RunSummary> recent_lobby_runs(
+    const LobbyDrillEntry& entry, const std::vector<DrillHistory::RunSummary>& runs,
+    std::size_t limit = 20);
+void toggle_lobby_favorite(const LobbyDrillGroup& group, std::vector<std::string>& favorites);
+
 struct LobbyMapItem {
     std::string id;
     std::string label;
@@ -213,6 +220,9 @@ struct LobbyPicks {
     std::string_view only_filter,
     std::string_view sort_mode,
     std::string_view search_query);
+// Resolve a selection within the current results, optionally moving one row.
+[[nodiscard]] const LobbyDrillGroup* lobby_selection(
+    const std::vector<const LobbyDrillGroup*>& shown, std::string_view current, int step = 0);
 [[nodiscard]] std::vector<LobbyMapItem> build_lobby_map_picker(
     const std::vector<LobbyDrillGroup>& groups,
     const std::map<std::string, LobbyDrillEntry>& by_code,

@@ -1,5 +1,7 @@
 #include "player_screens.hpp"
 #include "creator_detailed.hpp"
+#include "player_data.hpp"
+#include "player_settings.hpp"
 
 #include "av/core/json.hpp"
 #include "av/core/file_layers.hpp"
@@ -26,7 +28,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cwchar>
-#include <fstream>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -122,7 +123,7 @@ std::string class_for(const json& item)
     return "creator-" + kind;
 }
 
-std::string pick_file(bool save)
+std::filesystem::path pick_import_file()
 {
     wchar_t file[MAX_PATH]{};
     OPENFILENAMEW dialog{};
@@ -130,25 +131,11 @@ std::string pick_file(bool save)
     dialog.lpstrFilter = L"AimVal JSON\0*.json\0All files\0*.*\0";
     dialog.lpstrFile = file;
     dialog.nMaxFile = MAX_PATH;
-    dialog.Flags = OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) {
-        return std::string(file, file + std::wcslen(file));
+    dialog.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&dialog)) {
+        return std::filesystem::path(file);
     }
     return {};
-}
-
-std::string read_text(const std::filesystem::path& path)
-{
-    std::ifstream file(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-void write_text(const std::filesystem::path& path, const std::string& text)
-{
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file << text;
 }
 
 } // namespace
@@ -360,12 +347,15 @@ void PlayerScreens::creator_load()
     creator_place_loaded_.clear();
 }
 
-void PlayerScreens::creator_save_draft()
+bool PlayerScreens::creator_save_draft()
 {
     try {
-        write_text(creator_folder() / "draft.json", av::sim::export_creator_draft(creator_).dump(1));
+        save_player_json(creator_folder() / "draft.json", av::sim::export_creator_draft(creator_));
+        creator_status_.clear();
+        return true;
     } catch (const std::exception& error) {
         creator_status_ = std::string("Could not save the draft: ") + error.what();
+        return false;
     }
 }
 
@@ -377,7 +367,8 @@ void PlayerScreens::creator_export()
             creator_);
         const auto name = av::sim::export_file_name(creator_);
         const auto path = creator_folder() / name;
-        write_text(path, exported.dump(1));
+        save_player_json(path, exported);
+        lobby_scene_cache_.erase(exported.at("item").at("shareCode").get<std::string>());
         menus_.refresh_creator_drills();
         creator_export_ok_ = true;
         creator_status_.clear();
@@ -388,20 +379,21 @@ void PlayerScreens::creator_export()
 
 void PlayerScreens::creator_import()
 {
-    const auto file = pick_file(false);
+    const auto file = pick_import_file();
     if (file.empty()) {
         return;
     }
     try {
         const auto contents = av::read_json(file);
-        if (av::sim::is_creator_draft(contents)) {
-            creator_ = av::sim::import_creator_draft(contents);
-        } else {
-            const auto drill = av::sim::load_drill(std::filesystem::path(file));
-            creator_ = av::sim::import_drill(drill);
-        }
-        av::sim::normalize(creator_);
-        creator_selected_ = creator_["items"].empty() ? -1 : 0;
+        // Read once. A failed conversion must leave the current edit intact.
+        auto imported = av::sim::is_creator_draft(contents)
+            ? av::sim::import_creator_draft(contents)
+            : av::sim::import_drill(av::sim::parse_drill(contents, utf8_path(file.filename())));
+        av::sim::normalize(imported);
+        const bool empty = imported.at("items").empty();
+        creator_ = std::move(imported);
+        creator_selected_ = empty ? -1 : 0;
+        creator_export_ok_ = false;
         creator_place_loaded_.clear();
         creator_cursor_top_ = false;
         creator_status_.clear();
@@ -412,12 +404,12 @@ void PlayerScreens::creator_import()
 
 void PlayerScreens::creator_import_run()
 {
-    const auto file = pick_file(false);
+    const auto file = pick_import_file();
     if (file.empty()) {
         return;
     }
     try {
-        const auto take = av::read_json(std::filesystem::path(file));
+        const auto take = av::read_json(file);
         av::sim::StudioDrill bot = av::sim::new_bot("copycat", {0, 0, 0});
         json track;
         if (take.contains("take")) {
@@ -431,9 +423,9 @@ void PlayerScreens::creator_import_run()
             creator_status_ = "That file has no movement take.";
             return;
         }
-        const auto name = std::filesystem::path(file).stem().string();
-        const auto destination = creator_folder() / "runs" / (name + ".json");
-        write_text(destination, json{{"name", name}, {"track", track}}.dump(1));
+        auto destination = creator_folder() / "runs" / file.stem();
+        destination += L".json";
+        save_player_json(destination, json{{"name", utf8_path(file.stem())}, {"track", track}});
         creator_status_.clear();
     } catch (const std::exception& error) {
         creator_status_ = std::string("Run import failed: ") + error.what();
@@ -462,21 +454,6 @@ void PlayerScreens::creator_remember_top()
             std::abs(top[2].get<double>() - creator_cursor_y_) < .005;
     });
     if (!found) tops.push_back({creator_cursor_x_, creator_cursor_z_, creator_cursor_y_});
-}
-
-void PlayerScreens::creator_ensure_wave()
-{
-    if (!creator_.contains("round") || !creator_["round"].is_object()) {
-        creator_["round"] = json::object();
-    }
-    auto& round = creator_["round"];
-    round["order"] = "waves";
-    if (!round.contains("waves") || !round["waves"].is_object()) {
-        round["waves"] = json{{"first", 1}, {"pause", 2}, {"groupPause", 0.5},
-            {"hp", true}, {"ammo", false}, {"repeat", false},
-            {"waves", json::array({json{{"id", "wave-a"}, {"name", "Wave A"},
-                {"groups", json::array({json{{"id", "group-a1"}, {"bots", json::array()}}})}}})}};
-    }
 }
 
 std::array<double, 4> PlayerScreens::creator_world_bounds() const
@@ -695,16 +672,20 @@ std::string PlayerScreens::creator_props_markup()
         "<button action='creator-goal-score' class='es-control {}'>Score</button>"
         "<button action='creator-goal-track' class='es-control {}'>Track</button>"
         "<button action='creator-goal-clear' class='es-control {}'>Clear</button>"
-        "</div>"
-        "<div class='creator-prop-actions'>"
-        "<button action='creator-order-together' class='es-control {}'>All at once</button>"
-        "<button action='creator-order-random' class='es-control {}'>One by one</button>"
-        "<button action='creator-order-waves' class='es-control {}'>Waves</button>"
         "</div>",
         goal == "score" ? "es-red-wash" : "", goal == "track" ? "es-red-wash" : "",
-        goal == "clear" ? "es-red-wash" : "", order == "together" ? "es-red-wash" : "",
-        order == "random" || order == "inOrder" ? "es-red-wash" : "",
-        order == "waves" ? "es-red-wash" : "");
+        goal == "clear" ? "es-red-wash" : "");
+    if (goal != "track") {
+        markup += std::format(
+            "<div class='creator-prop-actions'>"
+            "<button action='creator-order-together' class='es-control {}'>All at once</button>"
+            "<button action='creator-order-random' class='es-control {}'>Random turns</button>"
+            "<button action='creator-order-sequence' class='es-control {}'>In order</button>"
+            "<button action='creator-order-waves' class='es-control {}'>Waves</button>"
+            "</div>",
+            order == "together" ? "es-red-wash" : "", order == "random" ? "es-red-wash" : "",
+            order == "inOrder" ? "es-red-wash" : "", order == "waves" ? "es-red-wash" : "");
+    }
     const auto weapon = round.value("weapon", std::string("vandal"));
     // Upstream app/studio/drill.js:21-26 (WEAPONS) @ 91eb5be.
     static constexpr std::pair<const char*, const char*> creator_weapons[]{
@@ -733,13 +714,16 @@ std::string PlayerScreens::creator_props_markup()
         "<div class='creator-field'><label>Time (s)</label>"
         "<input class='text' type='text' field='creator:time' value='{}'/></div>"
         "<div class='creator-field'><label>Weapon</label>"
-        "<select class='es-control' id='creator-weapon'>{}</select></div>"
-        "<div class='creator-field'><label>Pause (s)</label>"
-        "<input class='text' type='text' field='creator:gap' value='{}'/></div>"
-        "<div class='creator-field'><label>At once</label>"
-        "<input class='text' type='text' field='creator:atOnce' value='{}'/></div>",
-        number_text(round.value("time", 60.0)), weapon_options,
-        number_text(round.value("gap", 1.0)), static_cast<int>(round.value("atOnce", 1.0)));
+        "<select class='es-control' id='creator-weapon'>{}</select></div>",
+        number_text(round.value("time", 60.0)), weapon_options);
+    if (goal != "track" && (order == "inOrder" || order == "random")) {
+        markup += std::format(
+            "<div class='creator-field'><label>Pause (s)</label>"
+            "<input class='text' type='text' field='creator:gap' value='{}'/></div>"
+            "<div class='creator-field'><label>At once</label>"
+            "<input class='text' type='text' field='creator:atOnce' value='{}'/></div>",
+            number_text(round.value("gap", 1.0)), std::round(round.value("atOnce", 1.0)));
+    }
     const bool heal_on = round.value("heal", false);
     const bool shield_on = round.contains("shield") && round["shield"].is_boolean()
         ? round["shield"].get<bool>()
@@ -762,12 +746,26 @@ std::string PlayerScreens::creator_props_markup()
             "<input class='text' type='text' field='creator:shieldAmt' value='{}'/></div>",
             number_text(round.value("shieldAmt", 50.0)));
     }
-    if (order == "waves") {
-        markup += "<div class='creator-prop-actions'>"
-                  "<button action='creator-wave-add' class='es-control'>Add to wave A</button>"
-                  "<button action='creator-wave-new' class='es-control'>New wave</button>"
-                  "<button action='creator-wave-clear' class='es-control'>Clear waves</button>"
-                  "</div>";
+    const bool wave_mode = goal != "track" && order == "waves" && round.contains("waves")
+        && round["waves"].is_object() && round["waves"].contains("waves")
+        && round["waves"]["waves"].is_array();
+    if (wave_mode) {
+        const auto& settings = round["waves"];
+        const bool repeat = settings.value("repeat", false);
+        markup += std::format(
+            "<div class='creator-field'><label>First wave (s)</label>"
+            "<input class='text' type='text' field='creator:wave-first' value='{}'/></div>"
+            "<div class='creator-field'><label>Wave gap (s)</label>"
+            "<input class='text' type='text' field='creator:wave-pause' value='{}'/></div>"
+            "<div class='creator-field'><label>Group gap (s)</label>"
+            "<input class='text' type='text' field='creator:wave-groupPause' value='{}'/></div>"
+            "<div class='creator-prop-actions'>"
+            "<button action='creator-wave-repeat' class='es-control {}'>Repeat waves</button>"
+            "<button action='creator-wave-clear' class='es-control'>Clear waves</button>"
+            "</div>",
+            number_text(settings.value("first", 1.0)),
+            number_text(settings.value("pause", settings.value("gap", 2.0))),
+            number_text(settings.value("groupPause", 0.5)), repeat ? "es-red-wash" : "");
     }
     if (!drill.contains("items") || creator_selected_ < 0
         || static_cast<std::size_t>(creator_selected_) >= drill["items"].size()) {
@@ -801,6 +799,32 @@ std::string PlayerScreens::creator_props_markup()
         markup += field("Height", "height", item.value("height", 2.5));
         markup += field("Count", "count", item.value("count", 1.0));
     } else if (item.value("kind", std::string()) == "bot") {
+        if (wave_mode) {
+            const auto& waves = round["waves"]["waves"];
+            const auto bot_id = item.value("id", std::string());
+            markup += "<p class='es-muted'>Select each group this bot should join.</p>"
+                      "<div class='creator-prop-actions'>";
+            for (std::size_t wi = 0; wi < waves.size(); ++wi) {
+                const auto& wave = waves[wi];
+                if (!wave.contains("groups") || !wave["groups"].is_array()) continue;
+                const auto name = wave.value("name", std::string());
+                const auto label = name.empty() ? std::format("Wave {}", wi + 1)
+                                                : PlayerScreens::markup(name);
+                const auto& groups = wave["groups"];
+                for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+                    const auto& group = groups[gi];
+                    if (!group.contains("bots") || !group["bots"].is_array()) continue;
+                    const bool member = std::ranges::any_of(group["bots"], [&](const json& entry) {
+                        return entry.contains("bot") && entry["bot"] == bot_id;
+                    });
+                    markup += std::format(
+                        "<button action='creator-wave-toggle' wave='{}' group='{}' "
+                        "class='es-control {}'>{} / {}</button>",
+                        wi, gi, member ? "es-red-wash" : "", label, gi + 1);
+                }
+            }
+            markup += "<button action='creator-wave-new' class='es-control'>New wave</button></div>";
+        }
         if (av::sim::is_dot(item)) {
             markup += field("HP", "dotHp", item.value("dotHp", 1.0));
             markup += field("Leaves after", "leaveAfter", item.value("leaveAfter", 0.0));
@@ -812,7 +836,11 @@ std::string PlayerScreens::creator_props_markup()
                 "</div>";
         } else {
             markup += field("HP", "hp", item.value("hp", 150.0));
-            markup += field("Comes back", "backAfter", item.value("backAfter", 1.5));
+            if (av::sim::takes_turn(drill, item)) {
+                markup += "<p class='es-muted'>This bot uses the round pause between turns.</p>";
+            } else {
+                markup += field("Comes back", "backAfter", item.value("backAfter", 1.5));
+            }
             markup += field("Leaves after", "leaveAfter", item.value("leaveAfter", 0.0));
             if (item.value("move", std::string()) == "mirror") {
                 const bool flip = item.value("mirrorSide", std::string("same")) == "flip";
@@ -1047,7 +1075,7 @@ void PlayerScreens::update_creator()
 
     std::string adds;
     for (const auto& [action, label] : std::vector<std::pair<const char*, const char*>>{
-             {"holder", "Holder"}, {"strafe", "Strafer"}, {"peek", "Peeker"},
+             {"still", "Holder"}, {"strafe", "Strafer"}, {"peek", "Peeker"},
              {"cross", "Runner"}, {"patrol", "Rusher"}, {"copycat", "Copycat"},
              {"mirror", "Mirror"}, {"hunter", "Hunter"}}) {
         adds += std::format("<button action='creator-add-bot' move='{}' class='es-control'>{}</button>",
@@ -1072,17 +1100,20 @@ void PlayerScreens::update_creator()
     std::string runs;
     std::error_code error;
     const auto runs_dir = creator_folder() / "runs";
-    std::vector<std::filesystem::path> run_files;
-    for (const auto& entry : std::filesystem::directory_iterator(runs_dir, error)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".json") {
-            run_files.push_back(entry.path());
+    // Apply an index to the same snapshot the user saw. A second directory
+    // scan could silently select a different take after a file was moved.
+    creator_run_files_.clear();
+    for (std::filesystem::directory_iterator it(runs_dir, error), end;
+         !error && it != end; it.increment(error)) {
+        if (it->is_regular_file(error) && it->path().extension() == ".json") {
+            creator_run_files_.push_back(it->path());
         }
     }
-    std::sort(run_files.begin(), run_files.end());
-    for (std::size_t i = 0; i < run_files.size(); ++i) {
+    std::sort(creator_run_files_.begin(), creator_run_files_.end());
+    for (std::size_t i = 0; i < creator_run_files_.size(); ++i) {
         runs += std::format(
             "<button action='creator-run-apply' index='{}' class='creator-run es-control'>{}</button>",
-            i, PlayerScreens::markup(run_files[i].stem().string()));
+            i, PlayerScreens::markup(utf8_path(creator_run_files_[i].stem())));
     }
     if (runs.empty()) {
         runs = "<span class='es-muted'>No runs yet. Import a take JSON.</span>";
@@ -1276,15 +1307,19 @@ bool PlayerScreens::handle_creator_field(const std::string& field, const std::st
         return false;
     }
     if (key == "time") {
-        creator_["round"]["time"] = value;
+        creator_["round"]["time"] = std::clamp(value, 5.0, 1800.0);
+        return true;
+    }
+    if (key == "wave-first" || key == "wave-pause" || key == "wave-groupPause") {
+        creator_["round"]["waves"][key.substr(5)] = std::clamp(value, 0.0, 30.0);
         return true;
     }
     if (key == "gap") {
-        creator_["round"]["gap"] = value;
+        creator_["round"]["gap"] = std::clamp(value, 0.0, 5.0);
         return true;
     }
     if (key == "atOnce") {
-        creator_["round"]["atOnce"] = std::max(1.0, std::round(value));
+        creator_["round"]["atOnce"] = std::clamp(std::round(value), 1.0, 5.0);
         return true;
     }
     if (key == "healHp") {
@@ -1349,18 +1384,19 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     } else if (action == "creator-run-import") {
         creator_import_run();
     } else if (action == "creator-back") {
-        creator_save_draft();
+        if (!creator_save_draft()) return true;
         lobby_picker_on_show_ = true;
         menus_.set_screen(Screen::drills);
     } else if (action == "creator-detailed") {
         creator_detailed_ = !creator_detailed_;
     } else if (action == "creator-play") {
-        creator_save_draft();
+        if (!creator_save_draft()) return true;
         creator_export();
         if (creator_export_ok_) {
             try {
                 const auto name = av::sim::export_file_name(creator_);
                 menus_.select_drill(name);
+                menus_.launch_config_ = {}; // Preview the authored rules, even after a playlist.
                 action_ = MenuAction::start;
             } catch (const std::exception& error) {
                 creator_status_ = std::string("Could not start the drill: ") + error.what();
@@ -1453,8 +1489,10 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_["round"]["order"] = "together";
     } else if (action == "creator-order-random") {
         creator_["round"]["order"] = "random";
+    } else if (action == "creator-order-sequence") {
+        creator_["round"]["order"] = "inOrder";
     } else if (action == "creator-order-waves") {
-        creator_ensure_wave();
+        av::sim::enable_waves(creator_);
     } else if (action == "creator-round-heal") {
         auto& round = creator_["round"];
         if (!round.contains("shield") || !round["shield"].is_boolean()) {
@@ -1624,36 +1662,28 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 }
             }
         }
-    } else if (action == "creator-wave-add") {
-        creator_ensure_wave();
-        if (creator_selected_ >= 0
-            && static_cast<std::size_t>(creator_selected_) < creator_["items"].size()) {
-            const auto& item = creator_["items"][creator_selected_];
-            if (item.value("kind", std::string()) == "bot") {
-                auto& waves = creator_["round"]["waves"]["waves"];
-                if (!waves.empty()) {
-                    auto& groups = waves[waves.size() - 1]["groups"];
-                    if (!groups.empty()) {
-                        groups[groups.size() - 1]["bots"].push_back(
-                            json{{"bot", item.value("id", std::string())}, {"at", 0}});
-                    }
-                }
+    } else if (action == "creator-wave-repeat") {
+        auto& settings = creator_["round"]["waves"];
+        settings["repeat"] = !settings.value("repeat", false);
+    } else if (action == "creator-wave-toggle" || action == "creator-wave-new") {
+        if (creator_selected_ < 0
+            || static_cast<std::size_t>(creator_selected_) >= creator_["items"].size()) return true;
+        const auto& item = creator_["items"][creator_selected_];
+        if (item.value("kind", std::string()) != "bot") return true;
+        const auto bot_id = item.value("id", std::string());
+        if (action == "creator-wave-toggle") {
+            const auto wave = element->GetAttribute<int>("wave", -1);
+            const auto group = element->GetAttribute<int>("group", -1);
+            if (wave >= 0 && group >= 0) {
+                av::sim::toggle_wave_bot(creator_, wave, group, bot_id);
             }
-        }
-    } else if (action == "creator-wave-new") {
-        creator_ensure_wave();
-        if (creator_selected_ >= 0
-            && static_cast<std::size_t>(creator_selected_) < creator_["items"].size()) {
-            const auto& item = creator_["items"][creator_selected_];
-            if (item.value("kind", std::string()) == "bot") {
-                auto& waves = creator_["round"]["waves"]["waves"];
-                const auto index = waves.size() + 1;
-                waves.push_back(json{{"id", "wave-" + std::to_string(index)},
-                    {"name", "Wave " + std::string(1, static_cast<char>('A' + (index - 1) % 26))},
-                    {"groups", json::array({json{{"id", "group-" + std::to_string(index) + "1"},
-                        {"bots", json::array({json{{"bot", item.value("id", std::string())},
-                            {"at", 0}}})}}})}});
-            }
+        } else {
+            auto& waves = creator_["round"]["waves"]["waves"];
+            const auto label = "Wave " + std::string(1, static_cast<char>('A' + waves.size() % 26));
+            const json group{{"id", av::sim::studio_new_id("group")},
+                {"bots", json::array({json{{"bot", bot_id}, {"at", 0}}})}};
+            waves.push_back(json{{"id", av::sim::studio_new_id("wave")}, {"name", label},
+                {"groups", json::array({group})}});
         }
     } else if (action == "creator-wave-clear") {
         if (creator_.contains("round") && creator_["round"].contains("waves")) {
@@ -1662,18 +1692,10 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_["round"]["order"] = "together";
     } else if (action == "creator-run-apply") {
         const int index = element->GetAttribute<int>("index", -1);
-        std::vector<std::filesystem::path> runs;
-        std::error_code error;
-        for (const auto& entry : std::filesystem::directory_iterator(creator_folder() / "runs", error)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".json") {
-                runs.push_back(entry.path());
-            }
-        }
-        std::sort(runs.begin(), runs.end());
-        if (index >= 0 && static_cast<std::size_t>(index) < runs.size() && creator_selected_ >= 0
+        if (index >= 0 && static_cast<std::size_t>(index) < creator_run_files_.size() && creator_selected_ >= 0
             && static_cast<std::size_t>(creator_selected_) < creator_["items"].size()) {
             try {
-                const auto run = av::read_json(runs[index]);
+                const auto run = av::read_json(creator_run_files_[index]);
                 auto& item = creator_["items"][creator_selected_];
                 if (item.value("kind", std::string()) == "bot" && run.contains("track")) {
                     item["track"] = run["track"];
