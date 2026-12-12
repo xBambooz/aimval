@@ -2062,7 +2062,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     (!menus->party_state.is_null() &&
                      menus->duel_chat.lines().size() >= test_chat_wait &&
                      ++lobby_capture_settle >= 20);
-                if (options.menu_capture && options.output && menu_frames + 1 >= 2 &&
+                // Let the loopback lobby respond and the opening map picker settle.
+                const unsigned capture_frames = options.menu_capture == Screen::drills &&
+                    !options.online.lobby.empty() ? std::min(60u, unsigned(options.frames)) : 2u;
+                if (options.menu_capture && options.output && menu_frames + 1 >= capture_frames &&
                     lobby_capture_ready && (options.menu_capture != Screen::servers ||
                         (menus->directory_capture_ready() && ++lobby_capture_settle >= 3))) {
                     save_render_target_png(*options.output, renderer.device(),

@@ -36,7 +36,9 @@
         </div>
     </div>
 
+    <div id="error" class="error-banner es-red-2"></div>
     <div class="ml-shell es-bg">
+        <div class="ml-content">
         <div id="ml-side" class="ml-side es-bg es-line">
             <button id="ml-banner" action="ml-toggle-map" class="ml-banner">
                 <img id="ml-banner-img" class="ml-banner-img"/>
@@ -68,7 +70,6 @@
         </div>
 
         <div id="ml-stage" class="ml-stage es-bg">
-            <div id="error" class="error-banner es-red-2"></div>
             <div class="ml-plan-area es-bg">
                 <img id="ml-plan-img" class="ml-plan-img"/>
                 <div id="playlist-stage" class="playlist-stage hidden"></div>
@@ -112,6 +113,7 @@
                 <span id="ml-scene-count" class="ml-scene-count es-soft">0 drills</span>
             </div>
         </div>
+        </div>
 
         <div id="ml-stats" class="ml-stats hidden">
             <div id="ml-stats-scrim" action="ml-stats-close" class="ml-stats-scrim es-scrim"></div>
@@ -119,41 +121,53 @@
         </div>
 
         <div id="duels" class="ml-duels-drawer es-panel es-line hidden">
-            <section class="duel-panel-section">
-                <div class="duel-panel-heading">
+            <section class="dh-head">
+                <div class="dh-title-row">
                     <h2>Duels</h2>
-                    <button id="duels-close" action="ml-toggle-duels" class="es-quiet">Close</button>
+                    <button id="duels-close" action="ml-toggle-duels" class="dh-small es-quiet">Minimize</button>
                 </div>
-                <label for="panel-map">Map</label>
-                <select id="panel-map" class="es-control"></select>
-                <label for="panel-weapon">Weapon</label>
-                <select id="panel-weapon" class="es-control"></select>
-                <label for="panel-bot-rank">Solo bot rank</label>
-                <select id="panel-bot-rank" class="es-control"></select>
-                <div class="duel-panel-actions">
-                    <button action="panel-host" class="es-primary">Host</button>
-                    <button action="panel-solo" class="es-control">Play solo</button>
+                <div id="panel-account" class="dh-account"></div>
+            </section>
+            <section class="dh-section es-line">
+                <div class="dh-field">
+                    <label for="panel-map">Map</label>
+                    <select id="panel-map" class="es-control"></select>
+                </div>
+                <div class="dh-field">
+                    <label for="panel-weapon">Weapon</label>
+                    <select id="panel-weapon" class="es-control"></select>
+                </div>
+                <div class="dh-field">
+                    <label for="panel-bot-rank">Bot rank</label>
+                    <select id="panel-bot-rank" class="es-control"></select>
+                </div>
+                <div class="dh-actions">
+                    <button action="panel-host" class="es-primary">Host a lobby</button>
+                    <button action="panel-solo" class="es-control">Play vs bot</button>
                 </div>
             </section>
-            <section class="duel-panel-section">
-                <div class="duel-panel-heading">
+            <section class="dh-section es-line">
+                <div class="dh-title-row">
                     <h2>Open lobbies</h2>
-                    <button action="servers" class="es-control">Servers</button>
-                    <button action="panel-refresh" class="es-quiet">Refresh</button>
+                    <div class="dh-tools">
+                        <button action="servers" class="dh-small es-control">Servers</button>
+                        <button action="panel-refresh" class="dh-small es-quiet">Refresh</button>
+                    </div>
                 </div>
-                <div class="duel-panel-actions duel-code-actions">
-                    <input id="panel-code" type="text" class="es-input" maxlength="24"/>
+                <div class="dh-field dh-code">
+                    <label for="panel-code">Code</label>
+                    <input id="panel-code" type="text" class="es-input" maxlength="6"/>
                     <button action="panel-join" class="es-control">Join</button>
                 </div>
-                <div id="panel-lobbies" class="duel-panel-list"></div>
+                <div id="panel-lobbies" class="dh-list"></div>
             </section>
-            <section class="duel-panel-section">
-                <h2>Duel stats</h2>
-                <div id="panel-stats" class="duel-panel-stats"></div>
+            <section class="dh-section es-line">
+                <h2>Stats</h2>
+                <div id="panel-stats" class="dh-stats"></div>
             </section>
-            <section class="duel-panel-section">
-                <h2>Duel history</h2>
-                <div id="panel-history" class="duel-panel-history"></div>
+            <section class="dh-section es-line">
+                <h2>History</h2>
+                <div id="panel-history" class="dh-history"></div>
             </section>
         </div>
     </div>

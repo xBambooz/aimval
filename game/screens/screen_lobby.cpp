@@ -433,6 +433,9 @@ void PlayerScreens::lobby_load_state()
             lobby_hovered_map_ = "Ascent";
         } else if (cap == "lobby-stats") {
             lobby_stats_open_ = true;
+        } else if (cap == "lobby-home" || cap == "lobby-minimized") {
+            lobby_picks_ = {};
+            lobby_duels_open_ = cap == "lobby-home";
         } else if (cap == "playlists" || cap == "playlist-edit") {
             lobby_picks_.map = "Playlists";
             playlist_editing_ = cap == "playlist-edit";
@@ -1073,9 +1076,9 @@ void PlayerScreens::update_lobby_motion(double now)
     }
     if (auto* edge = document_->GetElementById("ml-fan-edge")) {
         edge->SetProperty("visibility", wipe > 0.0 ? "visible" : "hidden");
-        const auto size = document_->GetContext() ? document_->GetContext()->GetDimensions()
-                                                  : Rml::Vector2i{1920, 1080};
-        const double travel = std::max(0.f, static_cast<float>(size.x) - 266.f);
+        auto* picker = document_->GetElementById("ml-picker");
+        const float width = picker ? picker->GetBox().GetSize(Rml::BoxArea::Border).x : 1920.f;
+        const double travel = std::max(0.f, width - 266.f);
         edge->SetProperty("transform",
             std::format("translateX({:.1f}px)", travel * (1.0 - wipe)));
     }
@@ -1373,7 +1376,7 @@ void PlayerScreens::update_lobby()
         }
     }
 
-    // The duels drawer remains available without a selected drill.
+    // The duels column remains available without a selected drill.
     toggle_hidden(document_->GetElementById("duels"), !lobby_duels_open_);
     if (auto* btn = document_->GetElementById("btn-duels-drawer")) {
         btn->SetClass("es-red-wash", lobby_duels_open_);
@@ -1818,7 +1821,6 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
     }
     if (action == "ml-toggle-duels") {
         lobby_duels_open_ = !lobby_duels_open_;
-        lobby_menu_.clear();
         return true;
     }
     if (action == "ml-map") {
@@ -2108,7 +2110,7 @@ void PlayerScreens::handle_lobby_search_keydown(Rml::Event& event)
 {
     auto* input = dynamic_cast<Rml::ElementFormControl*>(event.GetTargetElement());
     if (!input || input->GetId() != "ml-search-input" || lobby_picks_.map == "Playlists" ||
-        import_.document || lobby_renaming_ || lobby_stats_open_ || lobby_duels_open_ ||
+        import_.document || lobby_renaming_ || lobby_stats_open_ ||
         lobby_picker_visible_ || !lobby_menu_.empty() ||
         event.GetParameter("ctrl_key", false) || event.GetParameter("shift_key", false) ||
         event.GetParameter("alt_key", false) || event.GetParameter("meta_key", false)) return;
@@ -2150,11 +2152,6 @@ bool PlayerScreens::dismiss_lobby_overlay()
     }
     if (lobby_stats_open_) {
         lobby_stats_open_ = false;
-        update_ = true;
-        return true;
-    }
-    if (lobby_duels_open_) {
-        lobby_duels_open_ = false;
         update_ = true;
         return true;
     }

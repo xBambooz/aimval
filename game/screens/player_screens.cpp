@@ -754,7 +754,7 @@ std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
             markup(entry.at("name").get<std::string>()),
             markup(detail), count("count"), count("capacity"),
             blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'>Join</button>",
-                                          entry.value("code", "")) : "<span>" + blocked + "</span>");
+                                          entry.value("code", "")) : "<span class='server-blocked es-muted'>" + blocked + "</span>");
 }
 
 void PlayerScreens::directory_action(const std::string& action, int index)
@@ -1068,12 +1068,14 @@ void PlayerScreens::update_duel_panel()
 {
     const auto& result = menus_.duel_list_;
     const auto empty = [](std::string_view value) {
-        return std::format("<div class='duel-panel-empty es-muted'>{}</div>", value);
+        return std::format("<div class='dh-note es-muted'>{}</div>", value);
     };
     std::string lobbies;
     if (menus_.duel_list_failed_) {
-        lobbies = empty("Lobby service unavailable");
-    } else if (!result.is_null()) {
+        lobbies = empty("Lobby service unavailable. Refresh to retry.");
+    } else if (result.is_null()) {
+        lobbies = empty("Loading lobbies...");
+    } else {
         const auto& rooms = result.at("rooms");
         for (std::size_t i = 0; i < std::min<std::size_t>(rooms.size(), 8); ++i) {
             try {
@@ -1082,85 +1084,80 @@ void PlayerScreens::update_duel_panel()
                 // Ignore malformed rows.
             }
         }
-        if (lobbies.empty()) lobbies = empty("No open duel lobbies");
+        if (lobbies.empty()) lobbies = empty("No open lobbies. Host one or enter a code.");
     }
 
-    auto stats = std::string("<div class='duel-panel-stat-row es-muted'>"
-                             "<span></span><span>Players</span><span>Bots</span></div>");
-    const auto stat = [&](std::string_view label, auto format) {
-        stats += std::format("<div class='duel-panel-stat-row'><span class='es-soft'>{}</span>"
-                             "<span>{}</span><span>{}</span></div>", label,
-                             format(menus_.duel_stats_[0]), format(menus_.duel_stats_[1]));
-    };
-    const auto ms = [](std::optional<double> value) {
-        return value ? std::format("{:.0f}", *value) : std::string("-");
-    };
-    const auto percent = [](std::optional<double> value) {
-        return value ? std::format("{:.0f}%", *value * 100) : std::string("-");
-    };
-    stat("Scenes", [](const auto& s) { return s.scenes; });
-    stat("Won", [](const auto& s) { return s.won; });
-    stat("Win rate", [](const auto& s) {
-        return s.scenes ? std::format("{:.0f}%", 100.0 * s.won / s.scenes) : std::string("-");
-    });
-    stat("Reaction (ms)", [&](const auto& s) { return ms(s.reactionMs); });
-    stat("Time to kill (ms)", [&](const auto& s) { return ms(s.timeToKillMs); });
-    stat("First shot", [&](const auto& s) { return percent(s.firstShotAccuracy); });
-    stat("Counter strafe", [&](const auto& s) { return percent(s.counterStrafeRate); });
+    std::string stats;
+    if (menus_.duel_stats_[0].scenes == 0 && menus_.duel_stats_[1].scenes == 0) {
+        stats = empty("No duel stats yet");
+    } else {
+        stats = "<div class='dh-stat-row es-muted'><span></span><span>Players</span><span>Bots</span></div>";
+        const auto stat = [&](std::string_view label, auto format) {
+            stats += std::format("<div class='dh-stat-row'><span class='es-soft'>{}</span>"
+                                 "<span>{}</span><span>{}</span></div>", label,
+                                 format(menus_.duel_stats_[0]), format(menus_.duel_stats_[1]));
+        };
+        const auto ms = [](std::optional<double> value) {
+            return value ? std::format("{:.0f}", *value) : std::string("-");
+        };
+        const auto percent = [](std::optional<double> value) {
+            return value ? std::format("{:.0f}%", *value * 100) : std::string("-");
+        };
+        stat("Scenes", [](const auto& s) { return s.scenes; });
+        stat("Won", [](const auto& s) { return s.won; });
+        stat("Win rate", [](const auto& s) {
+            return s.scenes ? std::format("{:.0f}%", 100.0 * s.won / s.scenes) : std::string("-");
+        });
+        stat("Reaction (ms)", [&](const auto& s) { return ms(s.reactionMs); });
+        stat("Time to kill (ms)", [&](const auto& s) { return ms(s.timeToKillMs); });
+        stat("First shot", [&](const auto& s) { return percent(s.firstShotAccuracy); });
+        stat("Counter strafe", [&](const auto& s) { return percent(s.counterStrafeRate); });
+    }
 
     std::string history;
     for (std::size_t i = 0; i < menus_.duel_history_.size(); ++i) {
         const auto& record = menus_.duel_history_[i];
         const auto opponent = record.opponent.empty()
             ? (record.bot ? std::string("Bot") : std::string("Opponent")) : record.opponent;
-        const auto result = record.skipped ? std::string("Skipped")
+        const auto outcome = record.skipped ? std::string("Skipped")
             : record.won ? std::string("Won")
             : record.outcome == av::sim::DuelOutcome::timeout ? std::string("Draw")
             : record.outcome == av::sim::DuelOutcome::trade ? std::string("Trade")
             : record.outcome == av::sim::DuelOutcome::abandoned ? std::string("Abandoned")
             : std::string("Lost");
-        const auto result_class = record.skipped ? "es-muted" : record.won ? "es-green"
+        const auto outcome_class = record.skipped ? "es-muted" : record.won ? "es-green"
             : record.outcome == av::sim::DuelOutcome::timeout ? "es-muted"
             : "es-red-2";
         const auto scene = record.sceneId.empty()
             ? std::format("Scene {}", record.scene) : record.sceneId;
         history += std::format(
-            "<button class='duel-panel-history-row es-line' action='open-duel-history' index='{}'>"
-            "<span class='duel-panel-history-result {}'>{}</span>"
-            "<span class='duel-panel-history-meta'>{} · {}</span>"
-            "<span class='duel-panel-history-scene es-muted'>{}</span></button>",
-            i, result_class, result,
+            "<button class='dh-hist es-quiet' action='open-duel-history' index='{}'>"
+            "<span class='dh-hist-result {}'>{}</span>"
+            "<span class='dh-hist-main'><span>{} · {}</span>"
+            "<span class='dh-hist-scene es-muted'>{}</span></span></button>",
+            i, outcome_class, outcome,
             markup(record.map.empty() ? "Duel" : menus_.map_name(record.map)),
             markup(opponent), markup(scene));
     }
-    if (history.empty()) {
-        history = "<div class='duel-panel-empty es-muted'>No Duel scenes yet</div>";
+    if (history.empty()) history = empty("No duels played yet");
+
+    // Sign-in lives on the Servers page, so the panel only shows state and a way there.
+    const auto& account = menus_.account_;
+    std::string who;
+    if (!account.owner.is_null()) {
+        who = std::format("<span class='dh-account-name es-soft'><span class='es-muted'>Signed in as </span>{}</span>"
+                          "<button action='servers' class='dh-small es-quiet'>Account</button>",
+                          markup(account.owner.value("name", "")));
+    } else if (account.signing_in()) {
+        who = "<span class='dh-account-name es-muted'>Signing in with Discord...</span>";
+    } else {
+        who = std::format("<span class='dh-account-name es-muted'>Playing as {}</span>", markup(menus_.duel_name));
+        if (result.contains("discordAvailable") && result["discordAvailable"] == true)
+            who += "<button action='servers' class='dh-small es-quiet'>Account</button>";
     }
 
-    std::string board;
-    const auto leaderboard = result.find("leaderboard");
-    if (leaderboard != result.end() && leaderboard->is_array()) {
-        board = "<div class='duel-panel-board-row es-muted'><span>Rank</span><span>Name</span>"
-                "<span>Wins</span><span>Losses</span><span>Win rate</span></div>";
-        for (std::size_t i = 0; i < std::min<std::size_t>(leaderboard->size(), 10); ++i) {
-            const auto& row = (*leaderboard)[i];
-            try {
-                const auto name = row.at("name").get<std::string>();
-                board += std::format("<div class='duel-panel-board-row {}'><span>{}</span>"
-                    "<span>{}</span><span>{}</span><span>{}</span><span>{:.0f}%</span></div>",
-                    name == menus_.duel_name ? "es-red-wash" : "", i + 1, markup(name),
-                    row.at("wins").get<std::uint64_t>(), row.at("losses").get<std::uint64_t>(),
-                    row.at("winRate").get<double>() * 100);
-            } catch (const nlohmann::json::exception&) {
-                // Ignore malformed rows.
-            }
-        }
-    } else if (!result.is_null() || menus_.duel_list_failed_) {
-        board = empty("Leaderboard unavailable");
-    }
     const auto update = [&](std::size_t index, const char* id, std::string rml) {
         if (duel_panel_markup_[index] != rml) {
-            // The 1.5.0 lobby layout dropped the leaderboard section, so a panel can be absent.
             auto* element = document_->GetElementById(id);
             if (!element) return;
             const auto scroll = element->GetScrollTop();
@@ -1172,7 +1169,7 @@ void PlayerScreens::update_duel_panel()
     update(0, "panel-lobbies", std::move(lobbies));
     update(1, "panel-stats", std::move(stats));
     update(2, "panel-history", std::move(history));
-    update(3, "panel-leaderboard", std::move(board));
+    update(3, "panel-account", std::move(who));
 }
 
 void PlayerScreens::update_content()
