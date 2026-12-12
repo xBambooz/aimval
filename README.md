@@ -1,8 +1,6 @@
-<p align="center"><img src="docs/aimval-icon.png" width="104" alt="AimVal"></p>
-
 <h1 align="center">AimVal</h1>
 
-<p align="center">A native aim trainer and duel client for Windows, built on VALORANT's input path.</p>
+<p align="center">A native aim trainer and duel client for Windows.</p>
 
 <p align="center">
   <img src="https://img.shields.io/github/downloads/xBambooz/aimval/total?style=flat&label=Downloads&color=00e550" alt="Downloads">
@@ -17,23 +15,17 @@
   &nbsp;&middot;&nbsp;
   <a href="#drills">Drills</a>
   &nbsp;&middot;&nbsp;
-  <a href="docs/BUILDING.md">Build from source</a>
+  <a href="BUILDING.md">Build from source</a>
 </p>
-
-<p align="center">
-  <img src="docs/images/hero.png" alt="A pre-aim drill on Haven" width="100%">
-</p>
-
-<br>
 
 ## Built for the mouse
 
-openVaim runs in a browser. AimVal is a ground-up C++ client on Direct3D 11, so the mouse path is the one VALORANT uses instead of the one a browser allows.
+AimVal uses C++ and Direct3D 11. The Windows client reads raw mouse input and tracks fractional movement across frames.
 
-- Raw mouse counts are drained once per frame, with no OS acceleration and no smoothing.
+- Raw mouse input bypasses Windows pointer acceleration. Mouse smoothing is optional.
 - Yaw is 0.07 degrees per count at sensitivity 1, with the fractional remainder kept, so no counts are lost at low sensitivity or high DPI.
-- Movement, physics and weapons run at a fixed 128 Hz, the same step Riot describes for VALORANT.
-- NVIDIA Reflex through NVAPI, a flip-model swap chain at one frame of latency, and a VSync-off tear-free present.
+- The simulation runs at a fixed 128 Hz.
+- NVIDIA Reflex through NVAPI, a flip-model swap chain at one frame of latency, and support for presenting with VSync off.
 
 Measured on 2026-12-02 on a 240 Hz display with Reflex on and VSync off, 600 frames at a 240 FPS cap:
 
@@ -42,9 +34,7 @@ Measured on 2026-12-02 on a 240 Hz display with Reflex on and VSync off, 600 fra
 | Game thread plus render thread (default) | 4.166 ms | 4.470 ms | 4.410 ms |
 | Everything on one thread | 4.167 ms | 4.539 ms | 0.231 ms |
 
-The full frame order, the Reflex setup and the sensitivity math are in [docs/INPUT_LATENCY.md](docs/INPUT_LATENCY.md).
-
-<br>
+See the [client frame loop](apps/client/frame_loop.cpp) and [mouse retimer](engine/input/include/av/input/mouse_retimer.hpp) for the implementation.
 
 ## Duels
 
@@ -54,38 +44,15 @@ Play a real player online, join the always-on Arena, or play Solo Duels against 
 - Private rooms with a join code and an `aimval://join/<code>` link.
 - Score, damage, reaction time and a results history after the match.
 
-<p align="center">
-  <img src="docs/images/duel.png" alt="A Solo Duel on Ascent against a bot" width="100%">
-</p>
-
-<br>
-
 ## Drills
 
-Over 90 drills on the VALORANT maps, from pre-aim routes and site retakes to tracking and grid shooting. Bots peek, hold angles and trade.
+Practice pre-aim routes, site retakes, tracking and grid shooting across more than 90 drills. Bots peek, hold angles and trade.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/drill.png" alt="A site hold drill on Haven"></td>
-    <td width="50%"><img src="docs/images/lobby.png" alt="The map picker in the lobby"></td>
-  </tr>
-  <tr>
-    <td>A site hold drill on Haven.</td>
-    <td>Pick a drill from the map list.</td>
-  </tr>
-</table>
-
-Bring your VALORANT sensitivity, ADS multiplier, crosshair and keybinds over in Settings, or type your own. The Collection holds weapon skins, and the Creator builds drills from scratch.
-
-<br>
+Use Playlists to repeat a drill, set a round length, or play one entry on its own. Creator builds custom drills and imports drill JSON files.
 
 ## Settings
 
-<p align="center">
-  <img src="docs/images/settings.png" alt="Sensitivity settings with eDPI and cm/360" width="100%">
-</p>
-
-<br>
+Bring your VALORANT sensitivity, ADS multiplier, crosshair and keybinds over in Settings, or type your own. The Collection holds weapon skins.
 
 ## Download
 
@@ -94,8 +61,6 @@ Bring your VALORANT sensitivity, ADS multiplier, crosshair and keybinds over in 
 3. The launcher keeps Live and Dev channels up to date and starts the game.
 
 Requires Windows 10 or 11, 64-bit, and a Direct3D 11 graphics card. Setup downloads about 2.5 GB.
-
-<br>
 
 ## Credits
 
