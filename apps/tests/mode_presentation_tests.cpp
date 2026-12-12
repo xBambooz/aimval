@@ -2184,6 +2184,17 @@ TEST_CASE("Ingame HUD killfeed plates are flat and low ammo keeps the white read
     }
     CHECK(white > 20);
     CHECK(orange == 0);
+
+    // Light armor (25) draws the same green shield as heavy armor: MI_UI_Temp_FillableArmor is
+    // green while any armor remains, light or heavy, and only goes warm white when destroyed.
+    int green_shield = 0;
+    for (int y = 998; y <= 1046; ++y) {
+        for (int x = 535; x <= 585; ++x) {
+            const auto c = at(static_cast<unsigned>(x), static_cast<unsigned>(y));
+            if (c[1] > 180 && c[2] > 140 && c[0] < 110) ++green_shield;
+        }
+    }
+    CHECK(green_shield > 40);
 }
 
 TEST_CASE("Weapon inventory column populates slots, keybinds, and renders switch and idle fade")
