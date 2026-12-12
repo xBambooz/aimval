@@ -911,7 +911,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     const float blend_factor[4]{};
     ctx->OMSetBlendState(blend_.Get(), blend_factor, 0xFFFFFFFFu);
 
-    draw_minimap(ctx, width, height, data, scale);
+    if (!data.blinded) draw_minimap(ctx, width, height, data, scale);
 
     // Ability anchors and sizes come from Widget_AbilityHUD_Default at 1920x1080.
     static const bool legacy_ability_layout = [] {
@@ -1240,7 +1240,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     }
 
     // Minimap enemy dots.
-    if (has_map_) {
+    if (has_map_ && !data.blinded) {
         const float mm_scale = scale * data.minimap_size / 1.1f;
         const float radius_px = 95.f * mm_scale;
         const float mm_cx = 12.f * scale + radius_px;
