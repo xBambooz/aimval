@@ -56,6 +56,8 @@ struct KillFeedColors {
 struct KillFeedEntry {
     std::string killer_name, victim_name;
     std::string killer_agent, victim_agent; // portrait ids under ui/hud/killfeed/portraits
+    int killer_color{-1}; // 0..7 Vulcan KAY/O portrait, -1 for the stock portrait
+    int victim_color{-1};
     std::string weapon;                     // weapon id, icon under ui/hud/weapons
     KillFeedSide killer_side{KillFeedSide::self};
     KillFeedSide victim_side{KillFeedSide::enemy};
