@@ -1834,6 +1834,65 @@ TEST_CASE("Kill Contract spawns the Iso bot, moves him and starts his shield")
     CHECK(moved);
 }
 
+TEST_CASE("Iso Double Tap spawns a Focus orb on a kill and the next shot pops it")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(20);
+    auto actor = sphere_actor("iso-target");
+    actor.body.shape = BodyShape::humanoid;
+    actor.body.headSize = 1;
+    actor.health = 1;
+    RespawnBehavior respawn;
+    respawn.delay = {5, 5};
+    actor.behaviors.push_back({BehaviorKind::respawn, respawn});
+    file.doc.actors.push_back(actor);
+    file.doc.spawners.push_back(fixed_spawner("only", actor, {0, 0, -8}));
+    file.doc.rules.extras["iso"] = nlohmann::json::object();
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                     world.collision, world.projectiles, {.seed = 7, .agent = AgentId::iso});
+    for (int i = 0; i < 4 && round.bots().empty(); ++i) {
+        round.step({});
+    }
+    REQUIRE(round.bots().size() == 1);
+    CHECK_FALSE(round.abilities().isoFocused);
+
+    DrillInput cast;
+    cast.ability3 = true;
+    round.step(cast);
+    REQUIRE(round.abilities().isoFocused);
+    CHECK(round.abilities().isoShield);
+    for (int i = 0; i < 132; ++i) {
+        round.step({});
+    }
+
+    DrillBodies::Shapes buffer;
+    const auto shapes = resources.bodies.place(actor.body, {round.bots()[0].position}, buffer);
+    const auto delta = shapes[10].center - round.pose().eye;
+    DrillInput shot;
+    shot.movement.view = {std::atan2(-delta.x, -delta.z),
+                          std::atan2(delta.y, std::hypot(delta.x, delta.z))};
+    shot.fire = true;
+    round.step(shot);
+    REQUIRE(round.result().kills == 1);
+    REQUIRE(round.ability_state().iso.orbs.size() == 1);
+    const auto orb = round.ability_state().iso.orbs[0];
+    CHECK(orb.until > static_cast<std::int64_t>(round.tick()));
+
+    for (int i = 0; i < 30; ++i) {
+        round.step({});
+    }
+    const auto toOrb = orb.position - round.pose().eye;
+    DrillInput pop;
+    pop.movement.view = {std::atan2(-toOrb.x, -toOrb.z),
+                         std::atan2(toOrb.y, std::hypot(toOrb.x, toOrb.z))};
+    pop.fire = true;
+    round.step(pop);
+    CHECK(round.ability_state().iso.orbs.empty());
+    CHECK(round.abilities().isoShield);
+    CHECK(round.ability_state().iso.focusUntil > static_cast<std::int64_t>(round.tick()));
+}
+
 TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
 {
     const test::DrillResources resources;

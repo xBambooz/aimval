@@ -7,6 +7,7 @@
 #include "drill_draw.hpp"
 #include "ingame_hud.hpp"
 #include "kill_banner.hpp"
+#include "loading_motion.hpp"
 #include "map_offscreen.hpp"
 #include "map_session.hpp"
 #include "online_session.hpp"
@@ -83,6 +84,7 @@ struct Frame {
     std::vector<DrillDecal> decals;
     std::vector<av::sim::DrillFlashThrow> flash_throws;
     std::vector<CloudburstVisual> clouds;
+    std::vector<av::sim::IsoOrb> iso_orbs;
     av::sim::DrillBlind blind;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
@@ -867,7 +869,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.blood_impacts, frame.effects_epoch,
                              frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
                                                    : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds, frame.agent_seconds);
+                             frame.player_floor, frame.clouds, frame.iso_orbs,
+                             frame.agent_seconds);
         };
         if (map) {
             map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
@@ -1441,16 +1444,41 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         done.get();
     };
-    // openVaim app/site/next/js/ChJ6FlD4.js @91eb5be: the bar fills no faster than 900 ms (z7)
-    // and the screen holds 280 ms (j7) before entering.
+    // openVaim app/site/next/js/ChJ6FlD4.js @e2f5531: the bar fills no faster than 900 ms
+    // (z7) and the screen holds 280 ms (j7) after the fill reaches 100.
     const auto finish_loading = [&](std::uint64_t started, int step) {
-        if (!menus || options.smoke || options.play_test || options.menu_flow) return;
+        // AIMVAL_LOADING_DUMP=<dir> saves presented loading frames with their elapsed
+        // milliseconds. A play test then keeps the real hold so the frames are native.
+        const char* dump_dir = std::getenv("AIMVAL_LOADING_DUMP");
+        if (!menus || options.smoke || options.menu_flow || (options.play_test && !dump_dir)) return;
+        std::optional<std::filesystem::path> loading_dump;
+        if (dump_dir && *dump_dir) {
+            loading_dump = std::filesystem::path(dump_dir);
+            std::filesystem::create_directories(*loading_dump);
+        }
+        int last_dump_ms = -1;
         menus->loading_step = step;
         for (;;) {
             const auto elapsed = static_cast<double>(av::monotonic_ns() - started) / 1e6;
-            menus->loading_fill = static_cast<float>(std::min(1.0, elapsed / 900.0));
+            menus->loading_fill = loading::local_fill(elapsed);
             menus->draw_loading(renderer);
-            if (elapsed >= 1180.0) break;
+            const bool complete = loading::local_complete(elapsed);
+            if (loading_dump && (last_dump_ms < 0 || elapsed - last_dump_ms >= 100.0 ||
+                                 complete)) {
+                last_dump_ms = static_cast<int>(elapsed);
+                if (complete) {
+                    // The PNG readback returns the last presented frame. Present the
+                    // completion state once more so the final dump shows it.
+                    menus->draw_loading(renderer);
+                }
+                char name[80];
+                std::snprintf(name, sizeof name, "loading-%04dms-step%d-fill%03d.png",
+                              last_dump_ms, step,
+                              static_cast<int>(menus->loading_fill * 100.f));
+                save_render_target_png(*loading_dump / name, renderer.device(),
+                                       renderer.context(), renderer.target());
+            }
+            if (complete) break;
             if (!window.pump_messages()) {
                 quit_during_load = true;
                 break;
@@ -1607,6 +1635,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     stop_render_thread();
                     menus->connecting_map = request.map;
                     menus->loading_step = 0;
+                    menus->loading_fill = -1;
                     const auto load_started = av::monotonic_ns();
                     menus->draw_loading(renderer);
                     try {
@@ -2028,6 +2057,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 menus->connecting = true;
                 menus->connecting_map = menus->room_request.map;
                 menus->loading_step = 0;
+                menus->loading_fill = -1;
                 menus->error({});
                 menus->draw_connecting(renderer);
                 connect_started = av::monotonic_ns();
@@ -2173,6 +2203,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (action == MenuAction::start) {
                         menus->connecting_map.clear();
                         menus->loading_step = 0;
+                        menus->loading_fill = -1;
                         menus->draw_loading(renderer);
                         const auto chosen = menus->selected();
                         const auto launch = menus->drill_launch_config();
@@ -2735,6 +2766,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame.clouds.push_back({zone.position, cloud_rules.radius * scale, seconds,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
             }
+            for (const auto& orb : drill->round().ability_state().iso.orbs) {
+                if (orb.until > static_cast<std::int64_t>(drill->round().tick())) {
+                    frame.iso_orbs.push_back(orb);
+                }
+            }
             for (const auto& bot : drill->bots()) {
                 const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
                     ? std::optional<double>((drill->round().tick() - *bot.deathTick) * av::sim::tick_seconds)
@@ -2869,6 +2905,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     stop_render_thread();
                     menus->connecting_map = staged_online_name;
                     menus->loading_step = 1;
+                    menus->loading_fill = -1;
                     menus->draw_connecting(renderer);
                     std::shared_ptr<av::net::MovementMap> terrain;
                     try {
