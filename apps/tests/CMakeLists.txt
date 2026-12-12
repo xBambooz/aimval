@@ -91,7 +91,7 @@ if(NOT AIMVAL_HEADLESS)
         imgui::imgui meshoptimizer::meshoptimizer zstd::libzstd d3d11)
     target_sources(aimval_tests PRIVATE playfix_tests.cpp ../client/drill_session.cpp
         ../client/impact_emitters.cpp impact_emitters_tests.cpp
-        ../client/drill_audio.cpp ../client/drill_draw.cpp ../client/smoke_draw.cpp ../client/contrail_vfx.cpp ../client/bladestorm_vfx.cpp
+        ../client/drill_audio.cpp ../client/drill_draw.cpp ../client/smoke_draw.cpp ../client/contrail_vfx.cpp ../client/bladestorm_vfx.cpp ../client/flash_fx.cpp
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
     target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp ../client/online_session.cpp

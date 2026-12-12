@@ -381,6 +381,12 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
         av::log(av::LogLevel::warning, std::string("contrail vfx off: ") + e.what());
     }
     try {
+        flash_fx_.emplace(device, root);
+        if (!flash_fx_->ready()) flash_fx_.reset();
+    } catch (const std::exception& e) {
+        av::log(av::LogLevel::warning, std::string("flash fx off: ") + e.what());
+    }
+    try {
         bladestorm_vfx_.emplace(device, root);
     } catch (const std::exception& e) {
         av::log(av::LogLevel::warning, std::string("bladestorm vfx off: ") + e.what());
@@ -1079,7 +1085,8 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
         billboard(burst.point, .09 + age * .3, Vec3{1, .88, .66}, opacity,
                   Vec3{1, .3, .12}, opacity * .5f);
     }
-    for (const auto& flash : flash_throws) {
+    // The openVaim flash port draws the real Phoenix particles when its pack loaded.
+    for (const auto& flash : flash_fx_ ? std::span<const av::sim::DrillFlashThrow>{} : flash_throws) {
         const double age = seconds - flash.thrownAt;
         if (age < 0) {
             continue;
@@ -1124,6 +1131,10 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     }
     if (bladestorm_vfx_ && bladestorm_vfx_->ready() && !blade_trails.empty()) {
         bladestorm_vfx_->draw(context, target, depth, width, height, camera, blade_trails, seconds);
+    }
+    if (flash_fx_ && !flash_throws.empty()) {
+        flash_fx_->draw_trail(context, target, depth, width, height, camera, seconds, flash_throws,
+                              flashRules);
     }
     draw_impact_sprites(context, target, depth, width, height, camera, seconds, decals,
                         active_bursts);
