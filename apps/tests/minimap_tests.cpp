@@ -87,6 +87,14 @@ TEST_CASE("Kill banner shows each kill once even though the session lists every 
     CHECK(first_unseen_kill(seen, 1) == 0);
 }
 
+TEST_CASE("Kill banner resets when a replay restarts its clock or kill list")
+{
+    CHECK(kill_banner_restart(30., 0., 1, 0));
+    CHECK(kill_banner_restart(30., 1., 1, 1));
+    CHECK(kill_banner_restart(30., 30., 2, 0));
+    CHECK_FALSE(kill_banner_restart(30., 31., 1, 1));
+}
+
 TEST_CASE("Fixed minimap layout puts the map centre at the circle centre")
 {
     using namespace aimval;
@@ -96,6 +104,8 @@ TEST_CASE("Fixed minimap layout puts the map centre at the circle centre")
     const auto e = project_minimap_fixed(1.0, .5, 1.f, 0, false);
     CHECK(e.x == doctest::Approx(190 * minimap_fixed_fraction * .5f));
     CHECK(e.y == doctest::Approx(0).epsilon(.001));
+    const auto zoomed = project_minimap_fixed(.75, .5, 1.f, 0, false, 3.f);
+    CHECK(zoomed.x == doctest::Approx(e.x));
     const auto far = project_minimap_fixed(5, .5);
     CHECK(far.clamped);
     CHECK(far.x == doctest::Approx(190 / 2.f - 13.f));

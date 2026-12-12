@@ -821,7 +821,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         if (edge.down) {
             click_ |= bound("fire", edge.key);
             inspect_down |= fresh_down && bound("inspect", edge.key);
-            jump_ |= bound("jump", edge.key);
+            jump_ |= fresh_down && bound("jump", edge.key);
             reload_ |= bound("reload", edge.key);
             alternate_ |= bound("ads", edge.key);
             if (fresh_down && bound("ads", edge.key)) {

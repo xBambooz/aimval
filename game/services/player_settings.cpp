@@ -167,7 +167,13 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read(doc, "default_to_walk", value.default_to_walk);
     read(doc, "killBanner", value.killBanner);
     read(doc, "minimapRotates", value.minimap_rotates);
-    read_range(doc, "minimapZoom", value.minimap_zoom, .75f, 5.f);
+    if (doc.contains("minimapZoomValorant")) {
+        read_range(doc, "minimapZoomValorant", value.minimap_zoom, .5f, 2.f);
+    } else if (doc.contains("minimapZoom")) {
+        float legacy = 0;
+        read_range(doc, "minimapZoom", legacy, .75f, 5.f);
+        if (legacy > 0) value.minimap_zoom = std::clamp(legacy * .6f, .5f, 2.f);
+    }
     read(doc, "minimapCentered", value.minimap_centered);
     read_range(doc, "minimapSize", value.minimap_size, .8f, 1.2f);
     read(doc, "minimapVisionCones", value.minimap_vision_cones);
@@ -394,7 +400,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"default_to_walk", value.default_to_walk},
         {"killBanner", value.killBanner},
         {"minimapRotates", value.minimap_rotates},
-        {"minimapZoom", value.minimap_zoom},
+        {"minimapZoomValorant", value.minimap_zoom},
         {"minimapCentered", value.minimap_centered},
         {"minimapSize", value.minimap_size},
         {"minimapVisionCones", value.minimap_vision_cones},
