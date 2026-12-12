@@ -15,6 +15,18 @@
     overflow: hidden;
 }
 
+.ml-content {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    overflow: hidden;
+}
+
+.lobby-screen .tb-brand { width: 126px; }
+.lobby-screen button.tb-tab { padding: 0 9px; }
+
 .ml-bar-right {
     display: flex;
     align-items: center;
@@ -31,7 +43,8 @@
 .ml-side {
     position: relative;
     z-index: 2;
-    width: 400px;
+    width: 33.333%;
+    max-width: 400px;
     flex-shrink: 0;
     height: 100%;
     display: flex;
@@ -524,6 +537,20 @@
     box-sizing: border-box;
 }
 .ml-foot.hidden { display: none; }
+
+#ml-foot {
+    flex-wrap: wrap;
+    padding: 18px 24px;
+}
+
+#ml-foot .ml-who {
+    flex: 1 1 100%;
+}
+
+#ml-foot .ml-act {
+    flex: 1 1 100%;
+    min-width: 0;
+}
 
 .ml-who {
     flex: 1 1 0;
@@ -1048,14 +1075,13 @@
     font-size: 13px;
 }
 
-/* ---- Duels slide-over drawer (preserves all #panel-* features) ---- */
+/* ---- Duels column ---- */
 .ml-duels-drawer {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 420px;
-    z-index: 35;
+    position: relative;
+    width: 25%;
+    max-width: 380px;
+    flex-shrink: 0;
+    height: 100%;
     border-left-width: 1px;
     padding: 18px;
     box-sizing: border-box;
