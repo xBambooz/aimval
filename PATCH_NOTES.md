@@ -2,6 +2,24 @@
 
 ## Next release
 
+## 0.1.2
+
+- Flash drills now show each agent's effects and hide the minimap while you are blinded.
+- You can now host or join a duel from the home screen and minimize Duels to give training more room.
+- Your picked KAY/O color now shows on the HUD, killfeed and combat report.
+- Fracture ceiling lights no longer disappear from certain angles.
+- The duel lobby color picker shows KAY/O in each Vulcan color again.
+- Bright surfaces keep more detail across all maps while darker areas keep their contrast.
+- The duel lobby shows the picked KAY/O color as a small swatch beside the standard portrait.
+- Corrode looks less washed out, wall murals flicker less, your tracers fade faster and enemy tracers stay behind cover.
+- Duels show the standard KAY/O portrait again, and the enemy visor keeps its color when hit.
+- Change section title to 'Import your sensitivity directly from VALORANT'.
+- Revise README for clarity and detail.
+- Updates now show only the amount you need to download.
+- The Discord activity button now reads Try AIMVAL.
+- Your Discord activity now has a Get AimVal button that opens the website.
+- Discord now shows your duel score and opponent while you play.
+
 ## 0.1.1
 
 - Reloads blend back to the moving idle pose. Interruptions cancel the transition.
