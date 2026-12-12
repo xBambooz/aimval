@@ -262,6 +262,7 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.mote_loop = read(spec, "moteLoop", 0.f);
         effect.mote_offset = vec3(spec, "moteOffset", {0, 0, 0});
         effect.scale_curve = curve(spec, "scaleCurve");
+        effect.alpha_curve = curve(spec, "alphaCurve");
         effect.texture_emission = read(spec, "textureEmission", false);
         for (const auto& item : spec.value("layers", json::array())) {
             effect.layers.push_back(layer(item));

@@ -258,7 +258,9 @@ bool timed_active(const Effect& effect, float seconds)
 float timed_life(const Effect& effect, float seconds)
 {
     const float local = seconds - effect.delay;
-    float life = effect.fade_with_life ? 1.f - local / (std::max)(effect.lifetime, 1e-4f) : 1.f;
+    const float age = local / (std::max)(effect.lifetime, 1e-4f);
+    float life = effect.fade_with_life ? 1.f - age : 1.f;
+    if (!effect.alpha_curve.empty()) life = curve_at(effect.alpha_curve, age);
     if (effect.fade_in.y > effect.fade_in.x) {
         life *= smooth_window(effect.fade_in.x, effect.fade_in.y, local);
     }
@@ -740,7 +742,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         // The camera sits at the view origin looking down -Z.
         const auto to_bone = glm::inverse(glm::mat3(world));
         cb.camera = {glm::normalize(to_bone * glm::vec3{0, 0, -1}), effect.color.glow_intensity};
-        const float age = std::clamp(1.f - life, 0.f, 1.f);
+        // A rising or non-monotonic opacity curve cannot serve as the particle clock.
+        const float age = effect.alpha_curve.empty() ? std::clamp(1.f - life, 0.f, 1.f) : state.age;
         cb.dissolve.x = curve_at(effect.dissolve, age);
         for (std::size_t i = 0; i < effect.layers.size() && i < 3; ++i) {
             const auto& layer = effect.layers[i];

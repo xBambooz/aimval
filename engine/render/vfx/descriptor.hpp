@@ -134,6 +134,7 @@ struct Effect {
     float mote_loop{}; // Seconds. Packed UV1.x carries phase.
     glm::vec3 mote_offset{0}; // Sine, cosine, and rise in local centimeters.
     std::vector<glm::vec2> scale_curve;
+    std::vector<glm::vec2> alpha_curve; // Cascade opacity by normalized particle age.
     bool texture_emission{}; // layer 0 green stores emission detail separately from red opacity
     std::vector<Layer> layers;
     DistortSpec distort;

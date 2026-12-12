@@ -33,7 +33,8 @@ nlohmann::json sample()
                   "color": { "standard": [8, 0.9, 0.58],
                              "white": { "rgb": [8, 8, 8], "lut": "lut.png", "exponent": 2 } } },
         "arc": { "type": "beam", "bone": "Root", "axis": "x", "extent": [4, 55], "pivot": 0, "jitter": 0.4,
-                 "on": ["idle", "fire"], "lifetime": 0.1, "color": [1, 2, 3] }
+                 "on": ["idle", "fire"], "lifetime": 0.1, "color": [1, 2, 3],
+                 "alphaCurve": [[0, 0], [0.25, 1], [1, 0]] }
       } })");
 }
 
@@ -46,6 +47,9 @@ TEST_CASE("vfx descriptor picks colors by chroma")
     CHECK(standard.effects[0].color.rgb.x == doctest::Approx(8));
     CHECK(standard.effects[0].color.lut.empty());
     CHECK(standard.effects[1].kind == av::vfx::Kind::beam);
+    CHECK(standard.effects[0].alpha_curve.empty());
+    REQUIRE(standard.effects[1].alpha_curve.size() == 3);
+    CHECK(standard.effects[1].alpha_curve[1] == glm::vec2(0.25f, 1.f));
     CHECK(standard.effects[1].on_idle);
     CHECK(standard.effects[1].on_fire);
     CHECK(standard.effects[1].color.rgb.z == doctest::Approx(3));
