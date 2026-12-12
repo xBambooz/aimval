@@ -124,7 +124,7 @@ std::string activity_payload(std::uint32_t pid, std::string_view nonce, const st
         if (!activity->state.empty()) body["state"] = activity->state;
         if (activity->start > 0) body["timestamps"] = {{"start", activity->start}};
         body["assets"] = {{"large_image", std::string(large_image_key)}, {"large_text", "AimVal"}};
-        body["buttons"] = nlohmann::json::array({{{"label", "Get AimVal"}, {"url", std::string(site_url)}}});
+        body["buttons"] = nlohmann::json::array({{{"label", "Try AIMVAL"}, {"url", std::string(site_url)}}});
         args["activity"] = std::move(body);
     }
     return nlohmann::json{{"cmd", "SET_ACTIVITY"}, {"args", std::move(args)}, {"nonce", std::string(nonce)}}.dump();
