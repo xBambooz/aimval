@@ -167,7 +167,8 @@ void PlayerScreens::update_combat_report()
 
     std::string rows;
     for (const auto& opp : r.opponents) {
-        const auto portrait = combat_report_agent_texture(opp.agent_id);
+        auto portrait = combat_report_agent_texture(opp.agent_id, opp.agent_color);
+        if (!has_asset(portrait)) portrait = combat_report_agent_texture(opp.agent_id);
         const auto weapon = combat_report_weapon_texture(opp.weapon_id);
         const auto portrait_rml = !has_asset(portrait)
             ? std::string()
@@ -704,8 +705,6 @@ void PlayerScreens::update_duel_lobby()
             color_names[i]);
     }
     set_text(document_, "duel-colors", colors_markup);
-    set_text(document_, "duel-preview",
-             duel_preview_markup(own_color, has_asset("/ui/kayo_colors/kayo_0.png")));
     set_text(document_, "party-ready", ready ? "Unready" : "Ready");
     // The newest lines that fit the log; each name keeps its seat color.
     const auto& chat = menus_.duel_chat;

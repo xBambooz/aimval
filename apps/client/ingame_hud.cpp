@@ -487,6 +487,9 @@ void IngameHud::load_sprites()
             std::format("ui/hud/portraits/{}.png", portrait_names[i]),
             portraits_[i]);
     }
+    for (std::size_t i = 0; i < kayo_colors_.size(); ++i) {
+        (void)load_sprite(std::format("ui/kayo_colors/kayo_{}.png", i), kayo_colors_[i]);
+    }
     (void)load_sprite("ui/hud/frames/weapon_ornament.png", weapon_ornament_);
     (void)load_sprite("ui/hud/killfeed/point.png", killfeed_point_);
     (void)load_sprite("ui/hud/killfeed/headshot.png", killfeed_headshot_);
@@ -529,9 +532,13 @@ void IngameHud::load_sprites()
     (void)load_sprite("local/raze-icons/showstopper.png", ability_icons_[5][3]);
 }
 
-const IngameHud::Sprite* IngameHud::killfeed_portrait(const std::string& agent)
+const IngameHud::Sprite* IngameHud::killfeed_portrait(const std::string& agent, int color)
 {
     if (agent.empty()) return nullptr;
+    if (agent == "kayo" && color >= 0 && color < static_cast<int>(kayo_colors_.size()) &&
+        kayo_colors_[static_cast<std::size_t>(color)].view) {
+        return &kayo_colors_[static_cast<std::size_t>(color)];
+    }
     auto it = killfeed_portraits_.find(agent);
     if (it == killfeed_portraits_.end()) {
         Sprite sprite;
@@ -554,6 +561,12 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
     constexpr float arrow_w = 8.f, icon_px = 24.f, icon_pad = 5.f, weapon_max_w = 130.f;
     const auto tex = [](const Sprite& sprite) {
         return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite.view.Get()));
+    };
+    // The Vulcan color portraits are square; the killfeed draws a centered 2:1 band of them.
+    const auto colored_kayo = [&](const std::string& agent, int color) {
+        return agent == "kayo" && color >= 0 &&
+               color < static_cast<int>(kayo_colors_.size()) &&
+               kayo_colors_[static_cast<std::size_t>(color)].view;
     };
     const auto color = [](const std::array<float, 3>& c, float alpha) {
         return IM_COL32(static_cast<int>(c[0] * 255.f + .5f), static_cast<int>(c[1] * 255.f + .5f),
@@ -654,8 +667,10 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         };
         // Killer half: portrait, name, weapon, wallbang, headshot.
         float x = left;
-        if (const auto* portrait = killfeed_portrait(row.killer_agent)) {
-            dl->AddImage(tex(*portrait), {x, top}, {x + portrait_w * scale, bottom}, {0.f, 0.f}, {1.f, 1.f},
+        if (const auto* portrait = killfeed_portrait(row.killer_agent, row.killer_color)) {
+            const bool color = colored_kayo(row.killer_agent, row.killer_color);
+            dl->AddImage(tex(*portrait), {x, top}, {x + portrait_w * scale, bottom},
+                         {0.f, color ? 0.25f : 0.f}, {1.f, color ? 0.75f : 1.f},
                          IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
         }
         x += (portrait_w + name_gap) * scale;
@@ -697,9 +712,11 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         // Victim half, mirrored: name then portrait at the outer edge.
         const float victim_name_x = victim_x + name_gap * scale;
         name_pos(victim_name_x, victim_name, victim_colors);
-        if (const auto* portrait = killfeed_portrait(row.victim_agent)) {
+        if (const auto* portrait = killfeed_portrait(row.victim_agent, row.victim_color)) {
+            const bool color = colored_kayo(row.victim_agent, row.victim_color);
             dl->AddImage(tex(*portrait), {right_edge - portrait_w * scale, top}, {right_edge, bottom},
-                         {1.f, 0.f}, {0.f, 1.f}, IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
+                         {1.f, color ? 0.25f : 0.f}, {0.f, color ? 0.75f : 1.f},
+                         IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
         }
         if (killfeed_me_border(row.killer_side)) marker(true, left, arrow_x);
         if (killfeed_me_border(row.victim_side)) marker(false, victim_x, right_edge);
@@ -1036,7 +1053,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const std::array<float, 4> ptint = p.alive
                     ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}
                     : std::array<float, 4>{0.42f, 0.44f, 0.48f, 0.55f};
-                draw_sprite(ctx, portraits_[static_cast<std::size_t>(idx - 1)],
+                const Sprite* portrait = &portraits_[static_cast<std::size_t>(idx - 1)];
+                if (p.kind == HudPortraitKind::kayo && p.color >= 0 &&
+                    p.color < static_cast<int>(kayo_colors_.size()) &&
+                    kayo_colors_[static_cast<std::size_t>(p.color)].view) {
+                    portrait = &kayo_colors_[static_cast<std::size_t>(p.color)];
+                }
+                draw_sprite(ctx, *portrait,
                             {slot_cx - portrait_size * 0.5f, bar_y + 1.0f * scale, portrait_size, portrait_size},
                             width, height, ptint);
             }
