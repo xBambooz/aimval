@@ -796,6 +796,26 @@ void PlayerScreens::update_settings()
             "<div class='st-row-note es-text'>{}</div>",
             t(client_width ? render_scale_hint(scale_layout.scene_width, scale_layout.scene_height)
                            : render_scale_hint(0, 0)));
+        // openVaim Video Aspect ratio method, Screen scaling and Resolution (BiMsX6Xn.js EO,
+        // vO, gO): black bars or stretch around the in-round game frame.
+        const auto& aspect = menus_.settings_.aspect_method;
+        video_choices("Aspect ratio method", "vid-aspect",
+                      aspect == "letterbox" ? 1 : aspect == "valorant" ? 2 : 0,
+                      std::array{"Fill", "Black bars", "VALORANT stretch"}, std::array{0, 1, 2});
+        video_choices("Screen scaling", "vid-scaling",
+                      menus_.settings_.screen_scaling == "fit" ? 1 : 0,
+                      std::array{"Stretch to fill", "Keep ratio"}, std::array{0, 1});
+        int resolution_index = 0;
+        for (std::size_t i = 0; i < resolution_options.size(); ++i) {
+            if (menus_.settings_.resolution_width == resolution_options[i][0] &&
+                menus_.settings_.resolution_height == resolution_options[i][1]) {
+                resolution_index = static_cast<int>(i) + 1;
+            }
+        }
+        video_choices("Resolution", "vid-resolution", resolution_index,
+                      std::array{"Native", "1920x1080", "1680x1050", "1440x1080", "1280x960",
+                                 "1280x1024"},
+                      std::array{0, 1, 2, 3, 4, 5});
         // openVaim 1.5.0 potato-split-v1 (app/video-settings.js:24-43, 123-145).
         video_choices("Map lamps", "vid-lamps", menus_.settings_.few_map_lamps ? 1 : 0,
                       std::array{"All", "2 nearest"}, std::array{0, 1},
@@ -1368,6 +1388,23 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "vid-aa" && index >= 0 && index <= 3) {
         s.anti_aliasing = index;
+        menus_.save();
+        return true;
+    }
+    if (action == "vid-aspect" && index >= 0 && index <= 2) {
+        s.aspect_method = std::array{"fill", "letterbox", "valorant"}[static_cast<std::size_t>(index)];
+        menus_.save();
+        return true;
+    }
+    if (action == "vid-scaling" && (index == 0 || index == 1)) {
+        s.screen_scaling = index == 1 ? "fit" : "stretch";
+        menus_.save();
+        return true;
+    }
+    if (action == "vid-resolution" && index >= 0 &&
+        index <= static_cast<int>(resolution_options.size())) {
+        s.resolution_width = index ? resolution_options[static_cast<std::size_t>(index - 1)][0] : 0;
+        s.resolution_height = index ? resolution_options[static_cast<std::size_t>(index - 1)][1] : 0;
         menus_.save();
         return true;
     }
