@@ -277,14 +277,16 @@ std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata)
         return {};
     }
     const auto& atlases = metadata.at("atlases");
+    const bool packed = metadata.value("encoding", "") == "packed-exponent-alpha-v1";
+    // Reduce Corrode's bright packed bake by half a stop before adding direct light.
+    const float gain = packed && metadata.value("map", "") == "rook" ? 0.70710678f : 1.f;
     std::vector<Atlas> result(atlases.size());
     for (const auto& [id, atlas] : atlases.items()) {
         auto& dest = result.at(std::stoul(id));
         dest = {find_image(pack, atlas.at("irr").get<std::string>()),
                 find_image(pack, atlas.at("sh").get<std::string>()),
-                atlas.value("K", metadata.at("K").get<float>()),
-                metadata.at("shRange").get<float>(), metadata.at("shL0").get<float>(),
-                metadata.value("encoding", "") == "packed-exponent-alpha-v1"};
+                atlas.value("K", metadata.at("K").get<float>()) * gain,
+                metadata.at("shRange").get<float>(), metadata.at("shL0").get<float>(), packed};
         if (!dest.irradiance || !dest.sh) {
             throw std::runtime_error("Incomplete lightmap atlas " + id);
         }

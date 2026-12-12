@@ -18,8 +18,10 @@ namespace av::map_detail {
 // from the material name that gives two materials of the same layer a fixed winner instead of
 // a tie. Float depth bias counts steps of 2^-23 of the triangle's largest depth, so the gap is
 // the same number of depth steps at any distance. The raster state index is layer * sub + step.
-//   layer 0 opaque surface, 1 alpha blend or cutout, 2 paint, decal and overlay names;
+//   layer 0 opaque surface, 1 alpha blend or cutout, 2 paint, decal and overlay names,
+//   3 mural names, which must cover the opaque wall overlays they blend over;
 //   a vertex blend variant (__VB) adds 2 and the other __A, __VA, __MIX variants add 1.
+//   The layer is capped at the last state so a mural variant stays in the existing states.
 inline constexpr unsigned depth_layer_count = 5;
 inline constexpr unsigned depth_sub_count = 4;
 inline constexpr unsigned depth_state_count = depth_layer_count * depth_sub_count;
@@ -45,6 +47,27 @@ inline constexpr float depth_slope_per_layer = 1.5f;
     });
 }
 
+// Murals are blended mesh surfaces over an opaque wall overlay, so they need a layer of their
+// own instead of sharing the overlay layer and leaving the tie to the atlas hash.
+[[nodiscard]] inline bool mural_name(std::string_view lower)
+{
+    return lower.find("mural") != std::string_view::npos;
+}
+
+// The explicit _Salt_MI finish is an overlay of the plain surface. Match only that suffix of
+// the base name, so a name that merely contains "salt" keeps its normal layer.
+[[nodiscard]] inline bool salt_overlay_name(std::string_view lower)
+{
+    const auto at = lower.rfind("__");
+    if (at != std::string_view::npos) {
+        const auto tail = lower.substr(at + 2);
+        if (tail == "vb" || tail == "va" || tail == "a" || tail == "mix" || tail == "layerb") {
+            lower = lower.substr(0, at);
+        }
+    }
+    return lower.ends_with("_salt_mi");
+}
+
 // "__VB" style suffix of a blend variant, 0 when the name has none.
 [[nodiscard]] inline unsigned variant_rank(std::string_view lower)
 {
@@ -62,8 +85,15 @@ inline constexpr float depth_slope_per_layer = 1.5f;
 [[nodiscard]] inline unsigned depth_layer(std::string_view name, assets::AlphaMode mode)
 {
     const auto lower = lower_name(name);
-    const unsigned base = overlay_name(lower) ? 2 : mode == assets::AlphaMode::opaque ? 0 : 1;
-    return base + variant_rank(lower);
+    unsigned base = 0;
+    if (mural_name(lower)) {
+        base = 3;
+    } else if (overlay_name(lower) || salt_overlay_name(lower)) {
+        base = 2;
+    } else if (mode != assets::AlphaMode::opaque) {
+        base = 1;
+    }
+    return std::min(base + variant_rank(lower), depth_layer_count - 1);
 }
 
 // The salt separates copies of one material that sit in different lightmap atlases, which is how

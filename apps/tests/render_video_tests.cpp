@@ -5,12 +5,14 @@
 #include "av/core/file_layers.hpp"
 #include "agents/ground_shadows.hpp"
 #include "../client/drill_draw.hpp"
+#include "../../engine/render/src/map_data.hpp"
 #include "../../engine/render/src/map_depth_layer.hpp"
 #include "../../engine/render/src/map_pvs.hpp"
 #include "../../engine/render/src/map_vfx.hpp"
 #include "../../engine/render/src/shadow_cascades.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <d3dcompiler.h>
@@ -637,6 +639,46 @@ TEST_CASE("Map without visual sidecar preserves the pre-section 6 WARP pixels")
     CHECK(passes(3.f) == 3);
 }
 
+TEST_CASE("Rook packed bake gets one half stop and other atlases stay neutral")
+{
+    assets::Pack pack;
+    for (const auto name : {"irr.png", "sh.png"}) {
+        pack.images.push_back({"aim-maps/" + std::string(name), {}});
+        pack.images.back().texture.mips.push_back({1, 1, {128, 128, 128, 255}});
+    }
+    const auto atlas_of = [&](const char* map, const char* encoding, float atlas_k) {
+        nlohmann::json metadata;
+        metadata["inst"] = nlohmann::json::object();
+        metadata["atlases"] = {{"0", {{"irr", "irr.png"}, {"sh", "sh.png"}}}};
+        metadata["K"] = 32.f;
+        metadata["shRange"] = 1.f;
+        metadata["shL0"] = 1.f;
+        metadata["encoding"] = encoding;
+        if (map) {
+            metadata["map"] = map;
+        }
+        if (atlas_k > 0) {
+            metadata["atlases"]["0"]["K"] = atlas_k;
+        }
+        const auto atlases = av::map_detail::read_atlases(pack, metadata);
+        REQUIRE(atlases.size() == 1);
+        return atlases.front();
+    };
+    constexpr float half_stop = 0.70710678f;
+    const auto rook = atlas_of("rook", "packed-exponent-alpha-v1", 0);
+    CHECK(rook.k == doctest::Approx(32.f * half_stop));
+    CHECK(rook.packed);
+    // A per-atlas K override is applied first, then the map reduction.
+    const auto overridden = atlas_of("rook", "packed-exponent-alpha-v1", 8.f);
+    CHECK(overridden.k == doctest::Approx(8.f * half_stop));
+    CHECK(atlas_of("triad", "packed-exponent-alpha-v1", 0).k == doctest::Approx(32.f));
+    CHECK(atlas_of("ascent", "packed-exponent-alpha-v1", 0).k == doctest::Approx(32.f));
+    CHECK(atlas_of(nullptr, "packed-exponent-alpha-v1", 0).k == doctest::Approx(32.f));
+    const auto legacy = atlas_of("rook", "legacy", 0);
+    CHECK(legacy.k == doctest::Approx(32.f));
+    CHECK_FALSE(legacy.packed);
+}
+
 TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap")
 {
     using namespace av::map_detail;
@@ -685,7 +727,7 @@ TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap"
     }
 }
 
-TEST_CASE("Arena SSAO darkens a junction and can be switched off again")
+TEST_CASE("Arena SSAO darkens a junction and tracer depth respects the wall")
 {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -711,11 +753,12 @@ TEST_CASE("Arena SSAO darkens a junction and can be switched off again")
         Triangle{left, right, Vec3{4, 3, -3}}, Triangle{left, Vec3{4, 3, -3}, Vec3{-4, 3, -3}},
     };
     const av::MapCamera camera{{0, 1.3f, .25f}, 0, -.2f};
-    const auto render = [&](bool ssao) {
+    const auto render = [&](bool ssao, std::span<const aimval::DrillTracer> tracers = {},
+                            double age = 0.) {
         constexpr float sky[]{.07f, .10f, .13f, 1};
         context->ClearRenderTargetView(target.Get(), sky);
-        draw.draw(context.Get(), target.Get(), nullptr, width, height, camera, {}, blocks, {}, 0,
-                  {}, {}, {}, {}, {}, {}, {}, 1, ssao);
+        draw.draw(context.Get(), target.Get(), nullptr, width, height, camera, {}, blocks, {}, age,
+                  {}, tracers, {}, {}, {}, {}, {}, 1, ssao);
         context->OMSetRenderTargets(0, nullptr, nullptr);
         context->CopyResource(staging.Get(), texture.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -736,6 +779,43 @@ TEST_CASE("Arena SSAO darkens a junction and can be switched off again")
     }
     CHECK(changed > width);
     CHECK(render(false) == baseline);
+    // Tracer pixel regression: a profiled beam behind the wall is depth tested out in third
+    // person, drawn in front, and gone once its 0.05 s life ends. First person ignores depth.
+    aimval::TracerStyle third_person;
+    third_person.id = "tracer-3p";
+    third_person.view_3p = true;
+    third_person.depth_test = true;
+    third_person.lifetime = .05;
+    third_person.width = .12;
+    third_person.start_alpha = {1, 1};
+    aimval::TracerStyle first_person = third_person;
+    first_person.id = "tracer-1p";
+    first_person.view_3p = false;
+    first_person.depth_test = false;
+    first_person.lifetime = .60;
+    const auto beam_pixels = [&](const aimval::TracerStyle& style, double z, double age) {
+        aimval::DrillTracer tracer;
+        tracer.id = 1;
+        tracer.start = {-1.5, .5, z};
+        tracer.end = {1.5, .5, z};
+        tracer.seconds = 0;
+        tracer.style = &style;
+        const auto pixels = render(false, std::span(&tracer, 1), age);
+        unsigned beam_count = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+            int diff = 0;
+            for (std::size_t c = 0; c < 3; ++c) {
+                diff = std::max(diff, std::abs(int(pixels[i + c]) - int(baseline[i + c])));
+            }
+            beam_count += diff > 2;
+        }
+        return beam_count;
+    };
+    CHECK(beam_pixels(third_person, -2., 0) > 20);
+    CHECK(beam_pixels(third_person, -4., 0) == 0);
+    CHECK(beam_pixels(third_person, -2., .05) == 0);
+    CHECK(beam_pixels(first_person, -4., 0) > 20);
+    CHECK(beam_pixels(first_person, -4., .10) == 0);
 }
 
 TEST_CASE("Arena SSAO fades out within 1 m of the camera")
@@ -1063,6 +1143,85 @@ TEST_CASE("Map materials get a stable depth state that puts paint over trim over
                 CHECK(state == depth_state(name, mode, salt));
                 CHECK(state / depth_sub_count == depth_layer(name, mode));
             }
+        }
+    }
+}
+
+TEST_CASE("Wall murals outrank opaque overlays and the salt finish separates wood trim")
+{
+    using av::assets::AlphaMode;
+    using namespace av::map_detail;
+    const auto layer = [](std::string_view name, AlphaMode mode) {
+        return depth_layer(name, mode);
+    };
+    const auto upper = [](std::string_view name) {
+        std::string result(name);
+        std::ranges::transform(result, result.begin(), [](unsigned char c) {
+            return static_cast<char>(std::toupper(c));
+        });
+        return result;
+    };
+    // build/validation/map-lighting-layers/before/rook-audit.txt lines 5 and 8.
+    struct MuralPair
+    {
+        const char* mural;
+        const char* wall;
+    };
+    constexpr MuralPair pairs[] = {
+        {"Mural_0_M0_MuralEBlueIris_MI", "Castle_BricksToWeatheredBricks_M0_BlendA_Overlay_MI1"},
+        {"Mural_0_M0_FlowerCorner_MI", "Stone_M1_CastleStoneTrimA_Overlay_01_MI"},
+    };
+    for (const auto& pair : pairs) {
+        CAPTURE(pair.mural);
+        CAPTURE(pair.wall);
+        for (const auto mode : {AlphaMode::opaque, AlphaMode::blend, AlphaMode::mask}) {
+            CHECK(layer(pair.mural, mode) > layer(pair.wall, mode));
+            CHECK(layer(upper(pair.mural), mode) > layer(upper(pair.wall), mode));
+            for (unsigned salt = 0; salt < 4; ++salt) {
+                const auto mural = depth_state(pair.mural, mode, salt);
+                const auto wall = depth_state(pair.wall, mode, salt);
+                CHECK(mural < depth_state_count);
+                CHECK(wall < depth_state_count);
+                // The mural layer is above the wall layer, so the hash cannot tie them.
+                CHECK(mural / depth_sub_count > wall / depth_sub_count);
+                CHECK(mural > wall);
+            }
+        }
+    }
+    // The explicit salt finish is an overlay of the plain wood trim.
+    const char* plain = "Wood_M0_VillageWoodTrimB_02_M";
+    const char* salt = "Wood_M0_VillageWoodTrimB_02_Salt_MI";
+    for (const auto mode : {AlphaMode::opaque, AlphaMode::blend, AlphaMode::mask}) {
+        CHECK(layer(salt, mode) > layer(plain, mode));
+        CHECK(layer(upper(salt), mode) > layer(upper(plain), mode));
+        for (unsigned salt_index = 0; salt_index < 4; ++salt_index) {
+            CHECK(depth_state(salt, mode, salt_index) > depth_state(plain, mode, salt_index));
+        }
+    }
+    // A name that only contains "salt" is not the finish.
+    CHECK(layer("SaltTools_0_M0_DollyCartA_MI", AlphaMode::opaque) == 0);
+    CHECK(layer("Ground_M0_SaltGroundDirt_Blend", AlphaMode::opaque) == 0);
+    // Variant suffixes keep their order and stay in the existing states for every named
+    // material, including the mural cap at the top layer.
+    for (const char* name : {pairs[0].mural, pairs[0].wall, pairs[1].mural, pairs[1].wall,
+                             plain, salt}) {
+        CAPTURE(name);
+        const auto base = layer(name, AlphaMode::opaque);
+        const auto mix = layer((std::string(name) + "__MIX").c_str(), AlphaMode::opaque);
+        const auto va = layer((std::string(name) + "__VA").c_str(), AlphaMode::opaque);
+        const auto vb = layer((std::string(name) + "__VB").c_str(), AlphaMode::opaque);
+        CHECK(mix < depth_layer_count);
+        CHECK(va < depth_layer_count);
+        CHECK(vb < depth_layer_count);
+        CHECK(mix >= base);
+        CHECK(va >= base);
+        CHECK(vb >= mix);
+        CHECK(vb >= va);
+    }
+    // Uppercase names take the same layers.
+    for (const char* name : {pairs[0].mural, pairs[1].mural, plain, salt}) {
+        for (const auto mode : {AlphaMode::opaque, AlphaMode::blend, AlphaMode::mask}) {
+            CHECK(layer(upper(name), mode) == layer(name, mode));
         }
     }
 }

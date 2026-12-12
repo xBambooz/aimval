@@ -215,7 +215,7 @@ struct DrillKillEvent {
 class DrillShotEffects {
 public:
     DrillShotEffects();
-    static constexpr double tracer_lifetime = .10;
+    static constexpr double tracer_lifetime = tracer_presentation_seconds;
 
     // The headshot atlas settings come from data/render/hit-fx.json.
     void configure(const nlohmann::json& headshot);
@@ -226,6 +226,9 @@ public:
     [[nodiscard]] const TracerCatalog& tracer_catalog() const { return tracer_catalog_; }
     [[nodiscard]] HeadshotEffect headshot_effect() const { return headshot_effect_; }
     void clear();
+    // A finished or dead drill stops its clock, so drop the live beams without touching
+    // the decals, bursts or blood left on screen.
+    void stop_tracers();
     void expire(double seconds);
     void add(std::span<const av::sim::PelletResult>, av::sim::ViewAngles, double seconds,
              bool predicted = false, std::span<const av::sim::DrillBot> bots = {},
@@ -249,6 +252,13 @@ public:
     [[nodiscard]] std::uint64_t clear_epoch() const { return clear_epoch_; }
 
 private:
+    // One online shot carries several events (pellets and extra wall holes) with the same id.
+    // The selection and cycle index are decided once and reused for its siblings.
+    struct ShotTracer {
+        std::uint32_t shot{};
+        std::uint32_t index{};
+        bool selected{};
+    };
     bool tracer_selected(bool enemy, std::string key, std::optional<std::uint32_t> seed = {});
     std::uint32_t cycle_index(std::string key, double seconds);
     void add_tracer(DrillTracer);
@@ -258,6 +268,7 @@ private:
     TracerCatalog tracer_catalog_;
     std::unordered_map<std::string, std::pair<std::uint32_t, double>> cycle_counts_;
     std::unordered_map<std::string, std::uint32_t> tracer_counts_;
+    std::unordered_map<std::string, ShotTracer> shot_tracers_;
     std::vector<DrillTracer> tracers_;
     std::vector<DrillDecal> decals_;
     std::vector<DrillHitBurst> bursts_;

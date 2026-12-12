@@ -330,6 +330,11 @@ static double contrail_life(std::uint8_t kind)
     return kind == 1 ? 1.5 : kind ? 1.0 : 0.0;
 }
 
+void DrillShotEffects::stop_tracers()
+{
+    tracers_.clear();
+}
+
 void DrillShotEffects::expire(double seconds)
 {
     std::erase_if(decals_, [seconds](const DrillDecal& decal) {
@@ -354,6 +359,8 @@ void DrillShotEffects::clear()
 {
     tracers_.clear();
     tracer_counts_.clear();
+    cycle_counts_.clear();
+    shot_tracers_.clear();
     decals_.clear();
     bursts_.clear();
     blood_impacts_.clear();
@@ -368,6 +375,8 @@ void DrillShotEffects::set_tracer_settings(const TracerSettings& settings)
         tracer_counts_.clear();
         cycle_counts_.clear();
     }
+    // The cached per-shot decision belongs to the previous look.
+    shot_tracers_.clear();
     tracer_settings_ = settings;
 }
 
@@ -493,31 +502,45 @@ void DrillShotEffects::add_authoritative(const av::net::ShotEvent& shot, double 
     const Vec3 direction{shot.direction[0], shot.direction[1], shot.direction[2]};
     const Vec3 impact{shot.impact[0], shot.impact[1], shot.impact[2]};
     const Vec3 normal{shot.normal[0], shot.normal[1], shot.normal[2]};
-    if (!own_prediction && !shot.contactOnly &&
-        tracer_selected(enemy, enemy ? "enemy:" + std::to_string(shot.shooter)
-                                     : "slot:" + std::to_string(shot.slot), shot.shot)) {
-        std::optional<TracerLook> look;
-        const TracerStyle* style = nullptr;
-        if (tracer_settings_.custom) {
-            look = enemy ? tracer_settings_.enemy : tracer_settings_.player;
-        } else {
-            // Every remote shot is seen in third person, so it uses the 3P tracer.
-            style = tracer_catalog_.enemy_style();
+    if (!own_prediction && !shot.contactOnly) {
+        // Every pellet of one shot arrives with the same id. Decide once, then reuse the decision
+        // and cycle index so siblings keep their own endpoint and random start alpha.
+        const auto key = "cycle:" + std::to_string(shot.shooter) + ":" + std::to_string(shot.slot);
+        if (shot_tracers_.size() >= 256 && !shot_tracers_.contains(key))
+            shot_tracers_.erase(shot_tracers_.begin());
+        auto& decision = shot_tracers_[key];
+        if (!shot.shot || decision.shot != shot.shot) {
+            decision.shot = shot.shot;
+            decision.selected = tracer_selected(enemy, enemy ? "enemy:" + std::to_string(shot.shooter)
+                                                              : "slot:" + std::to_string(shot.slot),
+                                                shot.shot);
+            if (decision.selected) decision.index = cycle_index(key, seconds);
         }
-        const auto index = cycle_index(
-            "cycle:" + std::to_string(shot.shooter) + ":" + std::to_string(shot.slot), seconds);
-        const auto end = shot.contact ? impact : origin + direction * (look ? 200.0 : 100.0);
-        const auto id = next_tracer_id_++;
-        // The 3P look keeps its look but follows the shooter weapon's intensity cycle when known.
-        const TracerStyle* cycle = style;
-        if (!weapon.empty()) {
-            if (const auto* weapon_style = tracer_catalog_.weapon_style(weapon)) cycle = weapon_style;
+        if (decision.selected) {
+            std::optional<TracerLook> look;
+            const TracerStyle* style = nullptr;
+            if (tracer_settings_.custom) {
+                look = enemy ? tracer_settings_.enemy : tracer_settings_.player;
+            } else if (enemy) {
+                // Every remote shot is seen in third person, so it uses the 3P tracer.
+                style = tracer_catalog_.enemy_style();
+            } else {
+                // A missed own prediction is a local shot, so it keeps the local weapon style.
+                style = tracer_catalog_.weapon_style(weapon);
+            }
+            const auto end = shot.contact ? impact : origin + direction * (look ? 200.0 : 100.0);
+            const auto id = next_tracer_id_++;
+            // Remote beams use the shooter's intensity cycle when known.
+            const TracerStyle* cycle = style;
+            if (!weapon.empty()) {
+                if (const auto* weapon_style = tracer_catalog_.weapon_style(weapon)) cycle = weapon_style;
+            }
+            const float alpha = style
+                ? TracerCatalog::start_alpha(*style, id) *
+                    static_cast<float>(TracerCatalog::intensity(*cycle, decision.index))
+                : 1.f;
+            add_tracer({id, origin, end, seconds, look, style, alpha, enemy ? remote_agent_id : 0});
         }
-        const float alpha = style
-            ? TracerCatalog::start_alpha(*style, id) *
-                static_cast<float>(TracerCatalog::intensity(*cycle, index))
-            : 1.f;
-        add_tracer({id, origin, end, seconds, look, style, alpha, enemy ? remote_agent_id : 0});
     }
     double born = seconds;
     if (own_prediction) {
@@ -1134,6 +1157,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             projectiles_ = projectile_world(collision_path_, projectile_blocks_);
         }
     }
+    // A finished or dead drill freezes the simulation clock, so advance() would keep the
+    // last beams forever. Drop them and leave the other effects on screen.
+    if (result().complete || result().playerDied) shot_effects_.stop_tracers();
     shot_effects_.expire(result().time);
 }
 
