@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -72,6 +73,10 @@ public:
     void append(std::string_view drillId, const DrillResult& result);
     [[nodiscard]] std::optional<DrillResult> record(std::string_view drillId,
                                                     std::string_view rank) const;
+    // Read all result badges in one query, without loading per-shot error logs.
+    // Timed drills count completed clears only, just like RunSummary::value.
+    [[nodiscard]] std::map<std::string, double, std::less<>> rank_bests(
+        std::string_view drillId, bool timed = false) const;
     struct RunSummary {
         std::int64_t id{};
         std::string drill;
@@ -80,6 +85,9 @@ public:
         double time{};
         std::string playedAt;
         std::string endReason;
+
+        // A failed timed attempt is still a play, but never a personal best.
+        [[nodiscard]] std::optional<double> value(bool timed) const;
     };
     [[nodiscard]] std::vector<RunSummary> drill_runs(std::string_view drillId,
                                                      std::size_t limit = 20) const;

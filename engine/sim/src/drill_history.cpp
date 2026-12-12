@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <sqlite3.h>
 
 namespace av::sim {
@@ -462,7 +463,7 @@ void DrillHistory::append(std::string_view drillId, const DrillResult& result)
 std::optional<DrillResult> DrillHistory::record(std::string_view drillId,
                                                 std::string_view rank) const
 {
-    Query query(db_, "SELECT score,time,kills,shots,hits,died,errors FROM runs"
+    Query query(db_, "SELECT score,time,kills,shots,hits,died,errors,end_reason FROM runs"
                      " WHERE drill=?1 AND rank=?2 ORDER BY score DESC, time ASC, id ASC LIMIT 1");
     query.text(1, drillId);
     query.text(2, rank);
@@ -482,11 +483,42 @@ std::optional<DrillResult> DrillHistory::record(std::string_view drillId,
     result.shots = sqlite3_column_int64(row, 3);
     result.hits = sqlite3_column_int64(row, 4);
     result.playerDied = sqlite3_column_int(row, 5) != 0;
+    result.endReason = column_text(row, 7);
     result.complete = true;
     const auto data = json::parse(reinterpret_cast<const char*>(sqlite3_column_text(row, 6)));
     for (const auto& sample : data) {
         result.shootingErrors.push_back({sample.at(0), sample.at(1), sample.at(2)});
     }
+    return result;
+}
+
+std::map<std::string, double, std::less<>> DrillHistory::rank_bests(
+    std::string_view drillId, bool timed) const
+{
+    // Exclude invalid observations before aggregating so a single infinity
+    // cannot mask an otherwise valid record for the whole rank.
+    Query query(db_, timed
+        ? "SELECT rank, MIN(time) FROM runs WHERE drill=?1 AND end_reason='cleared'"
+          " AND time BETWEEN ?2 AND ?3 GROUP BY rank"
+        : "SELECT rank, MAX(score) FROM runs WHERE drill=?1"
+          " AND score BETWEEN ?2 AND ?3 GROUP BY rank");
+    query.text(1, drillId);
+    query.real(2, std::numeric_limits<double>::lowest());
+    query.real(3, std::numeric_limits<double>::max());
+    std::map<std::string, double, std::less<>> best;
+    int code;
+    while ((code = sqlite3_step(query.statement)) == SQLITE_ROW) {
+        best.emplace(column_text(query.statement, 0), sqlite3_column_double(query.statement, 1));
+    }
+    if (code != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(db_));
+    return best;
+}
+
+std::optional<double> DrillHistory::RunSummary::value(bool timed) const
+{
+    if (timed && endReason != "cleared") return std::nullopt;
+    const double result = timed ? time : score;
+    if (!std::isfinite(result)) return std::nullopt;
     return result;
 }
 
