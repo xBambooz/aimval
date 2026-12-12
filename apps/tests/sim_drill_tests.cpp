@@ -863,7 +863,8 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
 {
     const test::DrillResources resources;
     const auto rules = FlashRules::load(av::read_json(test::rules));
-    const auto play = [&](double yaw, double& maxBlind) {
+    bool sawEye = false, sawPath = false;
+    const auto play = [&](double yaw, double& maxBlind, std::optional<std::string> agent = {}) {
         auto file = base_drill(4);
         file.doc.playerSpawn.position = {0, 0, 0};
         file.doc.playerSpawn.yaw = yaw;
@@ -874,7 +875,11 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
         cross.speed = 5;
         cross.interval = {0.5, 0.5};
         cross.respawn = true;
-        cross.flashStops.push_back({1, {0, 3, -6}, 1, std::nullopt, "left"});
+        cross.flashStops.push_back({1, {0, 3, -6}, agent ? 3.0 : 1.0, agent, "left"});
+        if (agent == "yoru") {
+            // Bounce off a wall. An upward normal would reflect this throw through the floor.
+            cross.flashStops.back().normal = ScenePoint{0, 0, 1};
+        }
         actor.behaviors.push_back({BehaviorKind::cross, cross});
         file.doc.actors.push_back(actor);
         file.doc.spawners.push_back(fixed_spawner("only", actor, {0, 0, -4}));
@@ -886,6 +891,13 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
         input.movement.view = {yaw, 0};
         while (!round.result().complete && round.tick() < 640) {
             round.step(input);
+            for (const auto& shot : round.flash_throws()) {
+                sawPath |= shot.agent == "kayo" && shot.kpath.size() >= 6;
+            }
+            sawEye |= round.nearsight();
+            if (round.blind().seconds > maxBlind) {
+                CHECK(round.blind().agent == agent.value_or("phoenix"));
+            }
             maxBlind = std::max(maxBlind, round.blind().seconds);
         }
         return round.result();
@@ -904,6 +916,24 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
     CHECK(away.flashesBlinded == 0);
     CHECK(away.flashBlindSeconds == 0);
     CHECK(awayBlind == 0);
+
+    double eyeBlind = 0;
+    const auto eye = play(0, eyeBlind, "reyna");
+    CHECK(sawEye);
+    CHECK(eye.flashesBlinded > 0);
+    CHECK(eyeBlind == 0);
+
+    double kayoBlind = 0;
+    play(0, kayoBlind, "kayo");
+    CHECK(sawPath);
+    CHECK(kayoBlind > 0);
+
+    for (const std::string agent : {"breach", "skye", "yoru"}) {
+        CAPTURE(agent);
+        double duration = 0;
+        play(0, duration, agent);
+        CHECK(duration > 0);
+    }
 }
 
 TEST_CASE("Drill history persists the best completed result per rank")
