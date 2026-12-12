@@ -188,8 +188,7 @@ bool matches(const fs::path& path, const File& file, bool blob = false) {
 
 struct BatchProgress {
     const Progress& callback;
-    std::uint64_t total_bytes{};
-    std::atomic<std::uint64_t> completed_bytes{0};
+    std::atomic<std::uint64_t> expected{0};
     std::atomic<std::uint64_t> network_bytes{0};
     std::mutex mutex;
     std::wstring label{L"Downloading"};
@@ -197,14 +196,6 @@ struct BatchProgress {
     std::chrono::steady_clock::time_point speed_at{std::chrono::steady_clock::now()};
     std::uint64_t speed_bytes{0};
     double mb_per_sec{0.0};
-
-    void set_label(std::wstring text) {
-        {
-            std::lock_guard lock(mutex);
-            label = std::move(text);
-        }
-        emit(true);
-    }
 
     void emit(bool force = false) {
         std::wstring text;
@@ -217,8 +208,9 @@ struct BatchProgress {
                 return;
             }
             last_ui = now;
-            const auto done = std::min(completed_bytes.load(std::memory_order_relaxed), total_bytes);
+            const auto total_bytes = expected.load();
             const auto net = network_bytes.load(std::memory_order_relaxed);
+            const auto done = std::min(net, total_bytes);
             const double elapsed = std::chrono::duration<double>(now - speed_at).count();
             if (elapsed >= 0.4) {
                 const double instant = static_cast<double>(net - speed_bytes) / (1024.0 * 1024.0) / elapsed;
@@ -229,24 +221,23 @@ struct BatchProgress {
             percent = total_bytes ? static_cast<int>(std::min<std::uint64_t>(100, (done * 100) / total_bytes)) : 100;
             // Sizes use GB once the batch passes 1 GB so the line stays short.
             const bool gigabytes = total_bytes >= (1ull << 30);
-            const double unit = gigabytes ? 1024.0 * 1024.0 * 1024.0 : 1024.0 * 1024.0;
+            const bool kilobytes = total_bytes < (1ull << 20);
+            const double unit = gigabytes ? 1024.0 * 1024.0 * 1024.0 : kilobytes ? 1024.0 : 1024.0 * 1024.0;
             const double done_size = static_cast<double>(done) / unit;
             const double total_size = static_cast<double>(total_bytes) / unit;
-            const auto unit_name = gigabytes ? L"GB" : L"MB";
+            const auto unit_name = gigabytes ? L"GB" : kilobytes ? L"KB" : L"MB";
             wchar_t buffer[200]{};
-            if (total_bytes > 0 && done >= total_bytes) {
+            if (done >= total_bytes) {
                 // Every byte is in; workers are unpacking and checking the last files.
                 std::swprintf(buffer, std::size(buffer), L"Verifying files");
             } else if (net > 0 && mb_per_sec >= 0.05) {
                 std::swprintf(buffer, std::size(buffer), L"%ls %d%%   %.*f of %.*f %ls   %.1f MB/s",
                               label.c_str(), percent, gigabytes ? 2 : 0, done_size,
                               gigabytes ? 2 : 0, total_size, unit_name, mb_per_sec);
-            } else if (total_bytes > 0) {
+            } else {
                 std::swprintf(buffer, std::size(buffer), L"%ls %d%%   %.*f of %.*f %ls",
                               label.c_str(), percent, gigabytes ? 2 : 0, done_size,
                               gigabytes ? 2 : 0, total_size, unit_name);
-            } else {
-                std::swprintf(buffer, std::size(buffer), L"%ls %d%%", label.c_str(), percent);
             }
             text = buffer;
         }
@@ -262,6 +253,7 @@ struct DownloadItem {
     bool shared_content{};
     // The last item of its hash group moves the cached download into place instead of copying.
     bool take_cache{};
+    std::uint64_t remaining{};
 };
 
 void obtain_one(const Options& options, DownloadSession& session, const DownloadItem& item,
@@ -269,19 +261,8 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
                 UpdateControl& update, bool headless) {
     const auto& file = *item.file;
     const bool blob = !item.commit.empty();
-    std::uint64_t accounted = 0;
-    auto credit = [&](std::uint64_t target_bytes) {
-        const auto capped = std::min(target_bytes, file.size);
-        if (capped > accounted) {
-            batch.completed_bytes.fetch_add(capped - accounted, std::memory_order_relaxed);
-            accounted = capped;
-        }
-    };
-    if (matches(item.target, file, blob)) {
-        credit(file.size);
-        batch.emit();
-        return;
-    }
+    // A cancelled update can leave a hard link into the active slot. Never overwrite it.
+    if (!blob) fs::remove(item.target);
     // Returns true when the file was moved, which keeps the bytes that were just verified.
     const auto install_copy = [&](const fs::path& source, bool move = false) {
         std::optional<InstalledFilesLock> lock;
@@ -300,11 +281,14 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
     const auto cache = options.root / L"downloads";
     const auto complete = cache / file.hash;
     const auto partial = cache / (file.hash + ".partial");
-    if (!item.reuse.empty() && matches(item.reuse, file, blob)) {
+    if (!item.reuse.empty()) {
+        if (!blob && fs::is_regular_file(fs::symlink_status(item.reuse))) {
+            std::error_code error;
+            fs::create_hard_link(item.reuse, item.target, error);
+            if (!error) return;
+        }
         install_copy(item.reuse);
         verify_file(item.target, file, blob);
-        credit(file.size);
-        batch.emit();
         return;
     }
     if (!matches(complete, file, blob)) {
@@ -314,20 +298,25 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
                 fs::remove(partial);
                 throw std::runtime_error("Hash mismatch for " + file.path + ". Retry the download.");
             }
-        } else if (!matches(partial, file, blob)) {
+        } else {
             std::error_code error;
             if (fs::file_size(partial, error) >= file.size && !error) fs::remove(partial);
             const auto url = blob
                 ? L"https://raw.githubusercontent.com/unkwsr/open-aim/" + wide(item.commit) +
                     L"/" + encoded(file.path)
                 : options.server + L"blobs/" + wide(file.hash);
+            auto remaining = item.remaining;
             const auto fetch = [&](const std::wstring& address, const fs::path& into,
                                    std::uint64_t wire_size) {
                 session.download(address, blob ? L"" : options.key, into,
                                  [&](std::uint64_t written, std::uint64_t delta) {
+                                     // A server may ignore Range, or a failed packed request may fall back to raw.
+                                     const auto left = wire_size - std::min(wire_size, written);
+                                     if (left + delta != remaining) {
+                                         batch.expected.fetch_add(left + delta - remaining);
+                                     }
+                                     remaining = left;
                                      batch.network_bytes.fetch_add(delta, std::memory_order_relaxed);
-                                     credit(wire_size == file.size ? written
-                                         : written * file.size / std::max<std::uint64_t>(wire_size, 1));
                                      batch.emit();
                                  },
                                  &cancel, pause, blob ? std::wstring_view{} : dev_access_header(options));
@@ -370,23 +359,66 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
         replace_file(partial, complete);
     }
     if (!install_copy(complete, item.take_cache)) verify_file(item.target, file, blob);
-    credit(file.size);
     batch.emit();
 }
 
-void obtain_batch(const Options& options, const std::vector<DownloadItem>& items,
-                  BatchProgress& batch, const UpdatePause& pause, UpdateControl& update,
-                  bool headless) {
+void obtain_batch(const Options& options, std::vector<DownloadItem>& items,
+                  const Progress& progress, std::wstring label, const UpdatePause& pause,
+                  UpdateControl& update, bool headless) {
     if (items.empty()) return;
-    fs::create_directories(options.root / L"downloads");
-    std::map<std::string_view, std::vector<const DownloadItem*>> by_hash;
-    for (const auto& item : items) {
+    progress(L"Verifying files", -1);
+    const auto cache = options.root / L"downloads";
+    fs::create_directories(cache);
+    std::map<std::string_view, std::vector<DownloadItem*>> by_hash;
+    for (auto& item : items) {
         fs::create_directories(item.target.parent_path());
         by_hash[item.file->hash].push_back(&item);
     }
-    std::vector<const std::vector<const DownloadItem*>*> groups;
+    std::vector<const std::vector<DownloadItem*>*> groups;
     groups.reserve(by_hash.size());
-    for (const auto& [hash, group] : by_hash) groups.push_back(&group);
+    std::uint64_t total = 0;
+    for (auto& [hash, group] : by_hash) {
+        if (update.cancelled) throw std::runtime_error("Update cancelled.");
+        const auto& file = *group.front()->file;
+        const bool blob = !group.front()->commit.empty();
+        fs::path source;
+        std::erase_if(group, [&](const DownloadItem* item) {
+            if (matches(item->target, file, blob)) {
+                source = item->target;
+                return true;
+            }
+            if (source.empty() && !item->reuse.empty() && item->reuse != item->target &&
+                matches(item->reuse, file, blob)) source = item->reuse;
+            return false;
+        });
+        if (group.empty()) {
+            std::error_code ignored;
+            fs::remove(cache / hash, ignored);
+            continue;
+        }
+        groups.push_back(&group);
+        for (auto* item : group) item->reuse = source;
+        if (!source.empty()) continue;
+
+        const auto complete = cache / file.hash;
+        const auto partial = cache / (file.hash + ".partial");
+        if (matches(complete, file, blob)) continue;
+        if (matches(partial, file, blob)) {
+            replace_file(partial, complete);
+            continue;
+        }
+        if (blob && !options.mirror.empty()) continue;
+        const bool packed = !blob && file.packed_size != 0;
+        const auto size = packed ? file.packed_size : file.size;
+        std::error_code error;
+        const auto offset = fs::file_size(packed ? cache / (file.hash + ".zst.partial") : partial, error);
+        const auto remaining = !error && (offset < size || (packed && offset == size)) ? size - offset : size;
+        group.front()->remaining = remaining;
+        total += remaining;
+    }
+    BatchProgress batch{progress, total};
+    batch.label = std::move(label);
+    batch.emit(true);
     const std::size_t workers = std::min<std::size_t>(8, groups.size());
     std::atomic<std::size_t> next{0};
     std::atomic<bool> cancel{false};
@@ -442,23 +474,6 @@ void obtain_batch(const Options& options, const std::vector<DownloadItem>& items
     for (auto& thread : threads) thread.join();
     batch.emit(true);
     if (first_error) std::rethrow_exception(first_error);
-}
-
-void obtain(const Options& options, const File& file, const fs::path& target,
-            const Progress& progress, const UpdatePause& pause, UpdateControl& update,
-            bool headless) {
-    BatchProgress batch{progress, file.size};
-    batch.label = L"Downloading " + wide(file.path);
-    DownloadSession session;
-    std::atomic<bool> cancel{false};
-    fs::create_directories(options.root / L"downloads");
-    fs::create_directories(target.parent_path());
-    session.background = update.override_wait.load();
-    obtain_one(options, session, DownloadItem{&file, target, {}, {}, false, true},
-               batch, cancel, pause, update, headless);
-    std::error_code ignored;
-    fs::remove(options.root / L"downloads" / file.hash, ignored);
-    batch.emit(true);
 }
 
 Manifest fetch(const Options& options, const UpdatePause& pause, std::string_view key) {
@@ -674,19 +689,21 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
             inputs[file.path] = file.hash;
         }
     }
-    const bool need_content = options.repair || !fs::exists(ready) ||
-        Json::parse(read(ready), nullptr, false) != inputs;
+    // The client loads these images directly. Older ready files include them too.
+    const auto discard_ui = [](Json& files) {
+        if (!files.is_object()) return;
+        for (auto it = files.begin(); it != files.end();) {
+            if (it.key().starts_with("data/overrides/ui/") ||
+                it.key().starts_with("data/overrides/aim-ui/collection/")) it = files.erase(it);
+            else ++it;
+        }
+    };
+    discard_ui(inputs);
+    auto previous_inputs = fs::exists(ready) ? Json::parse(read(ready), nullptr, false) : Json{};
+    discard_ui(previous_inputs);
+    const bool need_content = options.repair || previous_inputs != inputs;
 
-    std::uint64_t total_bytes = 0;
     const auto staging = versions / L".staging";
-    if (need_build) {
-        for (const auto& file : manifest.files) total_bytes += file.size;
-    }
-    if (need_content) {
-        for (const auto& file : manifest.content) total_bytes += file.size;
-    }
-    BatchProgress batch{progress, total_bytes};
-
     if (need_build) {
         // A retained slot can still be serving a game started before a channel switch.
         for (unsigned suffix = 1; slot == old.slot || fs::exists(target); ++suffix) {
@@ -704,8 +721,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
                 {},
             });
         }
-        batch.set_label(L"Downloading AimVal");
-        obtain_batch(options, items, batch, pause, update, unattended);
+        obtain_batch(options, items, progress, L"Downloading AimVal", pause, update, unattended);
         update.waiting = false;
     }
 
@@ -722,8 +738,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
                 shared_content,
             });
         }
-        batch.set_label(L"Downloading content");
-        obtain_batch(options, items, batch, pause, update, unattended);
+        obtain_batch(options, items, progress, L"Downloading content", pause, update, unattended);
         update.waiting = false;
     }
 
@@ -733,7 +748,8 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
     const bool self = executable() == launcher;
     const bool replace_launcher = !matches(launcher, *manifest.launcher);
     if (replace_launcher) {
-        obtain(options, *manifest.launcher, next, progress, pause, update, unattended);
+        std::vector<DownloadItem> items{{&*manifest.launcher, next, {}, {}}};
+        obtain_batch(options, items, progress, L"Downloading launcher", pause, update, unattended);
         update.waiting = false;
     }
     cancel_only();
