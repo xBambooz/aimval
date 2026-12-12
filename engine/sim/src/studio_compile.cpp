@@ -751,6 +751,12 @@ constexpr double peek_width = 1.4;
 double dot_radius(const json& bot)
 {
     const auto size = text(bot, "dotSize", "medium");
+    // Workshop spheres can have a radius between presets. Retain that size
+    // until the author selects a different preset in the draft.
+    const auto imported = number_in(bot, "dotRadius", 0.0);
+    if (imported > 0.0 && dot_size_from_radius(imported) == size) {
+        return imported;
+    }
     if (size == "small") {
         return 0.12;
     }
@@ -2382,8 +2388,6 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
             wave_bots.insert(text(entry, "bot"));
         }
     }
-    const bool one_by_one = text(round, "order", "together") != "together"
-        && text(round, "order") != "waves" && text(round, "goal") != "track";
     json routes = json::array();
     json own_dispatchers = json::array();
     json extra_actors = json::array();
@@ -2569,12 +2573,7 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                 doc["spawners"].push_back(spawner);
                 continue;
             }
-            const bool flash_on = item.contains("flash") && item["flash"].is_object()
-                && flag(item["flash"], "on", false);
-            const bool turn_taker = one_by_one && !(item.contains("trigger") && item["trigger"].is_object())
-                && !(text(bot, "move") == "patrol" && !flash_on)
-                && text(bot, "move") != "copycat" && text(bot, "move") != "mirror"
-                && text(bot, "move") != "hunter";
+            const bool turn_taker = takes_turn(drill, item);
             if (!turn_taker && uses_own_dispatcher(item)) {
                 auto result = random_spot_dispatcher(item, n, drill, start, nullptr, random,
                     floor_at, ctx);
@@ -2763,14 +2762,14 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
     }
     if (!routes.empty()) {
         const bool clear = text(round, "goal") == "clear";
+        // Negative delays collide with the dispatcher's "not scheduled" sentinel.
+        const double gap = std::max(0.0, number_in(round, "gap", 1.0));
         json dispatcher{{"id", "dispatcher-1"}, {"name", "One at a time"},
             {"routes", routes},
             {"order", text(round, "order") == "inOrder" ? "sequence" : "shuffle"},
             {"maxAlive", static_cast<long>(std::max(1.0, std::min(static_cast<double>(turn_bots),
                                       std::max(1.0, js_round(number(round, "atOnce", 1.0))))))},
-            {"interval", json::array({r2(number(round, "gap", 1.0)),
-                            r2(number(round, "gap", 1.0)
-                                + (number(round, "gap", 1.0) > 0 ? 0.5 : 0.0))})},
+            {"interval", json::array({r2(gap), r2(gap > 0 ? gap + 0.5 : 0.0)})},
             {"faceTarget", true}};
         if (text(round, "order") != "inOrder") {
             dispatcher["repeat"] = true;
@@ -2813,10 +2812,6 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
         const double pause = w.contains("pause") ? num("pause", 0.0, 30.0, 2.0)
                                                  : num("gap", 0.0, 30.0, 2.0);
         const double group_pause = num("groupPause", 0.0, 30.0, 0.5);
-        std::set<std::string> wave_numbers;
-        for (const auto& plan_row : plans) {
-            wave_numbers.insert(plan_row["wave"].dump());
-        }
         json wave_doc{{"order", "sequence"}, {"first", first_gap},
             {"gap", json::array({pause, pause})}, {"limit", 0},
             {"count", flag(w, "repeat", false) ? 0 : static_cast<long>(plans.size())}};
@@ -2829,28 +2824,26 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
             wave_doc["hpAmount"] = static_cast<long>(js_round(number(w, "hpAmount", 0.0)));
         }
         wave_doc["ammo"] = flag(w, "ammo", true);
-        wave_doc["total"] = static_cast<long>(wave_numbers.size());
         json wave_plans_json = json::array();
         const auto all_waves = wave_list(drill);
-        for (const auto& plan_row : plans) {
+        // wave_plans emits contiguous plays and skips groups with no surviving
+        // bots. Count in playback order, not by sorting serialized indices.
+        long wave_number = 0;
+        std::size_t play_start = 0;
+        std::size_t play_end = 0;
+        for (std::size_t row = 0; row < plans.size(); ++row) {
+            const auto& plan_row = plans[row];
             const long wave_index = plan_row["wave"].get<long>();
             const long play_index = plan_row["play"].get<long>();
-            std::vector<std::size_t> same_plan;
-            for (std::size_t i = 0; i < plans.size(); ++i) {
-                if (plans[i]["wave"] == plan_row["wave"] && plans[i]["play"] == plan_row["play"]) {
-                    same_plan.push_back(i);
-                }
-            }
-            auto group_of = [&](std::size_t index) {
-                auto it = std::find(same_plan.begin(), same_plan.end(), index);
-                return static_cast<long>(std::distance(same_plan.begin(), it)) + 1;
-            };
-            long wave_number = 1;
-            for (const auto& other : wave_numbers) {
-                if (other == plan_row["wave"].dump()) {
-                    break;
-                }
+            if (row == 0 || plans[row - 1]["wave"] != plan_row["wave"]) {
                 ++wave_number;
+            }
+            if (row == play_end) {
+                play_start = row;
+                ++play_end;
+                while (play_end < plans.size() && !plans[play_end]["newWave"].get<bool>()) {
+                    ++play_end;
+                }
             }
             json bots = json::array();
             for (const auto& entry : plan_row["bots"]) {
@@ -2877,14 +2870,14 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                 }
                 bots.push_back(bot_entry);
             }
-            const long group = plan_row["group"].get<long>();
             wave_plans_json.push_back(json{{"name", plan_row["name"]},
-                {"w", wave_number}, {"g", group + 1},
-                {"gs", static_cast<long>(same_plan.size())}, {"pl", play_index + 1},
+                {"w", wave_number}, {"g", row - play_start + 1},
+                {"gs", play_end - play_start}, {"pl", play_index + 1},
                 {"pls", wave_plays(all_waves[static_cast<std::size_t>(wave_index)])},
                 {"weight", 1}, {"gap", plan_row["newWave"].get<bool>() ? pause : group_pause},
                 {"refill", plan_row["newWave"]}, {"bots", bots}});
         }
+        wave_doc["total"] = wave_number;
         wave_doc["plans"] = wave_plans_json;
         doc["waves"] = wave_doc;
     }
@@ -2912,6 +2905,67 @@ json compile_doc_json(const StudioDrill& drill, std::uint64_t seed, std::string&
 }
 
 } // namespace studio_detail
+
+bool takes_turn(const StudioDrill& drill, const StudioDrill& bot)
+{
+    if (!drill.contains("round") || studio_detail::text(bot, "kind") != "bot") {
+        return false;
+    }
+    const auto& round = drill["round"];
+    const auto order = studio_detail::text(round, "order", "together");
+    const auto move = studio_detail::text(bot, "move");
+    const auto flash = bot.contains("flash") && studio_detail::flag(bot["flash"], "on", false);
+    return order != "together" && order != "waves" && studio_detail::text(round, "goal") != "track"
+        && !(bot.contains("trigger") && bot["trigger"].is_object())
+        && !(move == "patrol" && !flash) && move != "copycat" && move != "mirror"
+        && move != "hunter" && !studio_detail::trade_target(drill, bot);
+}
+
+void enable_waves(StudioDrill& drill)
+{
+    using nlohmann::json;
+    auto& round = drill["round"];
+    round["order"] = "waves";
+    auto& settings = round["waves"];
+    if (!settings.is_object()) {
+        // app/studio/studio.js newWaves @e2f5531
+        json bots = json::array();
+        for (const auto& item : drill["items"]) {
+            const auto id = studio_detail::text(item, "id");
+            if (studio_detail::text(item, "kind") == "bot" && !id.empty()) {
+                bots.push_back({{"bot", id}, {"at", 0}});
+            }
+        }
+        const json group{{"id", studio_new_id("group")}, {"bots", std::move(bots)}};
+        const json wave{{"id", studio_new_id("wave")}, {"name", "Wave A"},
+            {"groups", json::array({group})}};
+        settings = json{{"first", 1}, {"pause", 2}, {"groupPause", 0.5},
+            {"hp", true}, {"ammo", true}, {"repeat", false}, {"waves", json::array({wave})}};
+    } else if (!settings.contains("waves") || !settings["waves"].is_array()) {
+        // Once an edit writes 'waves', compilation stops reading legacy 'plans'.
+        // Migrate first so adding a wave cannot erase the old plan from play.
+        settings["waves"] = studio_detail::wave_list(drill);
+        settings.erase("plans");
+    }
+}
+
+void toggle_wave_bot(StudioDrill& drill, std::size_t wave, std::size_t group, std::string_view id)
+{
+    if (id.empty()) return;
+    auto& waves = drill["round"]["waves"]["waves"];
+    if (!waves.is_array() || wave >= waves.size()) return;
+    auto& groups = waves[wave]["groups"];
+    if (!groups.is_array() || group >= groups.size()) return;
+    auto& bots = groups[group]["bots"];
+    if (!bots.is_array()) return;
+    const auto end = std::remove_if(bots.begin(), bots.end(),
+        [&](const auto& entry) { return studio_detail::text(entry, "bot") == id; });
+    if (end == bots.end()) {
+        bots.push_back({{"bot", std::string(id)}, {"at", 0}});
+    } else {
+        bots.erase(end, bots.end());
+    }
+}
 
 bool walk_applies(const StudioDrill& drill)
 {

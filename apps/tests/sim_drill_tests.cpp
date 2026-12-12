@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <numbers>
 #include <set>
 #include <sqlite3.h>
@@ -917,11 +918,13 @@ TEST_CASE("Drill history persists the best completed result per rank")
     result.time = 3;
     result.shots = 4;
     result.hits = 3;
+    result.endReason = "cleared";
     result.shootingErrors.push_back({42, 0.25, 0.5});
     {
         DrillHistory history(path);
         history.append("drill", result);
         result.score = 600;
+        result.endReason = "died";
         result.time = 1;
         history.append("drill", result);
         result.rank = "radiant";
@@ -933,13 +936,62 @@ TEST_CASE("Drill history persists the best completed result per rank")
         REQUIRE(gold);
         CHECK(gold->score == 1000);
         CHECK(gold->time == 3);
+        CHECK(gold->endReason == "cleared");
         CHECK(gold->hit_rate() == doctest::Approx(0.75));
         REQUIRE(gold->shootingErrors.size() == 1);
         CHECK(gold->shootingErrors.front().tick == 42);
         const auto radiant = history.record("drill", "radiant");
         REQUIRE(radiant);
         CHECK(radiant->score == 600);
+        CHECK(radiant->endReason == "died");
         CHECK_FALSE(history.record("drill", "iron"));
+    }
+    std::filesystem::remove(path / "drills.sqlite3");
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("Rank badges use the fastest clear per rank for moments and the top score otherwise")
+{
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH)
+        / ("rank-bests-" + std::to_string(suffix));
+    {
+        DrillHistory history(path);
+        const auto add = [&](const char* id, const char* rank, const char* end, double score, double time) {
+            DrillResult run;
+            run.complete = true;
+            run.rank = rank;
+            run.endReason = end;
+            run.score = score;
+            run.time = time;
+            history.append(id, run);
+        };
+        add("route", "gold", "cleared", 900, 17.25);
+        add("route", "gold", "cleared", 400, 12.75);
+        add("route", "gold", "died", 1200, 1);
+        add("route", "gold", "cleared", std::numeric_limits<double>::infinity(),
+            -std::numeric_limits<double>::infinity());
+        add("route", "iron", "time", 0, 2);
+        add("route", "silver", "cleared", 300, 23);
+        add("route", "silver", "", 500, 3); // Older rows do not prove a clear.
+        add("other", "gold", "cleared", 5000, 0.5);
+        const auto scores = history.rank_bests("route");
+        REQUIRE(scores.size() == 3);
+        CHECK(scores.at("gold") == 1200);
+        CHECK(scores.at("iron") == 0);
+        CHECK(scores.at("silver") == 500);
+        const auto times = history.rank_bests("route", true);
+        REQUIRE(times.size() == 2);
+        CHECK(times.at("gold") == 12.75);
+        CHECK(times.at("silver") == 23);
+        CHECK_FALSE(times.contains("iron"));
+        CHECK(history.rank_bests("unknown", true).empty());
+        // Independently compare to the exact eligibility rules used for the lobby.
+        for (const auto& run : history.all_runs()) {
+            if (run.drill != "route") continue;
+            if (const auto score = run.value(false)) CHECK(*score <= scores.at(run.rank));
+            if (const auto time = run.value(true)) CHECK(*time >= times.at(run.rank));
+        }
     }
     std::filesystem::remove(path / "drills.sqlite3");
     std::filesystem::remove(path);

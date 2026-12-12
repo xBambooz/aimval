@@ -93,6 +93,9 @@ struct DrillResult {
     std::optional<std::uint64_t> headshots;
     std::string end_reason;
     int rank{-1};
+    std::optional<av::sim::DrillHistory::RunSummary> saved_run;
+    bool timed_records{};
+    [[nodiscard]] std::string record_text(double value) const;
 };
 
 class PlayerScreens;

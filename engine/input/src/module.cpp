@@ -7,6 +7,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace av {
 namespace {
@@ -36,22 +37,30 @@ void add_angle(double& angle, double& error, double delta)
 
 }
 
-void detail::MouseClip::on_window_message(UINT message, WPARAM state,
-                                          decltype(&ClipCursor) apply) noexcept
+bool detail::MouseClip::on_window_message(UINT message, WPARAM state,
+                                          decltype(&ClipCursor) apply,
+                                          decltype(&GetClipCursor) query) noexcept
 {
-    if ((message == WM_ACTIVATE && LOWORD(state) == WA_INACTIVE) ||
-        (message == WM_SIZE && state == SIZE_MINIMIZED) ||
-        message == WM_KILLFOCUS || message == WM_CAPTURECHANGED ||
-        message == WM_ENTERMENULOOP || message == WM_ENTERSIZEMOVE) {
-        update(nullptr, apply);
+    const bool lost_focus = (message == WM_ACTIVATE && LOWORD(state) == WA_INACTIVE) ||
+        (message == WM_ACTIVATEAPP && !state) ||
+        (message == WM_SIZE && state == SIZE_MINIMIZED) || message == WM_KILLFOCUS;
+    if (lost_focus || message == WM_CAPTURECHANGED || message == WM_ENTERMENULOOP ||
+        message == WM_ENTERSIZEMOVE) {
+        update(nullptr, apply, query);
     }
+    return lost_focus;
 }
 
 void detail::MouseClip::update(const RECT* bounds, decltype(&ClipCursor) apply,
                                decltype(&GetClipCursor) query) noexcept
 {
     if (!bounds) {
-        if (clipped_ && apply(nullptr)) clipped_ = false;
+        if (!clipped_) return;
+        // A new foreground window may already have installed its own clip.
+        RECT current{};
+        if ((query(&current) && !EqualRect(&current, &held_)) || apply(nullptr)) {
+            clipped_ = false;
+        }
         return;
     }
     bool stale = !clipped_ || !EqualRect(&bounds_, bounds);
@@ -79,7 +88,11 @@ RawInput::RawInput(const Window* window) : window_(window)
 LRESULT CALLBACK RawInput::window_message(HWND window, UINT message, WPARAM state,
                                           LPARAM data, UINT_PTR, DWORD_PTR self)
 {
-    reinterpret_cast<RawInput*>(self)->clip_.on_window_message(message, state);
+    auto& input = *reinterpret_cast<RawInput*>(self);
+    if (input.clip_.on_window_message(message, state) && input.captured_) {
+        // Losing and regaining focus can both happen between two frame drains.
+        input.capture_interrupted_ = true;
+    }
     return DefSubclassProc(window, message, state, data);
 }
 
@@ -115,11 +128,7 @@ void RawInput::set_capture(bool capture)
             }
             LARGE_INTEGER now{};
             QueryPerformanceCounter(&now);
-            for (unsigned key = 0; key < held_.size(); ++key) {
-                if (held_[key]) {
-                    edge(key, false, now.QuadPart);
-                }
-            }
+            release_state(now.QuadPart);
         }
     }
     if (capture) {
@@ -161,6 +170,11 @@ void RawInput::drain_messages()
         UINT size = static_cast<UINT>(buffer_.size());
         const UINT bytes = GetRawInputData(reinterpret_cast<HRAWINPUT>(message.lParam), RID_INPUT,
                                            buffer_.data(), &size, sizeof(RAWINPUTHEADER));
+        // We removed WM_INPUT ourselves. Windows still needs to clean up the
+        // original foreground message, including on a skipped or stale report.
+        if (GET_RAWINPUT_CODE_WPARAM(message.wParam) == RIM_INPUT) {
+            DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
+        }
         // A report whose data is already gone (device removed) is skipped, not an error.
         if (bytes == UINT(-1) || bytes == 0 || !captured_) {
             continue;
@@ -174,33 +188,30 @@ void RawInput::drain_messages()
 const InputSample& RawInput::drain(bool capture)
 {
     begin_sample();
-    set_capture(capture && window_ && window_->focused());
+    const bool interrupted = std::exchange(capture_interrupted_, false);
+    set_capture(!interrupted && capture && window_ && window_->focused());
     if (buffered_) {
         drain_buffered();
     } else {
         drain_messages();
     }
-    if (retimer_.enabled()) {
-        if (!captured_) {
-            // Menus use the cursor; pending smooth-aim movement is dropped.
-            retimer_.clear();
-        } else {
-            // A mouse press flushes pending movement so a shot uses the latest
-            // aim (upstream drains with 'flush' on mousedown).
-            bool mouse_press = false;
-            for (const auto& edge : sample_.edges) {
-                if (edge.down && edge.key >= VK_LBUTTON && edge.key <= VK_XBUTTON2) {
-                    mouse_press = true;
-                    break;
-                }
-            }
-            const double now_ms = static_cast<double>(monotonic_ns()) / 1'000'000.0;
-            retimer_.feed(sample_.dx, sample_.dy, now_ms);
-            const MouseRetimer::Delta delta =
-                retimer_.take(now_ms - MouseRetimer::delay_ms, mouse_press);
-            sample_.dx = delta.dx;
-            sample_.dy = delta.dy;
-        }
+    // PeekMessageW can deliver a sent focus change while draining WM_INPUT.
+    // Cancel this sample before any of it reaches smoothing or the simulation.
+    if (std::exchange(capture_interrupted_, false) && captured_) {
+        set_capture(false);
+    }
+    if (captured_) {
+        // Always consume the immediate path too: switching smoothing off flushes
+        // the previous frame's pending counts into it.
+        const bool smooth = retimer_.enabled();
+        const bool mouse_press = smooth && std::ranges::any_of(sample_.edges, [](const auto& edge) {
+            return edge.down && edge.key >= VK_LBUTTON && edge.key <= VK_XBUTTON2;
+        });
+        const double now_ms = smooth ? static_cast<double>(monotonic_ns()) / 1'000'000.0 : 0;
+        retimer_.feed(sample_.dx, sample_.dy, now_ms);
+        const auto delta = retimer_.take(now_ms - MouseRetimer::delay_ms, mouse_press);
+        sample_.dx = delta.dx;
+        sample_.dy = delta.dy;
     }
     return sample_;
 }
@@ -211,6 +222,28 @@ void RawInput::begin_sample()
     sample_.dy = 0;
     sample_.wheel = 0;
     sample_.edges.clear();
+}
+
+void RawInput::release_state(std::int64_t qpc)
+{
+    sample_.dx = 0;
+    sample_.dy = 0;
+    sample_.wheel = 0;
+    wheel_rest_ = 0;
+    retimer_.clear();
+    // edge() only records transitions. A first up releases an already published
+    // press. A first down and any subsequent changes belong to the canceled sample.
+    decltype(held_) changed;
+    std::size_t kept = 0;
+    for (const auto event : sample_.edges) {
+        if (!changed[event.key] && !event.down) sample_.edges[kept++] = event;
+        changed.set(event.key);
+    }
+    sample_.edges.resize(kept);
+    held_ &= ~changed;
+    for (unsigned key = 0; key < held_.size(); ++key) {
+        if (held_[key]) edge(key, false, qpc);
+    }
 }
 
 void RawInput::edge(unsigned key, bool down, std::int64_t qpc)

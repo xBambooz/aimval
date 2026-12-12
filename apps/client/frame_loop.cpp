@@ -1420,12 +1420,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
             } else {
                 const auto history = options.play_test
                     ? options.output->parent_path() / "history" : std::filesystem::path();
+                const bool timed = drill && drill->drill_file().item.type == av::sim::DrillType::moment;
                 if (drill && drill->used_unranked_aids()) {
                     auto unranked = result;
                     unranked.rank = "unranked";
-                    menus->results(save_drill_result(run.id, unranked, history));
+                    menus->results(save_drill_result(run.id, unranked, history, timed));
                 } else {
-                    menus->results(save_drill_result(run.id, result, history));
+                    menus->results(save_drill_result(run.id, result, history, timed));
                 }
                 if (options.play_test) {
                     av::sim::DrillHistory reopened(history);
@@ -2481,6 +2482,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         throw;
                     }
                     menus->loading_fill = -1;
+                    // A failed launch must not reopen the previous results as a new run.
+                    if (action == MenuAction::start) menus->set_screen(Screen::drills);
                     menus->error(error.what());
                 }
             }

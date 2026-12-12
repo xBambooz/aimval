@@ -37,6 +37,11 @@ inline double round2(double value)
     return js_round(value * 100.0) / 100.0;
 }
 
+inline std::string dot_size_from_radius(double radius)
+{
+    return radius < 0.15 ? "small" : radius > 0.26 ? "large" : "medium";
+}
+
 inline double rad(double degrees)
 {
     return degrees * 3.14159265358979323846 / 180.0;

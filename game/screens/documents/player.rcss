@@ -127,7 +127,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     font-size: 13px;
 }
 .duel-panel-history-row:first-child { border-top-width: 0; }
-.duel-panel-history-result { flex: 0 0 64px; font-weight: bold; }
+.duel-panel-history-result { flex: 0 0 80px; font-weight: bold; }
 .duel-panel-history-meta {
     flex: 1 1 0;
     min-width: 0;

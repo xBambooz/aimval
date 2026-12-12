@@ -869,15 +869,15 @@ void PlayerScreens::update_duel_panel()
             : record.outcome == av::sim::DuelOutcome::trade ? std::string("Trade")
             : record.outcome == av::sim::DuelOutcome::abandoned ? std::string("Abandoned")
             : std::string("Lost");
-        const auto result_class = record.won ? "es-green"
-            : record.skipped || record.outcome == av::sim::DuelOutcome::timeout ? "es-muted"
+        const auto result_class = record.skipped ? "es-muted" : record.won ? "es-green"
+            : record.outcome == av::sim::DuelOutcome::timeout ? "es-muted"
             : "es-red-2";
         const auto scene = record.sceneId.empty()
             ? std::format("Scene {}", record.scene) : record.sceneId;
         history += std::format(
             "<button class='duel-panel-history-row es-line' action='open-duel-history' index='{}'>"
             "<span class='duel-panel-history-result {}'>{}</span>"
-            "<span class='duel-panel-history-meta'>{}</span>"
+            "<span class='duel-panel-history-meta'>{} · {}</span>"
             "<span class='duel-panel-history-scene es-muted'>{}</span></button>",
             i, result_class, result,
             markup(record.map.empty() ? "Duel" : menus_.map_name(record.map)),
@@ -1032,9 +1032,9 @@ void PlayerScreens::update_content()
             if (result.best_scores[i]) {
                 const bool current = int(i) == result.rank;
                 records += std::format(
-                    "<span class='record-pill es-raised es-line {} {}'>{}: {:.0f}</span>",
+                    "<span class='record-pill es-raised es-line {} {}'>{}: {}</span>",
                     rank_classes[i], current ? "es-red-wash" : "",
-                    t(ranks[i]), *result.best_scores[i]);
+                    t(ranks[i]), result.record_text(*result.best_scores[i]));
             }
         }
         set_text(document_, "records",
@@ -1080,9 +1080,21 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         creator_fly_last_ = {};
         creator_camera_drag_ = -1;
         if (document_) {
+            // Closing a document blurs its focused input. Never apply an old
+            // field to a new menu selection during programmatic teardown.
+            document_->RemoveEventListener("blur", this, true);
             document_->Close();
         }
         screen_ = screen;
+        if (screen == Screen::drills) {
+            lobby_update_runs_cache_ = true;
+            if (playlist_running_ && !playlist_paused_) {
+                // A failed load returns here before a new result exists.
+                playlist_paused_ = true;
+                lobby_picks_.map = "Playlists";
+                playlist_selected_ = playlist_run_id_;
+            }
+        }
         if (screen == Screen::results && Menus::lobby_capture_view() == "playlist-result") {
             if (!lobby_state_loaded_) {
                 lobby_load_state();
@@ -1129,7 +1141,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             document_->AddEventListener("mouseover", this);
             document_->AddEventListener("mouseout", this);
             document_->AddEventListener("focus", this);
-            document_->AddEventListener("blur", this);
+            if (auto* input = document_->GetElementById("ml-search-input")) {
+                // Capture only inside the search control, before a text field
+                // consumes the arrows or turns Enter into a change event.
+                input->GetParentNode()->AddEventListener("keydown", this, true);
+            }
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("dragend", this);
         }
@@ -1228,7 +1244,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         updates->SetInnerRML(available_update ? "Updates <span class='es-red'>●</span>" : "Updates");
         updates->SetAttribute("title", available_update ? "AimVal " + *available_update + " is available" : "Updates");
     }
-    if (screen == Screen::results && playlist_running_ && !playlist_paused_) update_playlist_results();
+    // A manual advance or retry can queue a launch before this draw. The old
+    // result must not be recorded against the next row while the action waits.
+    if (screen == Screen::results && playlist_running_ && !playlist_paused_ &&
+        action_ == MenuAction::none && !escape) update_playlist_results();
     if (screen == Screen::drills && std::exchange(update_duel_panel_, false)) update_duel_panel();
     if (error_ != menus_.error_) {
         error_ = menus_.error_;
@@ -1320,6 +1339,12 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     }
     ui_.render(int(renderer.width()), int(renderer.height()));
+    if (std::exchange(lobby_reveal_selection_, false) && screen == Screen::drills) {
+        // A newly rebuilt list has valid row offsets only after layout.
+        if (auto* row = document_->GetElementById("ml-selected")) {
+            row->ScrollIntoView(Rml::ScrollIntoViewOptions{Rml::ScrollAlignment::Nearest});
+        }
+    }
     // A rebuilt body only knows its scroll height after this layout, so reapply the
     // category scroll here when the pre-layout restore clamped to the old height.
     if (pending_scroll_ >= 0.0f) {
@@ -1377,10 +1402,15 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
                 }
             }
         }
-        return;
+        // A blur also commits the active edit below. Returning here used to
+        // discard names and numeric edits whenever a player clicked away.
+        if (event.GetId() != Rml::EventId::Blur) return;
     }
     if (event.GetId() == Rml::EventId::Keydown) {
-        handle_keydown(event);
+        if (screen_ == Screen::drills && event.GetPhase() == Rml::EventPhase::Capture)
+            handle_lobby_search_keydown(event);
+        else
+            handle_keydown(event);
         return;
     }
     if (event.GetId() == Rml::EventId::Change) {
@@ -1437,7 +1467,13 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         if (!target || target->GetTagName() != "input") {
             return;
         }
-        if (target->GetId() == "playlist-import") return;
+        if (target->GetOwnerDocument() != document_) return;
+        const auto& id = target->GetId();
+        // Import needs an explicit Enter, search is live, and a cancelled
+        // rename may still be focused while its element is being removed.
+        if (id == "playlist-import" || id == "ml-search-input" ||
+            (id == "ml-rename-input" && !lobby_renaming_) ||
+            (id == "playlist-name" && !playlist_editing_)) return;
         for (auto* el = ui_.context().GetHoverElement(); el; el = el->GetParentNode()) {
             if (el->GetAttribute<Rml::String>("action", {}) == "num-cancel") {
                 return;
@@ -1476,16 +1512,14 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
         event.GetParameter("key_identifier", 0));
     auto* target = event.GetTargetElement();
     if (screen_ == Screen::results && playlist_running_ && !playlist_paused_) {
+        if (!playlist_recorded_ || action_ != MenuAction::none) return;
         if (key == Rml::Input::KI_SPACE || key == Rml::Input::KI_RETURN) {
             advance_playlist();
             event.StopPropagation();
             return;
         }
         if (key == Rml::Input::KI_R) {
-            if (!playlist_scores_[playlist_index_].empty()) playlist_scores_[playlist_index_].pop_back();
-            playlist_recorded_ = false;
-            playlist_card_hidden_ = false;
-            action_ = MenuAction::start;
+            retry_playlist_round();
             event.StopPropagation();
             return;
         }
@@ -1495,8 +1529,10 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     }
     if (target && target->GetTagName() == "input") {
         if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) {
-            if (screen_ == Screen::duel_lobby && target->GetId() == "duel-chat-input") {
-                // The change event RmlUi raises for Enter sends the message and keeps the focus.
+            if ((screen_ == Screen::duel_lobby && target->GetId() == "duel-chat-input") ||
+                (screen_ == Screen::drills && target->GetId() == "playlist-import")) {
+                // Change(linebreak) already handles Enter. A second import would
+                // reject the just-populated playlist as nonempty.
             } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
                 menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
@@ -1566,6 +1602,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         playlist_selected_ = playlist_run_id_;
     }
     if (screen_ == Screen::results && playlist_running_ && !playlist_paused_) {
+        if (!playlist_recorded_ || action_ != MenuAction::none) return;
         if (action == "pl-next") { advance_playlist(); return; }
         if (action == "leave") { advance_playlist(); return; }
         if (action == "pl-hide") {
@@ -1580,9 +1617,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
             return;
         }
         if (action == "retry") {
-            if (!playlist_scores_[playlist_index_].empty()) playlist_scores_[playlist_index_].pop_back();
-            playlist_recorded_ = false;
-            playlist_card_hidden_ = false;
+            retry_playlist_round();
+            return;
         }
     }
     if (handle_lobby_action(action, element)) {

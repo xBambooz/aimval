@@ -1,5 +1,6 @@
 #include "migration.hpp"
 #include "player_data.hpp"
+#include "player_settings.hpp"
 #include "updates.hpp"
 
 #include "av/sim/drill_history.hpp"
@@ -311,6 +312,85 @@ TEST_CASE("A timestamped backup folder restores like an export")
     CHECK(!fs::exists(root / "restore-staging"));
 }
 
+TEST_CASE("Player backups include playlist choices and keep history separately selectable")
+{
+    const auto source = scratch("lobby-source");
+    const auto target = scratch("lobby-target");
+    for (const auto* name : {"aim-rush.json", "drill-tweaks.json", "enemy-ranks.json",
+                             "lobby-picks.json", "start-weapons.json"}) {
+        write_text(source / name, R"({"fixture":1})");
+    }
+    write_text(source / "es-playlists-v1.json", R"([{"id":"p"}])");
+    write_text(source / "es-playlist-sel-v1.json", R"("p")");
+    write_text(source / "es-playlist-runs-v1.json", R"([{"pid":"p"}])");
+    write_text(source / "hours-played.json", R"({"total":190})");
+    write_text(source / "launcher.json", "{}");
+    write_text(source / "migration.json", "{}");
+    const auto settings = aimval::categories(PlayerCategory::settings);
+    const auto history = aimval::categories(PlayerCategory::history);
+    CHECK(aimval::player_inventory(source, settings).size() == 7);
+    CHECK(aimval::player_inventory(source, history).size() == 2);
+    const auto backup = aimval::create_player_backup(source, "manual");
+    const auto checked = aimval::validate_player_bundle(backup);
+    REQUIRE(checked.files.size() == 9);
+    write_text(target / "hours-played.json", R"({"total":12})");
+    aimval::restore_player_bundle(target, checked, settings);
+    CHECK(read_text(target / "es-playlists-v1.json") == R"([{"id":"p"}])");
+    CHECK(read_text(target / "es-playlist-sel-v1.json") == R"("p")");
+    CHECK(read_text(target / "hours-played.json") == R"({"total":12})");
+    CHECK(!fs::exists(target / "es-playlist-runs-v1.json"));
+    write_text(target / "es-playlist-sel-v1.json", R"("other")");
+    aimval::restore_player_bundle(target, checked, history);
+    CHECK(read_text(target / "es-playlist-sel-v1.json") == R"("other")");
+    CHECK(read_text(target / "es-playlist-runs-v1.json") == R"([{"pid":"p"}])");
+    CHECK(read_text(target / "hours-played.json") == R"({"total":190})");
+}
+
+TEST_CASE("Older bundles leave absent lobby files intact and preserve Unicode draft paths")
+{
+    const auto root = scratch("legacy-source");
+    const auto target = scratch("legacy-target");
+    const auto relative = fs::path("creator") / L"\u8a13\u7df4-\u03c0.json";
+    write_text(root / relative, R"({"note":"drill"})");
+    write_text(root / "settings.json", R"({"dpi":400})");
+    write_text(target / "es-playlists-v1.json", R"([{"id":"keep"}])");
+    write_text(target / "hours-played.json", R"({"total":24})");
+    const auto export_dir = scratch("legacy-export") / "data";
+    aimval::export_player_bundle(root, export_dir, all(), "test");
+    const auto checked = aimval::validate_player_bundle(export_dir);
+    REQUIRE(checked.files.size() == 2);
+    aimval::restore_player_bundle(target, checked, all());
+    CHECK(read_text(target / relative) == read_text(root / relative));
+    CHECK(read_text(target / "settings.json") == R"({"dpi":400})");
+    CHECK(read_text(target / "es-playlists-v1.json") == R"([{"id":"keep"}])");
+    CHECK(read_text(target / "hours-played.json") == R"({"total":24})");
+}
+
+TEST_CASE("A directory at a live member path is never replaced or recursively removed")
+{
+    const auto source = scratch("dir-source");
+    const auto target = scratch("dir-target");
+    write_text(source / "creator" / "draft.json", R"({"draft":1})");
+    write_text(source / "settings.json", R"({"dpi":400})");
+    const auto backup = aimval::create_player_backup(source, "manual");
+    const auto checked = aimval::validate_player_bundle(backup);
+    write_text(target / "creator" / "draft.json", R"({"draft":2})");
+    const auto sentinel = target / "settings.json" / "keep.txt";
+    write_text(sentinel, "keep");
+    CHECK_THROWS(aimval::restore_player_bundle(target, checked, all()));
+    CHECK(read_text(sentinel) == "keep");
+    CHECK(read_text(target / "creator" / "draft.json") == R"({"draft":2})");
+}
+
+TEST_CASE("Validation rejects trailing data in JSON members regardless of extension case")
+{
+    const auto source = scratch("strict-json");
+    write_text(source / "creator" / "bad.JSON", "{} trailing");
+    const auto backup = aimval::create_player_backup(source, "manual");
+    CHECK_THROWS_WITH_AS(aimval::validate_player_bundle(backup),
+                         doctest::Contains("Invalid JSON"), std::runtime_error);
+}
+
 TEST_CASE("A corrupt live drill database does not stop the launch backup")
 {
     const auto root = scratch("corrupt-live-backup");
@@ -363,6 +443,10 @@ TEST_CASE("Player data restore keeps the old file when both moves fail")
     REQUIRE(!staging.empty());
     CHECK(fs::is_directory(staging));
     CHECK(fs::exists(staging / ".old" / "settings.json"));
+    CHECK(read_text(staging / ".old" / "settings.json") == old_settings);
+    // A retry in this same process must not clean out the previous recovery folder.
+    REQUIRE(fs::remove(target / "settings.json"));
+    aimval::restore_player_bundle(target, checked, all());
     CHECK(read_text(staging / ".old" / "settings.json") == old_settings);
 }
 
@@ -588,6 +672,161 @@ TEST_CASE("Migration preview preserves Reyna and Iso selections")
     }
 }
 
+TEST_CASE("OpenVaim playlists append by ID and retain repeated rows, lengths and options")
+{
+    const auto profile = scratch("migration-playlists-profile");
+    const auto root = scratch("migration-playlists-target");
+    const auto file = root / "es-playlists-v1.json";
+    const auto selection = root / "es-playlist-sel-v1.json";
+    const std::string old = R"([{"id":"mine","name":"Local","items":[],"future":12}])";
+    write_text(file, old);
+    write_text(selection, R"("mine")");
+    std::string log;
+    append_batch(log, 1, {{storage_key("es-playlists-v1"), value(R"([
+        {"id":"mine","name":"Other","items":[]},
+        {"id":"p42","name":"Warm-up","opts":{"auto":false,"shuffle":true},
+         "items":[{"code":"abc_123","rounds":2,"secs":90},{"code":"abc_123","rounds":1}]},
+        {"id":"p42","name":"Duplicate","items":[]},
+        {"id":"bad","name":"Incomplete","items":[{"code":"abc_123","rounds":99}]},
+        {"id":"over","name":"Too long","items":[{"code":"abc_123","rounds":2,"secs":2000}]},
+        {"id":"bad2","name":"Invalid","items":[{"code":"abc_123","rounds":1},null]}
+    ])")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.playlists.size() == 1);
+    CHECK(preview.playlists_skipped == 5);
+    CHECK(read_text(file) == old);
+    const auto result = aimval::apply_migration(root, preview);
+    CHECK(result.playlists_written == 1);
+    const auto contents = read_text(file);
+    const auto merged = json::parse(contents);
+    REQUIRE(merged.size() == 2);
+    CHECK(merged.at(0) == json::parse(old).at(0));
+    CHECK(merged.at(1).at("opts").at("auto") == false);
+    CHECK(merged.at(1).at("opts").at("shuffle") == true);
+    const auto& items = merged.at(1).at("items");
+    REQUIRE(items.size() == 2);
+    CHECK(items.at(0).at("secs") == 90);
+    CHECK(items.at(0).at("rounds") == 2);
+    CHECK(items.at(1).at("code") == "abc_123");
+    CHECK(!items.at(1).contains("secs"));
+    CHECK(read_text(selection) == R"("mine")");
+    CHECK(!fs::exists(root / "settings.json"));
+    CHECK(read_text(backup_path(root, "pre-import") / file.filename()) == old);
+    CHECK(json::parse(read_text(result.marker)).at("sections") == json::array({"playlists"}));
+    CHECK(!aimval::apply_migration(root, preview, true).imported);
+    const auto again = aimval::preview_upstream_profile(profile, root);
+    CHECK(again.applied);
+    CHECK(again.playlists.empty());
+    CHECK(!aimval::apply_migration(root, again, true).imported);
+    CHECK(read_text(file) == contents);
+}
+
+TEST_CASE("Playlist migration keeps unreadable catalogs and rechecks changes after preview")
+{
+    const auto profile = scratch("migration-playlist-race-profile");
+    const auto root = scratch("migration-playlist-race-target");
+    const auto path = root / "es-playlists-v1.json";
+    std::string log;
+    const std::string list = R"([{"id":"p1","name":"Caf)" + std::string(1, char(0xe9)) +
+                             R"(","items":[]}])";
+    append_batch(log, 1, {{storage_key("es-playlists-v1"), value(list)}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.playlists.size() == 1);
+    CHECK(preview.playlists.at(0).at("name") == "Caf\xc3\xa9");
+    write_text(path, R"([{"id":"p1","name":"Keep","items":[]}])");
+    CHECK(!aimval::apply_migration(root, preview).imported);
+    CHECK(json::parse(read_text(path)).at(0).at("name") == "Keep");
+    write_text(path, "{");
+    CHECK_THROWS(aimval::apply_migration(root, preview));
+    const auto broken = aimval::preview_upstream_profile(profile, root);
+    CHECK(broken.playlists.empty());
+    CHECK(broken.playlists_skipped == 1);
+    CHECK(!aimval::apply_migration(root, broken, true).imported);
+    CHECK(read_text(path) == "{");
+    CHECK(!fs::exists(aimval::migration_marker_path(root)));
+}
+
+TEST_CASE("An older settings-only migration marker still requires explicit force for playlists")
+{
+    const auto profile = scratch("migration-playlist-marker-profile");
+    const auto root = scratch("migration-playlist-marker-target");
+    std::string log;
+    append_batch(log, 1, {{storage_key("es-playlists-v1"),
+                            value(R"([{"id":"p1","name":"My list","items":[]}])")},
+                          {storage_key("es-mouse-dpi"), value("800")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    auto legacy = aimval::preview_upstream_profile(profile, root);
+    legacy.playlists.clear(); // simulate the previous importer, which ignored this key
+    REQUIRE(aimval::apply_migration(root, legacy).imported);
+    const auto path = root / "es-playlists-v1.json";
+    CHECK(!fs::exists(path));
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.applied);
+    REQUIRE(preview.playlists.size() == 1);
+    CHECK(!aimval::apply_migration(root, preview).imported);
+    CHECK(!fs::exists(path));
+    CHECK(aimval::apply_migration(root, preview, true).playlists_written == 1);
+    CHECK(aimval::apply_migration(root, preview, true).playlists_written == 0);
+    CHECK(json::parse(read_text(path)).size() == 1);
+}
+
+TEST_CASE("Migration imports supported video preferences without resetting native choices")
+{
+    const auto profile = scratch("migration-video-profile");
+    const auto root = scratch("migration-video-root");
+    std::string log;
+    append_batch(log, 1,
+                 {{storage_key("es-ui-mode"), value("performance")},
+                  {storage_key("aim-map-lamps-v1"), value("few")},
+                  {storage_key("aim-map-textures-v1"), value("flat")},
+                  {storage_key("aim-map-culling-v1"), value("off")},
+                  {storage_key("aim-smooth-aim-v1"), value("on")},
+                  {storage_key("aim-bot-ragdoll-v1"), value("off")},
+                  {storage_key("aim-sky-background-v1"), value("original")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto file = root / "settings.json";
+    write_text(file, R"({"dpi":800,"video":{"smooth_aim":false,"map_culling":false,
+        "ssao":false,"future_option":42}})");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    CHECK(preview.recognized == 7);
+    REQUIRE(preview.conflicts.size() == 1);
+    CHECK(preview.conflicts.at(0).at("field") == "video.smooth_aim");
+    CHECK(aimval::apply_migration(root, preview).settings_written == 7);
+    const auto settings = aimval::load_player_settings(file, {});
+    CHECK(settings.interface_mode == aimval::InterfaceMode::performance);
+    CHECK(settings.few_map_lamps);
+    CHECK(settings.flat_map_textures);
+    CHECK(!settings.map_culling);
+    CHECK(settings.smooth_aim);
+    CHECK(!settings.bot_ragdoll);
+    CHECK(!settings.skybox);
+    CHECK(!settings.ssao);
+    CHECK(json::parse(read_text(file)).at("video").at("future_option") == 42);
+}
+
+TEST_CASE("Migration skips unsupported video values without changing the local choice")
+{
+    const auto profile = scratch("migration-video-invalid-profile");
+    const auto root = scratch("migration-video-invalid-root");
+    std::string log;
+    append_batch(log, 1, {{storage_key("aim-map-textures-v1"), value("future")},
+                          {storage_key("aim-smooth-aim-v1"), value("maybe")},
+                          {storage_key("aim-map-lamps-v1"), value("all")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto file = root / "settings.json";
+    write_text(file, R"({"video":{"map_textures":"flat","smooth_aim":true}})");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    CHECK(preview.skipped == 2);
+    CHECK(preview.recognized == 1);
+    CHECK(aimval::apply_migration(root, preview).settings_written == 1);
+    const auto settings = aimval::load_player_settings(file, {});
+    CHECK(settings.flat_map_textures);
+    CHECK(settings.smooth_aim);
+    CHECK(!settings.few_map_lamps);
+}
+
 TEST_CASE("Migration apply is one time and keeps the source unchanged")
 {
     const auto profile = scratch("migration-apply-profile");
@@ -709,6 +948,30 @@ TEST_CASE("Migration removes a half import when the backup has no settings files
     REQUIRE(!backup.empty());
     CHECK(fs::exists(backup / "creator" / "a.json"));
     CHECK(!fs::exists(backup / "settings.json"));
+}
+
+TEST_CASE("A malformed unrelated draft cannot prevent migration rollback")
+{
+    const auto root = scratch("migration-bad-draft");
+    write_text(root / "creator" / "unfinished.json", "{");
+    const std::string before = R"({ "dpi" : 800, "futureKey" : 17 })";
+    write_text(root / "settings.json", before);
+    const auto playlists = root / "es-playlists-v1.json";
+    const std::string before_playlists = R"([ {"id":"keep","items":[]} ])";
+    write_text(playlists, before_playlists);
+    // Fail the marker write after both settings writes have completed.
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(root)));
+    MigrationPreview preview;
+    preview.found = true;
+    preview.settings["dpi"] = 1200;
+    preview.ui["language"] = "ja";
+    preview.playlists.push_back({{"id", "p1"}, {"name", "New"}, {"items", json::array()}});
+    CHECK_THROWS(aimval::apply_migration(root, preview));
+    CHECK(read_text(root / "settings.json") == before);
+    CHECK(!fs::exists(root / "settings.ui.json"));
+    CHECK(read_text(playlists) == before_playlists);
+    CHECK(read_text(root / "creator" / "unfinished.json") == "{");
+    CHECK(fs::is_directory(aimval::migration_marker_path(root)));
 }
 
 TEST_CASE("Process detection matches a running executable without case")
