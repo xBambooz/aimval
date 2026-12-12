@@ -250,7 +250,7 @@ TEST_CASE("Scene doc round trips the agent and abilities overrides")
 
 TEST_CASE("Iso and Reyna scene agent overrides round trip")
 {
-    for (const char* agent : {"reyna", "iso"}) {
+    for (const char* agent : {"reyna", "iso", "raze"}) {
         auto file = fixture();
         file["scene"]["doc"]["rules"]["agent"] = agent;
         const auto drill = av::sim::parse_drill(file, "agent-override.json");

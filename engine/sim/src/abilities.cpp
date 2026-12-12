@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <numbers>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -152,6 +153,317 @@ double reyna_curve(double a, double b, double u, double outTangent, double inTan
         + (-2 * u3 + 3 * u2) * b + (u3 - u2) * inTangent * span;
 }
 
+// port: app/site/local/raze-kit.mjs, via openVaim (PR 4, engine/sim/src/abilities.cpp)
+struct RazeRayHit {
+    double t = 0;
+    Vec3 normal{0, 1, 0};
+};
+
+Vec3 raze_unit(Vec3 v)
+{
+    const double d = glm::length(v);
+    return d < 1e-9 ? Vec3{0, 0, 0} : v / d;
+}
+
+Vec3 raze_view(ViewAngles view, double upRad = 0.0)
+{
+    const double pitch = std::min(std::numbers::pi / 2, view.pitch + upRad);
+    const double c = std::cos(pitch);
+    return {-std::sin(view.yaw) * c, std::sin(pitch), -std::cos(view.yaw) * c};
+}
+
+double raze_cubic(double t, double a, double b, double la, double tb)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    const double t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * la
+        + (3 * t2 - 2 * t3) * b + (t3 - t2) * tb;
+}
+
+double raze_half_height(const RazeRules& r, const PlayerState& p)
+{
+    return r.capsuleHalf - 0.3 * p.crouchAmount;
+}
+
+double raze_pitch_forgiveness(double deg)
+{
+    return raze_cubic((deg + 88.0) / 176.0, -90.0, 90.0, 0.0, 0.0);
+}
+
+template <typename Curve>
+Vec3 raze_applied_force(Vec3 v, Vec3 dir, double strength, double knockUp, double horizontal,
+                        Curve curve)
+{
+    const double s = strength * curve(glm::dot(v, dir) / strength);
+    const double up = knockUp * curve(raze_unit(v).y);
+    return {v.x + dir.x * s * horizontal, v.y + dir.y * s + up, v.z + dir.z * s * horizontal};
+}
+
+Vec3 raze_satchel_velocity(const RazeRules& r, Vec3 v, Vec3 centre, Vec3 source, double jumpHeight)
+{
+    constexpr double degToRad = std::numbers::pi / 180.0;
+    const Vec3 d = raze_unit(centre - source);
+    const double pitch =
+        raze_pitch_forgiveness(std::asin(std::clamp(d.y, -1.0, 1.0)) / degToRad) * degToRad;
+    const double yaw = std::atan2(d.z, d.x);
+    const double c = std::cos(pitch);
+    const Vec3 dir{std::cos(yaw) * c, std::sin(pitch), std::sin(yaw) * c};
+    const double fade = 1.0 - std::clamp(jumpHeight / r.knockUpFadeHeight, 0.0, 1.0);
+    return raze_applied_force(v, dir, r.strength, r.knockUp * fade, r.horizontal,
+                              [](double x) { return 1.0 - std::clamp(x, -1.0, 1.0); });
+}
+
+Vec3 raze_rocket_velocity(const RazeRules& r, Vec3 v, Vec3 look)
+{
+    return raze_applied_force(v, -look, r.ultStrength, r.ultKnockUp, 1.0, [](double x) {
+        return 1.75 + (std::clamp(x, -1.0, 1.0) + 1.0) / 2.0 * (0.2 - 1.75);
+    });
+}
+
+void raze_launch(RazeState& z, PlayerState& player, Vec3 v, bool ult, std::int64_t tick)
+{
+    player.velocity = v;
+    if (v.y > 0) {
+        if (player.grounded) {
+            player.jumpStartY = player.position.y;
+            player.jumpHighY = player.position.y;
+        }
+        player.grounded = false;
+    }
+    z.launches.push_back({ult, tick});
+    if (z.launches.size() > 4) {
+        z.launches.erase(z.launches.begin(),
+                         z.launches.end() - 4);
+    }
+}
+
+double raze_to_capsule(const RazeRules& r, Vec3 point, Vec3 feet, double half)
+{
+    const double seg = half - r.capsuleRadius;
+    const double cy = feet.y + half;
+    const double dy = std::max(0.0, std::abs(point.y - cy) - seg);
+    return std::max(0.0, std::hypot(point.x - feet.x, dy, point.z - feet.z) - r.capsuleRadius);
+}
+
+bool raze_hands_busy(const RazeState& z, const RazeRules& r, std::int64_t tick)
+{
+    return z.equipAt >= 0 || z.fireAt >= 0 || z.awayAt > tick
+        || (z.throwAt >= 0 && tick - z.throwAt < ticks_for(r.unequipDelay));
+}
+
+// Blast Pack and Showstopper movement curves (raze-kit.mjs razeMods).
+void raze_movement(const RazeState& z, const RazeRules& r, std::int64_t tick, AbilityStep& step)
+{
+    for (const auto& m : z.launches) {
+        const double span = m.ult ? r.ultForceSeconds : r.forceSeconds;
+        const double u = static_cast<double>(tick - m.at) * tick_seconds / span;
+        if (u < 0 || u >= 1.0) continue;
+        if (!m.ult) {
+            step.accelMultiplier *= raze_cubic(u, 0.2, 1.0, 1.3245, 0.0);
+            step.frictionMultiplier *= raze_cubic(u, 0.4, 1.0, 0.0, 1.1383231);
+            step.brakingMultiplier *= raze_cubic(u, 0.0, 1.0, 0.0, 3.0147748);
+            step.aboveMaxDecay = raze_cubic(u, -0.05, 0.0, 0.0, 0.0);
+        } else {
+            step.accelMultiplier *= raze_cubic(u, 2.0, 1.0, 0.0, 0.0);
+            step.frictionMultiplier *= raze_cubic(u, 0.0, 1.0, 0.0, 3.5054529);
+            step.brakingMultiplier *= raze_cubic(u, 0.0, 1.0, 0.0, 3.1683908);
+            step.aboveMaxDecay = raze_cubic(u, -0.07, 0.0, 0.0, 0.0);
+        }
+    }
+}
+
+// port: app/site/local/raze-kit.mjs (stepRaze), via openVaim
+void step_raze(RazeState& z, const RazeRules& r, std::int64_t tick, const AbilityInput& input,
+               ViewAngles aim, PlayerState& player, Vec3 eye, const ProjectileWorld* world,
+               AbilityStep& step)
+{
+    auto& events = step.events;
+    const auto ray = [&](Vec3 from, Vec3 dir, double length) -> std::optional<RazeRayHit> {
+        if (!world || !(length > 0)) return std::nullopt;
+        if (const auto hit = world->raycast_solid(from, dir, length)) {
+            return RazeRayHit{hit->distance, hit->normal};
+        }
+        return std::nullopt;
+    };
+    const bool qPressed = input.qPressed;
+    const bool xPressed = input.xPressed;
+    const bool fireHeld = input.fireHeld;
+    const bool pressed = fireHeld && !z.fireHeld;
+    z.fireHeld = fireHeld;
+    if (pressed) z.pressAt = tick;
+    std::erase_if(z.launches, [&](const RazeLaunch& m) {
+        return static_cast<double>(tick - m.at) * tick_seconds >= r.forceSeconds;
+    });
+
+    if (z.satchel) {
+        auto& s = *z.satchel;
+        if (!s.stuck && tick > s.born) {
+            const Vec3 move{
+                s.velocity.x * tick_seconds,
+                s.velocity.y * tick_seconds - 0.5 * r.throwGravity * tick_seconds * tick_seconds,
+                s.velocity.z * tick_seconds,
+            };
+            const double length = glm::length(move);
+            const Vec3 d = raze_unit(move);
+            const auto hit = ray(s.position, d, length + r.radius);
+            if (hit && hit->t <= length + r.radius) {
+                Vec3 n = hit->normal;
+                if (glm::dot(n, d) > 0) n = -n;
+                s.position += d * hit->t + n * r.radius;
+                s.normal = n;
+                s.stuck = true;
+                s.stuckAt = tick;
+                events.push_back({AbilityEventType::start, AbilitySlot::q, static_cast<int>(s.id),
+                                  "razeSatchelStick"});
+            } else {
+                s.position += move;
+                s.velocity.y -= r.throwGravity * tick_seconds;
+            }
+        }
+        if (s.stuck && !s.armed && tick - s.stuckAt >= ticks_for(r.armSeconds)) {
+            s.armed = true;
+            events.push_back({AbilityEventType::charge, AbilitySlot::q, static_cast<int>(s.id),
+                              "razeSatchelArmed"});
+        }
+    }
+
+    const auto boom = [&] {
+        const auto& s = *z.satchel;
+        const Vec3 at = s.position;
+        const double half = raze_half_height(r, player);
+        const Vec3 c{player.position.x, player.position.y + half, player.position.z};
+        const Vec3 from = at + s.normal * 0.05;
+        const auto clear = [&](Vec3 to) {
+            const Vec3 v = to - from;
+            const double length = glm::length(v);
+            if (length < 0.1) return true;
+            const auto h = ray(from, raze_unit(v), length);
+            return !h || h->t >= length - 0.05;
+        };
+        const bool reach = raze_to_capsule(r, at, player.position, half) <= r.blastRadius
+            && (clear(c) || clear({c.x, player.position.y + 0.1, c.z})
+                || clear({c.x, player.position.y + 2.0 * half - 0.1, c.z}));
+        if (reach) {
+            const double height = player.grounded ? 0.0
+                : std::max(0.0, player.position.y - player.jumpStartY);
+            raze_launch(z, player, raze_satchel_velocity(r, player.velocity, c, at, height),
+                        false, tick);
+        }
+        if (s.armed) {
+            step.blasts.push_back({from, r.blastRadius, r.damageInner, r.damageBase, r.damageMin});
+        }
+        z.satchelBoom = at;
+        z.satchelBoomTick = tick;
+        z.satchelBoomArmed = s.armed;
+        events.push_back({AbilityEventType::end, AbilitySlot::q, reach ? 1 : 0, "razeSatchelBoom"});
+        z.satchel.reset();
+        z.boomAt = tick;
+    };
+
+    if (z.satchel && (tick - z.satchel->born >= ticks_for(r.satchelLife)
+        || (qPressed && tick - z.satchel->born >= ticks_for(r.throttle)))) {
+        boom();
+    } else if (qPressed && !z.satchel && z.charges > 0) {
+        constexpr std::int64_t never = std::numeric_limits<std::int64_t>::lowest() / 2;
+        const std::int64_t ready =
+            std::max(z.throwAt < 0 ? never : z.throwAt + ticks_for(r.unequipDelay),
+                     z.boomAt < 0 ? never : z.boomAt)
+            + ticks_for(r.throttle);
+        if (tick >= ready && z.fireAt < 0 && z.awayAt <= tick) {
+            if (z.equipAt >= 0) {
+                z.equipAt = -1;
+                z.reequip = true;
+            }
+            if (z.limited) --z.charges;
+            constexpr double degToRad = std::numbers::pi / 180.0;
+            const Vec3 d = raze_view(aim, r.throwArcDeg * degToRad);
+            const Vec3 f = raze_view(aim);
+            const auto hit = ray(eye, f, r.throwOffset);
+            const double k = hit ? std::max(0.0, hit->t - r.radius) : r.throwOffset;
+            z.throwAt = tick;
+            RazeSatchel satchel;
+            satchel.id = ++z.nextId;
+            satchel.born = tick;
+            satchel.position = eye + f * k;
+            satchel.velocity = d * r.throwSpeed + player.velocity * r.throwInherit;
+            z.satchel = satchel;
+            events.push_back({AbilityEventType::start, AbilitySlot::q, static_cast<int>(z.nextId),
+                              "razeSatchelThrow"});
+        }
+    }
+
+    const bool on = z.ultUntil >= 0;
+    if (z.reequip && !on) z.reequip = false;
+    const bool launcherOut = z.equipAt >= 0 || z.fireAt >= 0;
+    if (z.reequip && !launcherOut && tick - z.throwAt >= ticks_for(r.unequipDelay)) {
+        z.reequip = false;
+        z.equipAt = tick;
+        z.quick = true;
+        events.push_back({AbilityEventType::swap, AbilitySlot::x, 1, "razeUltReequip"});
+    }
+    if (xPressed && !launcherOut && !raze_hands_busy(z, r, tick)) {
+        if (on) {
+            z.equipAt = tick;
+            z.quick = true;
+            events.push_back({AbilityEventType::swap, AbilitySlot::x, 0, "razeUltReequip"});
+        } else if (!z.limited || !z.ultUsed) {
+            z.ultUntil = tick + ticks_for(r.ultSeconds);
+            z.ultAt = tick;
+            z.equipAt = tick;
+            z.quick = false;
+            z.ultUsed = true;
+            events.push_back({AbilityEventType::start, AbilitySlot::x, 0, "razeUltEquip"});
+        }
+    }
+    const bool equipped = z.equipAt >= 0 && z.fireAt < 0
+        && tick - z.equipAt >= ticks_for(z.quick ? r.quickEquipSeconds : r.equipSeconds);
+    if (fireHeld && equipped && z.ultUntil >= 0 && tick < z.ultUntil
+        && (pressed || (z.pressAt >= 0 && z.pressAt >= z.ultAt))) {
+        const Vec3 look = raze_view(aim);
+        z.fireAt = tick;
+        z.ultUntil = -1;
+        RazeRocket rocket;
+        rocket.id = ++z.nextId;
+        rocket.born = tick;
+        rocket.position = eye;
+        rocket.direction = look;
+        z.rocket = rocket;
+        events.push_back({AbilityEventType::shot, AbilitySlot::x, static_cast<int>(z.nextId),
+                          "razeRocketFire"});
+        raze_launch(z, player, raze_rocket_velocity(r, player.velocity, look), true, tick);
+    }
+    if (z.ultUntil >= 0 && tick >= z.ultUntil) {
+        z.ultUntil = -1;
+        if (z.equipAt >= 0) {
+            z.equipAt = -1;
+            z.awayAt = tick + ticks_for(r.timeoutSeconds);
+        }
+        events.push_back({AbilityEventType::end, AbilitySlot::x, 0, "razeUltTimeout"});
+    }
+    if (z.fireAt >= 0 && tick - z.fireAt >= ticks_for(r.fireSeconds + r.afterFireSeconds)) {
+        z.fireAt = -1;
+        z.equipAt = -1;
+    }
+
+    if (z.rocket && tick > z.rocket->born) {
+        auto& rk = *z.rocket;
+        const double d = raze_rocket_speed(r, rk.age + tick_seconds * 0.5) * tick_seconds;
+        const auto hit = ray(rk.position, rk.direction, d);
+        const double k = hit ? hit->t : d;
+        rk.age += tick_seconds;
+        rk.position += rk.direction * k;
+        if (hit.has_value() || rk.age >= r.rocketLife) {
+            const Vec3 at = rk.position;
+            step.blasts.push_back({at - rk.direction * 0.05, r.rocketRadius, r.rocketInner,
+                                   r.rocketMax, r.rocketMin});
+            z.rocketBoom = at;
+            z.rocketBoomTick = tick;
+            z.rocket.reset();
+            events.push_back({AbilityEventType::end, AbilitySlot::x, 0, "razeRocketBoom"});
+        }
+    }
+}
+
 } // namespace
 
 AgentId agent_from_string(std::string_view id)
@@ -161,6 +473,7 @@ AgentId agent_from_string(std::string_view id)
     if (id == "chamber") return AgentId::chamber;
     if (id == "reyna") return AgentId::reyna;
     if (id == "iso") return AgentId::iso;
+    if (id == "raze") return AgentId::raze;
     return AgentId::none;
 }
 
@@ -172,6 +485,7 @@ std::string_view agent_name(AgentId id)
     case AgentId::chamber: return "chamber";
     case AgentId::reyna: return "reyna";
     case AgentId::iso: return "iso";
+    case AgentId::raze: return "raze";
     default: return "none";
     }
 }
@@ -328,7 +642,79 @@ AbilityRules AbilityRules::load(const json& ruleset)
         out.charges = iso.at("charges").get<int>();
         out.killsToRecharge = iso.at("killsToRecharge").get<int>();
     }
+    {
+        const auto& raze = doc.at("raze");
+        auto& out = rules.raze;
+        out.charges = raze.at("charges").get<int>();
+        out.throwSpeed = raze.at("throwSpeed").get<double>();
+        out.throwGravity = raze.at("throwGravity").get<double>();
+        out.throwArcDeg = raze.at("throwArcDeg").get<double>();
+        out.throwOffset = raze.at("throwOffset").get<double>();
+        out.throwInherit = raze.at("throwInherit").get<double>();
+        out.radius = raze.at("radius").get<double>();
+        out.unequipDelay = raze.at("unequipDelay").get<double>();
+        out.throttle = raze.at("throttle").get<double>();
+        out.armSeconds = raze.at("armSeconds").get<double>();
+        out.satchelLife = raze.at("satchelLife").get<double>();
+        out.blastRadius = raze.at("blastRadius").get<double>();
+        out.damageInner = raze.at("damageInner").get<double>();
+        out.damageBase = raze.at("damageBase").get<double>();
+        out.damageMin = raze.at("damageMin").get<double>();
+        out.forceSeconds = raze.at("forceSeconds").get<double>();
+        out.strength = raze.at("strength").get<double>();
+        out.horizontal = raze.at("horizontal").get<double>();
+        out.knockUp = raze.at("knockUp").get<double>();
+        out.knockUpFadeHeight = raze.at("knockUpFadeHeight").get<double>();
+        out.equipSeconds = raze.at("equipSeconds").get<double>();
+        out.quickEquipSeconds = raze.at("quickEquipSeconds").get<double>();
+        out.ultSeconds = raze.at("ultSeconds").get<double>();
+        out.fireSeconds = raze.at("fireSeconds").get<double>();
+        out.afterFireSeconds = raze.at("afterFireSeconds").get<double>();
+        out.timeoutSeconds = raze.at("timeoutSeconds").get<double>();
+        out.ultStrength = raze.at("ultStrength").get<double>();
+        out.ultKnockUp = raze.at("ultKnockUp").get<double>();
+        out.ultForceSeconds = raze.at("ultForceSeconds").get<double>();
+        out.rocketLife = raze.at("rocketLife").get<double>();
+        out.rocketInner = raze.at("rocketInner").get<double>();
+        out.rocketRadius = raze.at("rocketRadius").get<double>();
+        out.rocketMax = raze.at("rocketMax").get<double>();
+        out.rocketMin = raze.at("rocketMin").get<double>();
+        out.runSpeed = raze.at("runSpeed").get<double>();
+        out.capsuleHalf = raze.at("capsuleHalf").get<double>();
+        out.capsuleRadius = raze.at("capsuleRadius").get<double>();
+        for (const auto& k : raze.at("rocketSpeed")) {
+            out.rocketSpeed.push_back({
+                k.at("time").get<double>(),
+                k.at("value").get<double>(),
+                k.at("cubic").get<bool>(),
+                k.at("arrive").get<double>(),
+                k.at("leave").get<double>(),
+            });
+        }
+    }
     return rules;
+}
+
+double raze_rocket_speed(const RazeRules& rules, double ageSeconds)
+{
+    const auto& keys = rules.rocketSpeed;
+    if (keys.empty()) return 5.0;
+    if (ageSeconds <= keys.front().time) return keys.front().value;
+    for (std::size_t k = 1; k < keys.size(); ++k) {
+        if (ageSeconds <= keys[k].time) {
+            const auto& a = keys[k - 1];
+            const auto& b = keys[k];
+            const double dt = b.time - a.time;
+            const double u = dt > 0 ? (ageSeconds - a.time) / dt : 1.0;
+            if (!a.cubic) {
+                return a.value + (b.value - a.value) * u;
+            }
+            const double u2 = u * u, u3 = u2 * u;
+            return (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * dt * a.leave
+                + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * dt * b.arrive;
+        }
+    }
+    return keys.back().value;
 }
 
 // port: app/site/next/js/CnrSARj_.js:26 (QC, EC, oP, YQ) @91eb5be
@@ -770,6 +1156,19 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
                 reyna_curve(2, 1, (u - .6) / .4, -.12323897, -2.9888504, .4), 1.0, 2.0);
         }
         step.blockFire = hands_busy();
+    } else if (state.agent == AgentId::raze) {
+        // port: app/site/local/raze-kit.mjs, via openVaim. A weapon key puts the launcher away
+        // before it fires.
+        auto& z = state.raze;
+        if (input.weaponKeyPressed && z.equipAt >= 0 && z.fireAt < 0) {
+            z.equipAt = -1;
+        }
+        step_raze(z, rules.raze, tick, input, movement.view, player, eye, sight, step);
+        raze_movement(z, rules.raze, tick, step);
+        step.blockFire = raze_hands_busy(z, rules.raze, tick);
+        if (step.blockFire && weaponRunSpeed > 0) {
+            step.runSpeedOverride = rules.raze.runSpeed;
+        }
     }
 
     if (state.agent == AgentId::jett) {
@@ -985,8 +1384,18 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
         view.isoFocusSeconds = view.isoFocused ? (i.focusUntil - tick) * tick_seconds : 0.0;
         view.isoCastSeconds = view.isoHandsBusy ? (i.castUntil - tick) * tick_seconds : 0.0;
     }
+    if (state.agent == AgentId::raze) {
+        const auto& z = state.raze;
+        view.razeCharges = z.charges;
+        view.razeLauncher = z.equipAt >= 0 || z.fireAt >= 0;
+        view.razeUltSeconds = z.ultUntil > tick ? (z.ultUntil - tick) * tick_seconds : 0.0;
+        view.razeHandsBusy = raze_hands_busy(z, rules.raze, tick);
+        view.razeSatchelActive = z.satchel.has_value();
+        view.razeSatchelArmed = z.satchel && z.satchel->armed;
+        view.razeUltUsed = z.ultUsed;
+    }
     view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered
-        || view.isoHandsBusy;
+        || view.isoHandsBusy || view.razeHandsBusy;
     return view;
 }
 

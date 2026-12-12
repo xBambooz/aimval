@@ -1978,7 +1978,7 @@ TEST_CASE("Iso and Reyna selections reach the drill sim")
         fs::path(AV_TEST_SCRATCH) / "agent-selection" / "settings.json");
     std::error_code ignored;
     fs::remove(prefs_path, ignored);
-    for (const std::string agent : {"reyna", "iso"}) {
+    for (const std::string agent : {"reyna", "iso", "raze"}) {
         CAPTURE(agent);
         UiPreferences prefs;
         prefs.agent = agent;

@@ -817,3 +817,138 @@ TEST_CASE("Iso Double Tap casts Focus, a one hit shield and recharges on two kil
     REQUIRE_FALSE(step.events.empty());
     CHECK(step.events.back().reason == "isoShieldTimeout");
 }
+TEST_CASE("Raze Blast Pack launches Raze and Showstopper equips then fires a rocket")
+{
+    const auto rules = loaded_rules();
+    CHECK(agent_from_string("raze") == AgentId::raze);
+    CHECK(agent_name(AgentId::raze) == "raze");
+    CHECK(raze_rocket_speed(rules.raze, 0.0) == doctest::Approx(5.0));
+    CHECK(raze_rocket_speed(rules.raze, 0.9) == doctest::Approx(50.0));
+
+    AbilityState state;
+    state.agent = AgentId::raze;
+    state.enabled = true;
+    state.raze.charges = rules.raze.charges;
+    state.raze.limited = true;
+    PlayerState player;
+    player.grounded = true;
+    MovementInput move;
+    move.view.pitch = -1.0; // Looking down, so the pack lands below Raze and launches him up.
+    const Vec3 eye{0, 1.5, 0};
+    const auto tick_with = [&](std::int64_t tick, const AbilityInput& input) {
+        return ability_before_movement(state, rules, tick, input, move, player, player.grounded,
+                                       false, {}, 1e9, 5.4, eye);
+    };
+
+    AbilityInput q;
+    q.qPressed = true;
+    auto step = tick_with(1, q);
+    REQUIRE(state.raze.satchel.has_value());
+    CHECK(state.raze.charges == 1);
+    CHECK(step.blockFire);
+    REQUIRE_FALSE(step.events.empty());
+    CHECK(step.events.back().reason == "razeSatchelThrow");
+
+    for (std::int64_t t = 2; t <= 20; ++t) {
+        (void)tick_with(t, {});
+    }
+    step = tick_with(21, q);
+    CHECK_FALSE(state.raze.satchel.has_value());
+    CHECK(state.raze.satchelBoomTick == 21);
+    CHECK_FALSE(player.grounded);
+    CHECK(player.velocity.y > 0.0);
+    CHECK(step.accelMultiplier != doctest::Approx(1.0));
+    CHECK(step.aboveMaxDecay.has_value());
+    // An unarmed pack only launches; it deals no damage.
+    CHECK(step.blasts.empty());
+
+    AbilityInput x;
+    x.xPressed = true;
+    (void)tick_with(115, x);
+    CHECK(state.raze.equipAt == 115);
+    CHECK(state.raze.ultUntil == 115 + 1280);
+    for (std::int64_t t = 116; t < 115 + 179; ++t) {
+        step = tick_with(t, {});
+        CHECK(step.blockFire);
+    }
+    AbilityInput fire;
+    fire.fireHeld = true;
+    (void)tick_with(115 + 179, fire);
+    REQUIRE(state.raze.rocket.has_value());
+    CHECK(state.raze.ultUntil == -1);
+    CHECK(state.raze.fireAt == 115 + 179);
+    const auto view = ability_view(state, rules, 115 + 179);
+    CHECK(view.razeLauncher);
+    CHECK(view.razeUltUsed);
+    CHECK(view.fireBlocked);
+
+    // With no world the rocket flies its full life, then bursts with Showstopper damage.
+    bool burst = false;
+    for (std::int64_t t = 115 + 180; t < 115 + 180 + 1400 && !burst; ++t) {
+        step = tick_with(t, {});
+        burst = !step.blasts.empty();
+    }
+    REQUIRE(burst);
+    CHECK(step.blasts.front().maxDamage == doctest::Approx(rules.raze.rocketMax));
+    CHECK_FALSE(state.raze.rocket.has_value());
+    CHECK(state.raze.rocketBoom.has_value());
+}
+
+TEST_CASE("DrillRound Raze Showstopper rocket kills a bot with splash damage")
+{
+    DrillFile file;
+    file.doc.rules.duration = 60;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.playerMovable = true;
+    SceneBlock floor;
+    floor.position = {0, -0.5, 0};
+    floor.size = {40, 1, 40};
+    floor.collidable = true;
+    floor.bulletCollidable = true;
+    file.doc.blocks.push_back(floor);
+    file.doc.playerSpawn.position = {0, 0, 0};
+    SceneActor bot;
+    bot.id = "bot";
+    bot.body.shape = BodyShape::sphere;
+    bot.body.headSize = 1.0;
+    bot.health = 100;
+    file.doc.actors.push_back(bot);
+    SceneSpawner spawner;
+    spawner.id = "s1";
+    spawner.actorTemplateId = "bot";
+    spawner.kind = SpawnerKind::fixed;
+    spawner.maxAlive = 1;
+    spawner.position = {0, 0.5, -5};
+    file.doc.spawners.push_back(spawner);
+
+    const test::DrillResources resources;
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles,
+                     {.agent = AgentId::raze});
+    REQUIRE(round.ability_state().enabled);
+    for (int i = 0; i < 10 && round.bots().empty(); ++i) {
+        round.step(DrillInput{});
+    }
+    REQUIRE(round.bots().size() == 1);
+
+    DrillInput ult;
+    ult.ultimate = true;
+    round.step(ult);
+    for (int i = 0; i < 180; ++i) {
+        round.step(DrillInput{});
+    }
+    const Vec3 d = round.bots()[0].position - round.pose().eye;
+    DrillInput fire;
+    fire.movement.view = {std::atan2(-d.x, -d.z), std::atan2(d.y - 0.5, std::hypot(d.x, d.z))};
+    fire.fire = true;
+    round.step(fire);
+    for (int i = 0; i < 120 && round.result().kills == 0; ++i) {
+        DrillInput hold;
+        hold.movement.view = fire.movement.view;
+        round.step(hold);
+    }
+    CHECK_FALSE(round.ability_state().raze.rocket.has_value());
+    CHECK(round.ability_state().raze.rocketBoom.has_value());
+    CHECK(round.result().kills == 1);
+}

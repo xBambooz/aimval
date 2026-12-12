@@ -1674,7 +1674,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         }
         break;
     case Screen::agent_picker:
-        for (const char* name : {"jett", "neon", "chamber", "reyna", "iso"}) {
+        for (const char* name : {"jett", "neon", "chamber", "reyna", "iso", "raze"}) {
             if (button(name, 140, ui_prefs_.agent == name)) {
                 ui_prefs_.agent = name;
                 save_ui_prefs();
