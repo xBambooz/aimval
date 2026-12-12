@@ -39,15 +39,23 @@ struct GeometryConstants {
     av::map_detail::SsaoParams ssao;
 };
 
-// The blind overlay. Upstream's own whiteout shader is not in the pinned bundles (the
-// flash look setting only says "White screen when you're flashed"), so this adapts the
-// blindness overlay shape at app/site/next/js/OkAdunfX.js (beautified 154340-154560):
-// a full-screen amount, a soft edge falloff and a hole toward the effect.
+// port: app/site/next/js/Bhns2eNL.js (the web whiteout shader X, uniforms from Y/c)
+// plus the per-frame uniform update in the same file. A full-screen triangle; the color
+// comes from the radial rays, the glow texture halo and the hot core, the alpha is uWash.
 constexpr char flash_shader[] = R"(
     cbuffer Flash : register(b0) {
-        float4 flash;  // x amount, y hole x, z hole y, w hole radius
-        float4 flash2; // x aspect, y has hole
+        float4 flashSrc;   // xy uSrc, z uAspect, w uTime
+        float4 flashWash;  // x uWash, y uGain, z uSize, w uInFront
+        float4 flashMisc;  // x uLuma, y uSource, z uWashSize
+        float4 flashBg;    // uBg
+        float4 flashColorB;
+        float4 flashColorC;
+        float4 flashA;
+        float4 flashA2;
+        float4 flashE;
     };
+    Texture2D uGlow : register(t0);
+    SamplerState uGlowSampler : register(s0);
     struct Vertex { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
     Vertex vs(uint id : SV_VERTEXID) {
         const float2 corner[3] = {float2(-1, -1), float2(-1, 3), float2(3, -1)};
@@ -56,23 +64,144 @@ constexpr char flash_shader[] = R"(
         output.uv = corner[id] * 0.5 + 0.5;
         return output;
     }
+    float angHash(float i, float seed) {
+        return frac(sin((i + seed) * 12.9898) * 43758.5453);
+    }
+    float angNoise(float a01, float freq, float seed) {
+        const float x = a01 * freq;
+        const float i = floor(x), f0 = frac(x);
+        const float f = f0 * f0 * (3.0 - 2.0 * f0);
+        return lerp(angHash(fmod(i, freq), seed), angHash(fmod(i + 1.0, freq), seed), f);
+    }
+    float beam(float a01, float freq, float seed, float corePow, float skirtPow, float w) {
+        const float n = clamp(1.0 - abs(angNoise(a01, freq, seed) * 2.0 - 1.0), 0.0, 1.0);
+        return (pow(n, corePow) * 0.72 + pow(n, skirtPow) * 0.30) * w;
+    }
     float4 ps(Vertex vertex) : SV_TARGET {
-        const float2 delta = (vertex.uv - 0.5) * float2(flash2.x, 1.0);
-        const float radius = length(delta);
-        const float far = 0.5 * sqrt(flash2.x * flash2.x + 1.0);
-        const float edge = clamp((radius - 0.42) / max(far - 0.42, 1e-3), 0.0, 1.0);
-        const float shade = edge < 0.55 ? 0.45 * edge / 0.55 : lerp(0.45, 0.9, (edge - 0.55) / 0.45);
-        const float3 color = lerp(float3(1.0, 0.93, 0.86), float3(1.0, 0.98, 0.95), shade);
-        float alpha = clamp(flash.x, 0.0, 1.0);
-        if (flash2.y > 0.5) {
-            const float hole = length((vertex.uv - flash.yz) * float2(flash2.x, 1.0));
-            alpha *= smoothstep(flash.w * 0.75, flash.w * 1.15, hole);
-        }
-        return float4(color, alpha);
+        const float2 src = flashSrc.xy;
+        const float aspect = flashSrc.z, time = flashSrc.w;
+        const float uWash = flashWash.x, uGain = flashWash.y;
+        const float uSize = flashWash.z, uInFront = flashWash.w;
+        const float uLuma = flashMisc.x, uSource = flashMisc.y, uWashSize = flashMisc.z;
+        float2 d = vertex.uv - src;
+        d.x *= aspect;
+        const float r = length(d);
+        const float a01 = atan2(d.y, d.x) * 0.15915494 + 0.5;
+        const float flow = r * flashA.y * 50.0 + time * flashA.z;
+        float rays = beam(a01 + flow * 0.004, 29.0, 0.0, flashA2.x * 3.6, flashA2.x * 1.0, 0.85)
+                   + beam(a01 + flow * 0.007, 61.0, 7.3, flashA2.x * 4.8, flashA2.x * 1.4, 0.65)
+                   + beam(a01 + flow * 0.011, 127.0, 19.1, flashA2.x * 6.4, flashA2.x * 2.0, 0.45);
+        rays *= 0.88 + 0.12 * sin(flow * 3.0);
+        rays *= flashA.w;
+        const float lobes = pow(clamp(angNoise(a01 + time * 0.02, max(flashE.x, 1.0) * 6.0, 3.1), 0.0, 1.0),
+                                max(flashE.w, 0.001)) * (flashE.z * 0.25);
+        const float radial = clamp(r / 0.05, 0.0, 1.0) * (0.35 + 0.65 * exp(-r * 0.9));
+        const float2 gu = d / max(flashA2.y * uSize * 0.9, 1e-4) * 0.5 + 0.5;
+        float halo = 0.0;
+        if (gu.x > 0.0 && gu.x < 1.0 && gu.y > 0.0 && gu.y < 1.0) halo = uGlow.Sample(uGlowSampler, gu).r;
+        halo *= 1.0 - smoothstep(0.34, 0.50, length(gu - 0.5));
+        const float core = 1.0 / (1.0 + r * r * 900.0);
+        const float bg = pow(clamp(1.0 - r / max(flashBg.y * uWashSize, 1e-3), 0.0, 1.0), flashBg.x);
+        const float e = (rays * radial * (0.75 + lobes) * 1.35 * uSource
+                       + halo * 1.3 + core * 11.0) * uInFront;
+        float3 col = 0.55 + lerp(flashColorB.rgb * 0.60, flashColorC.rgb * 1.00, bg);
+        const float3 hot = lerp(flashColorB.rgb, flashColorC.rgb, smoothstep(0.0, 2.0, e));
+        col += hot * (3.0 * e / (3.0 + e));
+        col *= uGain;
+        col = col / (1.0 + col) * 1.6;
+        col = lerp(float3(0.34, 0.34, 0.34), col, clamp(uLuma, 0.0, 1.0));
+        return float4(col, clamp(uWash, 0.0, 1.0));
     }
 )";
 
-// Upstream app/site/next/js/OkAdunfX.js:412-425 @ f74986c (textured, camera facing).
+// The web uniform block (Bhns2eNL.js Y); 144 bytes, 16 byte aligned.
+struct FlashConstants {
+    std::array<float, 4> src{};   // xy uSrc, z uAspect, w uTime
+    std::array<float, 4> wash{};  // x uWash, y uGain, z uSize, w uInFront
+    std::array<float, 4> misc{};  // x uLuma, y uSource, z uWashSize
+    std::array<float, 4> bg{};
+    std::array<float, 4> colorB{};
+    std::array<float, 4> colorC{};
+    std::array<float, 4> a{};
+    std::array<float, 4> a2{};
+    std::array<float, 4> e{};
+};
+
+// port: app/site/next/js/Bhns2eNL.js H and q (the wash fade and wash size curves), sampled
+// like the upstream curve sampler wa(n, e).
+struct FlashWashKey {
+    double t, v, arrive, leave;
+    bool cubic;
+};
+
+constexpr std::array<FlashWashKey, 2> flash_wash_fade{{
+    {0, 0.3, 0, 10.532038, true}, {0.2, 1, 0, 0, false},
+}};
+constexpr std::array<FlashWashKey, 4> flash_wash_size{{
+    {-0.2, 3.0756077e-8, 0, 0, true}, {0, 0, 0, 0, false},
+    {0.05, 0.5, 0, 1.6229777, true}, {1, 1, 0, 0, false},
+}};
+
+double flash_wash_sample(std::span<const FlashWashKey> keys, double t)
+{
+    if (t <= keys.front().t) {
+        return keys.front().v;
+    }
+    if (t >= keys.back().t) {
+        return keys.back().v;
+    }
+    for (std::size_t i = 0; i + 1 < keys.size(); ++i) {
+        const auto& a = keys[i];
+        const auto& b = keys[i + 1];
+        if (t < a.t || t > b.t) {
+            continue;
+        }
+        const double span = b.t - a.t;
+        const double u = (t - a.t) / span;
+        if (!a.cubic) {
+            return a.v + (b.v - a.v) * u;
+        }
+        const double leave = a.leave * span;
+        const double arrive = b.arrive * span;
+        const double u2 = u * u;
+        const double u3 = u2 * u;
+        return (2 * u3 - 3 * u2 + 1) * a.v + (u3 - 2 * u2 + u) * leave
+            + (-2 * u3 + 3 * u2) * b.v + (u3 - u2) * arrive;
+    }
+    return keys.back().v;
+}
+
+// port: app/site/next/js/Bhns2eNL.js s and P (the per-agent flash looks).
+struct FlashAgentLook {
+    std::array<float, 4> colorB, colorC, a, a2, e;
+};
+
+FlashAgentLook flash_agent_look(std::string_view agent)
+{
+    if (agent == "kayo") {
+        return {{0.1936f, 1.f, 0.9203f, 0.f}, {2.f, 1.8896f, 0.6534f, 0.f},
+                {4.f, 0.02f, -0.35f, 1.5f}, {2.5f, 0.35f, 1.f, 1.24f}, {8.f, 4.f, 4.f, 1.5f}};
+    }
+    if (agent == "breach") {
+        return {{1.f, 0.2453f, 0.f, 0.f}, {3.f, 1.5f, 0.5f, 0.f},
+                {4.f, 0.02f, -0.35f, 1.5f}, {2.5f, 0.35f, 0.915184f, 1.f}, {2.f, 0.1f, 2.f, 1.f}};
+    }
+    if (agent == "skye") {
+        return {{0.3f, 1.5f, 0.5f, 0.f}, {2.9119f, 3.f, 1.5938f, 0.f},
+                {4.f, 0.02f, -0.35f, 1.5f}, {2.5f, 0.35f, 0.915184f, 0.8f}, {8.f, 4.f, 2.f, 1.f}};
+    }
+    if (agent == "yoru") {
+        return {{0.f, 0.2f, 1.5f, 0.f}, {0.92f, 1.7425f, 4.f, 0.f},
+                {4.f, 0.02f, -0.35f, 1.5f}, {2.5f, 0.35f, 1.f, 1.24f}, {8.f, 4.f, 4.f, 1.5f}};
+    }
+    if (agent == "vyse") {
+        return {{0.9502f, 0.1302f, 1.f, 0.f}, {3.f, 1.5763f, 0.3014f, 0.f},
+                {4.f, 0.02f, -0.35f, 1.5f}, {2.5f, 0.35f, 0.915184f, 1.f}, {2.f, 0.1f, 4.f, 1.5f}};
+    }
+    return {{2.f, 0.2857f, 0.1f, 0.f}, {4.f, 1.1429f, 0.5f, 0.f},
+            {4.f, 0.02f, -0.35f, 1.5f}, {2.5f, 0.35f, 0.915f, 1.3f}, {8.f, 4.f, 4.f, 1.f}};
+}
+
 constexpr char burst_shader[] = R"(
     cbuffer Camera : register(b0) { row_major float4x4 camera; float4 uv; float4 tint; };
     Texture2D atlas : register(t0);
@@ -483,7 +612,7 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
                                        nullptr, &flash_vs_), "Create flash vertex shader");
     require(device->CreatePixelShader(flash_ps->GetBufferPointer(), flash_ps->GetBufferSize(),
                                       nullptr, &flash_ps_), "Create flash pixel shader");
-    const D3D11_BUFFER_DESC flash_buffer_desc{32, D3D11_USAGE_DEFAULT,
+    const D3D11_BUFFER_DESC flash_buffer_desc{sizeof(FlashConstants), D3D11_USAGE_DEFAULT,
                                               D3D11_BIND_CONSTANT_BUFFER};
     require(device->CreateBuffer(&flash_buffer_desc, nullptr, &flash_constants_),
             "Create flash constants");
@@ -495,6 +624,16 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
     D3D11_DEPTH_STENCIL_DESC flash_depth{};
     flash_depth.DepthEnable = FALSE;
     require(device->CreateDepthStencilState(&flash_depth, &flash_depth_), "Create flash depth");
+    {
+        D3D11_SAMPLER_DESC glow{};
+        glow.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        glow.AddressU = glow.AddressV = glow.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        glow.MaxLOD = D3D11_FLOAT32_MAX;
+        require(device->CreateSamplerState(&glow, &flash_sampler_), "Create flash sampler");
+        if (const auto file = av::FileLayers::upward(root).resolve("aim-impact/flash-glow.png")) {
+            flash_glow_ = load_emitter_texture(device, *file);
+        }
+    }
 
     const auto burst_vs = compile("vs", "vs_5_0", burst_shader, sizeof(burst_shader) - 1,
                                   "Drill impact sprite");
@@ -1089,28 +1228,22 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
         billboard(burst.point, .09 + age * .3, Vec3{1, .88, .66}, opacity,
                   Vec3{1, .3, .12}, opacity * .5f);
     }
-    // The openVaim flash port draws the real Phoenix particles when its pack loaded.
-    for (const auto& flash : flash_fx_ ? std::span<const av::sim::DrillFlashThrow>{} : flash_throws) {
+    // A missing agent pack should only affect that agent.
+    for (const auto& flash : flash_throws) {
+        if (flash_fx_ && flash_fx_->has_pack(flash.agent)) continue;
         const double age = seconds - flash.thrownAt;
-        if (age < 0) {
-            continue;
-        }
-        const double pop = std::min(age, flashRules.pop);
-        const auto bomb = flash_arc_point(flashRules, flash.origin, flash.yaw, flash.right,
-                                          flash.scale, pop);
-        const float travel = float(std::clamp(1 - age / flashRules.pop, 0., 1.));
-        billboard(bomb, .16, Vec3{1, .96, .9}, .95f, Vec3{1, .55, .2}, .35f);
-        if (age >= flashRules.pop) {
-            const double burstAge = age - flashRules.pop;
-            if (burstAge <= .22) {
-                const double grow = .5 + burstAge * 4.5;
-                const float alpha = float(std::clamp(1 - burstAge / .22, 0., 1.));
-                billboard(flash.target, grow, Vec3{1, 1, 1}, alpha,
-                          Vec3{1, .86, .6}, alpha * .5f);
-            }
-        } else if (travel > .5) {
-            billboard(flash.origin, .22, Vec3{1, .8, .5}, float((travel - .5) * 1.6),
-                      Vec3{1, .5, .2}, .2f);
+        const double flight = flash.detonateAt - flash.thrownAt;
+        if (age < 0 || flight <= 0 || flash.fizzle || flash.brokenAt >= 0) continue;
+        if (age < flight) {
+            const auto bomb = flash.agent == "phoenix"
+                ? flash_arc_point(flashRules, flash.origin, flash.yaw, flash.right, flash.scale, age)
+                : flash_agent_point(flash, age);
+            billboard(bomb, .16, Vec3{1, .96, .9}, .95f, Vec3{1, .55, .2}, .35f);
+        } else if (age - flight <= .22) {
+            const double burstAge = age - flight;
+            const float alpha = float(1 - burstAge / .22);
+            billboard(flash.boom, .5 + burstAge * 4.5, Vec3{1, 1, 1}, alpha,
+                      Vec3{1, .86, .6}, alpha * .5f);
         }
     }
     for (const auto& orb : iso_orbs) {
@@ -1624,40 +1757,73 @@ void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetVi
     context->PSSetShaderResources(12, 3, unbind);
 }
 
-// Adapted from app/site/next/js/OkAdunfX.js (beautified 154340-154560) @f74986c
+// port: app/site/next/js/Bhns2eNL.js (the Z effect apply, setLook and render) plus the
+// shader above. `age` is the time since the pop, `seconds` the blind length.
 void DrillDraw::draw_blind(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                            unsigned width, unsigned height, const av::MapCamera& camera,
-                           Vec3 source, double amount)
+                           const DrillBlind& blind, double now)
 {
-    if (!target || width == 0 || height == 0 || amount <= .001) {
+    const double age = now - blind.from;
+    const double seconds = blind.seconds;
+    const auto source = blind.source;
+    if (!target || width == 0 || height == 0 || age < 0 || seconds <= 0) {
         return;
     }
-    const auto direction = av::map_forward(camera.yaw, camera.pitch);
-    const auto view = XMMatrixLookToRH(
-        XMVectorSet(camera.eye[0], camera.eye[1], camera.eye[2], 1),
-        XMVectorSet(direction[0], direction[1], direction[2], 0), XMVectorSet(0, 1, 0, 0));
-    XMFLOAT3 local;
-    XMStoreFloat3(&local, XMVector3TransformCoord(
-        XMVectorSet(float(source.x), float(source.y), float(source.z), 1), view));
-    constexpr float degrees = 360.F;
-    const float tanX = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / degrees));
-    const float tanY = tanX * 9 / 16;
-    const float aspect = float(width) / float(height);
-    float holeX = .5F, holeY = .5F, holeRadius = 0;
-    bool hasHole = false;
-    if (local.z < -.1F) {
-        const float ndcX = local.x / -local.z / tanX;
-        const float ndcY = local.y / -local.z / tanY;
-        if (std::abs(ndcX) < 2 && std::abs(ndcY) < 2) {
-            holeX = ndcX * .5F + .5F;
-            holeY = .5F - ndcY * .5F;
-            holeRadius = std::clamp(.28F / (std::max(.1F, -local.z) * tanY), .02F, 1.5F);
-            hasHole = true;
+    double wash = 1, wash_size = 1, source_amount = 0;
+    if (age < seconds) {
+        const double ae = age / seconds;
+        source_amount = 1 - std::clamp((ae - .75) / .15, 0., 1.);
+    } else {
+        const double af = std::min(1.0, (age - seconds) / .05);
+        wash = std::max(0.0, 1 - (flash_wash_sample(flash_wash_fade, af * .2) - .3) / .7);
+        wash_size = std::max(.02, 1 - flash_wash_sample(flash_wash_size, af));
+    }
+    if (wash <= .001) {
+        return;
+    }
+    // Bhns2eNL.js apply(): the source is projected once, when a new flash starts (a4 !== id),
+    // and stays at that screen spot while you turn.
+    const double blind_key = blind.from;
+    if (blind_key != blind_key_) {
+        blind_key_ = blind_key;
+        const auto direction = av::map_forward(camera.yaw, camera.pitch);
+        auto view = XMMatrixLookToRH(
+            XMVectorSet(camera.eye[0], camera.eye[1], camera.eye[2], 1),
+            XMVectorSet(direction[0], direction[1], direction[2], 0), XMVectorSet(0, 1, 0, 0));
+        if (camera.roll != 0.f) {
+            view = view * XMMatrixRotationZ(camera.roll);
+        }
+        const float tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
+        const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2,
+                                                         float(width) / float(height), .1f, 1e4f);
+        const auto clip = XMVector4Transform(
+            XMVectorSet(float(source.x), float(source.y), float(source.z), 1), view * projection);
+        const float w = XMVectorGetW(clip);
+        blind_src_x_ = .5f;
+        blind_src_y_ = .5f;
+        blind_in_front_ = 0.f;
+        if (std::abs(w) > 1e-6f) {
+            // three.js Vector3.project divides by w too; behind the camera z/w lands past 1.
+            blind_src_x_ = XMVectorGetX(clip) / w * .5f + .5f;
+            blind_src_y_ = XMVectorGetY(clip) / w * .5f + .5f;
+            blind_in_front_ = w > 0 && XMVectorGetZ(clip) / w < 1.f ? 1.f : 0.f;
         }
     }
-    const float constants[8]{float(amount), holeX, holeY, holeRadius, aspect,
-                             hasHole ? 1.F : 0.F, 0, 0};
-    context->UpdateSubresource(flash_constants_.Get(), 0, nullptr, constants, 0, 0);
+    const float src_x = blind_src_x_, src_y = blind_src_y_, in_front = blind_in_front_;
+    const auto look = flash_agent_look(blind.agent);
+    FlashConstants constants;
+    constants.src = {src_x, src_y, float(width) / float(height), float(now)};
+    constants.wash = {float(wash), 1.f, 2.f, in_front};
+    constants.misc = {.65f, float(source_amount), float(wash_size), 0.f};
+    constants.bg = {2.125f, 1.125f, 2.5f, 0.f};
+    constants.colorB = look.colorB;
+    constants.colorC = look.colorC;
+    constants.a = look.a;
+    constants.a2 = look.a2;
+    constants.e = look.e;
+    context->UpdateSubresource(flash_constants_.Get(), 0, nullptr, &constants, 0, 0);
+    context->PSSetShaderResources(0, 1, flash_glow_.GetAddressOf());
+    context->PSSetSamplers(0, 1, flash_sampler_.GetAddressOf());
     context->OMSetRenderTargets(1, &target, nullptr);
     context->OMSetBlendState(flash_blend_.Get(), nullptr, UINT_MAX);
     context->OMSetDepthStencilState(flash_depth_.Get(), 0);

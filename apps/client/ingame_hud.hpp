@@ -138,6 +138,7 @@ struct IngameHudData {
     bool active{};
     bool minimap_rotates{false};
     bool minimap_centered{true};
+    bool blinded{};
     float minimap_size{1.1f};
     bool minimap_cones{true};
     float minimap_zoom{1.5f};
