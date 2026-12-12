@@ -1798,9 +1798,9 @@ void Menus::draw_load_fallback(av::D3D11Renderer& renderer)
         list->AddRectFilled(bar, {bar.x + bar_width * std::clamp(loading_fill, 0.f, 1.f),
                                   bar.y + bar_height}, ImGui::GetColorU32(ink(theme::accent)));
     } else {
-        const auto seconds = std::chrono::duration<float>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        const float head = (aimval::loading::sweep_percent(seconds, true) + 100.f) / 330.f;
+        const bool motion = !ui_reduced_motion() && settings_.interface_mode != InterfaceMode::performance;
+        const float seconds = static_cast<float>(ImGui::GetTime());
+        const float head = loading::sweep_percent(seconds + .55f, motion) * .0045f;
         const float left = std::clamp(head, 0.f, 1.f);
         const float right = std::clamp(head + .45f, 0.f, 1.f);
         list->AddRectFilled({bar.x + bar_width * left, bar.y},

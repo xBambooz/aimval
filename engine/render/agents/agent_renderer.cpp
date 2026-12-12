@@ -1,4 +1,5 @@
 #include "agent_renderer.hpp"
+#include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 #include "agent_data.hpp"
 #include "death_clips.hpp"
@@ -121,6 +122,7 @@ ComPtr<ID3D11ShaderResourceView> texture(ID3D11Device* device, ID3D11DeviceConte
     ComPtr<ID3D11ShaderResourceView> view;
     require(device->CreateTexture2D(&desc, nullptr, &image), "Create agent atlas");
     require(device->CreateShaderResourceView(image.Get(), nullptr, &view), "Create agent atlas view");
+    std::scoped_lock lock(av::upload_context_mutex);
     context->UpdateSubresource(image.Get(), 0, nullptr, base.bytes.data(), base.width * 4, 0);
     context->GenerateMips(view.Get());
     return view;

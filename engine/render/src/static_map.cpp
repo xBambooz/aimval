@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "av/render/static_map.hpp"
+#include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 
 #include "av/assets/image.hpp"
@@ -122,6 +123,7 @@ public:
             throw std::runtime_error("SmallDecoder expects a block-compressed texture format");
         }
         const UINT block = (texture.format == F::bc1 || texture.format == F::bc4) ? 8 : 16;
+        std::scoped_lock lock(upload_context_mutex);
         context_->IASetInputLayout(nullptr);
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->VSSetShader(vertex_, nullptr, 0);
