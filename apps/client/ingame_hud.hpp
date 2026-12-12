@@ -133,7 +133,11 @@ struct AbilityBarLayout {
 }
 
 struct IngameHudData {
-    std::vector<std::array<std::string, 8>> roster;
+    struct RosterRow {
+        std::array<std::string, 8> cells;
+        bool selected{}, self{}, opponent{};
+    };
+    std::vector<RosterRow> roster;
     std::string rosterRange, rosterKit;
     bool active{};
     bool minimap_rotates{false};

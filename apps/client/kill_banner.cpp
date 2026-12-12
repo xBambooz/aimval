@@ -356,6 +356,11 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
     if (!available_ || !width || !height) {
         return;
     }
+    if (kill_banner_restart(last_seconds_, seconds, seen_kills_, kills.size())) {
+        active_.clear();
+        seen_kills_ = 0;
+    }
+    last_seconds_ = seconds;
     // The session lists every kill of the round each frame, so show only the new ones.
     const auto first_new = first_unseen_kill(seen_kills_, kills.size());
     if (first_new < kills.size()) {

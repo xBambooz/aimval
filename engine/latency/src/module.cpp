@@ -101,8 +101,10 @@ void Latency::sleep()
             if (timer_ && target - now > spin_ns) {
                 LARGE_INTEGER due{};
                 due.QuadPart = -static_cast<LONGLONG>((target - now - spin_ns + 99) / 100);
+                // The clock check below also handles a missed timer signal.
+                const DWORD timeout = static_cast<DWORD>((target - now) / 1'000'000 + 2);
                 if (!SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE) ||
-                    WaitForSingleObject(timer_, INFINITE) != WAIT_OBJECT_0) {
+                    WaitForSingleObject(timer_, timeout) == WAIT_FAILED) {
                     throw std::runtime_error("Frame limiter timer failed");
                 }
             }
