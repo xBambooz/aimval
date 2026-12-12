@@ -2,6 +2,7 @@
 
 #include "av/core/json.hpp"
 #include "av/sim/scene_doc.hpp"
+#include "av/sim/studio.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -272,6 +273,59 @@ TEST_CASE("Scene doc may be stored as a JSON string")
     const auto drill = av::sim::parse_drill(file, "string-doc.json");
     CHECK(drill.doc.actors.size() == 1);
     CHECK(drill.doc.rules.duration == doctest::Approx(60.0));
+}
+
+TEST_CASE("Workshop downloads use the same file contract as Creator imports")
+{
+    // The Workshop HTTP test checks its response against this same file.
+    const auto path = fs::path(AV_TEST_SOURCE_ROOT) / "apps/tests/fixtures/workshop-drill.json";
+    const auto file = av::sim::load_drill(path);
+    CHECK(file.item.type == av::sim::DrillType::basic);
+    CHECK(file.item.status == 1);
+    CHECK(file.item.sceneKey == "set-" + file.item.shareCode);
+    CHECK(file.scene.description == file.item.description);
+    CHECK(file.doc.spawners.size() == 1);
+    CHECK(file.doc.actors.size() == 1);
+    CHECK(file.warnings.empty());
+
+    auto drill = av::sim::import_drill(file);
+    REQUIRE(drill.at("items").size() == 1);
+    const auto& circle = drill.at("items").at(0);
+    CHECK(av::sim::is_dot(circle));
+    CHECK(circle.at("form") == "dot");
+    CHECK(circle.at("dotColor") == "#ff5566");
+    CHECK(circle.at("back") == false);
+    const auto saved = av::sim::export_creator_draft(drill);
+    const auto reopened = av::sim::import_creator_draft(saved);
+    const auto play = av::sim::parse_drill(av::sim::export_scenario(reopened), "circle.json");
+    REQUIRE(play.doc.actors.size() == 1);
+    const auto& actor = play.doc.actors.front();
+    CHECK(actor.body.shape == av::sim::BodyShape::sphere);
+    CHECK(actor.dotBody.value_or(false));
+    CHECK(actor.color == file.doc.actors.front().color);
+    CHECK(actor.body.radius == file.doc.actors.front().body.radius);
+    REQUIRE(play.doc.spawners.size() == 1);
+    const auto& center = play.doc.spawners.front().position;
+    CHECK(center.x == doctest::Approx(1.0));
+    CHECK(center.y == doctest::Approx(0.0));
+    CHECK(center.z == doctest::Approx(5.0));
+    const auto round_trip = av::sim::import_drill(play);
+    CHECK(av::sim::is_dot(round_trip.at("items").at(0)));
+    CHECK(round_trip.at("items").at(0).at("back") == false);
+
+    // An explicit size change must supersede the imported non-preset radius.
+    drill["items"][0]["dotSize"] = "small";
+    const auto resized = av::sim::compile(drill);
+    REQUIRE(resized.doc.actors.size() == 1);
+    CHECK(resized.doc.actors.front().body.radius.value_or(0.0) == doctest::Approx(0.12));
+
+    auto zone = file;
+    zone.doc.actors.front().name = "Targets 1";
+    const auto targets = av::sim::import_drill(zone);
+    CHECK(targets.at("items").at(0).at("kind") == "targets");
+    zone.doc.actors.front().dotBody = true; // explicit form wins over a renamed Dot
+    const auto marked = av::sim::import_drill(zone);
+    CHECK(av::sim::is_dot(marked.at("items").at(0)));
 }
 
 TEST_CASE("A drill file loads from disk")
