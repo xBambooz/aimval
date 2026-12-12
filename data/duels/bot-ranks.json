@@ -1,5 +1,5 @@
 {
-  "note": "Starting values to tune, not measured data. Ranks run loose to tight from Iron to Radiant. Times are seconds, angles are degrees, chances are probabilities in [0,1]. sprayControlShots is how long a bot keeps firing before it pauses; lower ranks spray longer, higher ranks burst and strafe. crouchHoldSeconds is how long a crouch lasts; lower ranks hold it, higher ranks tap it, and crouchChance rises so high ranks tap more often. The duel bot reads these fields directly so Ryan can change them without a build.",
+  "note": "Starting values to tune, not measured data. Ranks run loose to tight from Iron to Radiant. Times are seconds, angles are degrees, chances are probabilities in [0,1]. sprayControlShots is how long a bot keeps firing before it pauses; lower ranks spray longer, higher ranks burst and strafe. crouchHoldSeconds is how long a crouch lasts; lower ranks hold it, higher ranks tap it, and crouchChance rises so high ranks tap more often. The duel bot reads these fields directly so they can be changed without a build.",
   "ranks": {
     "iron": {
       "name": "Iron",

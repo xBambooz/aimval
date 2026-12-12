@@ -84,7 +84,7 @@ void fill_round(HDC dc, const RECT& rect, int radius, COLORREF color) {
     graphics.FillPath(&brush, &path);
 }
 
-// Logo art from Ryan's aimval-logo.svg (512 unit box, every arc centred on 256,256) and
+// Logo art from aimval-logo.svg (512 unit box, every arc centred on 256,256) and
 // aimval-text-logo.svg (640 x 140 box, letters skewed 14 degrees).
 void add_mark(Gdiplus::GraphicsPath& reticle, Gdiplus::GraphicsPath& v_shape) {
     using Gdiplus::PointF;
