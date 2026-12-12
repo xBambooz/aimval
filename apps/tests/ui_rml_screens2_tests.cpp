@@ -584,6 +584,18 @@ TEST_CASE("combat_report_killer_status_names_environment")
     CHECK(aimval::combat_killer_status(report).empty());
 }
 
+TEST_CASE("duel_lobby_portraits_use_the_stock_kayo_image")
+{
+    const auto with_portrait = aimval::duel_portrait_markup(3, "duel-kayo", true);
+    CHECK(with_portrait.find("/ui/hud/portraits/kayo.png") != std::string::npos);
+    CHECK(with_portrait.find("/ui/kayo_colors/") == std::string::npos);
+    CHECK(with_portrait.find("#89CA63") != std::string::npos);
+
+    const auto fallback = aimval::duel_portrait_markup(3, "duel-kayo", false);
+    CHECK(fallback.find("<img") == std::string::npos);
+    CHECK(fallback.find("#89CA63") != std::string::npos);
+}
+
 TEST_CASE("duel_lobby_preview_fallback_omits_img_when_asset_missing")
 {
     const auto fallback = aimval::duel_preview_markup(3, false);
