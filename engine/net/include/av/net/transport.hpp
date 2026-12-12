@@ -26,6 +26,7 @@ using Tick = std::uint64_t;
 using Tag = std::array<char, 16>;
 
 enum class Kind : std::uint8_t {
+    movementReport = 33,
     hello = 1, challenge, connect, welcome, input, snapshot, leave,
     adminHello, adminChallenge, createRoom, roomCreated, lookupRoom, roomStatus,
     sessionStatus, sessionReport, endSession, loadRoomMap, refreshScenes,

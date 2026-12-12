@@ -150,9 +150,10 @@ void MoveQueue::insert(Tick now, const MoveBatch& batch)
     }
 }
 
-sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views)
+sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views, bool* fresh)
 {
     auto& slot = future_[now % future_.size()];
+    if (fresh) *fresh = slot && slot->input.tick == now;
     if (slot && slot->input.tick == now) {
         const auto input = slot->input;
         held_ = input;
