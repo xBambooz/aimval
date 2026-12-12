@@ -964,6 +964,9 @@ TEST_CASE("KAY/O glitched visor sheet stages static O and X cells")
     CHECK(idle.frame_count == 1);
     CHECK(idle.start_frame == 0);
     CHECK(hit.start_frame == 1);
+    // Damage only swaps the O glyph for the X; the visor keeps the idle colors.
+    CHECK(hit.color_a == idle.color_a);
+    CHECK(hit.color_b == idle.color_b);
     CHECK(hit.atlas_path == idle.atlas_path);
     CHECK(find_kayo_face_atlas(root, idle.atlas_path).has_value());
     CHECK(face_frame_index(idle, 12.0) == 0);
