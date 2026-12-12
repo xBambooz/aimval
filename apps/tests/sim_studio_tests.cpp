@@ -262,6 +262,9 @@ TEST_CASE("Creator HUD counts playable waves and groups in numeric playback orde
 TEST_CASE("Creator exports Unicode notes without splitting UTF-8 or surrogate pairs")
 {
     auto drill = load_fixture("range-onebyone");
+    // An imported code keeps the note verbatim; the cut applies to a drill made in Creator.
+    drill.erase("code");
+    drill.erase("shareCode");
     const auto prefix = std::string(159, 'a');
     const std::string accent = "\xc3\xa9";
     const std::string emoji = "\xf0\x9f\x8c\x8e";
