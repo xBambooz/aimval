@@ -371,7 +371,6 @@ struct AbilityView {
     bool isoHandsBusy = false;
     double isoFocusSeconds = 0;
     double isoCastSeconds = 0;
-    std::vector<IsoOrb> isoOrbs;
 };
 
 enum class AbilityWeaponRequest : std::uint8_t { none, bladeStorm, chamberHeadhunter, chamberTourdeForce };
@@ -414,9 +413,21 @@ struct AbilityKill {
     Vec3 position{};
 };
 
+// `eye` and `world` place the Double Tap orb a kill creates during Focus. Without a
+// world the orb sits at the tuning distance on the first fan direction.
 void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_t tick,
                      int kills, std::vector<AbilityEvent>& events,
-                     std::span<const AbilityKill> killed = {});
+                     std::span<const AbilityKill> killed = {}, Vec3 eye = {},
+                     const ProjectileWorld* world = nullptr);
+
+// port: app/site/local/iso-kit.mjs (isoAfterTick orb pop) @c47634e6
+// Pops the nearest Double Tap orb crossed by a shot, refreshes the shield and the full
+// Focus duration, and reports it through `events`. `stopDistance` is the wall distance
+// (or the weapon range) the bullet can reach; a hit bot does not stop the bullet.
+[[nodiscard]] bool ability_iso_orb_hit(AbilityState& state, const AbilityRules& rules,
+                                       std::int64_t tick, Vec3 origin, Vec3 direction,
+                                       double stopDistance,
+                                       std::vector<AbilityEvent>& events);
 
 [[nodiscard]] AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
                                        std::int64_t tick);

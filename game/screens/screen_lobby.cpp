@@ -38,6 +38,23 @@
 namespace aimval {
 namespace {
 
+// Windows exposes the prefers-reduced-motion equivalent. A capture or test can
+// force motion off with AIMVAL_REDUCED_MOTION=1; =0 forces it back on.
+bool lobby_animations_enabled()
+{
+    static const bool enabled = [] {
+        if (const char* value = std::getenv("AIMVAL_REDUCED_MOTION"); value && *value) {
+            return std::string_view(value) == "0";
+        }
+        BOOL allowed = TRUE;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &allowed, 0)) {
+            return allowed != FALSE;
+        }
+        return true;
+    }();
+    return enabled;
+}
+
 // The picker scene art is 1660x1020. Scale it to cover the area right of the fan (screen width
 // minus 260, height minus the 64 px top bar) and crop the overflow at the right and bottom, so
 // it reaches the right edge at any window size without stretching.
@@ -921,10 +938,329 @@ void PlayerScreens::sync_lobby_launch_config()
     menus_.launch_config_ = std::move(cfg);
 }
 
+void PlayerScreens::request_lobby_scene(std::string id)
+{
+    // Only the newest target is kept; rapid hover never grows a queue.
+    lobby_scene_queue_.request(std::move(id));
+}
+
+void PlayerScreens::pump_lobby_scene(double now)
+{
+    // At most one background build runs at a time, so hover storms cannot
+    // spawn a thread per row and A B A cannot write one cache file twice.
+    if (lobby_scene_future_.valid()) {
+        if (lobby_scene_future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        LobbySceneLoad load = lobby_scene_future_.get();
+        if (!lobby_scene_queue_.finish(load.id)) return;
+        if (!lobby_scene_gate_.is_latest(load.request)) {
+            // A reset happened after this build started; prepare it again.
+            lobby_scene_queue_.discard_result();
+            return;
+        }
+        show_lobby_scene(load.id, load.src, now);
+        return;
+    }
+
+    // Returning to the scene already on screen cancels a blend toward another
+    // row and needs no build.
+    const std::string& target = lobby_scene_queue_.wanted_id();
+    if (!target.empty() && target == lobby_scene_shown_) {
+        if (!lobby_scene_next_id_.empty()) {
+            if (auto* next = document_->GetElementById("ml-scene-img-next")) {
+                next->SetProperty("opacity", "0");
+            }
+            if (auto* base = document_->GetElementById("ml-scene-img")) {
+                base->SetProperty("opacity", "1");
+            }
+            lobby_scene_next_id_.clear();
+            lobby_scene_next_src_.clear();
+            lobby_scene_fade_.set(now, 0.0);
+            lobby_scene_queue_.discard_result();
+            update_lobby_caption(lobby_scene_shown_);
+        }
+        return;
+    }
+
+    if (!lobby_scene_queue_.has_work()) return;
+    const std::string id = lobby_scene_queue_.next();
+    if (id.empty()) return;
+    const auto request = lobby_scene_gate_.issue();
+    const fs::path cache = lobby_cache_dir();
+    const fs::path data_root = data_;
+    lobby_scene_future_ = std::async(std::launch::async,
+        [id, request, cache, data_root]() -> LobbySceneLoad {
+            return LobbySceneLoad{id, ensure_picker_scene_png(cache, data_root, id), request};
+        });
+}
+
+void PlayerScreens::show_lobby_scene(std::string id, std::string src, double now)
+{
+    if (src.empty()) return;
+    auto* base = document_->GetElementById("ml-scene-img");
+    auto* next = document_->GetElementById("ml-scene-img-next");
+    if (!base) return;
+    if (lobby_scene_shown_ == id && lobby_scene_next_id_.empty()) return;
+    if (id == lobby_scene_next_id_) return;
+
+    if (lobby_scene_shown_.empty()) {
+        base->SetAttribute("src", "/" + src);
+        fit_scene_image(base);
+        base->SetProperty("visibility", "visible");
+        base->SetProperty("opacity", "1");
+        lobby_scene_shown_ = id;
+    } else {
+        // Finish an in-flight blend on the base layer before starting the next one so
+        // a rapid sequence never leaves the two layers out of sync.
+        if (!lobby_scene_next_id_.empty()) {
+            base->SetAttribute("src", "/" + lobby_scene_next_src_);
+            fit_scene_image(base);
+            base->SetProperty("opacity", "1");
+            lobby_scene_shown_ = lobby_scene_next_id_;
+        }
+        lobby_scene_next_id_ = id;
+        lobby_scene_next_src_ = src;
+        if (next) {
+            next->SetAttribute("src", "/" + src);
+            fit_scene_image(next);
+            next->SetProperty("visibility", "visible");
+            next->SetProperty("opacity", "0");
+        }
+        lobby_scene_fade_.set(now, 0.0);
+        lobby_scene_fade_.retarget(now, 1.0,
+            lobby_motion_enabled_ ? lobby_motion::preview_fade : 0.0,
+            lobby_motion::linear);
+    }
+
+    update_lobby_caption(id);
+}
+
+void PlayerScreens::update_lobby_caption(std::string_view id)
+{
+    const auto items = av::sim::build_lobby_map_picker(
+        lobby_groups_, lobby_by_code_, lobby_playlists_.enabled, lobby_playlists_.count);
+    for (const auto& item : items) {
+        if (item.id != id) continue;
+        set_text(document_, "ml-scene-title", markup(item.label));
+        set_text(document_, "ml-scene-count",
+                 item.isCreate ? std::string("Scenario studio")
+                               : format_count_word(item.count, "drill", "drills"));
+        break;
+    }
+}
+
+void PlayerScreens::start_lobby_picker_close()
+{
+    if (lobby_menu_ != "map" || !lobby_picker_visible_ || lobby_picker_closing_) return;
+    lobby_picker_closing_ = true;
+    lobby_hovered_map_.clear();
+    update_ = true;
+}
+
+void PlayerScreens::lobby_motion_reset()
+{
+    const double now = lobby_motion_now_;
+    for (auto* timer : {&lobby_wipe_, &lobby_caption_, &lobby_scene_fade_, &lobby_stats_fade_,
+                        &lobby_stats_panel_, &lobby_chevron_, &lobby_nav_fade_}) {
+        timer->set(now, 0.0);
+    }
+    for (auto& weight : lobby_band_weights_) weight.set(now, 1.0);
+    lobby_band_weights_.clear();
+    lobby_band_labels_.clear();
+    // Do not destroy a pending build here: its future destructor waits for the
+    // background work and would stall the UI thread. Leave it to the pump; the
+    // cleared queue and reset gate make its result stale.
+    lobby_scene_queue_.reset();
+    lobby_scene_gate_.reset();
+    lobby_scene_shown_.clear();
+    lobby_scene_next_id_.clear();
+    lobby_scene_next_src_.clear();
+    lobby_committed_scene_id_ = "all";
+    lobby_picker_visible_ = false;
+    lobby_picker_closing_ = false;
+    lobby_nav_fade_pending_ = false;
+    lobby_motion_now_ = 0.0;
+}
+
+void PlayerScreens::update_lobby_motion(double now)
+{
+    if (screen_ != Screen::drills || !document_) return;
+    lobby_motion_now_ = now;
+    lobby_motion_enabled_ = lobby_animations_enabled() &&
+                            menus_.settings_.interface_mode != InterfaceMode::performance;
+
+    const bool open = lobby_menu_ == "map";
+    if (open && !lobby_picker_visible_) {
+        // The committed scene is requested on lobby entry so a warm or cold
+        // build can finish before the user opens the picker. Never build it
+        // synchronously here: a cold decode would hold the first wipe frames.
+        lobby_picker_visible_ = true;
+        lobby_picker_closing_ = false;
+        if (lobby_scene_shown_.empty()) request_lobby_scene(lobby_committed_scene_id_);
+        lobby_picker_opened_ = now;
+        lobby_wipe_.set(now, 0.0);
+        lobby_wipe_.retarget(now, 1.0,
+            lobby_motion_enabled_ ? lobby_motion::picker_wipe : 0.0,
+            lobby_motion::wipe_ease);
+        lobby_caption_.set(now, 0.0);
+    }
+    if (lobby_picker_closing_) {
+        // Cancel restores the committed map while the wipe reverses.
+        request_lobby_scene(lobby_committed_scene_id_);
+        lobby_motion::aim(lobby_wipe_, now, 0.0,
+            lobby_motion_enabled_ ? lobby_motion::picker_wipe : 0.0,
+            lobby_motion::wipe_ease);
+        if (!lobby_wipe_.moving(now) && lobby_wipe_.value(now) <= 0.001) {
+            lobby_picker_closing_ = false;
+            lobby_picker_visible_ = false;
+            lobby_menu_.clear();
+            lobby_hovered_map_.clear();
+            update_ = true;
+        }
+    }
+
+    const double wipe = lobby_wipe_.value(now, lobby_motion::wipe_ease);
+    if (auto* picker = document_->GetElementById("ml-picker")) {
+        toggle_hidden(picker, !(open || lobby_picker_visible_));
+        picker->SetClass("es-bg", !lobby_scene_shown_.empty());
+        picker->SetProperty("pointer-events", lobby_picker_closing_ ? "none" : "auto");
+    }
+    if (auto* fan = document_->GetElementById("ml-fan")) {
+        fan->SetProperty("transform",
+            std::format("translateX({:.1f}px)", -480.0 * 1.04 * (1.0 - wipe)));
+    }
+    if (auto* edge = document_->GetElementById("ml-fan-edge")) {
+        edge->SetProperty("visibility", wipe > 0.0 ? "visible" : "hidden");
+        const auto size = document_->GetContext() ? document_->GetContext()->GetDimensions()
+                                                  : Rml::Vector2i{1920, 1080};
+        const double travel = std::max(0.f, static_cast<float>(size.x) - 266.f);
+        edge->SetProperty("transform",
+            std::format("translateX({:.1f}px)", travel * (1.0 - wipe)));
+    }
+
+    if (!lobby_picker_closing_ && open && now - lobby_picker_opened_ >=
+            (lobby_motion_enabled_ ? lobby_motion::caption_delay : 0.0)) {
+        lobby_motion::aim(lobby_caption_, now, 1.0,
+            lobby_motion_enabled_ ? lobby_motion::caption_in : 0.0,
+            lobby_motion::linear);
+    } else if (lobby_picker_closing_) {
+        lobby_motion::aim(lobby_caption_, now, 0.0,
+            lobby_motion_enabled_ ? lobby_motion::caption_out : 0.0,
+            lobby_motion::linear);
+    }
+    if (auto* head = document_->GetElementById("ml-scene-head")) {
+        head->SetProperty("opacity", lobby_scene_shown_.empty() ? "0" :
+            std::format("{:.3f}", lobby_caption_.value(now)));
+    }
+
+    // Row hover and focus expand one strip to 1.6 and let the neighbors absorb the change.
+    if (auto* list = document_->GetElementById("ml-fan-list")) {
+        const int rows = std::min(list->GetNumChildren(), static_cast<int>(lobby_band_labels_.size()));
+        for (int i = 0; i < rows; ++i) {
+            auto* row = list->GetChild(i);
+            if (!row) continue;
+            auto& weight = lobby_band_weights_[i];
+            const double target = lobby_band_labels_[i] == lobby_hovered_map_ ? 1.6 : 1.0;
+            lobby_motion::aim(weight, now, target,
+                lobby_motion_enabled_ ? lobby_motion::band_expand : 0.0,
+                lobby_motion::expand_ease);
+            row->SetProperty("flex", std::format("{:.4f} 1 0", weight.value(now, lobby_motion::expand_ease)));
+        }
+    }
+
+    if (open && !lobby_picker_closing_) {
+        std::string wanted = lobby_committed_scene_id_;
+        if (!lobby_hovered_map_.empty()) {
+            const auto items = av::sim::build_lobby_map_picker(
+                lobby_groups_, lobby_by_code_, lobby_playlists_.enabled, lobby_playlists_.count);
+            for (const auto& item : items) {
+                if (item.label == lobby_hovered_map_) {
+                    wanted = item.id;
+                    break;
+                }
+            }
+        }
+        request_lobby_scene(wanted);
+    }
+
+    // Reap and start the single prepared scene. Only the newest target may
+    // reach the screen; a completion that is no longer wanted is dropped.
+    pump_lobby_scene(now);
+
+    if (auto* base = document_->GetElementById("ml-scene-img")) {
+        if (auto* next = document_->GetElementById("ml-scene-img-next")) {
+            if (!lobby_scene_next_id_.empty()) {
+                const double fade = lobby_scene_fade_.value(now, lobby_motion::linear);
+                next->SetProperty("opacity", std::format("{:.3f}", fade));
+                // Keep the opaque base under the incoming layer to avoid a dark midpoint.
+                if (!lobby_scene_fade_.moving(now)) {
+                    base->SetAttribute("src", "/" + lobby_scene_next_src_);
+                    fit_scene_image(base);
+                    base->SetProperty("visibility", "visible");
+                    base->SetProperty("opacity", "1");
+                    next->SetProperty("opacity", "0");
+                    lobby_scene_shown_ = lobby_scene_next_id_;
+                    lobby_scene_next_id_.clear();
+                    lobby_scene_next_src_.clear();
+                    lobby_scene_fade_.set(now, 0.0);
+                }
+            }
+        }
+    }
+
+    // Weapon picker chevron, 150 ms.
+    lobby_motion::aim(lobby_chevron_, now, lobby_menu_ == "gun" ? 1.0 : 0.0,
+        lobby_motion_enabled_ ? lobby_motion::chevron_turn : 0.0,
+        lobby_motion::expand_ease);
+    if (auto* chev = document_->GetElementById("ml-gun-chev")) {
+        chev->SetProperty("transform",
+            std::format("translateY(-2px) rotate({:.1f}deg)",
+                -135.0 + 180.0 * lobby_chevron_.value(now, lobby_motion::expand_ease)));
+    }
+
+    // Stats shade and panel, 150 ms and 200 ms.
+    lobby_motion::aim(lobby_stats_fade_, now, lobby_stats_open_ ? 1.0 : 0.0,
+        lobby_motion_enabled_ ? lobby_motion::stats_shade : 0.0,
+        lobby_motion::panel_ease);
+    lobby_motion::aim(lobby_stats_panel_, now, lobby_stats_open_ ? 1.0 : 0.0,
+        lobby_motion_enabled_ ? lobby_motion::stats_panel : 0.0,
+        lobby_motion::panel_ease);
+    const double shade = lobby_stats_fade_.value(now, lobby_motion::panel_ease);
+    const double panel = lobby_stats_panel_.value(now, lobby_motion::panel_ease);
+    if (auto* scrim = document_->GetElementById("ml-stats-scrim")) {
+        scrim->SetProperty("opacity", std::format("{:.3f}", shade));
+    }
+    if (auto* pan = document_->GetElementById("ml-stats-pan")) {
+        pan->SetProperty("transform",
+            std::format("translateX({:.1f}px)", 60.0 * (1.0 - panel)));
+    }
+    if (auto* stats = document_->GetElementById("ml-stats")) {
+        if (!lobby_stats_open_ && !lobby_stats_fade_.moving(now) &&
+            !lobby_stats_panel_.moving(now) && shade <= 0.001 && panel <= 0.001) {
+            toggle_hidden(stats, true);
+        }
+    }
+
+    // 120 ms linear panel fade when a map, type, sort or selection mounts new rows.
+    if (lobby_nav_fade_pending_) {
+        lobby_nav_fade_pending_ = false;
+        lobby_nav_fade_.set(now, 0.0);
+        lobby_nav_fade_.retarget(now, 1.0,
+            lobby_motion_enabled_ ? lobby_motion::nav_fade : 0.0,
+            lobby_motion::linear);
+    }
+    if (auto* list = document_->GetElementById("ml-list")) {
+        const double fade = lobby_nav_fade_.value(now, lobby_motion::linear);
+        list->SetProperty("opacity", std::format("{:.3f}", fade));
+    }
+}
+
 void PlayerScreens::fit_lobby_scene()
 {
     // The context is resized after the screen builds, so refit every frame.
     fit_scene_image(document_->GetElementById("ml-scene-img"));
+    fit_scene_image(document_->GetElementById("ml-scene-img-next"));
 }
 
 void PlayerScreens::update_lobby()
@@ -988,6 +1324,10 @@ void PlayerScreens::update_lobby()
             break;
         }
     }
+    lobby_committed_scene_id_ = active_map_id;
+    // Prepare the committed scene on entry and after map changes while the
+    // picker is closed, so opening it never needs a synchronous decode.
+    if (lobby_menu_ != "map") request_lobby_scene(active_map_id);
     if (auto* bimg = document_->GetElementById("ml-banner-img")) {
         bimg->SetAttribute("src", "/" + ensure_banner_png(cache, data_, active_map_id));
     }
@@ -1106,36 +1446,24 @@ void PlayerScreens::update_lobby()
         }
     }
 
-    // Slanted Map Picker Overlay
-    auto* picker_el = document_->GetElementById("ml-picker");
-    toggle_hidden(picker_el, lobby_menu_ != "map");
+    // Slanted Map Picker Overlay. Visibility, wipe, preview and caption motion live in
+    // update_lobby_motion so update_content does not restart them.
     if (lobby_menu_ == "map") {
         std::string fan_rml;
         const int total_rows = static_cast<int>(picker_items.size());
-        std::string preview_id = "all";
-        std::string preview_name = "All maps";
-        int preview_count = static_cast<int>(lobby_groups_.size());
-        const std::string target_label = lobby_hovered_map_.empty()
-            ? (lobby_picks_.map.empty() ? std::string("All maps") : lobby_picks_.map)
-            : lobby_hovered_map_;
+        lobby_band_labels_.clear();
 
         for (int i = 0; i < total_rows; ++i) {
             const auto& item = picker_items[i];
             const bool is_selected = item.isCreate
                 ? false
                 : ((lobby_picks_.map.empty() && item.id == "all") || lobby_picks_.map == item.label);
-            const bool is_hover = (target_label == item.label) ||
-                                  (item.isCreate && target_label == "Create");
-            if (is_hover) {
-                preview_id = item.id;
-                preview_name = item.label;
-                preview_count = item.count;
-            }
+            lobby_band_labels_.push_back(item.label);
             const std::string act = item.isCreate ? "ml-create" : "ml-map";
             const std::string val = item.isCreate ? std::string("create")
                                                   : (item.id == "all" ? std::string{} : item.label);
             const std::string strip_src = ensure_picker_strip_png(
-                cache, data_, item.id, i, total_rows, is_selected || is_hover);
+                cache, data_, item.id, i, total_rows, is_selected);
             const std::string ico_src = ensure_map_icon_png(
                 cache, data_, item.id, item.isCreate || is_selected);
             const std::string count_html = item.isCreate
@@ -1156,17 +1484,22 @@ void PlayerScreens::update_lobby()
         if (auto* hbg = document_->GetElementById("ml-fan-head-bg")) {
             hbg->SetAttribute("src", "/" + ensure_picker_head_png(cache));
         }
-        if (auto* simg = document_->GetElementById("ml-scene-img")) {
-            simg->SetAttribute("src", "/" + ensure_picker_scene_png(cache, data_, preview_id));
-            fit_scene_image(simg);
-        }
         if (auto* edge = document_->GetElementById("ml-fan-edge")) {
             edge->SetAttribute("src", "/" + ensure_picker_slash_png(cache));
         }
-        set_text(document_, "ml-scene-title", markup(preview_name));
-        set_text(document_, "ml-scene-count",
-                 preview_id == "create" ? std::string("Scenario studio")
-                                        : format_count_word(preview_count, "drill", "drills"));
+        if (lobby_band_weights_.size() != lobby_band_labels_.size()) {
+            lobby_band_weights_.resize(lobby_band_labels_.size());
+            for (auto& weight : lobby_band_weights_) weight.set(lobby_motion_now_, 1.0);
+        }
+        if (auto* list = document_->GetElementById("ml-fan-list")) {
+            const int rows = list->GetNumChildren();
+            for (int i = 0; i < rows; ++i) {
+                if (auto* child = list->GetChild(i)) {
+                    child->AddEventListener("focus", this);
+                    child->AddEventListener("blur", this);
+                }
+            }
+        }
     }
 
     update_playlists();
@@ -1397,11 +1730,13 @@ void PlayerScreens::update_lobby()
                 : std::string("Start weapon");
             gun_btn->SetInnerRML(std::format(
                 "{}<div class='ml-step-txt'><span class='ml-step-val {}'>{}</span>"
-                "<span class='ml-step-cap es-muted'>{}</span></div>",
+                "<span class='ml-step-cap es-muted'>{}</span></div>"
+                "<img id='ml-gun-chev' src='/{}' class='ml-gun-chev'/>",
                 ico_tag,
                 lobby_menu_ == "gun" ? "es-red" : "es-text",
                 av::sim::lobby_weapon_name(held),
-                sec_cap));
+                sec_cap,
+                ensure_tool_icon_png(cache, "chev-down")));
         }
     }
     if (gun_pop) {
@@ -1505,9 +1840,12 @@ void PlayerScreens::update_lobby()
         go_ic->SetAttribute("src", "/" + ensure_tool_icon_png(cache, "go"));
     }
 
-    // Stats Drawer
+    // Stats Drawer. Keep it mounted until both the shade and panel motions end.
     auto* stats_el = document_->GetElementById("ml-stats");
-    toggle_hidden(stats_el, !lobby_stats_open_);
+    const bool stats_moving =
+        lobby_stats_fade_.moving(lobby_motion_now_) || lobby_stats_fade_.value(lobby_motion_now_) > 0.001 ||
+        lobby_stats_panel_.moving(lobby_motion_now_) || lobby_stats_panel_.value(lobby_motion_now_) > 0.001;
+    toggle_hidden(stats_el, !lobby_stats_open_ && !stats_moving);
     if (lobby_stats_open_) {
         // port: app/match-lobby.js runsOf and stats @91eb5be: every run oldest first, the chart
         // shows the last 20 and Best is taken over all runs.
@@ -1594,7 +1932,21 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
     if (handle_playlist_action(action, element)) return true;
 
     if (action == "ml-toggle-map") {
-        lobby_menu_ = (lobby_menu_ == "map") ? "" : "map";
+        if (lobby_menu_ == "map" && lobby_picker_closing_) {
+            // Rapid reversal reopens from the displayed wipe progress.
+            lobby_picker_closing_ = false;
+            lobby_motion::aim(lobby_wipe_, lobby_motion_now_, 1.0,
+                lobby_motion_enabled_ ? lobby_motion::picker_wipe : 0.0,
+                lobby_motion::wipe_ease);
+            return true;
+        }
+        if (lobby_menu_ == "map") {
+            start_lobby_picker_close();
+            Menus::configure_lobby_capture({});
+            return true;
+        }
+        lobby_menu_ = "map";
+        lobby_picker_closing_ = false;
         lobby_hovered_map_.clear();
         Menus::configure_lobby_capture({});
         return true;
@@ -1623,7 +1975,8 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
         if (const auto it = lobby_picks_.at.find(lobby_picks_.map); it != lobby_picks_.at.end()) {
             lobby_picks_.sel = it->second;
         }
-        lobby_menu_.clear();
+        start_lobby_picker_close();
+        lobby_nav_fade_pending_ = true;
         av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
         return true;
     }
@@ -1636,6 +1989,7 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
     if (action == "ml-type") {
         lobby_picks_.type = val;
         lobby_menu_.clear();
+        lobby_nav_fade_pending_ = true;
         av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
         return true;
     }
@@ -1643,17 +1997,20 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
         lobby_picks_.sort = val;
         lobby_picks_.only.clear();
         lobby_menu_.clear();
+        lobby_nav_fade_pending_ = true;
         av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
         return true;
     }
     if (action == "ml-only") {
         lobby_picks_.only = (lobby_picks_.only == val) ? "" : val;
         lobby_menu_.clear();
+        lobby_nav_fade_pending_ = true;
         av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
         return true;
     }
     if (action == "ml-search-clear") {
         lobby_search_.clear();
+        lobby_nav_fade_pending_ = true;
         if (auto* inp = dynamic_cast<Rml::ElementFormControlInput*>(document_->GetElementById("ml-search-input"))) {
             inp->SetValue("");
         }
@@ -1664,6 +2021,7 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
         lobby_picks_.at[lobby_picks_.map] = val;
         lobby_renaming_ = false;
         lobby_menu_.clear();
+        lobby_nav_fade_pending_ = true;
         av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
         return true;
     }
@@ -1824,6 +2182,7 @@ bool PlayerScreens::handle_lobby_input(Rml::Element* element, bool commit_or_ent
         auto* inp = dynamic_cast<Rml::ElementFormControl*>(element);
         if (!inp) return false;
         lobby_search_ = inp->GetValue();
+        lobby_nav_fade_pending_ = true;
         update_ = true;
         return true;
     }
@@ -1880,27 +2239,7 @@ bool PlayerScreens::handle_lobby_keydown(Rml::Event& event)
     const auto key = static_cast<Rml::Input::KeyIdentifier>(
         event.GetParameter("key_identifier", 0));
     if (key == Rml::Input::KI_ESCAPE) {
-        if (lobby_renaming_) {
-            lobby_renaming_ = false;
-            update_ = true;
-            event.StopPropagation();
-            return true;
-        }
-        if (lobby_stats_open_) {
-            lobby_stats_open_ = false;
-            update_ = true;
-            event.StopPropagation();
-            return true;
-        }
-        if (lobby_duels_open_) {
-            lobby_duels_open_ = false;
-            update_ = true;
-            event.StopPropagation();
-            return true;
-        }
-        if (!lobby_menu_.empty()) {
-            lobby_menu_.clear();
-            update_ = true;
+        if (dismiss_lobby_overlay()) {
             event.StopPropagation();
             return true;
         }
@@ -1908,33 +2247,49 @@ bool PlayerScreens::handle_lobby_keydown(Rml::Event& event)
     return false;
 }
 
+// Escape closes the innermost lobby overlay. Called both from the RmlUi key
+// event and from the window-level escape path, which consumes Escape before
+// RmlUi sees it.
+bool PlayerScreens::dismiss_lobby_overlay()
+{
+    if (screen_ != Screen::drills) return false;
+    if (lobby_renaming_) {
+        lobby_renaming_ = false;
+        update_ = true;
+        return true;
+    }
+    if (lobby_stats_open_) {
+        lobby_stats_open_ = false;
+        update_ = true;
+        return true;
+    }
+    if (lobby_duels_open_) {
+        lobby_duels_open_ = false;
+        update_ = true;
+        return true;
+    }
+    if (lobby_menu_ == "map") {
+        start_lobby_picker_close();
+        update_ = true;
+        return true;
+    }
+    if (!lobby_menu_.empty()) {
+        lobby_menu_.clear();
+        update_ = true;
+        return true;
+    }
+    return false;
+}
+
+
 void PlayerScreens::handle_lobby_hover(Rml::Element* element)
 {
-    if (screen_ != Screen::drills || lobby_menu_ != "map" || !element) {
+    if (screen_ != Screen::drills || lobby_menu_ != "map" || lobby_picker_closing_ || !element) {
         return;
     }
     for (auto* el = element; el; el = el->GetParentNode()) {
         if (el->HasAttribute("data-preview-map")) {
-            const std::string label = el->GetAttribute<Rml::String>("data-preview-map", {});
-            if (label != lobby_hovered_map_) {
-                lobby_hovered_map_ = label;
-                const fs::path cache = lobby_cache_dir();
-                const auto items = av::sim::build_lobby_map_picker(
-                    lobby_groups_, lobby_by_code_, lobby_playlists_.enabled, lobby_playlists_.count);
-                for (const auto& item : items) {
-                    if (item.label == label || (item.isCreate && label == "Create")) {
-                        if (auto* simg = document_->GetElementById("ml-scene-img")) {
-                            simg->SetAttribute("src", "/" + ensure_picker_scene_png(cache, data_, item.id));
-                            fit_scene_image(simg);
-                        }
-                        set_text(document_, "ml-scene-title", markup(item.label));
-                        set_text(document_, "ml-scene-count",
-                                 item.id == "create" ? std::string("Scenario studio")
-                                                     : format_count_word(item.count, "drill", "drills"));
-                        break;
-                    }
-                }
-            }
+            lobby_hovered_map_ = el->GetAttribute<Rml::String>("data-preview-map", {});
             return;
         }
     }

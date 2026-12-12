@@ -52,7 +52,14 @@ namespace aimval {
     int total_rows,
     bool active);
 
-// Renders the full-stage picker scene backdrop (1440x1016): map cover + agent portrait + bottom gradient.
+// Upstream agent table entry for a map (empty when the map has no figure).
+[[nodiscard]] std::string picker_agent_name(std::string_view map_id);
+
+// Cache file name for a picker scene. The input hash covers the layout revision
+// and the source map and agent art so stale composites are rebuilt.
+[[nodiscard]] std::string picker_scene_cache_name(std::string_view map_id, std::uint64_t input_hash);
+
+// Renders the full-stage picker scene backdrop (1660x1020): map cover + agent portrait + bottom gradient.
 [[nodiscard]] std::string ensure_picker_scene_png(
     const std::filesystem::path& cache_dir,
     const std::filesystem::path& data_root,

@@ -1,6 +1,8 @@
 #include "player_screens.hpp"
 #include "duel_preview.hpp"
+#include "loading_motion.hpp"
 
+#include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/net/map_assets.hpp"
@@ -22,7 +24,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <stdexcept>
@@ -514,10 +518,49 @@ void PlayerScreens::update_loading()
                             i + 1, t(steps[i]));
     }
     set_text(document_, "loading-steps", list);
+}
+
+// The frame loop owns progress. Only the decorative motion uses wall time.
+void PlayerScreens::tick_loading_motion()
+{
+    const bool motion = [] {
+        if (const char* forced = std::getenv("AIMVAL_REDUCED_MOTION"); forced && *forced) {
+            return false;
+        }
+        BOOL enabled = TRUE;
+        if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) {
+            enabled = TRUE;
+        }
+        return enabled != FALSE;
+    }();
+    const auto now = std::chrono::steady_clock::now();
+
+    const bool room = screen_ == Screen::connecting;
+    const std::string destination =
+        std::string(room ? "room:" : "local:") + menus_.connecting_map;
+    if (!loading_motion_started_ || destination != loading_destination_) {
+        loading_motion_started_ = true;
+        loading_destination_ = destination;
+        loading_started_at_ = now;
+    }
+
+    // Wall clock, as the upstream CSS animation: a frame long after the previous
+    // present skips ahead instead of freezing the segment between draws.
+    const float elapsed =
+        std::chrono::duration<float>(now - loading_started_at_).count();
+
+    const float target = menus_.loading_fill >= 0.f ? menus_.loading_fill * 100.f : -1.f;
+    if (auto* track = document_->GetElementById("loading-track")) {
+        track->SetClass("is-unknown", target < 0.f);
+    }
     if (auto* fill = document_->GetElementById("loading-fill")) {
-        const float value = menus_.loading_fill >= 0 ? menus_.loading_fill
-                                                     : (step + .5f) / count;
-        fill->SetProperty("width", std::format("{:.0f}%", std::clamp(value, 0.f, 1.f) * 100));
+        fill->SetProperty("width", std::format("{:.2f}%", std::clamp(target, 0.f, 100.f)));
+    }
+    if (auto* sweep = document_->GetElementById("loading-sweep")) {
+        // The first frame is often the only one presented while map work owns the
+        // device, so start half a period in with the segment already on the track.
+        sweep->SetProperty("transform", std::format("translateX({:.1f}%)",
+            aimval::loading::sweep_percent(elapsed + 0.55f, motion)));
     }
 }
 
@@ -1019,6 +1062,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     auto& context = ui_.context();
     if (!document_ || screen != screen_) {
+        if (screen_ == Screen::drills && screen != Screen::drills) {
+            lobby_motion_reset();
+        }
         close_import_wizard();
         creator_fly_keys_ = 0;
         creator_fly_last_ = {};
@@ -1071,6 +1117,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
         if (screen == Screen::drills) {
             document_->AddEventListener("mouseover", this);
+            document_->AddEventListener("mouseout", this);
+            document_->AddEventListener("focus", this);
+            document_->AddEventListener("blur", this);
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("dragend", this);
         }
@@ -1080,6 +1129,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             }
         }
         document_->Show();
+        if (screen == Screen::loading || screen == Screen::connecting) {
+            loading_motion_started_ = false;
+            loading_destination_.clear();
+            loading_started_at_ = {};
+        }
         document_->SetClass("es-ui-performance",
                             menus_.settings_.interface_mode == InterfaceMode::performance);
         if (screen == Screen::agent_picker) {
@@ -1093,6 +1147,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
         update_ = true;
         error_.clear();
+        if (screen == Screen::drills) {
+            lobby_nav_fade_pending_ = true;
+        }
     }
     if (escape && import_.document) {
         close_import_wizard();
@@ -1123,7 +1180,13 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
-    if (screen == Screen::drills) fit_lobby_scene();
+    if (screen == Screen::loading || screen == Screen::connecting) {
+        tick_loading_motion();
+    } else if (screen == Screen::drills) {
+        // RmlUi still has the previous render timestamp during content preparation.
+        update_lobby_motion(av::monotonic_ns() / 1e9);
+        fit_lobby_scene();
+    }
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
     if (!import_startup_done_ && screen == Screen::drills &&
@@ -1182,6 +1245,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             if (!menus_.connecting) menus_.set_screen(Screen::creator);
         } else if (screen == Screen::settings) {
             menus_.return_from_settings();
+        } else if (screen == Screen::drills) {
+            dismiss_lobby_overlay();
         }
     }
     if (screen == Screen::match_overlay) {
@@ -1271,6 +1336,23 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
             hover_buy(event.GetTargetElement());
         } else {
             handle_lobby_hover(event.GetTargetElement());
+        }
+        return;
+    }
+    if (event.GetId() == Rml::EventId::Focus || event.GetId() == Rml::EventId::Blur ||
+        event.GetId() == Rml::EventId::Mouseout) {
+        if (screen_ == Screen::drills) {
+            auto* target = event.GetTargetElement();
+            if (event.GetId() == Rml::EventId::Focus) {
+                handle_lobby_hover(target);
+            } else if (target) {
+                for (auto* el = target; el; el = el->GetParentNode()) {
+                    if (!el->HasAttribute("data-preview-map")) continue;
+                    const std::string label = el->GetAttribute<Rml::String>("data-preview-map", {});
+                    if (label == lobby_hovered_map_) lobby_hovered_map_.clear();
+                    break;
+                }
+            }
         }
         return;
     }
