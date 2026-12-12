@@ -201,6 +201,21 @@ std::string collapse_space(std::string_view value)
     return out;
 }
 
+// Upstream limits notes to 160 UTF-16 code units. Keep a whole Unicode
+// character at the boundary so the exported JSON always remains valid UTF-8.
+std::string note_prefix(const std::string& note)
+{
+    std::size_t units = 0;
+    std::size_t end = 0;
+    for (; end < note.size(); ++end) {
+        const auto byte = static_cast<unsigned char>(note[end]);
+        if ((byte & 0xc0) == 0x80) continue;
+        units += byte >= 0xf0 ? 2 : 1;
+        if (units > 160) break;
+    }
+    return note.substr(0, end);
+}
+
 std::vector<const json*> bot_items(const json& drill)
 {
     std::vector<const json*> bots;
@@ -212,9 +227,78 @@ std::vector<const json*> bot_items(const json& drill)
     return bots;
 }
 
-std::string dot_size_from_radius(double radius)
+// A compiled wave contains one plan per playable group per play. Reassemble
+// that sequence into editable groups, referring to the freshly imported IDs.
+json import_waves(const json& source, const std::map<std::string, std::size_t>& members,
+    StudioDrill& drill)
 {
-    return radius < 0.15 ? "small" : radius > 0.26 ? "large" : "medium";
+    if (text(source, "order", "sequence") != "sequence" || !source.contains("plans")
+        || !source["plans"].is_array() || source["plans"].empty()) {
+        throw std::runtime_error("Creator import: expected a sequential wave plan");
+    }
+    const auto& plans = source["plans"];
+    const double repetitions = number(source, "count", static_cast<double>(plans.size()));
+    if (repetitions != 0.0 && repetitions != static_cast<double>(plans.size())) {
+        throw std::runtime_error("Creator import: partial wave cycles cannot be edited");
+    }
+    const double pause = number_in(plans.front(), "gap", 2.0);
+    json settings{{"first", number_in(source, "first", 1.0)}, {"pause", pause},
+        {"hp", flag(source, "hp", true)}, {"ammo", flag(source, "ammo", true)},
+        {"repeat", repetitions == 0.0}, {"waves", json::array()}};
+    if (source.contains("hpAmount")) settings["hpAmount"] = source["hpAmount"];
+    auto& waves = settings["waves"];
+    std::size_t row = 0;
+    while (row < plans.size()) {
+        const auto& first = plans[row];
+        const int plays = first.at("pls").get<int>();
+        const auto count = first.at("gs").get<std::size_t>();
+        if (plays < 1 || plays > 5 || !count || count > (plans.size() - row) / plays) {
+            throw std::runtime_error("Creator import: incomplete wave");
+        }
+        auto name = text(first, "name");
+        const auto suffix = name.rfind(" \xc2\xb7 group ");
+        if (suffix != std::string::npos) name.resize(suffix);
+        if (plays > 1) {
+            const auto play = " (play 1/" + std::to_string(plays) + ")";
+            if (name.ends_with(play)) name.resize(name.size() - play.size());
+        }
+        json groups = json::array();
+        for (int p = 0; p < plays; ++p) {
+            for (std::size_t g = 0; g < count; ++g) {
+                const auto& step = plans[row + p * count + g];
+                const auto& entries = step.at("bots");
+                if (step.at("w") != waves.size() + 1 || step.at("pl") != p + 1
+                    || step.at("g") != g + 1 || step.at("gs") != count || step.at("pls") != plays
+                    || !entries.is_array() || entries.empty() || entries != plans[row + g].at("bots")) {
+                    throw std::runtime_error("Creator import: inconsistent wave groups or plays");
+                }
+                const double gap = number_in(step, "gap", 0.0);
+                if (g > 0 && !settings.contains("groupPause")) settings["groupPause"] = gap;
+                if (gap != (g == 0 ? pause : settings.at("groupPause").get<double>())) {
+                    throw std::runtime_error("Creator import: variable wave gaps cannot be edited");
+                }
+                if (p != 0) continue; // later plays reuse the same group
+                json bots = json::array();
+                for (const auto& entry : entries) {
+                    const auto found = members.find(text(entry, "d"));
+                    if (found == members.end()) {
+                        throw std::runtime_error("Creator import: missing wave bot");
+                    }
+                    auto& bot = drill["items"][found->second];
+                    if (flag(entry, "first", false) && !text(bot, "tradeOf").empty()) {
+                        bot["tradeStart"] = true;
+                    }
+                    bots.push_back({{"bot", bot.at("id")}, {"at", number_in(entry, "at", 0.0)}});
+                }
+                groups.push_back({{"id", studio_new_id("group")}, {"bots", std::move(bots)}});
+            }
+        }
+        waves.push_back({{"id", studio_new_id("wave")}, {"name", name},
+            {"plays", plays}, {"groups", std::move(groups)}});
+        row += plays * count;
+    }
+    if (!settings.contains("groupPause")) settings["groupPause"] = 0.5;
+    return settings;
 }
 
 struct BotGroup {
@@ -549,7 +633,7 @@ nlohmann::json export_scenario_impl(const StudioDrill& source, std::uint64_t see
         if (imported_code || generated) {
             description = note;
         } else {
-            description = note.substr(0, 160) + " " + summary;
+            description = note_prefix(note) + " " + summary;
         }
     } else {
         description = summary;
@@ -844,9 +928,21 @@ StudioDrill import_drill_impl(const DrillFile& file)
         }
         return nullptr;
     };
+    const auto target_zone = [](const SceneActor& actor) {
+        return actor.name.starts_with("Targets") && !actor.dotBody.value_or(false);
+    };
+    const auto dot_actor = [&](const SceneActor& actor) {
+        // Workshop authors can rename a Dot and older scenes lack dotBody.
+        // Target zones are also spheres but have their own Creator item type.
+        return actor.body.shape == BodyShape::sphere && !target_zone(actor);
+    };
+    const auto editable_route = [&](const SceneActor* actor, const json& route) {
+        if (!actor || target_zone(*actor)) return false;
+        return actor->body.shape == BodyShape::humanoid
+            || (dot_actor(*actor) && route.contains("at") && route["at"].is_object());
+    };
     const auto make_bot = [&](const SceneActor& actor, const json& at) -> json {
-        const bool dot = actor.body.shape == BodyShape::sphere
-            && actor.name.starts_with("Dot");
+        const bool dot = dot_actor(actor);
         std::string move = "still";
         if (actor.name.starts_with("Strafer")) {
             move = "strafe";
@@ -897,7 +993,11 @@ StudioDrill import_drill_impl(const DrillFile& file)
             bot["crouchGapMax"] = actor.studioCrouch->interval.max;
         }
         if (dot) {
-            bot["dotSize"] = dot_size_from_radius(actor.body.radius.value_or(0.2));
+            const auto radius = actor.body.radius.value_or(0.2);
+            bot["dotSize"] = dot_size_from_radius(radius);
+            if (radius != 0.12 && radius != 0.2 && radius != 0.32) {
+                bot["dotRadius"] = radius;
+            }
             bot["dotHeight"] = std::max(0.2, at.value("y", 0.0) - at.value("floor", 0.0));
             const auto color = to_lower(actor.color);
             const bool hex = color.size() == 7 && color.front() == '#'
@@ -1273,9 +1373,12 @@ StudioDrill import_drill_impl(const DrillFile& file)
 
     const auto route_at = [&](const json& route, const SceneActor& actor) {
         if (route.contains("at") && route["at"].is_object()) {
+            // The compiled center already includes lift_dots(). Use the same
+            // minimum lift as area spawners to avoid drifting up on each import.
+            const auto center = number(route["at"], "y", 0.0);
+            const auto feet = dot_actor(actor) ? round2(center - 0.2) : center;
             return json{{"x", number(route["at"], "x", 0.0)},
-                {"y", number(route["at"], "y", 0.0)}, {"z", number(route["at"], "z", 0.0)},
-                {"floor", number(route["at"], "y", 0.0)}};
+                {"y", feet}, {"z", number(route["at"], "z", 0.0)}, {"floor", feet}};
         }
         if (const auto cover = cross_cover(actor)) {
             return json{{"x", cover->cover.x}, {"y", cover->cover.y}, {"z", cover->cover.z},
@@ -1298,6 +1401,7 @@ StudioDrill import_drill_impl(const DrillFile& file)
 
     // Actors a spawner or dispatcher owns, so a trade can find the bot it waits for.
     std::map<std::string, std::string> actor_bot;
+    std::map<std::string, std::size_t> wave_bots;
     std::vector<json> trade_waiting;
 
     auto add_bot = [&](json bot, const std::vector<const SceneActor*>& members) {
@@ -1314,7 +1418,7 @@ StudioDrill import_drill_impl(const DrillFile& file)
         if (!actor) {
             continue;
         }
-        if (actor->name.starts_with("Targets")) {
+        if (target_zone(*actor)) {
             const auto radius = actor->body.radius.value_or(actor->body.headSize);
             json targets = new_targets(ScenePoint{spawner.position.x, spawner.position.y,
                 spawner.position.z});
@@ -1332,12 +1436,20 @@ StudioDrill import_drill_impl(const DrillFile& file)
         // the bot). A copycat's spawner keeps the recording's own height, so its
         // position is the bot's y and subtracting 0.3 there moved every track up
         // one 0.3 m step per pass.
-        const bool dot = actor->body.shape == BodyShape::sphere && actor->name.starts_with("Dot");
+        const bool dot = dot_actor(*actor);
         const double feet = round2(spawner.position.y
             - (dot ? 0.2 : spawner.groundSnap.value_or(true) ? 0.3 : 0.0));
         const json at = json{{"x", spawner.position.x}, {"y", feet},
             {"z", spawner.position.z}, {"floor", feet}};
         json bot = make_bot(*actor, at);
+        if (dot) {
+            // new_dot defaults to respawning. A one-shot Workshop sphere may
+            // omit the respawn behavior entirely.
+            const auto* behavior = behavior_named(*actor, "respawn");
+            const auto* respawn = behavior ? behavior->as<RespawnBehavior>() : nullptr;
+            bot["back"] = respawn && respawn->respawns();
+            if (respawn && respawn->respawns()) bot["backAfter"] = respawn->delay.min;
+        }
         // The compiler clamps a spawner's delay to 0.05 s (drill.js 1358), so an
         // imported 0.05 is the Creator default 0; keep it 0 on both passes.
         const double delay = spawner.spawnDelay.min;
@@ -1374,26 +1486,31 @@ StudioDrill import_drill_impl(const DrillFile& file)
             if (!dispatcher.contains("routes") || !dispatcher["routes"].is_array()) {
                 continue;
             }
-            if (flag(dispatcher, "wave", false) || has(dispatcher, "tradeD")) {
-                throw std::runtime_error(
-                    "Creator import: wave dispatchers are not represented yet");
+            const bool wave = flag(dispatcher, "wave", false);
+            if (!wave && has(dispatcher, "tradeD")) {
+                throw std::runtime_error("Creator import: a wave trade needs a wave dispatcher");
             }
             std::vector<const SceneActor*> actors;
             std::set<std::string> names;
             for (const auto& route : dispatcher["routes"]) {
                 const SceneActor* actor = actor_by_id(text(route, "templateId"));
-                if (!actor || actor->body.shape != BodyShape::humanoid
-                    || actor->name.starts_with("Targets")) {
+                if (!editable_route(actor, route)) {
                     continue;
                 }
                 actors.push_back(actor);
                 names.insert(actor->name);
+            }
+            if (wave && (actors.empty() || actors.size() != dispatcher["routes"].size())) {
+                throw std::runtime_error("Creator import: missing or unsupported wave actor");
             }
             if (actors.empty()) {
                 continue;
             }
             const bool is_shared = text(dispatcher, "name") == "One at a time";
             const bool per_bot = names.size() == 1;
+            if (wave && (!per_bot || is_shared)) {
+                throw std::runtime_error("Creator import: expected one bot per wave dispatcher");
+            }
             if (is_shared && per_bot) {
                 if (shared) {
                     throw std::runtime_error(
@@ -1417,8 +1534,7 @@ StudioDrill import_drill_impl(const DrillFile& file)
                 shared = &dispatcher;
                 for (const auto& route : dispatcher["routes"]) {
                     const SceneActor* actor = actor_by_id(text(route, "templateId"));
-                    if (!actor || actor->body.shape != BodyShape::humanoid
-                        || actor->name.starts_with("Targets")) {
+                    if (!editable_route(actor, route)) {
                         continue;
                     }
                     json bot = make_bot(*actor, route_at(route, *actor));
@@ -1636,6 +1752,9 @@ StudioDrill import_drill_impl(const DrillFile& file)
                 }
             }
             const auto index = add_bot(std::move(bot), actors);
+            if (wave && !wave_bots.emplace(text(dispatcher, "id"), index).second) {
+                throw std::runtime_error("Creator import: duplicate wave dispatcher");
+            }
             if (dispatcher.contains("afterKill") && dispatcher["afterKill"].is_array()
                 && !dispatcher["afterKill"].empty()) {
                 json waiting{{"index", index}, {"after", dispatcher["afterKill"]}};
@@ -1682,7 +1801,13 @@ StudioDrill import_drill_impl(const DrillFile& file)
         }
     }
 
-    if (shared != nullptr) {
+    if (!wave_bots.empty() || file.doc.extras.contains("waves")) {
+        if (shared || wave_bots.empty() || !file.doc.extras.contains("waves")) {
+            throw std::runtime_error("Creator import: missing or conflicting wave plan");
+        }
+        round["order"] = "waves";
+        round["waves"] = import_waves(file.doc.extras.at("waves"), wave_bots, drill);
+    } else if (shared != nullptr) {
         round["order"] = text(*shared, "order") == "sequence" ? "inOrder" : "random";
         round["atOnce"] = std::max(1L, static_cast<long>(number(*shared, "maxAlive", 1.0)));
         if (shared->contains("interval") && (*shared)["interval"].is_array()
@@ -1752,6 +1877,9 @@ StudioDrill import_creator_draft(const nlohmann::json& draft)
         drill["start"] = nlohmann::json{{"x", 0}, {"y", 0}, {"z", 8}, {"facing", 0}};
     }
     normalize(drill);
+    if (studio_detail::text(drill["round"], "order") == "waves") {
+        enable_waves(drill);
+    }
     return drill;
 }
 
