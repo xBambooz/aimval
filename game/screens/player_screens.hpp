@@ -225,7 +225,7 @@ private:
     std::string lobby_hovered_map_;
     bool lobby_full_map_{};
     bool lobby_stats_open_{};
-    bool lobby_duels_open_{};
+    bool lobby_duels_open_{true};
     bool lobby_renaming_{};
     bool lobby_state_loaded_{};
     bool lobby_picker_on_show_{};
