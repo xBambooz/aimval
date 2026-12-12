@@ -58,6 +58,8 @@ enum class HudPortraitKind : std::uint8_t { none, jett, neon, chamber, reyna, ka
 struct HudPortrait {
     HudPortraitKind kind{HudPortraitKind::none};
     bool alive{true};
+    // 0..7 Vulcan KAY/O portrait, -1 for the stock agent portrait.
+    int color{-1};
 };
 
 [[nodiscard]] constexpr HudPortraitKind portrait_for_agent(av::sim::AgentId agent) noexcept
@@ -238,7 +240,7 @@ private:
                       const IngameHudData&, float scale);
     void draw_killfeed(ImDrawList*, ImFont*, const IngameHudData&, unsigned width, unsigned height,
                        float scale);
-    const Sprite* killfeed_portrait(const std::string& agent);
+    const Sprite* killfeed_portrait(const std::string& agent, int color);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::filesystem::path root_;
@@ -276,6 +278,8 @@ private:
     Sprite armor_icon_;
     // Indexed by HudPortraitKind: 0=jett, 1=neon, 2=chamber, 3=reyna, 4=kayo, 5=bot, 6=iso.
     std::array<Sprite, 8> portraits_;
+    // Vulcan/glitched KAY/O portrait per picked color (ui/kayo_colors/kayo_<n>.png).
+    std::array<Sprite, 8> kayo_colors_;
     Sprite weapon_ornament_;
     Sprite killfeed_point_, killfeed_headshot_, killfeed_wallpen_, killfeed_me_border_, killfeed_gradient_;
     std::unordered_map<std::string, Sprite> killfeed_portraits_;

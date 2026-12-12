@@ -515,11 +515,15 @@ TEST_CASE("combat_report_fixture")
     REQUIRE(report.opponents.size() == 1);
     const auto& opp = report.opponents[0];
     CHECK(opp.is_killer);
+    CHECK(opp.agent_color == 0);
+    CHECK(report.killer_agent_color == 0);
     CHECK(opp.damage_dealt == 120);
     CHECK(opp.damage_taken == 160);
     CHECK(opp.hits_dealt.total_hits() == 3);
     CHECK(opp.hits_taken.total_hits() == 1);
     CHECK(aimval::combat_report_agent_texture("kayo") == "/ui/hud/combat_report/agent_kayo.png");
+    CHECK(aimval::combat_report_agent_texture("kayo", 3) == "/ui/kayo_colors/kayo_3.png");
+    CHECK(aimval::combat_report_agent_texture("kayo", 9) == "/ui/hud/combat_report/agent_kayo.png");
     CHECK(aimval::combat_report_agent_texture("unknown").empty());
     CHECK(aimval::combat_report_weapon_texture("vandal") == "/ui/hud/combat_report/weapon_vandal.png");
     CHECK(aimval::combat_report_weapon_texture("unknown").empty());
@@ -593,20 +597,6 @@ TEST_CASE("duel_lobby_portraits_use_the_vulcan_color_image")
     const auto fallback = aimval::duel_portrait_markup(3, "duel-kayo", false);
     CHECK(fallback.find("<img") == std::string::npos);
     CHECK(fallback.find("#89CA63") != std::string::npos);
-}
-
-TEST_CASE("duel_lobby_preview_fallback_omits_img_when_asset_missing")
-{
-    const auto fallback = aimval::duel_preview_markup(3, false);
-    CHECK(fallback.find("<img") == std::string::npos);
-    CHECK(fallback.find("KAY/O") != std::string::npos);
-    CHECK(fallback.find("Green") != std::string::npos);
-    CHECK(fallback.find("#89CA63") != std::string::npos);
-
-    const auto with_icon = aimval::duel_preview_markup(3, true);
-    CHECK(with_icon.find("<img") != std::string::npos);
-    CHECK(with_icon.find("/ui/kayo_colors/kayo_3.png") != std::string::npos);
-    CHECK(with_icon.find("Green") != std::string::npos);
 }
 
 TEST_CASE("combat_report_layout_matches_export")

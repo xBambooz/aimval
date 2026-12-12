@@ -28,6 +28,8 @@ struct CombatParticipantReport {
     std::string player_name;
     std::string agent_id;
     std::string agent_name;
+    // 0..7 Vulcan KAY/O portrait, -1 for the stock portrait.
+    int agent_color{-1};
     std::string weapon_id;
     std::string weapon_name;
     bool is_killer{false};
@@ -56,6 +58,7 @@ struct CombatReport {
     std::string killer_player_name;
     std::string killer_agent_id;
     std::string killer_agent_name;
+    int killer_agent_color{-1};
     std::string killer_weapon_id;
     std::string killer_weapon_name;
     int killer_health{0};
@@ -67,6 +70,7 @@ struct CombatReport {
         killer_player_name = opponent.player_name;
         killer_agent_id = opponent.agent_id;
         killer_agent_name = opponent.agent_name;
+        killer_agent_color = opponent.agent_color;
         killer_weapon_id = opponent.weapon_id;
         killer_weapon_name = opponent.weapon_name;
         // A simultaneous kill reports zero health. Keep the killer block readable.
@@ -95,9 +99,13 @@ struct CombatReport {
     return name;
 }
 
-[[nodiscard]] inline std::string combat_report_agent_texture(std::string_view agent_id)
+[[nodiscard]] inline std::string combat_report_agent_texture(std::string_view agent_id,
+                                                            int agent_color = -1)
 {
     if (agent_id == "kayo" || agent_id == "grenadier") {
+        if (agent_color >= 0 && agent_color < 8) {
+            return "/ui/kayo_colors/kayo_" + std::to_string(agent_color) + ".png";
+        }
         return "/ui/hud/combat_report/agent_kayo.png";
     }
     constexpr std::array agents{"astra", "bot", "breach", "brimstone", "chamber", "clove",
@@ -133,6 +141,7 @@ struct CombatReport {
     report.killer_player_name = "AcePlayer";
     report.killer_agent_id = "kayo";
     report.killer_agent_name = "KAY/O";
+    report.killer_agent_color = 0;
     report.killer_weapon_id = "vandal";
     report.killer_weapon_name = "Vandal";
     report.killer_health = 64;
@@ -142,6 +151,7 @@ struct CombatReport {
     opponent.player_name = "AcePlayer";
     opponent.agent_id = "kayo";
     opponent.agent_name = "KAY/O";
+    opponent.agent_color = 0;
     opponent.weapon_id = "vandal";
     opponent.weapon_name = "Vandal";
     opponent.is_killer = true;
