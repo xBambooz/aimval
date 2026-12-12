@@ -639,7 +639,7 @@ TEST_CASE("Map without visual sidecar preserves the pre-section 6 WARP pixels")
     CHECK(passes(3.f) == 3);
 }
 
-TEST_CASE("Rook packed bake gets one half stop and other atlases stay neutral")
+TEST_CASE("Map atlas gain preserves authored values")
 {
     assets::Pack pack;
     for (const auto name : {"irr.png", "sh.png"}) {
@@ -664,19 +664,22 @@ TEST_CASE("Rook packed bake gets one half stop and other atlases stay neutral")
         REQUIRE(atlases.size() == 1);
         return atlases.front();
     };
-    constexpr float half_stop = 0.70710678f;
-    const auto rook = atlas_of("rook", "packed-exponent-alpha-v1", 0);
-    CHECK(rook.k == doctest::Approx(32.f * half_stop));
-    CHECK(rook.packed);
-    // A per-atlas K override is applied first, then the map reduction.
-    const auto overridden = atlas_of("rook", "packed-exponent-alpha-v1", 8.f);
-    CHECK(overridden.k == doctest::Approx(8.f * half_stop));
-    CHECK(atlas_of("triad", "packed-exponent-alpha-v1", 0).k == doctest::Approx(32.f));
-    CHECK(atlas_of("ascent", "packed-exponent-alpha-v1", 0).k == doctest::Approx(32.f));
-    CHECK(atlas_of(nullptr, "packed-exponent-alpha-v1", 0).k == doctest::Approx(32.f));
-    const auto legacy = atlas_of("rook", "legacy", 0);
-    CHECK(legacy.k == doctest::Approx(32.f));
-    CHECK_FALSE(legacy.packed);
+    // The shader owns the shared highlight response, so no map or encoding rescales the
+    // bake: every fixed exposure range and directional decode keeps its authored value.
+    for (const char* map : std::array<const char*, 4>{nullptr, "rook", "triad", "ascent"}) {
+        for (const char* encoding : {"packed-exponent-alpha-v1", "legacy"}) {
+            CAPTURE(map);
+            CAPTURE(encoding);
+            const auto atlas = atlas_of(map, encoding, 0);
+            const bool packed = std::string_view(encoding) == "packed-exponent-alpha-v1";
+            CHECK(atlas.k == doctest::Approx(32.f));
+            CHECK(atlas.range == doctest::Approx(1.f));
+            CHECK(atlas.l0 == doctest::Approx(1.f));
+            CHECK(atlas.packed == packed);
+        }
+    }
+    // A per-atlas K override replaces the shared K and stays unscaled.
+    CHECK(atlas_of("rook", "packed-exponent-alpha-v1", 8.f).k == doctest::Approx(8.f));
 }
 
 TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap")

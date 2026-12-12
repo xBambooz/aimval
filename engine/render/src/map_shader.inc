@@ -174,6 +174,13 @@ float3 surface_normal(Pixel input, float3 normal, float2 uv, float3 bump,
 static const float pi = 3.14159265;
 static const float3 luminance = float3(.2126, .7152, .0722);
 
+// After AO and shadowing, leave surface luminance through twice middle gray alone and
+// scale RGB together by one continuous, monotone gain that approaches half a stop.
+float3 highlight_response(float3 rgb) {
+    float excess = max(dot(rgb, luminance) - .36, 0);
+    return rgb * (1 - (1 - .70710678) * excess / (excess + .36));
+}
+
 float3 wall_detail(Pixel input, float3 geometric, inout float3 albedoColor) {
     uint width, height;
     albedo.GetDimensions(width, height);
@@ -402,7 +409,8 @@ float4 shade(Pixel input, bool front, bool masked) {
     if (flags.w != 0) {
         float3 rgb = arena_light(input, geometric, color.rgb);
         rgb *= agent_ground_visibility(input.world, geometric, agentShadows);
-        return float4(apply_map_fog(srgb(aces(rgb * .82)), input.depth), color.a);
+        return float4(apply_map_fog(srgb(aces(highlight_response(rgb * .82))), input.depth),
+                      color.a);
     }
     float3 normal = geometric;
     if (flags.x & 2) {
@@ -474,7 +482,7 @@ float4 shade(Pixel input, bool front, bool masked) {
     }
     float visibility = sample_ssao(input.position.xy, input.depth, ssaoParams) *
                        agent_ground_visibility(input.world, geometric, agentShadows);
-    rgb = aces(rgb * visibility + glow);
+    rgb = aces(highlight_response(rgb * visibility) + glow);
     if (valorant) {
         float gray = dot(rgb, luminance);
         rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));
