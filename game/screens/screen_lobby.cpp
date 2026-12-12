@@ -1030,6 +1030,15 @@ void PlayerScreens::pump_lobby_scene(double now)
             lobby_scene_queue_.discard_result();
             return;
         }
+        // A composite that could not be written (missing art or an unwritable
+        // cache) must not wipe a flat panel over the lobby. Keep the accepted
+        // target so the next picker open retries it instead of looping.
+        std::error_code file_error;
+        const fs::path written = lobby_cache_dir() / fs::path(load.src).filename();
+        if (load.src.empty() || !fs::is_regular_file(written, file_error) ||
+            fs::file_size(written, file_error) <= 8) {
+            return;
+        }
         show_lobby_scene(load.id, load.src, now);
         return;
     }
@@ -1122,10 +1131,13 @@ void PlayerScreens::start_lobby_picker_close()
 void PlayerScreens::lobby_motion_reset()
 {
     const double now = lobby_motion_now_;
-    for (auto* timer : {&lobby_wipe_, &lobby_caption_, &lobby_scene_fade_, &lobby_stats_fade_,
+    for (auto* timer : {&lobby_caption_, &lobby_scene_fade_, &lobby_stats_fade_,
                         &lobby_stats_panel_, &lobby_chevron_, &lobby_nav_fade_}) {
         timer->set(now, 0.0);
     }
+    lobby_intro_.fan.set(now, 0.0);
+    lobby_intro_.scene.set(now, 0.0);
+    lobby_intro_.scene_started = false;
     for (auto& weight : lobby_band_weights_) weight.set(now, 1.0);
     lobby_band_weights_.clear();
     lobby_band_labels_.clear();
@@ -1153,65 +1165,31 @@ void PlayerScreens::update_lobby_motion(double now)
 
     const bool open = lobby_menu_ == "map";
     if (open && !lobby_picker_visible_) {
-        // The committed scene is requested on lobby entry so a warm or cold
-        // build can finish before the user opens the picker. Never build it
-        // synchronously here: a cold decode would hold the first wipe frames.
+        // The fan answers input at once. The stage scene joins the wipe only
+        // after its first prepared image exists, so a cold cache keeps the
+        // lobby visible instead of opening onto a flat panel that pops.
         lobby_picker_visible_ = true;
         lobby_picker_closing_ = false;
-        if (lobby_scene_shown_.empty()) request_lobby_scene(lobby_committed_scene_id_);
+        if (lobby_scene_shown_.empty()) {
+            // A scene rejected as unreadable on the previous open is retried once.
+            if (lobby_scene_queue_.has_result()) lobby_scene_queue_.discard_result();
+            request_lobby_scene(lobby_committed_scene_id_);
+        }
         lobby_picker_opened_ = now;
-        lobby_wipe_.set(now, 0.0);
-        lobby_wipe_.retarget(now, 1.0,
-            lobby_motion_enabled_ ? lobby_motion::picker_wipe : 0.0,
-            lobby_motion::wipe_ease);
+        lobby_intro_.open(now, !lobby_scene_shown_.empty(), lobby_motion_enabled_);
         lobby_caption_.set(now, 0.0);
     }
     if (lobby_picker_closing_) {
-        // Cancel restores the committed map while the wipe reverses.
+        // Cancel restores the committed map while both layers reverse.
         request_lobby_scene(lobby_committed_scene_id_);
-        lobby_motion::aim(lobby_wipe_, now, 0.0,
-            lobby_motion_enabled_ ? lobby_motion::picker_wipe : 0.0,
-            lobby_motion::wipe_ease);
-        if (!lobby_wipe_.moving(now) && lobby_wipe_.value(now) <= 0.001) {
+        lobby_intro_.close(now, lobby_motion_enabled_);
+        if (lobby_intro_.settled_closed(now)) {
             lobby_picker_closing_ = false;
             lobby_picker_visible_ = false;
             lobby_menu_.clear();
             lobby_hovered_map_.clear();
             update_ = true;
         }
-    }
-
-    const double wipe = lobby_wipe_.value(now, lobby_motion::wipe_ease);
-    if (auto* picker = document_->GetElementById("ml-picker")) {
-        toggle_hidden(picker, !(open || lobby_picker_visible_));
-        picker->SetProperty("pointer-events", lobby_picker_closing_ ? "none" : "auto");
-    }
-    if (auto* fan = document_->GetElementById("ml-fan")) {
-        fan->SetProperty("transform",
-            std::format("translateX({:.1f}px)", -480.0 * 1.04 * (1.0 - wipe)));
-    }
-    if (auto* edge = document_->GetElementById("ml-fan-edge")) {
-        edge->SetProperty("visibility", wipe > 0.0 ? "visible" : "hidden");
-        const auto size = document_->GetContext() ? document_->GetContext()->GetDimensions()
-                                                  : Rml::Vector2i{1920, 1080};
-        const double travel = std::max(0.f, static_cast<float>(size.x) - 266.f);
-        edge->SetProperty("transform",
-            std::format("translateX({:.1f}px)", travel * (1.0 - wipe)));
-    }
-
-    if (!lobby_picker_closing_ && open && now - lobby_picker_opened_ >=
-            (lobby_motion_enabled_ ? lobby_motion::caption_delay : 0.0)) {
-        lobby_motion::aim(lobby_caption_, now, 1.0,
-            lobby_motion_enabled_ ? lobby_motion::caption_in : 0.0,
-            lobby_motion::linear);
-    } else if (lobby_picker_closing_) {
-        lobby_motion::aim(lobby_caption_, now, 0.0,
-            lobby_motion_enabled_ ? lobby_motion::caption_out : 0.0,
-            lobby_motion::linear);
-    }
-    if (auto* head = document_->GetElementById("ml-scene-head")) {
-        head->SetProperty("opacity", lobby_scene_shown_.empty() ? "0" :
-            std::format("{:.3f}", lobby_caption_.value(now)));
     }
 
     // Row hover and focus expand one strip to 1.6 and let the neighbors absorb the change.
@@ -1247,6 +1225,47 @@ void PlayerScreens::update_lobby_motion(double now)
     // Reap and start the single prepared scene. Only the newest target may
     // reach the screen; a completion that is no longer wanted is dropped.
     pump_lobby_scene(now);
+    if (open && !lobby_picker_closing_ && !lobby_scene_shown_.empty() &&
+        lobby_intro_.start_scene(now, lobby_motion_enabled_)) {
+        // The caption delay starts when the artwork can actually be seen.
+        lobby_picker_opened_ = now;
+    }
+
+    const double fan_progress = lobby_intro_.fan_at(now);
+    const double wipe = lobby_intro_.scene_at(now);
+    if (auto* picker = document_->GetElementById("ml-picker")) {
+        toggle_hidden(picker, !(open || lobby_picker_visible_));
+        picker->SetProperty("pointer-events", lobby_picker_closing_ ? "none" : "auto");
+    }
+    if (auto* fan = document_->GetElementById("ml-fan")) {
+        fan->SetProperty("transform",
+            std::format("translateX({:.1f}px)", -480.0 * 1.04 * (1.0 - fan_progress)));
+    }
+    if (auto* edge = document_->GetElementById("ml-fan-edge")) {
+        edge->SetProperty("visibility", wipe > 0.0 ? "visible" : "hidden");
+        const auto size = document_->GetContext() ? document_->GetContext()->GetDimensions()
+                                                  : Rml::Vector2i{1920, 1080};
+        const double travel = std::max(0.f, static_cast<float>(size.x) - 266.f);
+        edge->SetProperty("transform",
+            std::format("translateX({:.1f}px)", travel * (1.0 - wipe)));
+    }
+
+    if (!lobby_picker_closing_ && open && lobby_intro_.scene_started &&
+            !lobby_scene_shown_.empty() &&
+            now - lobby_picker_opened_ >=
+            (lobby_motion_enabled_ ? lobby_motion::caption_delay : 0.0)) {
+        lobby_motion::aim(lobby_caption_, now, 1.0,
+            lobby_motion_enabled_ ? lobby_motion::caption_in : 0.0,
+            lobby_motion::linear);
+    } else if (lobby_picker_closing_) {
+        lobby_motion::aim(lobby_caption_, now, 0.0,
+            lobby_motion_enabled_ ? lobby_motion::caption_out : 0.0,
+            lobby_motion::linear);
+    }
+    if (auto* head = document_->GetElementById("ml-scene-head")) {
+        head->SetProperty("opacity", lobby_scene_shown_.empty() ? "0" :
+            std::format("{:.3f}", lobby_caption_.value(now)));
+    }
 
     if (auto* scene = document_->GetElementById("ml-scene")) {
         scene->SetAttribute("wipe", static_cast<float>(wipe));
@@ -1985,9 +2004,7 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
         if (lobby_menu_ == "map" && lobby_picker_closing_) {
             // Rapid reversal reopens from the displayed wipe progress.
             lobby_picker_closing_ = false;
-            lobby_motion::aim(lobby_wipe_, lobby_motion_now_, 1.0,
-                lobby_motion_enabled_ ? lobby_motion::picker_wipe : 0.0,
-                lobby_motion::wipe_ease);
+            lobby_intro_.reopen(lobby_motion_now_, lobby_motion_enabled_);
             return true;
         }
         if (lobby_menu_ == "map") {
