@@ -569,10 +569,9 @@ void PlayerScreens::tick_loading_motion()
         fill->SetProperty("width", std::format("{:.2f}%", std::clamp(target, 0.f, 100.f)));
     }
     if (auto* sweep = document_->GetElementById("loading-sweep")) {
-        // The first frame is often the only one presented while map work owns the
-        // device, so start half a period in with the segment already on the track.
-        sweep->SetProperty("transform", std::format("translateX({:.1f}%)",
-            aimval::loading::sweep_percent(elapsed + 0.55f, motion)));
+        const auto [left, right] = loading::visible_sweep(elapsed + .55f, motion);
+        sweep->SetProperty("left", std::format("{:.2f}%", left * 100.f));
+        sweep->SetProperty("width", std::format("{:.2f}%", (right - left) * 100.f));
     }
 }
 
