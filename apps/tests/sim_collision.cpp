@@ -113,6 +113,28 @@ TEST_CASE("Ascent Fish_0 decor meshes do not lift player capsule during movement
     CHECK(maxY <= 1.005);
 }
 
+TEST_CASE("Ascent Tree to Window grass supports the player")
+{
+    const auto ascentPath = std::filesystem::path(AV_TEST_SOURCE_ROOT)
+        / ".upstream/open-aim/app/site/aim-maps/ascent.collision.json";
+    if (!std::filesystem::exists(ascentPath)) {
+        return;
+    }
+    const auto world = CollisionWorld::load_map(ascentPath, {}, true);
+    const auto rules = MovementRules::load(
+        std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream.json");
+    PlayerState player;
+    player.position = {-71, 5.52987, -41};
+    player.view.yaw = std::numbers::pi / 2;
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    const MovementInput input{1, 0, player.view, false, false, false};
+    for (int tick = 0; tick < 160; ++tick) {
+        rules.step(player, input, world, modifiers);
+        CHECK(player.position.y > 5.4);
+    }
+    CHECK(player.position.x < -74);
+}
+
 TEST_CASE("Haven Rocks_2_GroundAlphaB instances use the mesh's IgnoreOnlyPawn profile")
 {
     const auto havenPath = std::filesystem::path(AV_TEST_SOURCE_ROOT)

@@ -256,8 +256,11 @@ bool D3D11Renderer::present(bool vsync)
     if (!swapchain_) {
         return false;
     }
-    const auto result = swapchain_->Present(vsync ? 1 : 0,
-        !vsync && tearing() ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    // A covered window can stop draining its present queue. Drop background frames
+    // instead of blocking the message pump or the render worker on the compositor.
+    UINT flags = !vsync && tearing() ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    if (GetForegroundWindow() != window_) flags |= DXGI_PRESENT_DO_NOT_WAIT;
+    const auto result = swapchain_->Present(vsync ? 1 : 0, flags);
     if (result == DXGI_STATUS_OCCLUDED) {
         occluded_ = true;
         return false;

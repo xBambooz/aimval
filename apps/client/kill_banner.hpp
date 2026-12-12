@@ -87,6 +87,7 @@ private:
     std::vector<Family> families_;
     std::vector<Entry> active_;
     std::size_t seen_kills_{};
+    double last_seconds_{};
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
