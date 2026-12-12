@@ -1764,6 +1764,14 @@ SessionPresentation DrillSession::presentation() const
             }
             h.iso_orb_soonest_seconds = std::max(0.0, soonest);
         }
+    } else if (av.agent == av::sim::AgentId::raze) {
+        // port: app/site/local/raze-kit.mjs (Q Blast Pack, X Showstopper), via openVaim.
+        h.abilities[0] = {0, 1, false, false, false, "C"};
+        h.abilities[1] = {av.razeCharges, 2, av.enabled && (av.razeCharges > 0 || av.razeSatchelActive),
+                          av.razeSatchelActive, av.razeSatchelArmed, "Q"};
+        h.abilities[2] = {0, 1, false, false, false, "E"};
+        h.abilities[3] = {av.razeUltUsed ? 0 : 1, 1, av.enabled && !av.razeUltUsed,
+                          av.razeLauncher || av.razeUltSeconds > 0, false, "X"};
     }
     {
         // Ability screen edges (openVaim screen-fx-v1, reyna-display.mjs and iso-display.mjs).

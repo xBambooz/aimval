@@ -214,6 +214,8 @@ struct DrillRound::State {
         ability.tourdeforceAmmo = weapons.weapon(
             abilityRules.chamber.tourdeforceWeapon).magazineSize;
         ability.reyna.charges = abilityRules.reyna.devourCharges;
+        ability.raze.charges = abilityRules.raze.charges;
+        ability.raze.limited = scene.limitedAmmo.value_or(false);
         apply_rank(drill, rules, options, result);
         // port: app/drill-shuffle.js (v1.5.0) Creator-to-lobby scene shuffle @f74986c
         const std::string* share = drill.item.shareCode.empty() ? nullptr : &drill.item.shareCode;
@@ -502,6 +504,47 @@ struct DrillRound::State {
         }
         result.killLog.push_back({bot.view.id, killMisses, reactionTicks});
         lastKill = tick;
+    }
+
+    // Raze Blast Pack and Showstopper damage, falling off from inner to radius over the
+    // distance to each bot's capsule (openVaim port of the PR 4 drill round hurt callback).
+    void apply_ability_blasts(std::span<const AbilityBlast> blasts)
+    {
+        if (blasts.empty() || drill.doc.rules.extras.value("targetsInvincible", false)) {
+            return;
+        }
+        const auto& rz = abilityRules.raze;
+        for (const auto& blast : blasts) {
+            for (auto& bot : actors) {
+                if (!bot.view.alive || !bot.view.visible) continue;
+                const Vec3 feet = bot.view.position + bot.view.offset;
+                const double seg = rz.capsuleHalf - rz.capsuleRadius;
+                const double cy = feet.y + rz.capsuleHalf;
+                const double dy = std::max(0.0, std::abs(blast.position.y - cy) - seg);
+                const double d = std::max(0.0, std::hypot(blast.position.x - feet.x, dy,
+                                                          blast.position.z - feet.z)
+                                                   - rz.capsuleRadius);
+                if (d > blast.radius) continue;
+                const double u = blast.radius > blast.inner
+                    ? std::clamp((d - blast.inner) / (blast.radius - blast.inner), 0.0, 1.0)
+                    : 0.0;
+                const double dealt = blast.maxDamage + (blast.minDamage - blast.maxDamage) * u;
+                if (dealt <= 0) continue;
+                if (bot.view.isoShield) {
+                    bot.view.isoShield = false;
+                    bot.view.isoShieldBreakTick = static_cast<std::uint64_t>(tick);
+                    continue;
+                }
+                bot.view.health -= dealt;
+                if (bot.view.health <= 0) {
+                    bot.view.deathTick = tick;
+                    bot.view.deathZone = HitZone::body;
+                    bot.view.deathDamage = dealt;
+                    bot.view.deathFrom = blast.position;
+                    killed(bot);
+                }
+            }
+        }
     }
 
     // port: app/site/next/js/BiMsX6Xn.js T5 and CnrSARj_.js __aimKRFlush @91eb5be
@@ -1067,6 +1110,7 @@ struct DrillRound::State {
         for (const auto& event : abilityStep.events) {
             abilityEvents.push_back(event);
         }
+        apply_ability_blasts(abilityStep.blasts);
         if (abilityStep.forceCrouch) {
             move.crouch = true;
         }
@@ -1078,6 +1122,10 @@ struct DrillRound::State {
             modifiers.weaponRunSpeed = abilityStep.runSpeedOverride;
         }
         modifiers.weaponRunSpeed *= abilityStep.runSpeedMultiplier;
+        modifiers.accelMultiplier = abilityStep.accelMultiplier;
+        modifiers.frictionMultiplier = abilityStep.frictionMultiplier;
+        modifiers.brakingMultiplier = abilityStep.brakingMultiplier;
+        modifiers.aboveMaxDecayOverride = abilityStep.aboveMaxDecay;
         modifiers.gravityScale = abilityStep.gravityScale;
         modifiers.forceVelocity = abilityStep.forceSlide;
         modifiers.glide = abilityStep.glide;

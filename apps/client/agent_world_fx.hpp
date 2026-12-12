@@ -1,14 +1,16 @@
 #pragma once
 
-// agent-world-fx-v1: Reyna and Iso ability effects drawn in the 3D world of a drill round.
+// agent-world-fx-v1: Reyna, Iso and Raze ability effects drawn in the 3D world of a drill round.
 // Spec: team/freebuff-vfx-spec.md 2.1, 2.2, 2.3, 3.1, 3.2, 3.4, 4.1, 4.2, 4.3.
 // port: original/app/site/local/reyna-display.mjs (soul orb, devour beam, screen tint)
 // port: original/app/site/local/iso-display.mjs (shield orb, pop, timeout, timer bar)
 // port: original/app/site/local/iso-bot-shield.mjs (shield on a bot)
+// port: original/app/site/local/raze-kit-display.mjs (Blast Pack, blasts, Showstopper rocket)
 
 #include "av/render/static_map.hpp"
 #include "av/sim/abilities.hpp"
 #include "av/sim/drill_round.hpp"
+#include "raze_vfx.hpp"
 
 #include <d3d11.h>
 #include <DirectXMath.h>
@@ -31,7 +33,8 @@ public:
     void draw(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
               unsigned width, unsigned height, const av::MapCamera&, double seconds,
               std::int64_t tick, const av::sim::AbilityState&,
-              std::span<const av::sim::DrillBot> bots);
+              std::span<const av::sim::DrillBot> bots,
+              const av::sim::DrillSpecialView* special = nullptr);
     void reset();
 
 private:
@@ -140,6 +143,10 @@ private:
     void draw_iso(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
                   unsigned width, unsigned height, double seconds, std::int64_t tick,
                   const av::sim::AbilityState&, std::span<const av::sim::DrillBot> bots);
+    void draw_raze(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
+                   double seconds, std::int64_t tick, const av::sim::AbilityState&);
+    // Counter Raze drill: the enemy Raze's Showstopper rocket from the special view.
+    void draw_counter_raze(std::int64_t tick, const av::sim::DrillSpecialView&);
 
     void bind_mesh(ID3D11DeviceContext*);
     void bind_quad(ID3D11DeviceContext*);
@@ -192,6 +199,9 @@ private:
     double rocket_born_{};
     std::int64_t satchel_boom_tick_{-1};
     std::int64_t rocket_boom_tick_{-1};
+    std::unique_ptr<RazeVfx> raze_vfx_; // raze-vfx-v1: the web Raze particle player
+    bool counter_rocket_live_{};
+    std::array<float, 3> counter_rocket_at_{};
     double last_seconds_{-1};
     int rng_state_{777};
     std::array<float, 3> eye_{};

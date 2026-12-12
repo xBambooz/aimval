@@ -926,13 +926,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                                    : std::span<const HeadWallLine>{},
                              frame.player_floor, frame.clouds, frame.iso_orbs,
                              frame.agent_seconds, frame.ropes);
-            // Reyna soul orbs and Devour, Iso orbs and shields, from the openVaim port.
+            // Reyna, Iso and Raze ability effects and the Counter Raze rocket, from the openVaim port.
             if (drill && agent_world_fx) {
+                const auto special = drill->round().special();
                 agent_world_fx->draw(renderer.context(), target,
                                      depth ? depth : drill_draw->arena_depth(), w, h,
                                      frame.map_camera, frame.drill_seconds,
                                      static_cast<std::int64_t>(drill->round().tick()),
-                                     drill->round().ability_state(), drill->round().bots());
+                                     drill->round().ability_state(), drill->round().bots(),
+                                     &special);
             }
         };
         if (map) {

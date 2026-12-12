@@ -247,6 +247,9 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
         {"iso", "Iso", "Duelist", "/local/loading/faces/iso.png", {
             {"ability3", "Double Tap"},
         }},
+        {"raze", "Raze", "Duelist", "/local/loading/faces/raze.png", {
+            {"ability2", "Blast Pack"}, {"ultimate", "Showstopper"},
+        }},
     };
     return catalog;
 }

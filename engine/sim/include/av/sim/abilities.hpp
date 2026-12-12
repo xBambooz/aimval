@@ -52,7 +52,7 @@ void step_cloudburst(CloudburstState&, const CloudburstRules&, bool unlimited,
 // port: app/site/next/js/CnrSARj_.js (Tailwind EP/IP/PP, Blade Storm YD, Chamber
 //       chamber-kit-v1, step order) @f74986c
 
-enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna, iso };
+enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna, iso, raze };
 
 [[nodiscard]] AgentId agent_from_string(std::string_view id);
 [[nodiscard]] std::string_view agent_name(AgentId id);
@@ -254,6 +254,109 @@ struct IsoState {
     std::int64_t castUntil = -1;
 };
 
+// port: app/site/local/raze-kit.mjs (razeKitTuning) and raze-intercept/tuning.mjs, via openVaim
+// Blast Pack (Q) and Showstopper (X) values.
+struct RazeRocketSpeedKey {
+    double time = 0;
+    double value = 0;  // m/s
+    bool cubic = false;
+    double arrive = 0; // m/s^2
+    double leave = 0;  // m/s^2
+};
+
+struct RazeRules {
+    int charges;
+    double throwSpeed;
+    double throwGravity;
+    double throwArcDeg;
+    double throwOffset;
+    double throwInherit;
+    double radius;
+    double unequipDelay;
+    double throttle;
+    double armSeconds;
+    double satchelLife;
+    double blastRadius;
+    double damageInner;
+    double damageBase;
+    double damageMin;
+    double forceSeconds;
+    double strength;
+    double horizontal;
+    double knockUp;
+    double knockUpFadeHeight;
+    double equipSeconds;
+    double quickEquipSeconds;
+    double ultSeconds;
+    double fireSeconds;
+    double afterFireSeconds;
+    double timeoutSeconds;
+    double ultStrength;
+    double ultKnockUp;
+    double ultForceSeconds;
+    double rocketLife;
+    double rocketInner;
+    double rocketRadius;
+    double rocketMax;
+    double rocketMin;
+    double runSpeed;
+    double capsuleHalf;
+    double capsuleRadius;
+    std::vector<RazeRocketSpeedKey> rocketSpeed;
+};
+
+// port: app/site/local/raze-kit.mjs (razeFields), via openVaim
+struct RazeSatchel {
+    std::uint32_t id = 0;
+    std::int64_t born = 0;
+    Vec3 position{};
+    Vec3 velocity{};
+    Vec3 normal{0, 1, 0};
+    bool stuck = false;
+    std::int64_t stuckAt = 0;
+    bool armed = false;
+};
+
+struct RazeRocket {
+    std::uint32_t id = 0;
+    std::int64_t born = 0;
+    double age = 0;
+    Vec3 position{};
+    Vec3 direction{};
+};
+
+// A self knockback whose movement curves run for forceSeconds (Q) or ultForceSeconds (X).
+struct RazeLaunch {
+    bool ult = false;
+    std::int64_t at = 0;
+};
+
+struct RazeState {
+    int charges = 2;
+    bool limited = false; // Spends Blast Pack charges and the one Showstopper.
+    std::optional<RazeSatchel> satchel;
+    std::optional<RazeRocket> rocket;
+    std::int64_t throwAt = -1;
+    std::int64_t boomAt = -1;
+    std::vector<RazeLaunch> launches;
+    std::int64_t ultUntil = -1;
+    std::int64_t equipAt = -1;
+    bool quick = false;
+    std::int64_t fireAt = -1;
+    std::int64_t awayAt = -1;
+    bool fireHeld = false;
+    std::uint32_t nextId = 0;
+    bool reequip = false;
+    std::int64_t pressAt = -1;
+    std::int64_t ultAt = -1;
+    bool ultUsed = false;
+    std::optional<Vec3> rocketBoom;
+    std::int64_t rocketBoomTick = -1;
+    std::optional<Vec3> satchelBoom;
+    std::int64_t satchelBoomTick = -1;
+    bool satchelBoomArmed = false;
+};
+
 struct AbilityRules {
     bool enabled = true;
     JettRules jett;
@@ -261,6 +364,7 @@ struct AbilityRules {
     ChamberRules chamber;
     ReynaRules reyna;
     IsoRules iso;
+    RazeRules raze;
 
     // Reads the "abilities" object. A missing object is a data error, not a silent
     // disable, because every ability rule value has to come from this file.
@@ -315,6 +419,9 @@ struct AbilityState {
 
     // Iso.
     IsoState iso;
+
+    // Raze.
+    RazeState raze;
 };
 
 enum class AbilityEventType : std::uint8_t {
@@ -371,6 +478,23 @@ struct AbilityView {
     bool isoHandsBusy = false;
     double isoFocusSeconds = 0;
     double isoCastSeconds = 0;
+    // Raze.
+    int razeCharges = 0;
+    bool razeLauncher = false;
+    double razeUltSeconds = 0;
+    bool razeHandsBusy = false;
+    bool razeSatchelActive = false;
+    bool razeSatchelArmed = false;
+    bool razeUltUsed = false;
+};
+
+// One blast this tick. The round applies the damage to its bots (Raze Blast Pack, Showstopper).
+struct AbilityBlast {
+    Vec3 position{};
+    double radius = 0;
+    double inner = 0;
+    double maxDamage = 0;
+    double minDamage = 0;
 };
 
 enum class AbilityWeaponRequest : std::uint8_t { none, bladeStorm, chamberHeadhunter, chamberTourdeForce };
@@ -389,6 +513,12 @@ struct AbilityStep {
     // Reyna devour healing for this tick, and the cap the round should use.
     double healthGain = 0;
     double healthCap = 0;
+    // Raze knockback curves for this tick's movement step.
+    double accelMultiplier = 1;
+    double frictionMultiplier = 1;
+    double brakingMultiplier = 1;
+    std::optional<double> aboveMaxDecay;
+    std::vector<AbilityBlast> blasts;
     std::vector<AbilityEvent> events;
 };
 
@@ -431,6 +561,9 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
 
 [[nodiscard]] AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
                                        std::int64_t tick);
+
+// port: app/site/local/raze-intercept/tuning.mjs (rocket speed curve), via openVaim
+[[nodiscard]] double raze_rocket_speed(const RazeRules& rules, double ageSeconds);
 
 // port: app/site/local/reyna-kit.mjs (reynaProtected) @c47634e6
 // Dismiss makes the player immune to every damage instance while it is active.
