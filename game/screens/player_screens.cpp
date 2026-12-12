@@ -667,10 +667,10 @@ void PlayerScreens::update_duel_lobby()
     std::string roster;
     bool ready = false;
     int own_color = std::clamp(menus_.settings_.duel_color, 0, 7);
-    // Every seat and picker button shows the stock KAY/O portrait; the color stays on its frame.
-    const bool kayo_portrait = has_asset("/ui/hud/portraits/kayo.png");
+    // KAY/O baked in each Vulcan color (tools/ui/bake-kayo-colors.py); a plain swatch when missing.
+    const bool kayo_colors = has_asset("/ui/kayo_colors/kayo_0.png");
     const auto color_icon = [&](int index, const char* image_class) {
-        return duel_portrait_markup(index, image_class, kayo_portrait);
+        return duel_portrait_markup(index, image_class, kayo_colors);
     };
     for (const auto& player : players) {
         const bool you = player.at("you") == true;
@@ -700,12 +700,12 @@ void PlayerScreens::update_duel_lobby()
         const std::string swatch = color_icon(i, "duel-kayo");
         colors_markup += std::format(
             "<button action='duel-color' index='{}' class='es-control duel-color-btn {} {}'>{}{}</button>",
-            i, kayo_portrait ? "duel-color-kayo" : "", own_color == i ? "es-red-wash" : "", swatch,
+            i, kayo_colors ? "duel-color-kayo" : "", own_color == i ? "es-red-wash" : "", swatch,
             color_names[i]);
     }
     set_text(document_, "duel-colors", colors_markup);
     set_text(document_, "duel-preview",
-             duel_preview_markup(own_color, has_asset("/ui/hud/combat_report/agent_kayo.png")));
+             duel_preview_markup(own_color, has_asset("/ui/kayo_colors/kayo_0.png")));
     set_text(document_, "party-ready", ready ? "Unready" : "Ready");
     // The newest lines that fit the log; each name keeps its seat color.
     const auto& chat = menus_.duel_chat;
