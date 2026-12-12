@@ -766,3 +766,151 @@ TEST_CASE("combat_report_layout_matches_export")
     CHECK(prop_in(footer, "font-size") == pt(F.at("labelSizePt").get<int>()));
     CHECK(prop_in(footer, "color") == C.at("cream50").get<std::string>());
 }
+
+TEST_CASE("settings and crosshair page reveals use the theme timing")
+{
+    auto rt = make_target(1280, 720);
+    const auto data = stage_screens_data("settings-motion");
+    av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), data);
+
+    const auto animation_of = [](Rml::Element* element) -> const Rml::AnimationList* {
+        const Rml::Property* property = element->GetProperty("animation");
+        if (!property || property->unit != Rml::Unit::ANIMATION) return nullptr;
+        return &property->value.GetReference<Rml::AnimationList>();
+    };
+    const auto transition_of = [](Rml::Element* element) -> const Rml::TransitionList* {
+        const Rml::Property* property = element->GetProperty("transition");
+        if (!property || property->unit != Rml::Unit::TRANSITION) return nullptr;
+        return &property->value.GetReference<Rml::TransitionList>();
+    };
+
+    auto* settings = ui.context().LoadDocument("ui/screens/settings.rml");
+    REQUIRE(settings);
+    settings->Show();
+    ui.render(1280, 720);
+
+    // port: app/theme-esports.css es-lobby-fade 120ms linear both @ e2f5531.
+    auto* shell = settings->QuerySelector(".st-shell");
+    REQUIRE(shell);
+    const auto* shell_animation = animation_of(shell);
+    REQUIRE(shell_animation);
+    REQUIRE_FALSE(shell_animation->empty());
+    CHECK(shell_animation->front().name == "st-view-in");
+    CHECK(shell_animation->front().duration == doctest::Approx(0.12f));
+
+    // A category change mounts the page body with the same fade.
+    auto* body = settings->GetElementById("st-body");
+    REQUIRE(body);
+    body->SetInnerRML(
+        "<div class='st-page st-enter'><button class='es-control st-tab'>General</button></div>");
+    ui.render(1280, 720);
+    auto* page = settings->QuerySelector(".st-page");
+    REQUIRE(page);
+    const auto* page_animation = animation_of(page);
+    REQUIRE(page_animation);
+    REQUIRE_FALSE(page_animation->empty());
+    CHECK(page_animation->front().name == "st-page-in");
+    CHECK(page_animation->front().duration == doctest::Approx(0.12f));
+
+    // port: app/theme-esports.css .st-tab 150ms and .hall-root button 100ms linear.
+    auto* tab = settings->QuerySelector(".st-tab");
+    REQUIRE(tab);
+    const auto* tab_transition = transition_of(tab);
+    REQUIRE(tab_transition);
+    CHECK_FALSE(tab_transition->none);
+    REQUIRE_FALSE(tab_transition->transitions.empty());
+    CHECK(tab_transition->transitions.front().duration == doctest::Approx(0.15f));
+
+    // The performance interface mode is AimVal's reduced-motion equivalent.
+    settings->SetClass("es-ui-performance", true);
+    ui.render(1280, 720);
+    const auto* reduced = animation_of(page);
+    CHECK((reduced == nullptr || reduced->empty()));
+
+    // Windows reduced motion and AIMVAL_REDUCED_MOTION keep the final state only.
+    settings->SetClass("es-ui-performance", false);
+    settings->SetClass("es-ui-reduced-motion", true);
+    ui.render(1280, 720);
+    const auto* reduced_motion = animation_of(page);
+    CHECK((reduced_motion == nullptr || reduced_motion->empty()));
+    const auto* reduced_shell = animation_of(shell);
+    CHECK((reduced_shell == nullptr || reduced_shell->empty()));
+    const auto* reduced_tab = transition_of(tab);
+    const bool no_reduced_transition = reduced_tab == nullptr || reduced_tab->none;
+    CHECK(no_reduced_transition);
+    settings->Close();
+}
+
+TEST_CASE("VALORANT import panel reveals with the tool animation")
+{
+    auto rt = make_target(1280, 720);
+    const auto data = stage_screens_data("import-motion");
+    av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), data);
+
+    auto* import = ui.context().LoadDocument("ui/screens/valorant_import.rml");
+    REQUIRE(import);
+    import->Show();
+    auto* body = import->GetElementById("vi-body");
+    REQUIRE(body);
+    body->SetInnerRML(
+        "<button class='vi-drop'>Drop settings files here</button>"
+        "<p class='vi-note vi-ask'>Could not read settings.</p>");
+    ui.render(1280, 720);
+
+    // port: app/theme-esports.css .es-tool-in 0.32s and .es-tool-shade 0.2s @ e2f5531.
+    auto* panel = import->GetElementById("vi-panel");
+    REQUIRE(panel);
+    const auto animation_of = [](Rml::Element* element) -> const Rml::AnimationList* {
+        const Rml::Property* property = element->GetProperty("animation");
+        if (!property || property->unit != Rml::Unit::ANIMATION) return nullptr;
+        return &property->value.GetReference<Rml::AnimationList>();
+    };
+    const auto transition_of = [](Rml::Element* element) -> const Rml::TransitionList* {
+        const Rml::Property* property = element->GetProperty("transition");
+        if (!property || property->unit != Rml::Unit::TRANSITION) return nullptr;
+        return &property->value.GetReference<Rml::TransitionList>();
+    };
+    const auto* panel_animation = animation_of(panel);
+    REQUIRE(panel_animation);
+    REQUIRE_FALSE(panel_animation->empty());
+    CHECK(panel_animation->front().name == "vi-tool-in");
+    CHECK(panel_animation->front().duration == doctest::Approx(0.32f));
+
+    const auto* shade_animation = animation_of(import);
+    REQUIRE(shade_animation);
+    REQUIRE_FALSE(shade_animation->empty());
+    CHECK(shade_animation->front().name == "vi-shade-in");
+    CHECK(shade_animation->front().duration == doctest::Approx(0.2f));
+
+    // port: app/valorant-import.css .valorant-import-drop 0.15s transition.
+    auto* drop = import->QuerySelector(".vi-drop");
+    REQUIRE(drop);
+    const auto* drop_transition = transition_of(drop);
+    REQUIRE(drop_transition);
+    CHECK_FALSE(drop_transition->none);
+    REQUIRE_FALSE(drop_transition->transitions.empty());
+    CHECK(drop_transition->transitions.front().duration == doctest::Approx(0.15f));
+
+    // Import failures reuse the upstream es-tool-ask reveal.
+    auto* ask = import->QuerySelector(".vi-ask");
+    REQUIRE(ask);
+    const auto* ask_animation = animation_of(ask);
+    REQUIRE(ask_animation);
+    REQUIRE_FALSE(ask_animation->empty());
+    CHECK(ask_animation->front().name == "vi-tool-in");
+    CHECK(ask_animation->front().duration == doctest::Approx(0.2f));
+
+    // Performance mode and reduced motion stop the import reveals too.
+    import->SetClass("es-ui-performance", true);
+    ui.render(1280, 720);
+    CHECK((animation_of(panel) == nullptr || animation_of(panel)->empty()));
+    import->SetClass("es-ui-performance", false);
+    import->SetClass("es-ui-reduced-motion", true);
+    ui.render(1280, 720);
+    CHECK((animation_of(panel) == nullptr || animation_of(panel)->empty()));
+    CHECK((animation_of(import) == nullptr || animation_of(import)->empty()));
+    const auto* reduced_drop = transition_of(drop);
+    const bool no_reduced_drop_transition = reduced_drop == nullptr || reduced_drop->none;
+    CHECK(no_reduced_drop_transition);
+    import->Close();
+}
