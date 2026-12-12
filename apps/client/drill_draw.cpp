@@ -729,6 +729,7 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                      std::span<const DrillBloodImpact> blood_impacts,
                      std::uint64_t effects_epoch, std::span<const HeadWallLine> head_wall_lines,
                      double player_floor, std::span<const CloudburstVisual> clouds,
+                     std::span<const av::sim::IsoOrb> iso_orbs,
                      double agent_seconds)
 {
     update_blood_emitters(seconds, camera, blood_impacts, effects_epoch);
@@ -962,7 +963,7 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
     // Anti-flash drills (M5.6): the thrown curveball and its white burst.
     // port: app/site/next/js/BiMsX6Xn.js (beautified 245773-245800, 1066400) @f74986c
     const auto billboard = [&](Vec3 center, double size, Vec3 core, float coreAlpha,
-                               Vec3 rim, float rimAlpha) {
+                               Vec3 rim, float rimAlpha, int sides = 4) {
         const auto toEye = eye - center;
         const double length = glm::length(toEye);
         if (length < .05) {
@@ -972,19 +973,23 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
         const auto right = glm::normalize(glm::cross(Vec3{0, 1, 0}, forward));
         const auto up = glm::normalize(glm::cross(forward, right));
         const auto corner = [&](int index, double scale) {
+            if (sides != 4) {
+                const double angle = 2.0 * std::numbers::pi * index / sides;
+                return center + (right * std::cos(angle) + up * std::sin(angle)) * scale;
+            }
             const double x = index == 0 || index == 3 ? scale : -scale;
             const double y = index < 2 ? scale : -scale;
             return center + right * x + up * y;
         };
-        // Inner quad: the hot core. Outer quad: a soft rim that fades to nothing.
-        for (int i = 0; i < 4; ++i) {
+        // A solid core and a soft rim that fades to nothing.
+        for (int i = 0; i < sides; ++i) {
             vertex(corner(i, size * .35), core, coreAlpha);
-            vertex(corner((i + 1) % 4, size * .35), core, coreAlpha);
+            vertex(corner((i + 1) % sides, size * .35), core, coreAlpha);
             vertex(center, core, coreAlpha);
         }
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < sides; ++i) {
             vertex(corner(i, size), rim, 0.f);
-            vertex(corner((i + 1) % 4, size), rim, 0.f);
+            vertex(corner((i + 1) % sides, size), rim, 0.f);
             vertex(center, rim, rimAlpha);
         }
     };
@@ -1036,6 +1041,13 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
             billboard(flash.origin, .22, Vec3{1, .8, .5}, float((travel - .5) * 1.6),
                       Vec3{1, .5, .2}, .2f);
         }
+    }
+    for (const auto& orb : iso_orbs) {
+        // Iso Double Tap orbs: a warm core with a blue rim, dimming as their life runs out.
+        const double remaining = static_cast<double>(orb.until) * av::sim::tick_seconds - seconds;
+        const float fade = static_cast<float>(std::clamp(remaining / .3, 0., 1.));
+        billboard(orb.position, .30, Vec3{1, .97, .88}, .95f * fade,
+                  Vec3{.45, .65, 1}, .65f * fade, 20);
     }
     (void)blind;
     if (!mesh_.empty()) {

@@ -74,6 +74,9 @@ struct MapDrawStats {
     unsigned drawn{};
     unsigned pvs_hidden{};
     unsigned frustum_hidden{};
+    // Drawn only because the batch sits within two PVS cells of the eye, not because the mask
+    // says it is visible. Diagnostic for the near-eye safety rule.
+    unsigned near_eye{};
     unsigned triangles{};
     unsigned shadow_passes{};
 };

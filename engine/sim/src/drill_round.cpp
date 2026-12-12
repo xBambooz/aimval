@@ -661,6 +661,7 @@ struct DrillRound::State {
             static_cast<std::uint64_t>(tick), shot));
         resolved = resolve_weapon_shot(projectiles, weapons, *weapon, shot, targets);
         const bool invincible = drill.doc.rules.extras.value("targetsInvincible", false);
+        bool orbPopped = false;
         for (const auto& pellet : resolved.pellets) {
             const auto damage = [&](const ShotImpact& hit) {
                 if (!hit.actor || !hit.zone) {
@@ -718,6 +719,23 @@ struct DrillRound::State {
             for (const auto& impact : pellet.additional) {
                 damage(impact);
             }
+            if (ability.enabled && ability.agent == AgentId::iso && !ability.iso.orbs.empty()) {
+                // port: app/site/local/iso-kit.mjs (isoAfterTick shot ray) @c47634e6.
+                // A wall the bullet hit first stops it; a hit bot does not (orbs float beside
+                // bodies). The pop refreshes the shield and the full Focus duration.
+                const bool hitBot = pellet.first && pellet.first->actor.has_value();
+                double stop = std::numeric_limits<double>::infinity();
+                if (!hitBot) {
+                    if (const auto wall = projectiles.raycast_solid(
+                            pellet.origin, pellet.direction, pellet.range)) {
+                        stop = wall->distance;
+                    } else {
+                        stop = pellet.range;
+                    }
+                }
+                orbPopped |= ability_iso_orb_hit(ability, abilityRules, tick, pellet.origin,
+                                                 pellet.direction, stop, abilityEvents);
+            }
         }
         if (!hits.empty()) {
             ++result.hits;
@@ -731,7 +749,7 @@ struct DrillRound::State {
                 ++result.humanoidHits;
                 result.headshots += primary->zone == HitZone::head;
             }
-        } else if (!targets.empty()) {
+        } else if (!targets.empty() && !orbPopped) {
             ++misses;
         }
     }
@@ -1287,7 +1305,7 @@ struct DrillRound::State {
         const int tickKills = static_cast<int>(result.kills - killsBefore);
         if (tickKills > 0) {
             std::vector<AbilityKill> killed;
-            if (ability.agent == AgentId::reyna) {
+            if (ability.agent == AgentId::reyna || ability.agent == AgentId::iso) {
                 for (std::size_t i = static_cast<std::size_t>(killsBefore);
                      i < result.killLog.size(); ++i) {
                     const auto id = result.killLog[i].id;
@@ -1298,7 +1316,8 @@ struct DrillRound::State {
                     }
                 }
             }
-            ability_on_kill(ability, abilityRules, tick, tickKills, abilityEvents, killed);
+            ability_on_kill(ability, abilityRules, tick, tickKills, abilityEvents, killed, eye,
+                            &projectiles);
             if (ability.bladestormActive && shot && !shot->knifeBurst) {
                 abilityEvents.push_back({AbilityEventType::refill, AbilitySlot::x,
                                          ability.blades, "kill"});

@@ -290,6 +290,47 @@ TEST_CASE("Lobby picker motion reverses cleanly and drops stale completions")
     CHECK_FALSE(gate.is_latest(newer));
 }
 
+TEST_CASE("Lobby scene reveal follows the picker edge for touch and reversal")
+{
+    using namespace aimval::lobby_motion;
+    constexpr double width = 1280.0;
+    const double rest_top = scene_edge_left + scene_edge_width * scene_slash_top;
+    const double rest_bottom = scene_edge_left + scene_edge_width * scene_slash_bottom;
+    const double slant = rest_top - rest_bottom;
+
+    // Fully open: the whole shell is covered. Fully closed: the line sits past
+    // the right edge and the side and stage stay untouched.
+    const auto open = reveal_line(1.0, width);
+    CHECK(open.top == doctest::Approx(rest_top));
+    CHECK(open.bottom == doctest::Approx(rest_bottom));
+    CHECK(reveal_line(0.0, width).bottom > width);
+
+    // The line moves left as the picker opens and keeps the picker slant.
+    double previous_top = width * 2;
+    for (int i = 0; i <= 10; ++i) {
+        const auto line = reveal_line(i / 10.0, width);
+        CHECK(line.top <= previous_top);
+        CHECK(line.top - line.bottom == doctest::Approx(slant));
+        CHECK(line.top >= line.bottom);
+        previous_top = line.top;
+    }
+
+    // A retarget reversed mid wipe reads the same line for the same progress.
+    Eased timer;
+    timer.retarget(0.0, 1.0, picker_wipe, wipe_ease);
+    const double shown = timer.value(0.18, wipe_ease);
+    const auto before = reveal_line(shown, width);
+    timer.retarget(0.18, 0.0, picker_wipe, wipe_ease);
+    const auto after = reveal_line(timer.value(0.18, wipe_ease), width);
+    CHECK(after.top == doctest::Approx(before.top));
+    CHECK(after.bottom == doctest::Approx(before.bottom));
+
+    // Windows narrower than the fan clamp travel instead of placing the line left.
+    const auto narrow = reveal_line(1.0, 200.0);
+    CHECK(narrow.top == doctest::Approx(rest_top));
+    CHECK(narrow.bottom == doctest::Approx(rest_bottom));
+}
+
 TEST_CASE("Lobby scene queue coalesces hover storms and survives reset")
 {
     using namespace aimval::lobby_motion;

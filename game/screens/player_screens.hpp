@@ -62,7 +62,6 @@ private:
     void update_content();
     void lobby_load_state();
     void update_lobby();
-    void fit_lobby_scene();
     void update_lobby_motion(double now);
     void lobby_motion_reset();
     bool dismiss_lobby_overlay();

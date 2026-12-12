@@ -18,6 +18,80 @@ int ticks_for(double seconds)
     return std::max(0, static_cast<int>(std::llround(seconds * tick_rate)));
 }
 
+// Deterministic 0..1 from integers (port of iso-kit.mjs hash, so replays place the same orbs).
+double iso_hash(std::int64_t tick, std::uint32_t id, std::uint32_t index)
+{
+    std::uint32_t h = static_cast<std::uint32_t>(tick) * 374761393u + id * 668265263u
+        + index * 2147483647u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return static_cast<double>(h ^ (h >> 16)) / 4294967296.0;
+}
+
+// port: app/site/local/iso-kit.mjs (spawnOrb) @c47634e6
+// Orb placement fan: up rotated around the enemy-to-player axis, then the first spot with
+// line of sight, retried 30 cm closer while it stays past the minimum distance.
+IsoOrb spawn_iso_orb(IsoState& state, const IsoRules& tuning, std::int64_t tick,
+                     const AbilityKill& killed, Vec3 eye, const ProjectileWorld* world)
+{
+    const Vec3 victim{killed.position.x, killed.position.y + tuning.victimHeight,
+                      killed.position.z};
+    const std::uint32_t id = ++state.orbN;
+    const auto random = [&](std::uint32_t index) { return iso_hash(tick, id, index); };
+    const double offset = random(1) <= tuning.centerProbability
+        ? tuning.angleRange / 2 : (random(2) <= .5 ? 0 : tuning.angleRange);
+    const int steps = std::max(1, static_cast<int>(
+        std::floor((180 - tuning.angleRange) / tuning.angleInterval)) - 1);
+    const int picked = std::min(steps - 1, static_cast<int>(
+        std::floor(random(3) * static_cast<double>(steps))));
+    const double start = offset + (1 + picked) * tuning.angleInterval;
+    const int increment = std::max(1, static_cast<int>(
+        std::floor(tuning.angleRange / std::max(1, tuning.extraAngles))));
+    double fx = victim.x - eye.x;
+    double fz = victim.z - eye.z;
+    if (const double length = std::hypot(fx, fz); length > 1e-6) {
+        fx /= length;
+        fz /= length;
+    } else {
+        fx = 0;
+        fz = 1;
+    }
+    std::vector<Vec3> spots;
+    for (int k = 0; k <= tuning.extraAngles; ++k) {
+        const double degrees = std::fmod(k * increment + start, 180.0) - 90;
+        const double radians = degrees * std::numbers::pi / 180;
+        const double c = std::cos(radians), s = std::sin(radians);
+        const Vec3 direction{-fz * s, c, fx * s};
+        double reach = tuning.orbMaxMeters;
+        if (world) {
+            if (const auto hit = world->raycast_solid(victim, direction, tuning.orbMaxMeters)) {
+                reach = hit->distance;
+            }
+        }
+        const double distance = reach - tuning.orbSize;
+        if (distance >= tuning.orbMinMeters) {
+            spots.push_back(direction * distance);
+        }
+    }
+    std::optional<Vec3> spot;
+    for (std::size_t i = 0; i < spots.size() && i < 64; ++i) {
+        const auto at = victim + spots[i];
+        if (!world || world->sight_clear(eye, at)) {
+            spot = at;
+            break;
+        }
+        const double length = glm::length(spots[i]);
+        if (length - tuning.orbSize >= tuning.orbMinMeters) {
+            spots.push_back(spots[i] * ((length - tuning.orbSize) / length));
+        }
+    }
+    IsoOrb orb;
+    orb.id = id;
+    orb.position = spot.value_or(victim);
+    orb.until = tick + ticks_for(tuning.orbSeconds);
+    state.orbs.push_back(orb);
+    return orb;
+}
+
 double sample_curve(const std::vector<std::array<double, 2>>& curve, double time)
 {
     if (curve.empty()) {
@@ -752,7 +826,8 @@ void ability_after_movement(AbilityState& state, const AbilityRules& rules, std:
 
 void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_t tick,
                      int kills, std::vector<AbilityEvent>& events,
-                     std::span<const AbilityKill> killed)
+                     std::span<const AbilityKill> killed, Vec3 eye,
+                     const ProjectileWorld* world)
 {
     if (!state.enabled || kills <= 0) {
         return;
@@ -785,6 +860,15 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
                                   "isoReady"});
             }
         }
+        // port: app/site/local/iso-kit.mjs (isoAfterTick: one orb per kill during Focus)
+        // @c47634e6
+        if (i.focusUntil > tick) {
+            for (const auto& kill : killed) {
+                const auto orb = spawn_iso_orb(i, iso, tick, kill, eye, world);
+                events.push_back({AbilityEventType::start, AbilitySlot::e,
+                                  static_cast<int>(orb.id), "isoOrbSpawn"});
+            }
+        }
         return;
     }
     if (state.agent != AgentId::jett) {
@@ -801,6 +885,53 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
         events.push_back({AbilityEventType::refill, AbilitySlot::e, state.tailwindCharges,
                           "kills"});
     }
+}
+
+bool ability_iso_orb_hit(AbilityState& state, const AbilityRules& rules, std::int64_t tick,
+                         Vec3 origin, Vec3 direction, double stopDistance,
+                         std::vector<AbilityEvent>& events)
+{
+    if (!state.enabled || state.agent != AgentId::iso || state.iso.orbs.empty()) {
+        return false;
+    }
+    const double length = glm::length(direction);
+    if (length < 1e-6) {
+        return false;
+    }
+    direction /= length;
+    const auto& tuning = rules.iso;
+    const double radius2 = tuning.orbHitRadius * tuning.orbHitRadius;
+    IsoOrb* best = nullptr;
+    double bestT = stopDistance + .05;
+    for (auto& orb : state.iso.orbs) {
+        if (orb.until <= tick) continue;
+        const Vec3 delta = orb.position - origin;
+        const double t = glm::dot(delta, direction);
+        if (t < 0 || t >= bestT) {
+            continue;
+        }
+        const Vec3 perpendicular = delta - direction * t;
+        if (glm::dot(perpendicular, perpendicular) > radius2) {
+            continue;
+        }
+        best = &orb;
+        bestT = t;
+    }
+    if (!best) {
+        return false;
+    }
+    const std::uint32_t id = best->id;
+    std::erase_if(state.iso.orbs, [&](const IsoOrb& orb) { return orb.id == id; });
+    const bool refreshed = state.iso.shield;
+    state.iso.shield = true;
+    state.iso.shieldAt = tick;
+    state.iso.focusUntil = tick + ticks_for(tuning.focusSeconds);
+    events.push_back({AbilityEventType::start, AbilitySlot::e, 0, "isoFocusRefresh"});
+    events.push_back({AbilityEventType::end, AbilitySlot::e, static_cast<int>(id),
+                      "isoOrbPop"});
+    events.push_back({AbilityEventType::start, AbilitySlot::e, 0,
+                      refreshed ? "isoShieldRefresh" : "isoShieldForm"});
+    return true;
 }
 
 bool ability_protected(const AbilityState& state, std::int64_t tick)
@@ -853,11 +984,6 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
         view.isoHandsBusy = i.castUntil > tick;
         view.isoFocusSeconds = view.isoFocused ? (i.focusUntil - tick) * tick_seconds : 0.0;
         view.isoCastSeconds = view.isoHandsBusy ? (i.castUntil - tick) * tick_seconds : 0.0;
-        for (const auto& orb : i.orbs) {
-            if (orb.until > tick) {
-                view.isoOrbs.push_back(orb);
-            }
-        }
     }
     view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered
         || view.isoHandsBusy;
