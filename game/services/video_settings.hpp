@@ -192,6 +192,9 @@ struct VideoSplitEffect {
 // "Render N%" labels and renderSize). The hint is Dc2Dm9E6.js:2.
 inline constexpr std::array<double, 4> render_scale_options{.5, .75, 1., 1.25};
 inline constexpr double render_scale_default{1.};
+// openVaim BiMsX6Xn.js gO: the Resolution choices after Native.
+inline constexpr std::array<std::array<unsigned, 2>, 5> resolution_options{{
+    {1920, 1080}, {1680, 1050}, {1440, 1080}, {1280, 960}, {1280, 1024}}};
 
 // An(A_) in BiMsX6Xn.js accepts only an option value; anything else keeps the
 // default, as the settings validator does upstream.

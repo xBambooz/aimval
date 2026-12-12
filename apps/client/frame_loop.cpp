@@ -1,4 +1,5 @@
 #include "client.hpp"
+#include "screen_layout.hpp"
 #include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 #include "buy_menu_input.hpp"
@@ -777,17 +778,39 @@ nlohmann::json run(const Options& options, const Settings& settings,
     unsigned dumped_frames = 0;
     bool walking = false;
 
+    // Black bars: the game frame (world and HUD) as its own texture, placed between the bars.
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> frame_view;
+    UINT frame_texture_w{}, frame_texture_h{};
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
             stage_tracker.set(RenderStage::wait_latency, frame.id);
             renderer.wait_for_frame();
         }
+        const bool match_overlay_visible = menus && menus->match_overlay_visible();
+        const bool buy_menu_visible = menus && menus->buy_menu_visible();
+        // openVaim BiMsX6Xn.js r_ = zb(window aspect, resolution aspect, aspectMethod,
+        // screenScaling) with the Hwnlm6zD.js game shell: the round draws into a game frame
+        // with black bars around it, and VALORANT stretch narrows the back buffer.
+        static const PlayerSettings default_settings{};
+        const PlayerSettings& draw_settings = menus ? menus->settings() : default_settings;
+        const auto client = renderer.client_size();
+        const double window_aspect = client.cx > 0 && client.cy > 0
+            ? double(client.cx) / client.cy : screen_aspect_16_9;
+        const bool fixed_resolution = draw_settings.resolution_width && draw_settings.resolution_height;
+        const bool shaped = menus && !options.stretched && !options.shot_size && !options.menu_size;
+        const auto screen = shaped
+            ? screen_layout(window_aspect, fixed_resolution
+                ? double(draw_settings.resolution_width) / draw_settings.resolution_height
+                : window_aspect, draw_settings.aspect_method, draw_settings.screen_scaling)
+            : options.stretched ? ScreenLayout{1., 1., 4. / 3., .75, 1.} : ScreenLayout{};
+        // The in-round menus take window mouse coordinates, so they show unstretched.
+        const bool menu_over = match_overlay_visible || buy_menu_visible || frame.combat_report;
+        renderer.set_width_scale(shaped && !menu_over ? applied_hud_stretch(screen) : 1.);
         stage_tracker.set(RenderStage::resize, frame.id);
         if (!renderer.resize()) {
             return;
         }
-        const bool match_overlay_visible = menus && menus->match_overlay_visible();
-        const bool buy_menu_visible = menus && menus->buy_menu_visible();
         // Do not reveal the map until the server has every player's map-ready acknowledgement.
         if (online && menus && !frame.room_ready) {
             stage_tracker.set(RenderStage::ui, frame.id);
@@ -836,8 +859,22 @@ nlohmann::json run(const Options& options, const Settings& settings,
             agent_shadow_mode = static_cast<av::AgentShadowMode>(
                 std::clamp(menus->settings().agent_shadows, 0, 1));
         }
-        const auto layout = render_scale_layout(renderer.width(), renderer.height(),
+        auto layout = render_scale_layout(renderer.width(), renderer.height(),
             menus ? menus->settings().render_scale : render_scale_default);
+        // The game frame in the back buffer (the rest is black bars) and the 3D size: the frame
+        // times the render scale, or the chosen resolution's height, at the camera aspect.
+        const float frame_w = std::max(1.f, std::round(float(renderer.width() * screen.width)));
+        const float frame_h = std::max(1.f, std::round(float(renderer.height() * screen.height)));
+        const D3D11_VIEWPORT game_frame{std::floor((renderer.width() - frame_w) / 2),
+                                        std::floor((renderer.height() - frame_h) / 2),
+                                        frame_w, frame_h, 0, 1};
+        if (shaped) {
+            const double scene_h = fixed_resolution
+                ? draw_settings.resolution_height * screen.height
+                : frame_h * clamp_render_scale(draw_settings.render_scale);
+            layout.scene_height = std::max(1u, unsigned(std::lround(scene_h)));
+            layout.scene_width = std::max(1u, unsigned(std::lround(scene_h * screen.camera_aspect)));
+        }
         // port: app/site/next/js/Dc2Dm9E6.js:2 (renderSize) @91eb5be. The 3D
         // scene draws at the scaled size and finish upscales it to the full back
         // buffer, so the HUD, crosshair and menus below stay at native size.
@@ -909,21 +946,45 @@ nlohmann::json run(const Options& options, const Settings& settings,
             gpu_pass_end();
         }
         gpu_pass(av::MapPass::finish);
-        scene.finish(renderer.context(), renderer.target(), frame.fade);
+        // Black bars: the world and the HUD draw into the game frame only, which is then
+        // placed between the bars; the window keeps the menus and the performance counter.
+        const bool barred = game_frame.Width < float(renderer.width()) ||
+                            game_frame.Height < float(renderer.height());
+        ID3D11RenderTargetView* hud_target = renderer.target();
+        unsigned hud_w = renderer.width(), hud_h = renderer.height();
+        if (barred) {
+            const auto fw = static_cast<UINT>(game_frame.Width);
+            const auto fh = static_cast<UINT>(game_frame.Height);
+            if (!frame_view || frame_texture_w != fw || frame_texture_h != fh) {
+                frame_view.Reset();
+                frame_texture.Reset();
+                const D3D11_TEXTURE2D_DESC desc{fw, fh, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+                if (FAILED(renderer.device()->CreateTexture2D(&desc, nullptr, &frame_texture)) ||
+                    FAILED(renderer.device()->CreateRenderTargetView(frame_texture.Get(), nullptr,
+                                                                     &frame_view))) {
+                    throw std::runtime_error("Create game frame texture");
+                }
+                frame_texture_w = fw;
+                frame_texture_h = fh;
+            }
+            hud_target = frame_view.Get();
+            hud_w = fw;
+            hud_h = fh;
+        }
+        scene.finish(renderer.context(), hud_target, frame.fade);
         gpu_pass_end();
         gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
         if (crosshair && !frame.combat_report && frame.fade == 0) {
             auto hud = frame.hud;
-            hud.stretch = options.stretched ? .75f : 1.f;
-            hud.movement_error_px *= renderer.height();
-            hud.firing_error_px *= renderer.height();
-            crosshair->draw(renderer.context(), renderer.target(), renderer.width(),
-                            renderer.height(), profile, hud);
+            hud.stretch = static_cast<float>(screen.stretch_x);
+            hud.movement_error_px *= hud_h;
+            hud.firing_error_px *= hud_h;
+            crosshair->draw(renderer.context(), hud_target, hud_w, hud_h, profile, hud);
         }
         if (ingame_hud && frame.ingame_hud.active && frame.fade < 1) {
-            ingame_hud->draw(renderer.context(), renderer.target(), renderer.width(),
-                             renderer.height(), frame.ingame_hud);
+            ingame_hud->draw(renderer.context(), hud_target, hud_w, hud_h, frame.ingame_hud);
         }
         // M5.6: the flash whiteout sits over the gun and crosshair, like the real flash.
         if (drill_draw && frame.flash_rules && !frame.combat_report && frame.fade == 0 &&
@@ -931,9 +992,25 @@ nlohmann::json run(const Options& options, const Settings& settings,
             const double fade = std::min(.35, std::max(.05, frame.blind.seconds));
             const double amount = std::clamp(
                 (frame.blind.until - frame.drill_seconds) / fade, 0., 1.);
-            drill_draw->draw_blind(renderer.context(), renderer.target(), renderer.width(),
-                                   renderer.height(), frame.map_camera, frame.blind.source,
-                                   amount);
+            drill_draw->draw_blind(renderer.context(), hud_target, hud_w, hud_h,
+                                   frame.map_camera, frame.blind.source, amount);
+        }
+        // The kill banner and the combat report never show together, so the banner draws
+        // first and stays inside the game frame.
+        if (kill_banner && frame.kill_banner && !frame.combat_report && frame.fade < 1) {
+            kill_banner->draw(renderer.context(), hud_target, hud_w, hud_h, frame.kills,
+                              frame.drill_seconds, frame.kill_skin);
+        }
+        if (barred) {
+            const float black[]{0, 0, 0, 1};
+            renderer.context()->ClearRenderTargetView(renderer.target(), black);
+            Microsoft::WRL::ComPtr<ID3D11Resource> back;
+            renderer.target()->GetResource(&back);
+            renderer.context()->CopySubresourceRegion(back.Get(), 0,
+                static_cast<UINT>(game_frame.TopLeftX), static_cast<UINT>(game_frame.TopLeftY), 0,
+                frame_texture.Get(), 0, nullptr);
+            ID3D11RenderTargetView* window_target = renderer.target();
+            renderer.context()->OMSetRenderTargets(1, &window_target, nullptr);
         }
         if (frame.combat_report && frame.fade < 1 && !match_overlay_visible && !buy_menu_visible) {
             menus->draw_combat_report(renderer, *frame.combat_report, 1 - frame.fade);
@@ -1860,6 +1937,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     const float bg[] = {0.035f, 0.043f, 0.059f, 1.0f};
                     renderer.clear(bg);
                 }
+                renderer.set_width_scale(1); // The menus use the whole window.
                 action = menus->draw(renderer, settings.fov_16_9, latency.available());
                 update_audio_volume();
                 if (std::exchange(duel_smoke_begin, false)) {
