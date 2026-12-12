@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="https://bambooz.dev/aimval/images/readme-summit.webp" alt="Gameplay on Summit" width="100%">
+  <img src="https://bambooz.dev/aimval/images/readme-reel.webp" alt="Gameplay on Summit, Haven and Corrode" width="100%">
 </p>
 
 ## Warm up on real maps
@@ -37,10 +37,6 @@ Pick a map and practice the fights you keep running into.
 - Win the retake: Take the site back from bots that peek, hold angles and trade.
 - Make your own drill: Set up the exact fight you want another shot at.
 
-<p align="center">
-  <img src="https://bambooz.dev/aimval/images/readme-haven.webp" alt="Gameplay on Haven" width="100%">
-</p>
-
 ## Run it back with a friend
 
 Send a friend a room code, jump into an angle you both know and see who gets the first shot off. Swap sides and go again.
@@ -49,13 +45,19 @@ Send a friend a room code, jump into an angle you both know and see who gets the
 - Arena: Jump in and play whoever shows up next.
 - Solo Duels: Warm up against a bot that shoots back, ranked from Iron to Radiant.
 
-<p align="center">
-  <img src="https://bambooz.dev/aimval/images/readme-corrode.webp" alt="Gameplay on Corrode" width="100%">
-</p>
-
 ## Bring your own sens
 
 Use your VALORANT sensitivity, scoped sensitivity, crosshair and binds. The import button copies them from the game, so the flick you practice here feels familiar when you queue up.
+
+## Host your own server
+
+Run a Duels server for your friends, or make it public so anyone can find it in the server browser.
+
+1. Download [AimVal-Server-Windows-x64.zip](https://github.com/xBambooz/aimval/releases/latest/download/AimVal-Server-Windows-x64.zip) and extract the whole folder.
+2. Run start.bat, accept the terms in your browser, pick a map and settings, then press Start.
+3. Servers start private. To list yours publicly, choose Public and forward UDP port 7000.
+
+Linux ARM64 and Pelican or Pterodactyl panel files are on the [releases page](https://github.com/xBambooz/aimval/releases/latest).
 
 ## Get AimVal
 
