@@ -651,8 +651,10 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             entry.instances.push_back(&instance);
             if (object_complete) {
                 entry.object_bits.push_back(pvs_object_bits.at(instance.name));
-                // Vista geometry can extend beyond the views covered by its object bake.
-                if (instance.name.starts_with("Vista_")) {
+                // Vista geometry and the Canyon ceiling light can extend beyond the views
+                // covered by their object bake. Keep the ceiling light match to its family.
+                if (instance.name.starts_with("Vista_") ||
+                    instance.name.starts_with("FactoryInterior_0_CeilingLight")) {
                     if (const auto fallback = pvs_objects.find(instance.name);
                         fallback != pvs_objects.end()) {
                         entry.object_bits.insert(entry.object_bits.end(), fallback->second.begin(),
