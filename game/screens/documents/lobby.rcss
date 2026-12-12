@@ -670,6 +670,13 @@
     flex-shrink: 0;
 }
 
+.ml-gun-chev {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    opacity: 0.65;
+}
+
 .ml-go {
     height: 52px;
     padding: 0 26px;
@@ -782,6 +789,11 @@
     left: 260px;
     width: 1660px;
     height: 1020px;
+    visibility: hidden;
+}
+
+.ml-scene-next {
+    opacity: 0;
 }
 
 .ml-fan {
@@ -888,6 +900,7 @@
     display: flex;
     align-items: baseline;
     gap: 18px;
+    opacity: 0;
 }
 
 .ml-scene-title {
