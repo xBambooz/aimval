@@ -216,6 +216,10 @@ StudioDrill new_bot(std::string_view move, const ScenePoint& at)
 {
     // Port: app/studio/drill.js newBot @f74986c. Field order is kept for humans;
     // JSON object comparison in tests does not depend on it.
+    // Early native builds passed the button label instead of the movement ID.
+    if (move == "holder") {
+        move = "still";
+    }
     json bot{{"id", studio_new_id("bot")},
         {"kind", "bot"},
         {"move", std::string(move)},
@@ -437,6 +441,9 @@ void normalize(StudioDrill& drill)
     for (auto& item : drill["items"]) {
         if (studio_detail::text(item, "kind") != "bot") {
             continue;
+        }
+        if (studio_detail::text(item, "move") == "holder") {
+            item["move"] = "still";
         }
         const ScenePoint at{studio_detail::number(item, "x", 0.0),
             studio_detail::number(item, "y", 0.0), studio_detail::number(item, "z", 0.0)};

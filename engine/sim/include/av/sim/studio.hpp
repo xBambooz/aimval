@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -50,6 +51,13 @@ using StudioDrill = nlohmann::json;
 
 // Fills in options added after a drill was saved (port: normalize @f74986c).
 void normalize(StudioDrill& drill);
+
+// The editor and the scene compiler must agree on which bots use the round gap.
+[[nodiscard]] bool takes_turn(const StudioDrill& drill, const StudioDrill& bot);
+
+// Start with the existing bots or convert a legacy wave plan for editing.
+void enable_waves(StudioDrill& drill);
+void toggle_wave_bot(StudioDrill& drill, std::size_t wave, std::size_t group, std::string_view id);
 
 // "Holder 2", "Box 1", "Dot 1", "Wall 1", "Targets 1", "Smoke 1" (port: itemName).
 [[nodiscard]] std::string item_name(const StudioDrill& drill, const StudioDrill& item);
