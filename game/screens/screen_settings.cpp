@@ -111,8 +111,18 @@ void PlayerScreens::update_settings()
     auto* scroll_body = document_->GetElementById("st-body");
     const bool tab_changed = active_tab != settings_scroll_tab_;
     if (tab_changed) {
-        if (scroll_body) settings_scroll_[settings_scroll_tab_] = scroll_body->GetScrollTop();
+        if (scroll_body) {
+            settings_scroll_[settings_scroll_tab_] = scroll_body->GetScrollTop();
+            pending_scroll_ = settings_scroll_[active_tab];
+        }
         settings_scroll_tab_ = active_tab;
+    }
+    // Keep text typed into a numeric field when the page rebuilds or the category changes.
+    if (!num_edit_field_.empty()) {
+        if (auto* input = dynamic_cast<Rml::ElementFormControl*>(
+                document_->GetElementById("active-num-input"))) {
+            num_edit_text_ = input->GetValue();
+        }
     }
     std::string tabs_rml;
     const auto icon_cache = lobby_cache_dir();
@@ -142,7 +152,7 @@ void PlayerScreens::update_settings()
             ctrl = std::format(
                 "<input id='active-num-input' type='text' field='{}' class='st-input es-input' value='{}'/>"
                 "<button action='num-cancel' class='es-control'>{}</button>",
-                markup(id), markup(edit_value), t("Cancel"));
+                markup(id), markup(num_edit_text_.value_or(edit_value)), t("Cancel"));
         } else {
             ctrl = std::format(
                 "<button action='num-step' field='{}' step='{:.6g}' class='st-step es-control'>-</button>"
@@ -1141,10 +1151,12 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "num-edit" && !field.empty()) {
         num_edit_field_ = field;
+        num_edit_text_.reset();
         return true;
     }
     if (action == "num-cancel") {
         num_edit_field_.clear();
+        num_edit_text_.reset();
         return true;
     }
     if (action == "num-step" && !field.empty()) {

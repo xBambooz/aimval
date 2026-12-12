@@ -824,6 +824,18 @@ TEST_CASE("settings and crosshair page reveals use the theme timing")
     ui.render(1280, 720);
     const auto* reduced = animation_of(page);
     CHECK((reduced == nullptr || reduced->empty()));
+
+    // Windows reduced motion and AIMVAL_REDUCED_MOTION keep the final state only.
+    settings->SetClass("es-ui-performance", false);
+    settings->SetClass("es-ui-reduced-motion", true);
+    ui.render(1280, 720);
+    const auto* reduced_motion = animation_of(page);
+    CHECK((reduced_motion == nullptr || reduced_motion->empty()));
+    const auto* reduced_shell = animation_of(shell);
+    CHECK((reduced_shell == nullptr || reduced_shell->empty()));
+    const auto* reduced_tab = transition_of(tab);
+    const bool no_reduced_transition = reduced_tab == nullptr || reduced_tab->none;
+    CHECK(no_reduced_transition);
     settings->Close();
 }
 
@@ -885,5 +897,18 @@ TEST_CASE("VALORANT import panel reveals with the tool animation")
     REQUIRE_FALSE(ask_animation->empty());
     CHECK(ask_animation->front().name == "vi-tool-in");
     CHECK(ask_animation->front().duration == doctest::Approx(0.2f));
+
+    // Performance mode and reduced motion stop the import reveals too.
+    import->SetClass("es-ui-performance", true);
+    ui.render(1280, 720);
+    CHECK((animation_of(panel) == nullptr || animation_of(panel)->empty()));
+    import->SetClass("es-ui-performance", false);
+    import->SetClass("es-ui-reduced-motion", true);
+    ui.render(1280, 720);
+    CHECK((animation_of(panel) == nullptr || animation_of(panel)->empty()));
+    CHECK((animation_of(import) == nullptr || animation_of(import)->empty()));
+    const auto* reduced_drop = transition_of(drop);
+    const bool no_reduced_drop_transition = reduced_drop == nullptr || reduced_drop->none;
+    CHECK(no_reduced_drop_transition);
     import->Close();
 }
