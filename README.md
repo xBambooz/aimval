@@ -80,3 +80,11 @@ More FAQ answers can be found [here](https://bambooz.dev/aimval/#faq).
 ## Credits
 
 Built on [openVaim](https://github.com/unkwsr/open-aim), which provides the drills, maps, agents and skins AimVal imports. openVaim is MIT licensed. Its maps, models and sounds belong to Riot Games, and AimVal never redistributes them. AimVal is not affiliated with or endorsed by Riot Games.
+
+## Experimental Frame Warp build
+
+Configure with `-DAIMVAL_NGX_SDK=<path to Streamline v2.12.0 external/ngx-sdk>` to include the Frame Warp toggle. The SDK checkout needs Git LFS for the NGX library. Before launching AimVal, set `AIMVAL_FRAME_WARP_RUNTIME` to the absolute folder containing `nvngx_latewarp.dll` in your THE FINALS install. Use an NVIDIA RTX GPU.
+
+Choose the lowest latency pipeline, disable Smooth aim, and select Off or FXAA for anti-aliasing. Enable **NVIDIA Reflex Frame Warp** in Video settings. The prototype warps unzoomed first-person frames on maps, then draws the weapon and HUD. The setting defaults to Off.
+
+For a repeatable 42-degree Ascent camera sweep, run the experimental client with `--free-camera ascent --latency-report --pipeline lowest --no-capture --fps-cap 0 --frames 300 --out report.json`. Set `AIMVAL_FRAME_WARP_BENCH` to `off`, `boost`, or `warp` and pass `--reflex off` for the first run and `--reflex boost` for the other two. The benchmark reports camera-sample age at the Present call and at GPU render completion, using the NVIDIA driver reports for the GPU endpoint. These timings end before display scanout. Set `AIMVAL_FRAME_DUMP` separately to capture frames. Capture mode skips the benchmark timing samples so readback stays out of timing runs. Use benchmark mode `source` to capture the pre-warp camera path.

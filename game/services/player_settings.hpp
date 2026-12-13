@@ -71,6 +71,7 @@ struct PlayerSettings {
     bool limit_fps_background{true};
     int max_fps_background{30};
     int reflex{1};
+    bool frame_warp{};
     bool show_network_rtt{true};
     // Discord Rich Presence (Playing AimVal). Silent when Discord is not running.
     bool discord_presence{true};
