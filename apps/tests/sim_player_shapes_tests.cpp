@@ -188,3 +188,85 @@ TEST_CASE("Animated walk head shape stays on the head bone")
     CHECK(moved > 0.01);  // The head shape follows the walk clip, not a static pose.
     CHECK(drift < 0.02);  // And stays on the head bone within 2 cm.
 }
+
+TEST_CASE("DrillBodies scratch reuse matches fresh place output across pose variants")
+{
+    const auto check_equal = [](const HitShape& a, const HitShape& b) {
+        CHECK(a.kind == b.kind);
+        CHECK(a.zone == b.zone);
+        CHECK(a.center.x == b.center.x);
+        CHECK(a.center.y == b.center.y);
+        CHECK(a.center.z == b.center.z);
+        CHECK(a.orientation.w == b.orientation.w);
+        CHECK(a.orientation.x == b.orientation.x);
+        CHECK(a.orientation.y == b.orientation.y);
+        CHECK(a.orientation.z == b.orientation.z);
+        CHECK(a.radius == b.radius);
+        CHECK(a.halfLength == b.halfLength);
+        CHECK(a.halfExtents.x == b.halfExtents.x);
+        CHECK(a.halfExtents.y == b.halfExtents.y);
+        CHECK(a.halfExtents.z == b.halfExtents.z);
+    };
+
+    struct Case {
+        const char* label;
+        ActorBody body;
+        DrillBodies::Pose pose;
+    };
+
+    const ActorBody unarmed{};
+    const ActorBody vandal{.weapon = std::string("vandal")};
+    const ActorBody vandalAds{.weapon = std::string("vandal"), .weaponPose = std::string("ads")};
+    const ActorBody sphere{.shape = BodyShape::sphere, .headSize = 0.5};
+
+    DrillBodies::Pose standPose{{1.0, 0.2, -5.0}, 0.7, 1.0, 0.0};
+    standPose.walkTime = 0.42;
+    auto crouchMidPose = standPose;
+    crouchMidPose.crouch = 0.5;
+    auto crouchPose = standPose;
+    crouchPose.crouch = 1.0;
+    auto walkPose = standPose;
+    walkPose.moving = true;
+    walkPose.velocity = {1.5, 0.0, 2.5};
+    walkPose.hasVelocity = true;
+    auto runPose = walkPose;
+    runPose.running = true;
+    runPose.velocity = {0.0, 0.0, 5.4};
+    auto jumpPose = standPose;
+    jumpPose.airPhase = 1;
+    jumpPose.airTime = 0.15;
+    auto fallPose = standPose;
+    fallPose.airPhase = 2;
+    fallPose.airTime = 0.25;
+    auto pitchPose = standPose;
+    pitchPose.pitch = -0.35;
+
+    const std::array cases{
+        Case{"unarmed_stand", unarmed, standPose},
+        Case{"vandal_crouch_mid", vandal, crouchMidPose},
+        Case{"vandal_ads_crouch", vandalAds, crouchPose},
+        Case{"vandal_walk", vandal, walkPose},
+        Case{"vandal_ads_run", vandalAds, runPose},
+        Case{"vandal_jump", vandal, jumpPose},
+        Case{"vandal_fall", vandal, fallPose},
+        Case{"vandal_pitch", vandal, pitchPose},
+        Case{"sphere", sphere, standPose},
+        Case{"unarmed_walk_after_sphere", unarmed, walkPose},
+    };
+
+    DrillBodies::Scratch reusedScratch;
+    for (const auto& entry : cases) {
+        CAPTURE(entry.label);
+        DrillBodies::Scratch freshScratch;
+        DrillBodies::Shapes freshBuf, reusedBuf, defaultBuf;
+        const auto fresh = bodies().place(entry.body, entry.pose, freshBuf, freshScratch);
+        const auto reused = bodies().place(entry.body, entry.pose, reusedBuf, reusedScratch);
+        const auto fallback = bodies().place(entry.body, entry.pose, defaultBuf);
+        REQUIRE(fresh.size() == reused.size());
+        REQUIRE(fresh.size() == fallback.size());
+        for (std::size_t i = 0; i < fresh.size(); ++i) {
+            check_equal(fresh[i], reused[i]);
+            check_equal(fresh[i], fallback[i]);
+        }
+    }
+}
