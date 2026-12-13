@@ -19,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <optional>
 #include <string>
@@ -397,6 +398,10 @@ public:
         return render_blocks_;
     }
     [[nodiscard]] const av::sim::ProjectileWorld* camera_world() const { return &projectiles_; }
+    [[nodiscard]] bool flash_blocked(av::sim::Vec3 from, av::sim::Vec3 to) const {
+        std::scoped_lock lock(sight_mutex_);
+        return !projectiles_.sight_clear(from, to);
+    }
     [[nodiscard]] std::array<float, 3> local_feet() const
     {
         const auto& pos = round_.player().position;
@@ -459,6 +464,7 @@ private:
     // Kill Contract: the covers drop mid round, so their bullet blocks go away.
     bool covers_dropped_{};
     av::sim::CollisionWorld collision_;
+    mutable std::mutex sight_mutex_;
     av::sim::ProjectileWorld projectiles_, ground_;
     AngleAidSettings active_angle_aids(const PlayerSettings&) const;
     bool advance_route_session(bool running);
