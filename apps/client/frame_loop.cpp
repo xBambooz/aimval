@@ -577,6 +577,9 @@ nlohmann::json run(Options options, const Settings& settings,
                                                            : settings.cap_fps);
     av::Window window(options.window);
     av::RawInput input(&window);
+    // Developer diagnostic only: read one WM_INPUT message at a time instead of the buffer.
+    const bool standard_raw_input = std::getenv("AIMVAL_RAW_INPUT_STANDARD") != nullptr;
+    input.set_diagnostics(std::getenv("AIMVAL_INPUT_DIAGNOSTICS") != nullptr);
     // Keep NVAPI loaded until D3D11 has released the Reflex device.
     std::optional<av::Latency> latency_owner;
     const SIZE fixed_size = options.shot_size
@@ -2652,14 +2655,11 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
-        input.set_buffered(player_settings().raw_input_buffer);
+        input.set_standard_retrieval(standard_raw_input);
 #ifdef AIMVAL_FRAME_WARP
         auto raw = input.drain(options.capture && !ui_overlay);
         if (options.capture && window.focused() && !ui_overlay) {
-            raw.dx += late_input.dx;
-            raw.dy += late_input.dy;
-            raw.wheel += late_input.wheel;
-            raw.edges.insert(raw.edges.begin(), late_input.edges.begin(), late_input.edges.end());
+            raw.prepend(late_input);
         }
         late_input = {};
 #else

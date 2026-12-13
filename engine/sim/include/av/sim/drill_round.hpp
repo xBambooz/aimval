@@ -263,6 +263,10 @@ struct DrillResult {
 struct DrillInput {
     unsigned meleeSwingCount = 3;
     MovementInput movement;
+    // Aim at the ordered input event that fired the shot. When set, this tick's shot uses it
+    // instead of `movement.view`, which is the aim at the end of the frame. Movement, abilities
+    // and later ticks keep using `movement.view`.
+    std::optional<ViewAngles> shotView;
     bool fire = false;
     bool reload = false;
     bool alternate = false;

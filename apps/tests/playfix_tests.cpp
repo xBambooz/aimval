@@ -132,6 +132,82 @@ TEST_CASE("Playfix drill loading falls back to the base pack for absent or inval
     }
 }
 
+namespace {
+
+// One frame of ordered input into a fresh drill: the first shot's ray and the final camera.
+struct ClickFrame {
+    av::sim::Vec3 direction{};
+    double final_yaw{};
+    std::uint64_t shots{};
+};
+
+av::sim::Vec3 unit_ray(const av::sim::Vec3& from, const av::sim::Vec3& to)
+{
+    const av::sim::Vec3 d{to.x - from.x, to.y - from.y, to.z - from.z};
+    const double length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    return {d.x / length, d.y / length, d.z / length};
+}
+
+ClickFrame play_click_frame(const std::vector<std::pair<int, bool>>& steps)
+{
+    DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    Settings settings{};
+    settings.yaw_per_count = .07;
+    settings.pitch_limit = 89;
+    const auto fire = player.binds.at("fire").at(0).get<unsigned>();
+    for (int i = 0; i < 80; ++i) session.advance(tick_seconds, nullptr);
+    av::InputSample sample;
+    std::uint64_t sequence = 0;
+    for (const auto& [counts, click] : steps) {
+        av::InputEvent event;
+        event.sequence = sequence++;
+        if (click) {
+            event.kind = av::InputEvent::Kind::key;
+            event.key = fire;
+            event.down = true;
+            sample.edges.push_back({fire, true, 0});
+        } else {
+            event.dx = counts;
+            sample.dx += counts;
+        }
+        sample.events.push_back(event);
+    }
+    session.apply_input(sample, player, settings);
+    session.advance(tick_seconds, nullptr);
+    REQUIRE(session.shot_effects().tracers().size() >= 1);
+    const auto& tracer = session.shot_effects().tracers().front();
+    return {unit_ray(tracer.start, tracer.end), session.view().yaw, session.result().shots};
+}
+
+double degrees_between(const av::sim::Vec3& a, const av::sim::Vec3& b)
+{
+    const double dot = std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.0, 1.0);
+    return std::acos(dot) * 180 / std::numbers::pi;
+}
+
+}
+
+TEST_CASE("A click inside a frame shoots where the camera pointed at that input event")
+{
+    // 0.07 degrees per count, +120 counts in the frame every time.
+    const auto click_first = play_click_frame({{0, true}, {120, false}});
+    const auto move_first = play_click_frame({{120, false}, {0, true}});
+    const auto middle = play_click_frame({{100, false}, {0, true}, {20, false}});
+    REQUIRE(click_first.shots == 1);
+    REQUIRE(move_first.shots == 1);
+    REQUIRE(middle.shots == 1);
+    CHECK(click_first.final_yaw == doctest::Approx(move_first.final_yaw).epsilon(1e-9));
+    CHECK(click_first.final_yaw == doctest::Approx(middle.final_yaw).epsilon(1e-9));
+    // The tracer starts at the muzzle, which follows the frame-end camera, so a click made
+    // earlier in the frame shifts the measured ray by up to about a degree of parallax on top of
+    // the yaw difference. Frame-end aim for every click would measure about 0 here, not 7 or 8.
+    CHECK(std::abs(degrees_between(click_first.direction, move_first.direction) - 8.4) < 1.0);
+    CHECK(std::abs(degrees_between(click_first.direction, middle.direction) - 7.0) < 1.0);
+    CHECK(std::abs(degrees_between(middle.direction, move_first.direction) - 1.4) < .15);
+}
+
 TEST_CASE("Match overlay pauses a drill round and resume continues the same round")
 {
     DrillSession session(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
