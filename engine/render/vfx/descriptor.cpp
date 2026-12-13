@@ -109,8 +109,56 @@ Layer layer(const json& spec)
     result.polar = read(spec, "polar", false);
     result.wave_x = vec3(spec, "waveX", {0, 0, 0});
     result.wave_y = vec3(spec, "waveY", {0, 0, 0});
+    result.after_lut = read(spec, "afterLut", false);
     return result;
 }
+
+Motion motion(const json& spec)
+{
+    Motion result;
+    result.velocity = vec3(spec, "velocity", {0, 0, 0});
+    result.acceleration = vec3(spec, "acceleration", {0, 0, 0});
+    result.world_acceleration = vec3(spec, "worldAcceleration", {0, 0, 0});
+    result.drag = read(spec, "drag", 0.f);
+    if (result.drag < 0.f) {
+        throw std::runtime_error("VFX drag must not be negative");
+    }
+    if (spec.contains("orbit")) {
+        const auto& orbit = spec.at("orbit");
+        result.orbit = vec3(orbit, "offset", {0, 0, 0});
+        result.orbit_rotation = vec3(orbit, "rotation", {0, 0, 0});
+        result.orbit_rate = vec3(orbit, "rate", {0, 0, 0});
+    }
+    return result;
+}
+
+// Mirrored bone frame transform of an Unreal location and FRotator (roll, pitch, yaw).
+glm::mat4 unreal_transform(glm::vec3 location, glm::vec3 rotation)
+{
+    const glm::mat3 mirror{1, 0, 0, 0, -1, 0, 0, 0, 1};
+    const auto turn = glm::mat3_cast(unreal_rotator(rotation.x, rotation.y, rotation.z));
+    glm::mat4 result{mirror * turn * mirror};
+    result[3] = glm::vec4{mirror * location, 1};
+    return result;
+}
+
+// FP_Core_Skeleton SkeletalMeshSocket rows (bone, location, roll pitch yaw) for the 1P arms
+// sockets the packed rig lacks. L_Palm_VFX and CameraSocket keep their older bone fallbacks.
+struct CoreSocket {
+    std::string_view name;
+    std::string_view bone;
+    glm::vec3 location;
+    glm::vec3 rotation;
+};
+const std::array<CoreSocket, 7> core_sockets{{
+    {"L_HandSocket_VFX_Melee", "L_Hand", {7.417699f, 8.486121f, 1.2628133f}, {0, 0, 0}},
+    {"R_HandSocket_VFX_Melee", "R_Hand", {-7.4280405f, -6.6176195f, -2.2492692f}, {0, 0, 0}},
+    {"VFX_L_Hand", "L_Hand", {0, 0, 0}, {-89.99962f, 0, 50.001106f}},
+    {"VFX_R_Arm", "R_Hand", {0, 0, 0}, {179.9995f, .00032101886f, -170.00015f}},
+    {"R_Palm_VFX", "R_Palm_Fold", {-6.9999976f, -5.f, 0}, {89.99988f, 0, 179.9999f}},
+    {"R_Hand_VFX_Socket", "R_WeaponPoint", {5.853165f, -3.1230032f, 1.1344703f}, {0, 0, 0}},
+    {"VFX_CameraSocket", "VFX_Camera", {0, 0, 0}, {0, 0, 0}},
+}};
 
 Kind kind(const std::string& name)
 {
@@ -201,11 +249,68 @@ int find_effect_bone(std::span<const std::string> names, std::string_view bone)
     return -1;
 }
 
+EffectBone resolve_effect_bone(std::span<const std::string> names, std::string_view bone)
+{
+    if (const int index = find_effect_bone(names, bone); index >= 0) {
+        return {index};
+    }
+    for (const auto& socket : core_sockets) {
+        if (socket.name != bone) continue;
+        const int index = find_effect_bone(names, socket.bone);
+        if (index < 0) break;
+        return {index, unreal_transform(socket.location, socket.rotation)};
+    }
+    return {};
+}
+
+bool Motion::moves() const
+{
+    return velocity != glm::vec3{0} || acceleration != glm::vec3{0} ||
+        world_acceleration != glm::vec3{0} || orbit != glm::vec3{0};
+}
+
+namespace {
+
+// Linear drag k: v' = a - k v. Position = v0 * f(t) + a * g(t).
+glm::vec2 drag_terms(float drag, float seconds)
+{
+    const float t = (std::max)(seconds, 0.f);
+    if (drag <= 1e-5f) {
+        return {t, .5f * t * t};
+    }
+    const float f = (1.f - std::exp(-drag * t)) / drag;
+    return {f, (t - f) / drag};
+}
+
+}
+
+glm::vec3 Motion::offset(float seconds) const
+{
+    const auto terms = drag_terms(drag, seconds);
+    glm::vec3 result = velocity * terms.x + acceleration * terms.y;
+    if (orbit != glm::vec3{0}) {
+        // ParticleModuleOrbit: FRotator::MakeFromEuler(Rotation * 360) turns OffsetAmount.
+        const glm::vec3 turns = (orbit_rotation + orbit_rate * (std::max)(seconds, 0.f)) * 360.f;
+        result += glm::mat3_cast(unreal_rotator(turns.x, turns.y, turns.z)) * orbit;
+    }
+    return result;
+}
+
+glm::vec3 Motion::world_offset(float seconds) const
+{
+    return world_acceleration * drag_terms(drag, seconds).y;
+}
+
 Descriptor parse_descriptor(const json& document, std::string_view chroma)
 {
     Descriptor result;
     result.skin = document.at("skin").get<std::string>();
     result.idle_bones = read(document, "idleBones", std::vector<std::string>{});
+    const auto flash = read<std::string>(document, "muzzleFlash", "stock");
+    if (flash != "stock" && flash != "skin") {
+        throw std::runtime_error("VFX muzzleFlash must be stock or skin");
+    }
+    result.own_muzzle_flash = flash == "skin";
     if (document.contains("materialMotion")) {
         const auto& motion = document.at("materialMotion");
         result.material_motion = {vec2(motion, "rise", {0, 0}), vec2(motion, "fall", {0, 0}),
@@ -280,6 +385,8 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.gradient = vec2(spec, "gradient", {0, 1});
         effect.cull = read<std::string>(spec, "cull", "");
         effect.vertex_color = read(spec, "vertexColor", false);
+        effect.vertex_rgb = read(spec, "vertexRgb", false);
+        effect.motion = motion(spec);
         if (!effect.cull.empty() && effect.cull != "back" && effect.cull != "front") {
             throw std::runtime_error("VFX cull must be back or front");
         }
@@ -314,6 +421,10 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         if (effect.color.ramp_layer < -1 || effect.color.ramp_layer >= 3 ||
             effect.color.ramp_layer >= static_cast<int>(effect.layers.size())) {
             throw std::runtime_error("VFX ramp layer must refer to one of the first three layers");
+        }
+        if (effect.color.ramp_layer >= 0 &&
+            effect.layers[static_cast<std::size_t>(effect.color.ramp_layer)].after_lut) {
+            throw std::runtime_error("VFX ramp layer cannot be an afterLut mask");
         }
         for (const auto& event : spec.at("on")) {
             const auto text = event.get<std::string>();

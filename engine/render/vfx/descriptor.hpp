@@ -89,6 +89,29 @@ struct Layer {
     glm::vec3 wave_y{0};  // period, speed, amplitude for UV.y sine distortion
     // [age, U offset] sampled by normalized particle age, from Cascade ParameterDynamic.
     std::vector<glm::vec2> offset_curve;
+    // Multiply only the final alpha, after the LUT color is read. Riot's DStone_IdleBeam_MAT
+    // reads its ramp at (pow(Opacity) + OpacityLayer1) * ParticleColor.a and then scales the alpha
+    // by a third mask, which therefore never changes the color.
+    bool after_lut{false};
+};
+
+// Cascade particle motion of one birth: StartVelocity, Acceleration, AccelerationDrag and Orbit.
+// Vectors are Unreal centimeters in the effect's bone frame, except `world_acceleration`
+// (bAlwaysInWorldSpace), whose axes are Unreal world axes with the camera taken as level.
+struct Motion {
+    glm::vec3 velocity{0};           // cm per second
+    glm::vec3 acceleration{0};       // cm per second squared
+    glm::vec3 world_acceleration{0}; // cm per second squared, X forward, Y right, Z up
+    float drag{0};                   // DragCoefficient: velocity loses drag * velocity per second
+    glm::vec3 orbit{0};              // OffsetAmount in cm
+    glm::vec3 orbit_rotation{0};     // RotationAmount in turns about X, Y, Z
+    glm::vec3 orbit_rate{0};         // RotationRateAmount in turns per second
+    [[nodiscard]] bool moves() const;
+    // Displacement from the spawn point after `seconds`: velocity and acceleration integrated
+    // under linear drag, plus the rotated orbit offset. world_offset is the world acceleration
+    // part under the same drag.
+    [[nodiscard]] glm::vec3 offset(float seconds) const;
+    [[nodiscard]] glm::vec3 world_offset(float seconds) const;
 };
 
 struct DistortSpec {
@@ -144,6 +167,10 @@ struct Effect {
     // Multiply opacity by the mesh's baked vertex color alpha (Riot's mesh particle shaders do;
     // the .blend ports of the other Prelude effects do not).
     bool vertex_color{};
+    // Multiply the color by the mesh's baked vertex color RGB, for shaders that read COLOR0.rgb
+    // (Elderflame's DragonFire_MeshFlipBook materials).
+    bool vertex_rgb{};
+    Motion motion;
     // "back" or "front" culls like VALORANT's single sided effect materials. Empty draws both
     // faces, which is what most VFX use.
     std::string cull;
@@ -195,6 +222,10 @@ struct Descriptor {
     // soft knee (Smoothness) and blur size. Strength 0 turns the bloom off.
     glm::vec4 bloom{1.f, 0.4f, 0.1f, 0.4f};
     MaterialMotion material_motion;
+    // `"muzzleFlash": "skin"`: the skin's own muzzle fire effects replace the stock muzzle flash,
+    // as a skin FXC's Fire override does. Otherwise the stock flash draws and skin muzzle fire
+    // effects are dropped.
+    bool own_muzzle_flash{};
     std::vector<Effect> effects;
 };
 
@@ -217,6 +248,15 @@ struct MuzzleSpec {
 // Resolves an effect's bone index in a gun skeleton. Muzzle effects fall back to MuzzlePoint on
 // rigs that only carry that name. Returns -1 when neither exists.
 [[nodiscard]] int find_effect_bone(std::span<const std::string> names, std::string_view bone);
+
+// A resolved effect bone plus the socket transform on top of it. VALORANT's 1P arms effects attach
+// to FP_Core_Skeleton sockets (L_HandSocket_VFX_Melee sits 11 cm off L_Hand), which the packed
+// arms rig does not carry as bones. `socket` is in the mirrored bone frame, like local_matrix.
+struct EffectBone {
+    int index{-1};
+    glm::mat4 socket{1};
+};
+[[nodiscard]] EffectBone resolve_effect_bone(std::span<const std::string> names, std::string_view bone);
 
 // Reads data/skins/<family>.vfx.json for one chroma key (standard, green, white, blue). Effect
 // colors are objects keyed by chroma, or one value for every chroma.
