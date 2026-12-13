@@ -14,6 +14,7 @@ vcpkg_installed/
 __pycache__/
 
 # Run output
+movement-logs/
 smoke-report.json
 traces/*.jsonl
 *.log
