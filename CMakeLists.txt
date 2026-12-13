@@ -1,4 +1,13 @@
 cmake_minimum_required(VERSION 3.25)
+
+option(AIMVAL_TRACY "Enable Tracy CPU profiling" OFF)
+if("tracy" IN_LIST VCPKG_MANIFEST_FEATURES)
+    set(AIMVAL_TRACY ON)
+endif()
+if(AIMVAL_TRACY AND NOT "tracy" IN_LIST VCPKG_MANIFEST_FEATURES)
+    list(APPEND VCPKG_MANIFEST_FEATURES "tracy")
+endif()
+
 project(AimVal LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -237,6 +246,9 @@ if(NOT AIMVAL_HEADLESS)
         add_subdirectory(apps/setup EXCLUDE_FROM_ALL)
     else()
         add_subdirectory(apps/setup)
+    endif()
+    if(AIMVAL_TRACY)
+        find_package(Tracy CONFIG REQUIRED)
     endif()
     add_subdirectory(apps/client)
     set_property(SOURCE apps/common/aimval.rc
