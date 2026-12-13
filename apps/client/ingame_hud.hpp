@@ -255,6 +255,8 @@ private:
     ImFont* font_big_{};
     ImFont* font_med_{};
     ImFont* font_small_{};
+    ImFont* roster_regular_{};
+    ImFont* roster_medium_{};
 
     Microsoft::WRL::ComPtr<ID3D11VertexShader> sprite_vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> sprite_ps_;

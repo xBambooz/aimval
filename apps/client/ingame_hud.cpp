@@ -410,6 +410,10 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
             font_small_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 18.f);
         }
     }
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Regular.ttf"))
+        roster_regular_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Medium.ttf"))
+        roster_medium_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
     ComPtr<ID3D11DeviceContext> ctx;
     device_->GetImmediateContext(&ctx);
     if (!ImGui_ImplDX11_Init(device_.Get(), ctx.Get())) {
@@ -1520,22 +1524,28 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         const float left = cx - 386.f * unit;
         const float top = (height - (30.f + 50.f * data.roster.size() + 64.f) * unit) * .5f;
         constexpr float columns[] = {50, 220, 310, 460, 520, 580, 658, 718, 772};
-        const auto line = [&](float y, float row_height, const std::array<std::string, 8>& cells, ImU32 color) {
+        auto* regular = roster_regular_ ? roster_regular_ : f_small;
+        auto* medium = roster_medium_ ? roster_medium_ : f_med;
+        const auto line = [&](float y, float row_height, bool header, const std::array<std::string, 8>& cells, ImU32 color) {
             for (std::size_t i = 0; i < cells.size(); ++i) {
+                // ScoreboardHeader and player cards use 9 pt labels and 11 pt stats at 96 dpi.
+                const bool stat = !header && i >= 3 && i <= 6;
+                auto* font = header || stat ? medium : regular;
+                const float size = (stat ? 11.f : 9.f) * (96.f / 72.f) * unit;
                 const float x0 = left + columns[i] * unit;
                 const float x1 = left + columns[i + 1] * unit;
                 dl->PushClipRect({x0 + 4 * unit, y}, {x1 - 4 * unit, y + row_height}, true);
                 if (i < 3)
-                    dl->AddText(f_med, 14 * unit, {x0 + 8 * unit, y + (row_height - 14 * unit) * .5f},
+                    dl->AddText(font, size, {x0 + 8 * unit, y + (row_height - size) * .5f},
                                 color, cells[i].c_str());
                 else
-                    draw_centered_text(dl, f_med, 14 * unit, {(x0 + x1) * .5f, y + row_height * .5f},
+                    draw_centered_text(dl, font, size, {(x0 + x1) * .5f, y + row_height * .5f},
                                        color, cells[i].c_str());
                 dl->PopClipRect();
             }
         };
         dl->AddRectFilled({left, top}, {left + 772 * unit, top + 30 * unit}, hud_color(theme::background, 235));
-        line(top, 30 * unit, {"Player", "State", "Opponent / target", "Kills", "Deaths", "HS %", "Streak", "Ping"},
+        line(top, 30 * unit, true, {"Player", "State", "Opponent / target", "Kills", "Deaths", "HS %", "Streak", "Ping"},
              hud_color(theme::muted));
         float y = top + 30 * unit;
         for (const auto& row : data.roster) {
@@ -1551,13 +1561,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                     dl->AddImage(image, {left + 3 * unit, y + 3 * unit}, {left + 47 * unit, y + 47 * unit});
                 }
             }
-            line(y, 50 * unit, row.cells, hud_color(theme::text));
+            line(y, 50 * unit, false, row.cells, hud_color(theme::text));
             y += 50 * unit;
         }
         dl->AddRectFilled({left, y}, {left + 772 * unit, y + 56 * unit}, IM_COL32(0, 0, 0, 150));
-        dl->AddText(f_small, 12 * unit, {left + 8 * unit, y + 10 * unit},
+        dl->AddText(regular, 12 * unit, {left + 8 * unit, y + 10 * unit},
                     hud_color(theme::muted), data.rosterRange.c_str());
-        dl->AddText(f_small, 12 * unit, {left + 8 * unit, y + 34 * unit},
+        dl->AddText(regular, 12 * unit, {left + 8 * unit, y + 34 * unit},
                     hud_color(theme::text), data.rosterKit.c_str());
     }
     ImGui::Render();
