@@ -234,6 +234,9 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim", &settings_.smooth_aim);
+#ifdef AIMVAL_FRAME_WARP
+            changed |= ImGui::Checkbox("NVIDIA Reflex Frame Warp", &settings_.frame_warp);
+#endif
             changed |= ImGui::Checkbox("Minimap rotate", &settings_.minimap_rotates);
             changed |= slider("Minimap zoom", settings_.minimap_zoom, .5f, 2.f, "%.2f");
             changed |= ImGui::Checkbox("Minimap centered", &settings_.minimap_centered);

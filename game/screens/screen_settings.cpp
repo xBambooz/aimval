@@ -775,6 +775,9 @@ void PlayerScreens::update_settings()
         video_choices("Anti-Aliasing", "vid-aa", menus_.settings_.anti_aliasing,
                       std::array{"None", "FXAA", "MSAA 2x", "MSAA 4x"}, std::array{0, 1, 2, 3},
                       VideoChoice::anti_aliasing);
+#ifdef AIMVAL_FRAME_WARP
+        body += toggle_row("vid-frame-warp", "", "NVIDIA Reflex Frame Warp", menus_.settings_.frame_warp);
+#endif
         // openVaim 1.5.0 3d-render-scale-v1, Dc2Dm9E6.js:2. The labels are the
         // options' "Render N%" values; the hint carries the current render size.
         int render_scale_index = 2;
@@ -1461,6 +1464,13 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
+#ifdef AIMVAL_FRAME_WARP
+    if (action == "vid-frame-warp") {
+        s.frame_warp = !s.frame_warp;
+        menus_.save();
+        return true;
+    }
+#endif
     if (action == "vid-reflex" && index >= 0 && index <= 2) {
         s.reflex = index;
         menus_.save();

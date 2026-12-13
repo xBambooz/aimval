@@ -5,6 +5,9 @@
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
 #include "death_camera.hpp"
+#ifdef AIMVAL_FRAME_WARP
+#include "frame_warp.hpp"
+#endif
 #include "drill_session.hpp"
 #include "drill_draw.hpp"
 #include "agent_world_fx.hpp"
@@ -74,6 +77,10 @@ struct Frame {
     std::int64_t dx{};
     std::int64_t dy{};
     av::MapCamera map_camera;
+#ifdef AIMVAL_FRAME_WARP
+    double frame_warp_sensitivity{};
+    bool frame_warp_invert{};
+#endif
     av::ViewmodelInput weapon;
     std::shared_ptr<av::Viewmodel> viewmodel;
     av::CrosshairInput hud;
@@ -792,6 +799,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
     Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_texture;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> frame_view;
     UINT frame_texture_w{}, frame_texture_h{};
+#ifdef AIMVAL_FRAME_WARP
+    FrameWarp frame_warp;
+    av::InputSample late_input;
+#endif
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
             stage_tracker.set(RenderStage::wait_latency, frame.id);
@@ -899,6 +910,26 @@ nlohmann::json run(const Options& options, const Settings& settings,
             drill_draw->set_blood_anchors(frame.blood_anchors);
         }
         std::optional<std::array<float, 3>> muzzle_view;
+#ifdef AIMVAL_FRAME_WARP
+        if (map && scene.samples() == 1 && frame.frame_warp_sensitivity != 0 && !menu_over &&
+            !frame.observing && !frame.death_age && frame.fade == 0 && window.focused() &&
+            frame_warp.ready(renderer.device())) {
+            late_input = input.drain(true);
+            if (late_input.dx || late_input.dy) {
+                constexpr double radians = std::numbers::pi / 180;
+                av::ViewAngles late_view;
+                late_view.yaw = frame.map_camera.yaw / radians;
+                late_view.pitch = frame.map_camera.pitch / radians;
+                late_view.apply_look(late_input, frame.frame_warp_sensitivity,
+                                     settings.pitch_limit, 1, frame.frame_warp_invert);
+                auto target = frame.map_camera;
+                target.yaw = static_cast<float>(late_view.yaw * radians);
+                target.pitch = static_cast<float>(late_view.pitch * radians);
+                frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                                 frame.map_camera, target);
+            }
+        }
+#endif
         if (frame.viewmodel && frame.hud.scope == 0) {
             frame.viewmodel->prepare(frame.weapon);
             muzzle_view = frame.viewmodel->muzzle_view_position();
@@ -2576,7 +2607,18 @@ nlohmann::json run(const Options& options, const Settings& settings,
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
         input.set_buffered(player_settings().raw_input_buffer);
+#ifdef AIMVAL_FRAME_WARP
+        auto raw = input.drain(options.capture && !ui_overlay);
+        if (options.capture && window.focused() && !ui_overlay) {
+            raw.dx += late_input.dx;
+            raw.dy += late_input.dy;
+            raw.wheel += late_input.wheel;
+            raw.edges.insert(raw.edges.begin(), late_input.edges.begin(), late_input.edges.end());
+        }
+        late_input = {};
+#else
         const auto& raw = input.drain(options.capture && !ui_overlay);
+#endif
         av::InputSample switch_sample;
         if (options.switch_test && drill && switch_stage < switch_stages.size()) {
             const auto& stage = switch_stages[switch_stage];
@@ -3899,6 +3941,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
             marker(frame, FrameStep::trigger_flash, LatencyMarker::trigger_flash);
         }
         marker(frame, FrameStep::simulation_end, LatencyMarker::simulation_end);
+#ifdef AIMVAL_FRAME_WARP
+        if (!render_thread && options.capture && !suppress_game_input && !options.play_test &&
+            !options.switch_test && !options.perf_sweep && !player_settings().smooth_aim &&
+            player_settings().frame_warp &&
+            std::abs(frame.map_camera.fov_16_9 - settings.fov_16_9) < 0.01) {
+            frame.frame_warp_sensitivity = settings.yaw_per_count *
+                (free_camera ? settings.sens : player_settings().sensitivity);
+            frame.frame_warp_invert = !free_camera && player_settings().invert_mouse_y;
+        }
+#endif
         if (render_thread) {
             render_thread->submit(std::move(frame));
         } else {
