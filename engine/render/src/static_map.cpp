@@ -1509,6 +1509,11 @@ StaticMap::StaticMap(ID3D11Device* device, const std::filesystem::path& pack,
 
 StaticMap::~StaticMap() = default;
 
+ID3D11Texture2D* StaticMap::world_depth() const
+{
+    return impl_->target.depth.Get();
+}
+
 unsigned StaticMap::pvs_batch_names() const { return impl_->pvs_names; }
 
 unsigned StaticMap::pvs_unmatched_names() const { return impl_->pvs_missing; }

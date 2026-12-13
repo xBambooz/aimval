@@ -276,6 +276,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
     for (bool enabled : {false, true}) {
         PlayerSettings settings;
         settings.valorant_lighting = enabled;
+        settings.frame_warp = enabled;
         settings.skybox = enabled;
         settings.show_network_rtt = enabled;
         settings.discord_presence = enabled;
@@ -285,6 +286,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
         save_player_settings(path, settings);
         PlayerSettings defaults;
         defaults.valorant_lighting = !enabled;
+        defaults.frame_warp = !enabled;
         defaults.skybox = !enabled;
         defaults.show_network_rtt = !enabled;
         defaults.discord_presence = !enabled;
@@ -292,6 +294,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
         defaults.map_vfx = !enabled;
         const auto loaded = load_player_settings(path, defaults);
         CHECK(loaded.valorant_lighting == enabled);
+        CHECK(loaded.frame_warp == enabled);
         CHECK(loaded.skybox == enabled);
         CHECK(loaded.show_network_rtt == enabled);
         CHECK(loaded.discord_presence == enabled);
@@ -319,6 +322,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
     }
     std::ofstream(path) << R"({"anisotropic_filtering":3})";
     CHECK(load_player_settings(path, {}).anisotropic_filtering == 1);
+    CHECK_FALSE(load_player_settings(path, {}).frame_warp);
     CHECK(network_buffering_ticks(0) == 1);
     CHECK(network_buffering_ticks(1) == 2);
     CHECK(network_buffering_ticks(2) == 4);
