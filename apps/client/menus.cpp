@@ -239,7 +239,7 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
              PlayerSettings settings, Screen initial, int initial_tab, bool use_rml,
              std::optional<std::string> movement_ruleset)
     : update_watcher(av::executable_folder()), window_(window), path_(std::move(file)), settings_(std::move(settings)),
-      default_settings_(settings_), startup_settings_(settings_),
+      default_settings_(settings_),
       session_movement_ruleset_(std::move(movement_ruleset)),
       ui_prefs_path_(ui_preferences_path(path_)),
       ui_prefs_(load_ui_preferences(ui_prefs_path_)), screen_(initial),
@@ -1965,7 +1965,7 @@ void Menus::draw_load_screen(av::D3D11Renderer& renderer, Screen screen)
                 player_screens_->invalidate();
             }
             player_screens_->draw(renderer, screen, false, 103.0, false);
-            (void)renderer.present(false);
+            (void)renderer.present(settings_.vsync);
             return;
         } catch (const std::exception& failure) {
             use_rml_ = false;
@@ -2014,6 +2014,6 @@ void Menus::draw_load_fallback(av::D3D11Renderer& renderer)
     auto* target = renderer.target();
     renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    (void)renderer.present(false);
+    (void)renderer.present(settings_.vsync);
 }
 }

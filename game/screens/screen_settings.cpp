@@ -168,17 +168,8 @@ void PlayerScreens::update_settings()
     };
 
     const auto toggle_row = [&](std::string_view action, std::string_view field,
-                                std::string_view label, bool on,
-                                std::optional<VideoChoice> choice = std::nullopt) {
-        std::string label_html;
-        if (choice && video_choice_requires_restart(*choice)) {
-            label_html = std::format(
-                "<div class='st-row-text'><span class='st-row-label es-text'>{}</span>"
-                "<span class='st-restart-tag es-amber'>{}</span></div>",
-                t(label), t("Restart required"));
-        } else {
-            label_html = std::format("<span class='st-row-label es-text'>{}</span>", t(label));
-        }
+                                std::string_view label, bool on) {
+        const auto label_html = std::format("<span class='st-row-label es-text'>{}</span>", t(label));
         return std::format(
             "<div class='st-row'>{}"
             "<div class='st-ctrl'><button action='{}' field='{}' class='st-toggle es-control {}'>{}</button></div></div>",
@@ -682,11 +673,6 @@ void PlayerScreens::update_settings()
         body += "</div>";
     } else if (active_tab == 3) {
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Video"));
-        if (video_restart_pending(menus_.startup_settings_, menus_.settings_)) {
-            body += std::format(
-                "<div class='st-restart-banner es-panel es-line es-amber'>{}</div>",
-                t("Restart required to apply these video changes."));
-        }
         body += std::format(
             "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
@@ -698,20 +684,13 @@ void PlayerScreens::update_settings()
             menus_.use_rml_ ? "es-red-wash" : "",
             !menus_.use_rml_ ? "es-red-wash" : "");
 
-        const auto video_label = [&](const char* label, VideoChoice choice, const char* hint = nullptr) {
-            const bool restart = video_choice_requires_restart(choice);
-            if (!restart && !hint) {
+        const auto video_label = [&](const char* label, const char* hint = nullptr) {
+            if (!hint) {
                 return std::format("<span class='st-row-label es-text'>{}</span>", t(label));
             }
             std::string out = std::format(
                 "<div class='st-row-text'><span class='st-row-label es-text'>{}</span>", t(label));
-            if (restart) {
-                out += std::format("<span class='st-restart-tag es-amber'>{}</span>",
-                                   t("Restart required"));
-            }
-            if (hint) {
-                out += std::format("<span class='st-row-sub es-muted'>{}</span>", t(hint));
-            }
+            out += std::format("<span class='st-row-sub es-muted'>{}</span>", t(hint));
             out += "</div>";
             return out;
         };
@@ -719,7 +698,7 @@ void PlayerScreens::update_settings()
         // port: app/video-settings.js:8-48 and app/site/next/js/BiMsX6Xn.js:19 @ 91eb5be
         const auto active_preset = effective_graphics_preset(menus_.settings_);
         body += "<div class='st-row'>" +
-                video_label("Graphics preset", VideoChoice::graphics_preset,
+                video_label("Graphics preset",
                             "Compatibility trades shadows and smoothing for speed") +
                 "<div class='st-seg'>";
         constexpr std::array<std::pair<GraphicsPreset, const char*>, 4> preset_items{{
@@ -742,7 +721,7 @@ void PlayerScreens::update_settings()
             "<button action='vid-interface' index='0' class='es-control {}'>{}</button>"
             "<button action='vid-interface' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
-            video_label("Interface", VideoChoice::interface_mode,
+            video_label("Interface",
                         "Performance uses solid panels and fewer effects"),
             menus_.settings_.interface_mode == InterfaceMode::enhanced ? "es-red-wash" : "",
             t("Enhanced"),
@@ -754,16 +733,13 @@ void PlayerScreens::update_settings()
             "<button action='vid-display' index='0' class='es-control {}'>{}</button>"
             "<button action='vid-display' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
-            video_label("Display mode", VideoChoice::display_mode),
+            video_label("Display mode"),
             menus_.settings_.borderless ? "es-red-wash" : "", t("Borderless"),
             !menus_.settings_.borderless ? "es-red-wash" : "", t("Windowed"));
 
         const auto video_choices = [&](const char* label, const char* action, int selected,
-                                       const auto& choices, const auto& values,
-                                       std::optional<VideoChoice> choice = std::nullopt) {
-            body += "<div class='st-row'>" +
-                    (choice ? video_label(label, *choice)
-                            : std::format("<span class='st-row-label es-text'>{}</span>", t(label))) +
+                                       const auto& choices, const auto& values) {
+            body += "<div class='st-row'>" + video_label(label) +
                     "<div class='st-seg'>";
             for (size_t i = 0; i < choices.size(); ++i) {
                 body += std::format(
@@ -773,8 +749,7 @@ void PlayerScreens::update_settings()
             body += "</div></div>";
         };
         video_choices("Anti-Aliasing", "vid-aa", menus_.settings_.anti_aliasing,
-                      std::array{"None", "FXAA", "MSAA 2x", "MSAA 4x"}, std::array{0, 1, 2, 3},
-                      VideoChoice::anti_aliasing);
+                      std::array{"None", "FXAA", "MSAA 2x", "MSAA 4x"}, std::array{0, 1, 2, 3});
 #ifdef AIMVAL_FRAME_WARP
         body += toggle_row("vid-frame-warp", "", "NVIDIA Reflex Frame Warp", menus_.settings_.frame_warp);
 #endif
@@ -821,15 +796,12 @@ void PlayerScreens::update_settings()
                       std::array{0, 1, 2, 3, 4, 5});
         // openVaim 1.5.0 potato-split-v1 (app/video-settings.js:24-43, 123-145).
         video_choices("Map lamps", "vid-lamps", menus_.settings_.few_map_lamps ? 1 : 0,
-                      std::array{"All", "2 nearest"}, std::array{0, 1},
-                      VideoChoice::map_lamps);
+                      std::array{"All", "2 nearest"}, std::array{0, 1});
         video_choices("Map textures", "vid-map-textures",
                       menus_.settings_.flat_map_textures ? 1 : 0,
-                      std::array{"Normal", "Flat"}, std::array{0, 1},
-                      VideoChoice::map_textures);
-        body += toggle_row("vid-sun-shadows", "", "Sun shadows", menus_.settings_.sun_shadows,
-                           VideoChoice::sun_shadows);
-        body += toggle_row("vid-vsync", "", "VSync", menus_.settings_.vsync, VideoChoice::vsync);
+                      std::array{"Normal", "Flat"}, std::array{0, 1});
+        body += toggle_row("vid-sun-shadows", "", "Sun shadows", menus_.settings_.sun_shadows);
+        body += toggle_row("vid-vsync", "", "VSync", menus_.settings_.vsync);
         body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
         body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
@@ -851,7 +823,7 @@ void PlayerScreens::update_settings()
 
         const int monitor_count = std::max(1, GetSystemMetrics(SM_CMONITORS));
         body += "<div class='st-row'>" +
-                video_label("Monitor", VideoChoice::monitor) +
+                video_label("Monitor") +
                 "<div class='st-seg'>";
         for (int m = 1; m <= monitor_count; ++m) {
             body += std::format(
@@ -869,7 +841,7 @@ void PlayerScreens::update_settings()
                         menus_.settings_.cap == 0 ? tr("Unlimited") : std::format("{}", menus_.settings_.cap),
                         std::format("{}", menus_.settings_.cap), -60, 60);
         body += "<div class='st-row'>" +
-                video_label("FPS presets", VideoChoice::fps_cap) +
+                video_label("FPS presets") +
                 "<div class='st-seg'>";
         for (int preset : {0, 144, 240, 360, 480}) {
             body += std::format(
@@ -898,7 +870,7 @@ void PlayerScreens::update_settings()
 
         if (reflex_available_) {
             body += "<div class='st-row'>" +
-                    video_label("NVIDIA Reflex", VideoChoice::reflex) +
+                    video_label("NVIDIA Reflex") +
                     "<div class='st-seg'>";
             const std::array<const char*, 3> reflex_labels{"Off", "On", "On + boost"};
             for (int r = 0; r < 3; ++r) {
@@ -914,7 +886,7 @@ void PlayerScreens::update_settings()
             "<button action='vid-pipeline' index='1' class='es-control {}'>{}</button>"
             "<button action='vid-pipeline' index='0' class='es-control {}'>{}</button>"
             "</div></div>",
-            video_label("Pipeline", VideoChoice::pipeline),
+            video_label("Pipeline"),
             menus_.settings_.threaded ? "es-red-wash" : "", t("VALORANT"),
             !menus_.settings_.threaded ? "es-red-wash" : "", t("Lowest latency"));
         body += toggle_row("minimap-rotate", "", "Minimap rotate", menus_.settings_.minimap_rotates);
