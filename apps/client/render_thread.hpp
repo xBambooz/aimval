@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frame_profile.hpp"
 #include "av/core/clock.hpp"
 #include "av/core/log.hpp"
 #include "av/platform/window.hpp"
@@ -74,16 +75,20 @@ public:
             throw std::runtime_error("Cannot create the render completion event");
         }
         worker_ = std::thread([this, draw] {
+            AV_TRACY_SET_THREAD_NAME("RenderWorker");
             try {
                 for (;;) {
                     if (tracker_) {
                         tracker_->set(RenderStage::idle);
                     }
                     std::unique_lock lock(mutex_);
-                    ready_.wait(lock, [&] {
-                        return stopping_ || (!pending_.empty() &&
-                               started_ >= pending_.front().id + lag_);
-                    });
+                    {
+                        AV_TRACY_ZONE("RenderThread::idle_wait");
+                        ready_.wait(lock, [&] {
+                            return stopping_ || (!pending_.empty() &&
+                                   started_ >= pending_.front().id + lag_);
+                        });
+                    }
                     if (pending_.empty()) {
                         return;
                     }
@@ -93,7 +98,10 @@ public:
                     if (tracker_) {
                         tracker_->set(RenderStage::render, frame.id);
                     }
-                    draw(frame);
+                    {
+                        AV_TRACY_ZONE("RenderThread::draw");
+                        draw(frame);
+                    }
                     if (tracker_) {
                         tracker_->set(RenderStage::idle);
                     }
@@ -124,6 +132,7 @@ public:
 
     void begin(std::uint64_t id)
     {
+        AV_TRACY_ZONE("RenderThread::begin");
         {
             std::scoped_lock lock(mutex_);
             started_ = id;
@@ -133,6 +142,7 @@ public:
 
     void submit(Frame frame)
     {
+        AV_TRACY_ZONE("RenderThread::submit");
         {
             std::scoped_lock lock(mutex_);
             pending_.push_back(std::move(frame));
@@ -143,6 +153,7 @@ public:
 
     void flush()
     {
+        AV_TRACY_ZONE("RenderThread::flush");
         finish();
         if (error_) {
             std::rethrow_exception(error_);
@@ -209,6 +220,7 @@ private:
 
     bool wait_until(std::uint64_t frame)
     {
+        AV_TRACY_ZONE("RenderThread::wait_until");
         std::exception_ptr pending_error;
         const auto ready = [&] {
             std::scoped_lock lock(mutex_);
