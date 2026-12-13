@@ -56,6 +56,46 @@ TEST_CASE("Explicit session options beat saved video defaults, including unlimit
     CHECK(options.vsync);
 }
 
+TEST_CASE("Live video edits work in both directions and preserve unrelated launch overrides")
+{
+    aimval::Options options;
+    auto& saved = options.player.emplace();
+    saved.borderless = saved.threaded = true;
+    saved.monitor = 1;
+    saved.cap = 144;
+    saved.reflex = 0;
+    saved.vsync = false;
+    options.cap_fps = 240;
+    options.apply_saved_video(saved, 2);
+    auto next = saved;
+    next.vsync = true;
+    options.apply_video_edits(next, 2);
+    CHECK(options.vsync);
+    CHECK(options.cap_fps == 240u);
+    next.borderless = next.threaded = false;
+    next.monitor = 2;
+    next.cap = 0;
+    next.reflex = 2;
+    options.apply_video_edits(next, 2);
+    CHECK_FALSE(options.window.borderless);
+    CHECK_FALSE(options.threaded);
+    CHECK(options.window.monitor == 2u);
+    CHECK(options.cap_fps == 0u);
+    CHECK(options.reflex == av::ReflexMode::boost);
+    next.vsync = false;
+    next.borderless = next.threaded = true;
+    next.monitor = 3;
+    next.cap = 144;
+    next.reflex = 0;
+    options.apply_video_edits(next, 2);
+    CHECK_FALSE(options.vsync);
+    CHECK(options.window.borderless);
+    CHECK(options.threaded);
+    CHECK(options.window.monitor == 1u);
+    CHECK(options.cap_fps == 144u);
+    CHECK(options.reflex == av::ReflexMode::off);
+}
+
 TEST_CASE("Capture monitor defaults do not override explicit selection")
 {
     aimval::Options options;

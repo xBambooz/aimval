@@ -77,59 +77,6 @@ struct CompatPrevious {
     [[nodiscard]] bool operator==(const CompatPrevious&) const = default;
 };
 
-// Restart metadata for Video choices, matching upstream's notes on which choices
-// apply only after a restart (app/video-settings.js:9, app/site/local/potato.mjs:10):
-// sun shadows, map lamps and anti-aliasing are baked at renderer creation upstream,
-// and display mode, monitor, pipeline, FPS cap and Reflex are read at startup here.
-enum class VideoChoice {
-    graphics_preset,
-    interface_mode,
-    display_mode,
-    monitor,
-    pipeline,
-    fps_cap,
-    reflex,
-    anti_aliasing,
-    map_lamps,
-    map_textures,
-    sun_shadows,
-    map_culling,
-    bot_ragdoll,
-    smooth_aim,
-    vsync,
-};
-
-struct VideoChoiceMeta {
-    VideoChoice id;
-    std::string_view label;
-    bool requires_restart;
-};
-
-inline constexpr std::array<VideoChoiceMeta, 15> video_choice_meta{{
-    {VideoChoice::graphics_preset, "Graphics preset", false},
-    {VideoChoice::interface_mode, "Interface", false},
-    {VideoChoice::display_mode, "Display mode", true},
-    {VideoChoice::monitor, "Monitor", true},
-    {VideoChoice::pipeline, "Pipeline", true},
-    {VideoChoice::fps_cap, "FPS cap", true},
-    {VideoChoice::reflex, "NVIDIA Reflex", true},
-    {VideoChoice::anti_aliasing, "Anti-Aliasing", true},
-    {VideoChoice::map_lamps, "Map lamps", true},
-    {VideoChoice::map_textures, "Map textures", false},
-    {VideoChoice::sun_shadows, "Sun shadows", true},
-    {VideoChoice::map_culling, "Map culling", false},
-    {VideoChoice::bot_ragdoll, "Bot ragdoll", false},
-    {VideoChoice::smooth_aim, "Smooth aim", false},
-    {VideoChoice::vsync, "VSync", true},
-}};
-
-[[nodiscard]] inline constexpr bool video_choice_requires_restart(VideoChoice id) noexcept
-{
-    for (const auto& entry : video_choice_meta) {
-        if (entry.id == id) return entry.requires_restart;
-    }
-    return false;
-}
 // openVaim 1.5.0 Performance counter (app/video-settings.js:83-86,
 // app/frame-meter.js:5, 26-36). Upstream keeps the on/off flag in
 // aim-frame-meter-v2 and the visible mode in aim-frame-meter-mode; setMode

@@ -157,13 +157,6 @@ void Menus::settings_page(double fov, bool reflex_available)
             if (ImGui::Checkbox("RmlUi menus", &use_rml_)) {
                 save_menu_backend();
             }
-            if (video_restart_pending(startup_settings_, settings_)) {
-                ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f),
-                                   "Restart required to apply these video changes.");
-            } else {
-                ImGui::TextDisabled(
-                    "Display mode, Monitor, FPS cap, Reflex, Pipeline, Anti-aliasing, Map lamps, and Sun shadows changes require restart.");
-            }
             const auto active_preset = effective_graphics_preset(settings_);
             int preset_idx = active_preset == GraphicsPreset::compat ? 0
                 : active_preset == GraphicsPreset::performance ? 1
@@ -293,6 +286,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
                 ImGui::EndCombo();
             }
+            changed |= ImGui::Checkbox("VSync", &settings_.vsync);
             changed |= slider("FPS cap (0 for unlimited)", settings_.cap, 0, 10000, "%d");
             changed |= ImGui::Checkbox("Limit FPS in background", &settings_.limit_fps_background);
             changed |= slider("Max FPS in background", settings_.max_fps_background, 1, 10000, "%d");
@@ -373,9 +367,6 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
                 for (const auto& warning : preview->warnings) {
                     ImGui::TextWrapped("%s", warning.c_str());
-                }
-                if (preview->next.vsync != startup_settings_.vsync) {
-                    ImGui::TextUnformatted("VSync applies after you restart AimVal.");
                 }
                 if (preview->changed && button("Apply import", 244, true)) {
                     try {
