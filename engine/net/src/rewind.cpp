@@ -76,7 +76,9 @@ Hitboxes HitboxHistory::sample(Tick now, ShotView view, ViewSpan span,
             pose.view.pitch = std::lerp(a->pose->view.pitch, b->pose->view.pitch, fraction);
             pose.grounded = fraction < 0.5 ? a->pose->grounded : b->pose->grounded;
         }
-        player.adsAmount = std::lerp(a->adsAmount, b->adsAmount, fraction);
+        player.ads = static_cast<std::uint16_t>(std::clamp(
+            std::lround(std::lerp(double(a->ads), double(b->ads), fraction)),
+            0L, 65535L));
         for (std::size_t i = 0; i < player.count; ++i) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 player.bounds[i].min[axis] = std::lerp(a->bounds[i].min[axis],

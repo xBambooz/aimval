@@ -288,28 +288,28 @@ TEST_CASE("hitbox history interpolates velocity, pitch, ads and selects discrete
 {
     HitboxHistory history;
     auto make_frame = [](Tick tick, av::sim::Vec3 pos, av::sim::Vec3 vel, double yaw, double pitch,
-                         double crouch, bool grounded, std::string weapon, double ads,
+                         double crouch, bool grounded, std::string weapon, std::uint16_t ads,
                          std::uint8_t zoom) {
         Hitboxes frame{};
         frame[0].id = 2;
         frame[0].tick = tick;
         frame[0].pose = av::sim::PlayerState{pos, vel, {yaw, pitch}, crouch, grounded};
         frame[0].weapon = std::move(weapon);
-        frame[0].adsAmount = ads;
+        frame[0].ads = ads;
         frame[0].zoomLevel = zoom;
         return frame;
     };
 
     constexpr double pi = std::numbers::pi;
-    history.save(10, make_frame(10, {0, 0, 0}, {2, 0, -4}, pi - 0.1, -0.2, 0.0, true, "vandal", 0.2, 0));
-    history.save(12, make_frame(12, {4, 8, 12}, {10, 8, 4}, -pi + 0.3, 0.4, 1.0, false, "melee", 0.8, 1));
-    const auto current = make_frame(20, {99, 0, 0}, {0, 0, 0}, 0, 0, 0, true, "classic", 0.0, 0);
+    history.save(10, make_frame(10, {0, 0, 0}, {2, 0, -4}, pi - 0.1, -0.2, 0.0, true, "vandal", 10000, 0));
+    history.save(12, make_frame(12, {4, 8, 12}, {10, 8, 4}, -pi + 0.3, 0.4, 1.0, false, "melee", 50000, 1));
+    const auto current = make_frame(20, {99, 0, 0}, {0, 0, 0}, 0, 0, 0, true, "classic", 0, 0);
 
     const auto atZero = history.sample(20, {10, 0}, {10, 12}, current)[0];
     REQUIRE(atZero.pose.has_value());
     CHECK(atZero.tick == 10);
     CHECK(atZero.weapon == "vandal");
-    CHECK(atZero.adsAmount == doctest::Approx(0.2));
+    CHECK(atZero.ads == 10000);
     CHECK(atZero.zoomLevel == 0);
     CHECK(atZero.pose->grounded);
     CHECK(atZero.pose->velocity.x == doctest::Approx(2.0));
@@ -321,7 +321,7 @@ TEST_CASE("hitbox history interpolates velocity, pitch, ads and selects discrete
     CHECK(low.tick == 10);
     CHECK(low.weapon == "vandal");
     CHECK(low.zoomLevel == 0);
-    CHECK(low.adsAmount == doctest::Approx(0.35));
+    CHECK(low.ads == 20000);
     CHECK(low.pose->grounded);
     CHECK(low.pose->position.x == doctest::Approx(1.0));
     CHECK(low.pose->velocity.x == doctest::Approx(4.0));
@@ -336,7 +336,7 @@ TEST_CASE("hitbox history interpolates velocity, pitch, ads and selects discrete
     CHECK(mid.tick == 11);
     CHECK(mid.weapon == "melee");
     CHECK(mid.zoomLevel == 1);
-    CHECK(mid.adsAmount == doctest::Approx(0.5));
+    CHECK(mid.ads == 30000);
     CHECK_FALSE(mid.pose->grounded);
     CHECK(mid.pose->velocity.x == doctest::Approx(6.0));
     CHECK(mid.pose->view.pitch == doctest::Approx(0.1));
@@ -347,8 +347,21 @@ TEST_CASE("hitbox history interpolates velocity, pitch, ads and selects discrete
     CHECK(high.tick == 11);
     CHECK(high.weapon == "melee");
     CHECK(high.zoomLevel == 1);
-    CHECK(high.adsAmount == doctest::Approx(0.65));
+    CHECK(high.ads == 40000);
     CHECK_FALSE(high.pose->grounded);
     CHECK(high.pose->velocity.x == doctest::Approx(8.0));
     CHECK(high.pose->view.pitch == doctest::Approx(0.25));
+
+    // Quantized uint16 ADS rounding at exact half (32767.5 -> 32768) and adjacent endpoints.
+    history.save(22, make_frame(22, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 0, 0));
+    history.save(24, make_frame(24, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 65535, 0));
+    CHECK(history.sample(25, {23, 0}, {22, 24}, current)[0].ads == 32768);
+
+    history.save(26, make_frame(26, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32767, 0));
+    history.save(28, make_frame(28, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32768, 0));
+    CHECK(history.sample(29, {27, 0}, {26, 28}, current)[0].ads == 32768);
+
+    history.save(26, make_frame(26, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32766, 0));
+    history.save(28, make_frame(28, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32768, 0));
+    CHECK(history.sample(29, {27, 0}, {26, 28}, current)[0].ads == 32767);
 }
