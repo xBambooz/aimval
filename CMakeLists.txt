@@ -190,8 +190,36 @@ if(NOT AIMVAL_HEADLESS)
     if(WIN32)
         target_link_libraries(av_assets PRIVATE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
     endif()
+    find_package(nlohmann_json CONFIG REQUIRED)
+    add_executable(av_shader_compiler
+        engine/render/shader_compiler.cpp
+        engine/render/shader_library.cpp
+    )
+    target_include_directories(av_shader_compiler PRIVATE engine/render)
+    target_compile_definitions(av_shader_compiler PRIVATE AV_SHADER_COMPILER_TOOL)
+    target_link_libraries(av_shader_compiler PRIVATE nlohmann_json::nlohmann_json d3dcompiler)
+
+    set(AV_SHADER_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/engine/render/shaders/manifest.json")
+    set(AV_SHADER_LIB_BIN "${CMAKE_CURRENT_BINARY_DIR}/generated/av_shaders.avsh")
+    set(AV_SHADER_LIB_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/shader_library_blob.cpp")
+    set(AV_SHADER_LIB_DEP "${CMAKE_CURRENT_BINARY_DIR}/generated/av_shaders.d")
+    add_custom_command(
+        OUTPUT "${AV_SHADER_LIB_BIN}" "${AV_SHADER_LIB_CPP}"
+        COMMAND $<TARGET_FILE:av_shader_compiler>
+            --manifest "${AV_SHADER_MANIFEST}"
+            --out-bin "${AV_SHADER_LIB_BIN}"
+            --out-cpp "${AV_SHADER_LIB_CPP}"
+            --depfile "${AV_SHADER_LIB_DEP}"
+        DEPENDS av_shader_compiler "${AV_SHADER_MANIFEST}"
+        DEPFILE "${AV_SHADER_LIB_DEP}"
+        COMMENT "Compiling and validating DXBC shader library"
+        VERBATIM
+    )
+
     aimval_module(render engine/render av_assets av_platform av_core)
     target_sources(av_render PRIVATE
+        engine/render/shader_library.cpp
+        "${AV_SHADER_LIB_CPP}"
         engine/render/agents/agent_data.cpp
         engine/render/agents/death_clips.cpp
         engine/render/vfx/corpse_puck.cpp
@@ -217,6 +245,9 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/crosshair.cpp
     )
     target_include_directories(av_render PUBLIC engine/render)
+    target_compile_definitions(av_render PRIVATE
+        AV_RENDER_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/engine/render/shaders"
+    )
     target_link_libraries(av_render PRIVATE d3d11 dxgi d3dcompiler)
     aimval_module(latency engine/latency av_render av_core)
     add_subdirectory(engine/latency)
@@ -248,3 +279,10 @@ endif()
 
 enable_testing()
 add_subdirectory(apps/tests)
+if(NOT AIMVAL_HEADLESS)
+    add_test(NAME av_shader_library_verify
+        COMMAND $<TARGET_FILE:av_shader_compiler>
+            --verify "${AV_SHADER_LIB_BIN}"
+            --manifest "${AV_SHADER_MANIFEST}"
+    )
+endif()
