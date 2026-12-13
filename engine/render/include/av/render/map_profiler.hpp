@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -227,6 +228,19 @@ public:
                 result.errors.push_back("Duplicate pass registration: " + entry.name);
             }
         }
+        {
+            std::vector<unsigned> orders;
+            orders.reserve(passes_.size());
+            for (const auto& entry : passes_) {
+                if (std::ranges::find(orders, entry.execution_order) != orders.end()) {
+                    result.errors.push_back("Duplicate execution order " +
+                                            std::to_string(entry.execution_order) +
+                                            " for pass " + entry.name);
+                } else {
+                    orders.push_back(entry.execution_order);
+                }
+            }
+        }
         if (require_all_map_passes) {
             for (unsigned i = 0; i < map_pass_count; ++i) {
                 if (seen[i] == 0) {
@@ -335,12 +349,21 @@ public:
                                                        bool client_passes_active = false) const
     {
         PassValidationResult result;
+        if (!std::isfinite(sample.span_ms) || sample.span_ms < 0.0f) {
+            result.errors.push_back("Invalid frame span_ms in MapPassSample");
+        }
         const auto ran = [&](MapPass pass) {
             const auto idx = static_cast<unsigned>(pass);
-            return idx < map_pass_count && sample.pass_ms[idx] >= 0.0f;
+            return idx < map_pass_count && std::isfinite(sample.pass_ms[idx]) &&
+                   sample.pass_ms[idx] >= 0.0f;
         };
 
         for (const auto& entry : passes_) {
+            const auto idx = static_cast<unsigned>(entry.pass);
+            if (idx < map_pass_count && !std::isfinite(sample.pass_ms[idx])) {
+                result.errors.push_back("Non-finite pass timing: " + entry.name);
+                continue;
+            }
             const bool active = ran(entry.pass);
             const bool scope_active =
                 entry.scope == PassScope::map ||

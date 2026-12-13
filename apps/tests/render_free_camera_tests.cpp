@@ -1,4 +1,5 @@
 #include "../client/map_session.hpp"
+#include "../client/frame_profile.hpp"
 
 #include "av/core/json.hpp"
 #include "av/input/raw_input.hpp"
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <thread>
 
 namespace {
@@ -206,4 +208,50 @@ TEST_CASE("map pass registry validates runtime pass samples")
     orphan_child.pass_ms[static_cast<unsigned>(av::MapPass::map_lit)] = 0.7f;
     orphan_child.pass_ms[static_cast<unsigned>(av::MapPass::map_blend)] = 0.2f;
     CHECK_FALSE(registry.validate_sample(orphan_child, true, false).valid);
+
+    av::MapPassSample non_finite = minimal;
+    non_finite.pass_ms[static_cast<unsigned>(av::MapPass::ssao_depth)] =
+        std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(registry.validate_sample(non_finite, false, false).valid);
+
+    av::MapPassSample negative_span = minimal;
+    negative_span.span_ms = -0.5f;
+    CHECK_FALSE(registry.validate_sample(negative_span, false, false).valid);
+
+    av::MapPassRegistry dup_order;
+    dup_order.add_pass({av::MapPass::ssao_depth, "ssao_depth", av::PassScope::map, true, false, {}, 0});
+    dup_order.add_pass({av::MapPass::map_draw, "map_draw", av::PassScope::map, false, false, {}, 0});
+    CHECK_FALSE(dup_order.validate(false).valid);
+}
+
+TEST_CASE("frame profile summarizes deterministic frame times and rejects invalid inputs")
+{
+    std::vector<double> samples;
+    samples.reserve(100);
+    for (int i = 1; i <= 100; ++i) {
+        samples.push_back(static_cast<double>(i));
+    }
+    const auto summary = av::summarize_frame_times(samples);
+    REQUIRE(summary.valid);
+    CHECK(summary.samples == 100);
+    CHECK(summary.p50_ms == doctest::Approx(50.0));
+    CHECK(summary.p95_ms == doctest::Approx(95.0));
+    CHECK(summary.p99_ms == doctest::Approx(99.0));
+    CHECK(summary.worst_ms == doctest::Approx(100.0));
+    CHECK(summary.mean_ms == doctest::Approx(50.5));
+    CHECK(summary.native_fps == doctest::Approx(1000.0 / 50.5));
+    CHECK(summary.one_percent_low_fps == doctest::Approx(10.0));
+
+    CHECK_FALSE(av::summarize_frame_times({}).valid);
+
+    const std::array<double, 3> with_zero{1.0, 0.0, 2.0};
+    CHECK_FALSE(av::summarize_frame_times(with_zero).valid);
+
+    const std::array<double, 3> with_nan{
+        1.0, std::numeric_limits<double>::quiet_NaN(), 2.0};
+    CHECK_FALSE(av::summarize_frame_times(with_nan).valid);
+
+    const std::array<double, 3> with_inf{
+        1.0, std::numeric_limits<double>::infinity(), 2.0};
+    CHECK_FALSE(av::summarize_frame_times(with_inf).valid);
 }
