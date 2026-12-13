@@ -2307,16 +2307,18 @@ nlohmann::json run(Options options, const Settings& settings,
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
         input.set_standard_retrieval(standard_raw_input);
-        av::InputSample raw;
-        {
+        const auto drain_input = [&]() -> const av::InputSample& {
             AV_TRACY_ZONE("Input::drain");
-            raw = input.drain(options.capture && !ui_overlay);
-        }
+            return input.drain(options.capture && !ui_overlay);
+        };
 #ifdef AIMVAL_FRAME_WARP
+        auto raw = drain_input();
         if (options.capture && window.focused() && !ui_overlay) {
             raw.prepend(late_input);
         }
         late_input = {};
+#else
+        const auto& raw = drain_input();
 #endif
         av::InputSample switch_sample;
         if (options.switch_test && drill && switch_stage < switch_stages.size()) {
