@@ -1195,7 +1195,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         if (special.isoDropped) {
             covers_dropped_ = true;
             projectile_blocks_ = drill_blocks(drill_.doc, true, false);
-            projectiles_ = projectile_world(collision_path_, projectile_blocks_);
+            auto replacement = projectile_world(collision_path_, projectile_blocks_);
+            std::scoped_lock lock(sight_mutex_);
+            projectiles_ = std::move(replacement);
         }
     }
     // A finished or dead drill freezes the simulation clock, so advance() would keep the
