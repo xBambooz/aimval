@@ -2770,11 +2770,11 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         }
-        // Perf sweep: a fixed look pattern by frame index, the same for every run and config.
+        // Index the sweep by submission order. The render worker owns the visible frame count.
         av::InputSample sweep_sample;
         if (options.perf_sweep) {
             constexpr double tau = 6.283185307179586;
-            const double phase = tau * static_cast<double>(results.frames);
+            const double phase = tau * static_cast<double>(id - 1);
             sweep_sample.dx = std::llround(7.0 * std::cos(phase / 600.0));
             sweep_sample.dy = std::llround(2.0 * std::cos(phase / 900.0));
         }
