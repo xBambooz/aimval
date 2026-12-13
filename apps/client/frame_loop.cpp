@@ -1597,6 +1597,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (bought && !armor) {
                         dismiss_buy_menu(0);
                     }
+                    if (options.threaded) start_render_thread(id - 1);
                 }
             }
             const auto request = menus->poll_match_overlay();
