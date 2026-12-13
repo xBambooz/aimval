@@ -773,6 +773,7 @@ void DrillSession::resume()
 {
     held_.reset();
     click_ = jump_ = reload_ = alternate_ = inspect_ = release_fire_ = false;
+    click_view_.reset();
     ads_held_ = false;
     zoom2_held_ = false;
     crouch_last_pressed_ = crouch_toggled_ = false;
@@ -809,17 +810,67 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         });
     };
     bool ads_down = false;
-    bool zoom2_down = false;
     const bool zoom2_bound = scope_zoom_key_bound(player);
     bool inspect_down = false;
-    for (const auto& edge : sample.edges) {
+    const auto pressed = [&](const char* action) {
+        return std::ranges::any_of(binds.at(action), [&](const auto& slot) {
+            const auto key = slot.template get<unsigned>();
+            return key && key < held_.size() && held_[key];
+        });
+    };
+    const auto& gun = round_.weapon_state();
+    const auto& definition = weapon();
+    // The zoom state ADS and scope keys leave behind, run once per ADS edge so that motion
+    // after the edge uses the new sensitivity and motion before it uses the old one.
+    const auto update_zoom = [&](bool ads_edge, bool zoom2_edge) {
+        if (player.ads_toggle) {
+            ads_held_ = false;
+            if (ads_edge && !definition.levels.empty()) {
+                const int levels = static_cast<int>(definition.levels.size());
+                const int current = intent_.zoom.value_or(gun.zoomLevel);
+                intent_.zoom = scope_click_zoom(current, levels, player.scope_zoom_key_only && zoom2_bound,
+                                                result().time, scope_opened_at_);
+            }
+            if (zoom2_edge && !definition.levels.empty()) {
+                intent_.zoom = scope_second_zoom(intent_.zoom.value_or(gun.zoomLevel),
+                                                 static_cast<int>(definition.levels.size()), true);
+            }
+        } else {
+            const bool ads = pressed("ads");
+            const bool zoom2 = zoom2_bound && pressed("adsZoom2");
+            if (ads_edge) {
+                intent_.zoom = definition.levels.empty() ? 0 : 1;
+                scope_opened_at_ = result().time;
+            }
+            if (zoom2_edge && !definition.levels.empty()) {
+                const int current = intent_.zoom.value_or(gun.zoomLevel);
+                intent_.zoom = scope_second_zoom(current, static_cast<int>(definition.levels.size()),
+                                                 false);
+            }
+            if (ads_held_ && !ads) intent_.zoom = zoom2 ? std::min(2, static_cast<int>(definition.levels.size())) : 0;
+            if (zoom2_held_ && !zoom2) intent_.zoom = ads && intent_.zoom.value_or(gun.zoomLevel) > 0 ? 1 : 0;
+            ads_held_ = ads;
+            zoom2_held_ = zoom2;
+        }
+    };
+    const auto apply_motion = [&](std::int64_t dx, std::int64_t dy) {
+        view_.apply_counts(dx, dy, settings.yaw_per_count * player.sensitivity,
+                           settings.pitch_limit,
+                           look_sensitivity(gun, definition, intent_.zoom, player.ads, player.scope),
+                           player.invert_mouse_y);
+    };
+    const auto on_edge = [&](const av::KeyEdge& edge) {
         if (edge.key >= held_.size()) {
-            continue;
+            return;
         }
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
         if (edge.down) {
-            click_ |= bound("fire", edge.key);
+            if (bound("fire", edge.key)) {
+                // The camera as of this input event, after every earlier motion event.
+                if (!click_) click_view_ = av::sim::ViewAngles{view_.yaw * radians, view_.pitch * radians};
+                click_ = true;
+            }
             inspect_down |= fresh_down && bound("inspect", edge.key);
             jump_ |= fresh_down && bound("jump", edge.key);
             reload_ |= bound("reload", edge.key);
@@ -827,7 +878,6 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
             if (fresh_down && bound("ads", edge.key)) {
                 ads_down = true;
             }
-            if (fresh_down && zoom2_bound && bound("adsZoom2", edge.key)) zoom2_down = true;
             // Ability edges latch for the next simulation tick. A render frame can
             // advance zero or several ticks, so a press must not be lost or repeated.
             if (fresh_down) {
@@ -852,6 +902,22 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
                 }
             }
         }
+        if (bound("ads", edge.key) || (zoom2_bound && bound("adsZoom2", edge.key))) {
+            update_zoom(fresh_down && bound("ads", edge.key),
+                        fresh_down && zoom2_bound && bound("adsZoom2", edge.key));
+        }
+    };
+    const bool had_click_view = click_view_.has_value();
+    if (sample.events.empty()) {
+        for (const auto& edge : sample.edges) on_edge(edge);
+    } else {
+        for (const auto& event : sample.events) {
+            if (event.kind == av::InputEvent::Kind::motion) {
+                apply_motion(event.dx, event.dy);
+            } else {
+                on_edge({event.key, event.down, event.qpc});
+            }
+        }
     }
     const auto scroll = scroll_action(sample.wheel, player.scroll_jump, player.scroll_cycle);
     jump_ |= scroll.jump;
@@ -864,14 +930,6 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
             ability_edge_[4] = true;
         }
     }
-    const auto pressed = [&](const char* action) {
-        return std::ranges::any_of(binds.at(action), [&](const auto& slot) {
-            const auto key = slot.template get<unsigned>();
-            return key && key < held_.size() && held_[key];
-        });
-    };
-    const auto& gun = round_.weapon_state();
-    const auto& definition = weapon();
     if (weapon().id != "melee") {
         if (click_ || reload_ || ads_down || pending_slot_ || gun.adsAmount > 0 || gun.zoomLevel > 0) {
             inspect_start_.reset();
@@ -896,38 +954,17 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         crouch_toggled_ = false;
         intent_.movement.crouch = crouch_last_pressed_;
     }
-    if (player.ads_toggle) {
-        ads_held_ = false;
-        if (ads_down && !definition.levels.empty()) {
-            const int levels = static_cast<int>(definition.levels.size());
-            const int current = intent_.zoom.value_or(gun.zoomLevel);
-            intent_.zoom = scope_click_zoom(current, levels, player.scope_zoom_key_only && zoom2_bound,
-                                            result().time, scope_opened_at_);
-        }
-        if (zoom2_down && !definition.levels.empty()) {
-            intent_.zoom = scope_second_zoom(intent_.zoom.value_or(gun.zoomLevel),
-                                             static_cast<int>(definition.levels.size()), true);
-        }
+    // Hold-release checks that no ADS edge of this frame triggered.
+    update_zoom(false, false);
+    if (!sample.events.empty()) {
+        // Motion was applied in order above.
     } else {
-        const bool ads = pressed("ads");
-        const bool zoom2 = zoom2_bound && pressed("adsZoom2");
-        if (ads_down) {
-            intent_.zoom = definition.levels.empty() ? 0 : 1;
-            scope_opened_at_ = result().time;
+        apply_motion(sample.dx, sample.dy);
+        // A hand-built sample reads as motion after its edges, so its click aims at the end.
+        if (!had_click_view && click_view_) {
+            click_view_ = av::sim::ViewAngles{view_.yaw * radians, view_.pitch * radians};
         }
-        if (zoom2_down && !definition.levels.empty()) {
-            const int current = intent_.zoom.value_or(gun.zoomLevel);
-            intent_.zoom = scope_second_zoom(current, static_cast<int>(definition.levels.size()),
-                                             false);
-        }
-        if (ads_held_ && !ads) intent_.zoom = zoom2 ? std::min(2, static_cast<int>(definition.levels.size())) : 0;
-        if (zoom2_held_ && !zoom2) intent_.zoom = ads && intent_.zoom.value_or(gun.zoomLevel) > 0 ? 1 : 0;
-        ads_held_ = ads;
-        zoom2_held_ = zoom2;
     }
-    const auto zoom = look_sensitivity(gun, definition, intent_.zoom, player.ads, player.scope);
-    view_.apply_look(sample, settings.yaw_per_count * player.sensitivity,
-                     settings.pitch_limit, zoom, player.invert_mouse_y);
     aim_spring_.configure(weapon().id);
     if (last_spring_yaw_ && last_spring_pitch_) {
         // Upstream feeds the spring -yaw (AdsSession yawDeg): a turn to the right is negative.
@@ -998,6 +1035,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         input.ultimate = std::exchange(ability_edge_[3], false);
         input.weaponSelect = std::exchange(ability_edge_[4], false);
         input.fire = !release_fire_ && (click_ || intent_.fire);
+        // Only a shot that this tick's click started aims at the click. Held fire follows the
+        // view of the tick it fires in.
+        if (click_ && click_view_ && !release_fire_) input.shotView = *click_view_;
         input.movement.jump = std::exchange(jump_, false);
         input.reload = std::exchange(reload_, false);
         input.alternate = std::exchange(alternate_, false);
@@ -1010,6 +1050,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         } else {
             release_fire_ = std::exchange(click_, false) && !intent_.fire;
         }
+        if (!click_) click_view_.reset();
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;

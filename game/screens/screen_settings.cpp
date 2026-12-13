@@ -608,8 +608,6 @@ void PlayerScreens::update_settings()
         body += "</div></div>";
     } else if (active_tab == 2) {
         body += toggle_row("ctl-invert-y", "", "Invert mouse Y", menus_.settings_.invert_mouse_y);
-        body += toggle_row("ctl-raw-input-buffer", "", "Raw input buffer",
-                           menus_.settings_.raw_input_buffer);
         body += toggle_row("ctl-default-walk", "", "Default movement: walk",
                            menus_.settings_.default_to_walk);
         body += std::format(
@@ -805,7 +803,7 @@ void PlayerScreens::update_settings()
         body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
         body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
-        body += toggle_row("vid-smooth-aim", "", "Smooth aim", menus_.settings_.smooth_aim);
+        body += toggle_row("vid-smooth-aim", "", "Smooth aim (adds delay)", menus_.settings_.smooth_aim);
         video_choices("Anisotropic Filtering", "vid-af", menus_.settings_.anisotropic_filtering,
                       std::array{"Off", "2x", "4x", "8x", "16x"}, std::array{1, 2, 4, 8, 16});
         body += toggle_row("vid-shadow-cascades", "", "Cascaded sun shadows",
@@ -1496,11 +1494,6 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "ctl-invert-y") {
         s.invert_mouse_y = !s.invert_mouse_y;
-        menus_.save();
-        return true;
-    }
-    if (action == "ctl-raw-input-buffer") {
-        s.raw_input_buffer = !s.raw_input_buffer;
         menus_.save();
         return true;
     }

@@ -504,22 +504,24 @@ TEST_CASE("Smooth aim setting defaults off and persists")
     CHECK_FALSE(load_player_settings(path, {}).smooth_aim);
 }
 
-TEST_CASE("Raw input buffer setting defaults off and persists")
+TEST_CASE("The retired raw input buffer key is ignored and dropped on the next save")
 {
     const auto path = fs::path(AV_TEST_SCRATCH) / "raw-input-buffer/settings.json";
     fs::create_directories(path.parent_path());
 
-    std::ofstream(path) << "{}";
-    CHECK_FALSE(load_player_settings(path, {}).raw_input_buffer);
-
-    PlayerSettings settings;
-    settings.raw_input_buffer = true;
-    save_player_settings(path, settings);
-    CHECK(load_player_settings(path, {}).raw_input_buffer);
-    CHECK(av::read_json(path).at("raw_input_buffer") == true);
-
-    std::ofstream(path) << R"({"raw_input_buffer":"bogus"})";
-    CHECK_FALSE(load_player_settings(path, {}).raw_input_buffer);
+    for (const char* legacy : {R"({"raw_input_buffer":false,"vsync":true})",
+                               R"({"raw_input_buffer":true,"vsync":true})",
+                               R"({"raw_input_buffer":"bogus","vsync":true})"}) {
+        std::ofstream(path) << legacy;
+        const auto loaded = load_player_settings(path, {});
+        CHECK(loaded.vsync);
+        CHECK_FALSE(loaded.smooth_aim);
+        save_player_settings(path, loaded);
+        const auto saved = av::read_json(path);
+        CHECK_FALSE(saved.contains("raw_input_buffer"));
+        // A second load and save changes nothing, so the migration never repeats.
+        CHECK(load_player_settings(path, {}).vsync);
+    }
 }
 
 TEST_CASE("3D render scale keeps upstream values and persists")
