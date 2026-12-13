@@ -174,6 +174,36 @@ struct DuelFixture {
     }
 };
 
+TEST_CASE("Duel inputs shed temporary network delay when the next round starts")
+{
+    DuelFixture fixture;
+    auto& net = fixture.exchange;
+    const auto room = net.create(net.create_request(0, "duels"), 0);
+    const std::array endpoints{UdpEndpoint{10, 9000}, UdpEndpoint{10, 9001}};
+    std::array clients{Client(issue_token(net.secret, room, 1030), predict_placeholder_move),
+                       Client(issue_token(net.secret, room, 1030), predict_placeholder_move)};
+    for (std::size_t i = 0; i < 2; ++i) net.join(clients[i], endpoints[i], 1);
+
+    std::deque<std::string> delayed;
+    for (Tick tick = 2; tick <= 500; ++tick) {
+        net.rooms.receive(endpoints[1], clients[1].step(tick, {}), tick, 1000, net.send);
+        delayed.push_back(clients[0].step(tick, {}));
+        while (delayed.size() > (tick < 45 ? 32u : 3u)) {
+            net.rooms.receive(endpoints[0], delayed.front(), tick, 1000, net.send);
+            delayed.pop_front();
+        }
+        net.rooms.step(tick, [&](UdpEndpoint to, std::string_view packet) {
+            clients[to == endpoints[1]].receive(packet, tick);
+        });
+        if (tick == 44) CHECK(clients[0].next_move_tick() >= tick + 32);
+        if (clients[0].latest().duel && clients[0].latest().duel->round == 2) break;
+    }
+    REQUIRE(clients[0].latest().duel);
+    REQUIRE(clients[0].latest().duel->round == 2);
+    CHECK(clients[0].next_move_tick() == clients[0].latest().tick + 3 + 1 + moveRedundancy);
+    CHECK(clients[1].next_move_tick() == clients[1].latest().tick + 1 + moveRedundancy);
+}
+
 TEST_CASE("Duel movement recovers after a frame stall consumes the network lead")
 {
     DuelFixture fixture;

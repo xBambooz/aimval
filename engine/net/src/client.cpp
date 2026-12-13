@@ -617,14 +617,16 @@ void Client::receive(std::string_view packet, Tick localTick)
         snapshotAck_ = header.sequence;
         previous_ = latest_;
         latest_ = *snapshot;
-        // A hitch can exhaust the initial lead. Rebudget once from a fresh
-        // late acknowledgement, ignoring packets already in flight at adjustment.
+        // The server clears queued moves at round changes. Only then is it safe
+        // to reuse future ticks after a temporary delay inflated the input lead.
+        const bool newRound = latest_.duel && previous_.duel &&
+            latest_.duel->round != previous_.duel->round;
         const auto& sent = inputSendTimes_[header.ack % inputSendTimes_.size()];
         if (header.ack > leadAdjustedThrough_ && sent.sequence == header.ack &&
-            sent.moveTick < latest_.tick) {
+            (newRound || sent.moveTick < latest_.tick)) {
             // Count steps since send, not ticks missed while the client was stalled.
             const auto lead = std::min(maxMoveLead - 1, sequence_ - header.ack + 1 + moveRedundancy);
-            nextMove_ = std::max(nextMove_, latest_.tick + lead);
+            nextMove_ = newRound ? latest_.tick + lead : std::max(nextMove_, latest_.tick + lead);
             leadAdjustedThrough_ = sequence_;
             batch_.count = 0; // The codec infers consecutive ticks from the newest move.
         }
