@@ -1058,3 +1058,29 @@ TEST_CASE("Absolute reports are counted and ignored")
     CHECK(input.stats().absolute_ignored == 1);
     CHECK(input.stats().mouse_reports == 2);
 }
+
+TEST_CASE("Sensitivity maps counts to angles with the documented hipfire factor")
+{
+    // Community-measured VALORANT hipfire yaw: 0.07 degrees per count at sensitivity 1. This is
+    // an external target, not a Riot constant. 1600 DPI at sensitivity 0.2.
+    constexpr double dpi = 1600;
+    constexpr double sensitivity = 0.2;
+    constexpr double degrees_per_count = 0.07 * sensitivity;
+    CHECK(360 * 2.54 / (dpi * degrees_per_count) == doctest::Approx(40.82142857).epsilon(1e-9));
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    const std::vector<RAWINPUT> reports(1000, mouse_report(1, 0));
+    feed(input, reports);
+    av::ViewAngles view;
+    view.apply_look(input.sample(), degrees_per_count, 89.9);
+    CHECK(view.yaw == doctest::Approx(-14.0).epsilon(1e-12));
+    // Counts for a full turn come back to a whole 360 degrees without drift.
+    av::ViewAngles turn;
+    for (int i = 0; i < 100; ++i) turn.apply_counts(7200, 0, 0.05, 89.9);
+    CHECK(std::abs(std::remainder(turn.yaw, 360.0)) < 1e-6 * 100);
+    // Inversion flips pitch only.
+    av::ViewAngles inverted;
+    inverted.apply_counts(10, 10, 0.07, 89.9, 1, true);
+    CHECK(inverted.yaw < 0);
+    CHECK(inverted.pitch > 0);
+}
