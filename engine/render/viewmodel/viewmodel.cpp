@@ -1987,6 +1987,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
         weapon_key.erase(0, 8);
     }
     const auto registry_path = root / "data/skins/registry.json";
+    bool skin_muzzle_flash = false;
     if (std::filesystem::is_regular_file(registry_path)) {
         const auto registry = read_json(registry_path);
         if (const auto entry = vfx::find_skin(registry, id)) {
@@ -2004,14 +2005,19 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                 const auto at_muzzle = [](const vfx::Effect& effect) {
                     return effect.bone == "Muzzle" || effect.bone == "MuzzlePoint";
                 };
-                std::erase_if(descriptor.effects, [&](const vfx::Effect& effect) {
-                    return at_muzzle(effect) && (effect.on_fire || effect.on_heavy_fire) &&
-                        !(effect.on_idle || effect.on_ads || effect.on_equip ||
-                          effect.on_reload || effect.on_inspect);
-                });
-                for (auto& effect : descriptor.effects | std::views::filter(at_muzzle)) {
-                    effect.on_fire = false;
-                    effect.on_heavy_fire = false;
+                // A descriptor with "muzzleFlash": "skin" keeps its own muzzle fire effects and
+                // replaces the stock flash; otherwise the stock flash draws in their place.
+                skin_muzzle_flash = descriptor.own_muzzle_flash;
+                if (!skin_muzzle_flash) {
+                    std::erase_if(descriptor.effects, [&](const vfx::Effect& effect) {
+                        return at_muzzle(effect) && (effect.on_fire || effect.on_heavy_fire) &&
+                            !(effect.on_idle || effect.on_ads || effect.on_equip ||
+                              effect.on_reload || effect.on_inspect);
+                    });
+                    for (auto& effect : descriptor.effects | std::views::filter(at_muzzle)) {
+                        effect.on_fire = false;
+                        effect.on_heavy_fire = false;
+                    }
                 }
                 effects = std::make_unique<vfx::System>(gpu, std::move(descriptor),
                     parse(blob(pack, stem + ".vfx.json")), blob(pack, stem + ".vfx.bin").bytes,
@@ -2025,7 +2031,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     if (std::filesystem::is_regular_file(muzzle_path)) {
         muzzle_spec_ = vfx::find_muzzle_spec(read_json(muzzle_path), weapon_key);
     }
-    if (muzzle_bone_ >= 0) {
+    if (muzzle_bone_ >= 0 && !skin_muzzle_flash) {
         const auto layers = FileLayers::upward(root);
         muzzle = MuzzleFlash::load(gpu, root, weapon_key,
             [&](const std::string& name, bool color) -> ID3D11ShaderResourceView* {

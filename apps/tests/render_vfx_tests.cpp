@@ -12,10 +12,13 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <span>
 #include <vector>
 
 namespace {
@@ -674,4 +677,251 @@ TEST_CASE("vfx placements apply muzzle override and ADS scale to Muzzle effects"
     CHECK(placements[0].center.x == doctest::Approx(0.f + 0.015f * 0.35f));
     CHECK(placements[0].center.y == doctest::Approx(-0.1062f));
     CHECK(placements[0].center.z == doctest::Approx(-1.1399f));
+}
+
+TEST_CASE("vfx descriptor reads particle motion, afterLut masks, vertex RGB and the muzzle owner")
+{
+    auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["debris"] }, "muzzleFlash": "skin",
+      "effects": {
+        "debris": { "type": "mesh", "bone": "Root", "mesh": "rock", "on": ["reload"], "lifetime": 0.4,
+                    "velocity": [-5, -60, 0], "acceleration": [0, 0, 10], "worldAcceleration": [0, 0, -300],
+                    "drag": 3, "orbit": { "offset": [1.5, 1.5, 1.5], "rotation": [0.25, 0, 0], "rate": [0, 0, 1] },
+                    "vertexRgb": true,
+                    "layers": [ { "texture": "a.png" }, { "texture": "b.png", "afterLut": true } ],
+                    "color": [1, 1, 1] }
+      } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK(descriptor.own_muzzle_flash);
+    REQUIRE(descriptor.effects.size() == 1);
+    const auto& effect = descriptor.effects[0];
+    CHECK(effect.vertex_rgb);
+    CHECK_FALSE(effect.layers[0].after_lut);
+    CHECK(effect.layers[1].after_lut);
+    CHECK(effect.motion.moves());
+    CHECK(effect.motion.velocity == glm::vec3{-5, -60, 0});
+    CHECK(effect.motion.acceleration == glm::vec3{0, 0, 10});
+    CHECK(effect.motion.world_acceleration == glm::vec3{0, 0, -300});
+    CHECK(effect.motion.drag == doctest::Approx(3));
+    CHECK(effect.motion.orbit == glm::vec3{1.5f});
+    CHECK(effect.motion.orbit_rotation == glm::vec3{.25f, 0, 0});
+    CHECK(effect.motion.orbit_rate == glm::vec3{0, 0, 1});
+
+    // Existing descriptors keep the stock flash and draw nothing new.
+    auto stock = sample();
+    const auto plain = av::vfx::parse_descriptor(stock, "standard");
+    CHECK_FALSE(plain.own_muzzle_flash);
+    for (const auto& e : plain.effects) {
+        CHECK_FALSE(e.motion.moves());
+        CHECK_FALSE(e.vertex_rgb);
+    }
+    stock["muzzleFlash"] = "none";
+    CHECK_THROWS(av::vfx::parse_descriptor(stock, "standard"));
+
+    // The LUT's brightness layer is read before the LUT, so it cannot also be an afterLut mask.
+    document["effects"]["debris"]["color"] = {{"lut", "lut.png"}, {"rampLayer", 1}};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("vfx particle motion integrates velocity, drag, acceleration and orbit")
+{
+    av::vfx::Motion motion;
+    motion.velocity = {0, -40, 0};
+    motion.acceleration = {0, 0, -300};
+    // No drag: v t + a t^2 / 2.
+    auto at = motion.offset(.5f);
+    CHECK(at.y == doctest::Approx(-20));
+    CHECK(at.z == doctest::Approx(-37.5f));
+    // Drag 3: v (1 - e^-3t) / 3, the debris of Prelude's reload slows to a stop near 13 cm.
+    motion.acceleration = {};
+    motion.drag = 3;
+    at = motion.offset(.4f);
+    CHECK(at.y == doctest::Approx(-40 * (1 - std::exp(-1.2f)) / 3));
+    CHECK(motion.offset(100.f).y == doctest::Approx(-40.f / 3));
+    // World acceleration under the same drag: a (t - f) / k.
+    motion.world_acceleration = {0, 0, -300};
+    const float f = (1 - std::exp(-1.2f)) / 3;
+    CHECK(motion.world_offset(.4f).z == doctest::Approx(-300 * (.4f - f) / 3));
+    CHECK(motion.offset(0).y == doctest::Approx(0));
+    // Orbit: the offset turns at RotationRate turns per second about Z (yaw), starting at Rotation.
+    av::vfx::Motion orbit;
+    orbit.orbit = {2, 0, 0};
+    orbit.orbit_rate = {0, 0, 1};
+    CHECK(glm::all(glm::epsilonEqual(orbit.offset(0), glm::vec3{2, 0, 0}, tolerance)));
+    CHECK(glm::all(glm::epsilonEqual(orbit.offset(.25f), glm::vec3{0, 2, 0}, tolerance)));
+    orbit.orbit_rotation = {0, 0, .5f};
+    CHECK(glm::all(glm::epsilonEqual(orbit.offset(0), glm::vec3{-2, 0, 0}, tolerance)));
+    CHECK(orbit.moves());
+}
+
+TEST_CASE("vfx arms effects resolve FP_Core_Skeleton sockets on the arms rig")
+{
+    // The packed arms rig carries L_Hand but not Reaver's L_HandSocket_VFX_Melee socket.
+    const std::vector<std::string> arms{"Root", "L_Hand", "L_Palm_Fold", "R_Hand"};
+    const auto melee = av::vfx::resolve_effect_bone(arms, "L_HandSocket_VFX_Melee");
+    CHECK(melee.index == 1);
+    // Socket offset (7.42, 8.49, 1.26) cm on L_Hand, Y mirrored like every effect location.
+    CHECK(glm::all(glm::epsilonEqual(glm::vec3{melee.socket[3]}, glm::vec3{7.417699f, -8.486121f, 1.2628133f},
+                                     tolerance)));
+    CHECK(av::vfx::resolve_effect_bone(arms, "L_Hand").index == 1);
+    CHECK(av::vfx::resolve_effect_bone(arms, "L_Hand").socket == glm::mat4{1});
+    // The older L_Palm_VFX fallback stays on L_Palm_Fold without an offset.
+    CHECK(av::vfx::resolve_effect_bone(arms, "L_Palm_VFX").index == 2);
+    CHECK(av::vfx::resolve_effect_bone(arms, "L_Palm_VFX").socket == glm::mat4{1});
+    CHECK(av::vfx::resolve_effect_bone(arms, "VFX_L_Hand").index == 1);
+    CHECK(av::vfx::resolve_effect_bone(arms, "Missing").index == -1);
+    const std::vector<std::string> no_hand{"Root"};
+    CHECK(av::vfx::resolve_effect_bone(no_hand, "L_HandSocket_VFX_Melee").index == -1);
+}
+
+namespace {
+
+struct Gpu {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    std::map<std::string, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> textures;
+
+    bool create()
+    {
+        return SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+                                           D3D11_SDK_VERSION, &device, nullptr, &context));
+    }
+
+    // A row of RGBA8 texels.
+    void texture(const std::string& name, const std::vector<std::uint32_t>& texels)
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = static_cast<UINT>(texels.size());
+        desc.Height = desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const D3D11_SUBRESOURCE_DATA data{texels.data(), desc.Width * 4, 0};
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, &data, &texture)));
+        REQUIRE(SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &textures[name])));
+    }
+
+    // Draws one idle effect 20 cm in front of the camera and returns the center pixel's RGB.
+    glm::vec3 center(av::vfx::Descriptor descriptor, const nlohmann::json& meshes,
+                     std::span<const std::byte> mesh_bytes)
+    {
+        using Microsoft::WRL::ComPtr;
+        descriptor.bloom.y = 0;
+        av::vfx::System system(device.Get(), std::move(descriptor), meshes, mesh_bytes,
+            [&](const std::string& name, bool) -> ID3D11ShaderResourceView* {
+                const auto found = textures.find(name);
+                return found == textures.end() ? nullptr : found->second.Get();
+            });
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = desc.Height = 64;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> target;
+        ComPtr<ID3D11RenderTargetView> rtv;
+        REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &target)));
+        REQUIRE(SUCCEEDED(device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+        const float black[4]{};
+        context->ClearRenderTargetView(rtv.Get(), black);
+        const D3D11_VIEWPORT viewport{0, 0, 64, 64, 0, 1};
+        context->RSSetViewports(1, &viewport);
+        const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
+        const std::vector<std::string> bones{"Root"};
+        const std::vector<glm::mat4> transforms{glm::translate(glm::mat4{1}, {0, 0, -.2f})};
+        REQUIRE(system.begin_hdr(context.Get(), rtv.Get(), nullptr));
+        system.draw(context.Get(), {projection, glm::mat4{1}, bones, transforms, 0, -1, -1, -1, -1, 0});
+        desc.BindFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(staging.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* p = static_cast<const unsigned char*>(mapped.pData) + 32 * mapped.RowPitch + 32 * 4;
+        const glm::vec3 rgb{p[0] / 255.f, p[1] / 255.f, p[2] / 255.f};
+        context->Unmap(staging.Get(), 0);
+        return rgb;
+    }
+};
+
+}
+
+TEST_CASE("vfx afterLut masks scale alpha without moving the LUT read")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    gpu.texture("half.png", {0xff808080u});
+    gpu.texture("quarter.png", {0xff404040u});
+    gpu.texture("zero.png", {0xff000000u});
+    // Blue on the left half of the ramp, red on the right: u 0.5 mixes them, u 0.125 is blue.
+    gpu.texture("ramp.png", {0xffff0000u, 0xff0000ffu});
+    const auto render = [&](const char* second, bool after_lut) {
+        auto document = nlohmann::json::parse(R"({
+          "skin": "test", "levels": { "base": [], "vfx": ["beam"] },
+          "effects": { "beam": { "type": "sprite", "bone": "Root", "extent": [10, 10], "on": ["idle"],
+            "layers": [ { "texture": "half.png" }, { "texture": "" } ],
+            "color": { "rgb": [4, 4, 4], "lut": "ramp.png", "rampFloor": false } } } })");
+        document["effects"]["beam"]["layers"][1]["texture"] = second;
+        document["effects"]["beam"]["layers"][1]["afterLut"] = after_lut;
+        const nlohmann::json meshes{{"textures", {"half.png", second}}};
+        return gpu.center(av::vfx::parse_descriptor(document, "standard"), meshes, {});
+    };
+    const auto before = render("quarter.png", false);
+    const auto after = render("quarter.png", true);
+    INFO("multiplied before the LUT ", before.r, " ", before.g, " ", before.b);
+    INFO("after the LUT ", after.r, " ", after.g, " ", after.b);
+    // Before: the LUT is read at 0.125 (blue). After: at 0.5, half red.
+    CHECK(before.b > before.r * 2);
+    CHECK(after.r > after.b * .7f);
+    CHECK(after.r > .05f);
+    // A zero afterLut mask hides the effect.
+    const auto hidden = render("zero.png", true);
+    CHECK((std::max)({hidden.r, hidden.g, hidden.b}) < .02f);
+}
+
+TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    gpu.texture("white.png", {0xffffffffu});
+    // One quad 10 cm across at the bone, vertex color red (RGBA8), packed like <id>.vfx.bin.
+    const std::array<glm::vec3, 4> positions{{{-.05f, -.05f, 0}, {.05f, -.05f, 0}, {.05f, .05f, 0}, {-.05f, .05f, 0}}};
+    const std::array<glm::vec3, 4> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
+    const std::array<glm::vec2, 4> uvs{{{0, 1}, {1, 1}, {1, 0}, {0, 0}}};
+    const std::array<std::uint32_t, 4> colors{0xff0000ffu, 0xff0000ffu, 0xff0000ffu, 0xff0000ffu};
+    const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+    std::vector<std::byte> bytes(sizeof positions + sizeof normals + sizeof uvs + sizeof colors + sizeof indices);
+    auto* out = bytes.data();
+    for (const auto& [data, size] : {std::pair<const void*, std::size_t>{positions.data(), sizeof positions},
+                                     {normals.data(), sizeof normals}, {uvs.data(), sizeof uvs},
+                                     {colors.data(), sizeof colors}, {indices.data(), sizeof indices}}) {
+        std::memcpy(out, data, size);
+        out += size;
+    }
+    const nlohmann::json meshes{{"textures", {"white.png"}},
+        {"meshes", {{"quad", {{"verts", 4}, {"tris", 2}, {"color", true}}}}},
+        {"offsets", {{"quad.mesh", {0, bytes.size()}}}}};
+    const auto render = [&](bool rgb) {
+        auto document = nlohmann::json::parse(R"({
+          "skin": "test", "levels": { "base": [], "vfx": ["fire"] },
+          "effects": { "fire": { "type": "mesh", "bone": "Root", "mesh": "quad", "on": ["idle"], "alpha": 0.5,
+            "layers": [ { "texture": "white.png" } ], "color": [0.5, 0.5, 0.5] } } })");
+        document["effects"]["fire"]["vertexRgb"] = rgb;
+        return gpu.center(av::vfx::parse_descriptor(document, "standard"), meshes, bytes);
+    };
+    const auto plain = render(false);
+    const auto tinted = render(true);
+    INFO("plain ", plain.r, " ", plain.g, " ", plain.b, " tinted ", tinted.r, " ", tinted.g, " ", tinted.b);
+    CHECK(plain.r > .1f);
+    CHECK(std::abs(plain.r - plain.g) < .05f);
+    CHECK(tinted.r > .1f);
+    CHECK(tinted.g < tinted.r * .6f);
 }

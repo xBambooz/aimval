@@ -34,6 +34,7 @@ cbuffer Effect : register(b0) {
     float4 style;        // additive, ribbon width and camera lift (meters), mote loop (seconds)
     float4 mote_offset;  // sine, cosine and rise (local centimeters)
     float4 ramp_control; // brightness layer (one-based), mesh V, age scroll, wrap brightness
+    float4 post_mask;    // xyz: 1 multiplies that layer into alpha after the LUT, w: vertex RGB
 };
 Texture2D layer0 : register(t0);
 Texture2D layer1 : register(t1);
@@ -213,6 +214,7 @@ float4 ps_main(Pixel i) : SV_Target {
         uv += (sample_d - .5) * distort_info.x;
     }
     float a = 1;
+    float post = 1; // masks applied to the final alpha only, after the LUT read
     int count = (int)mode.z;
     float vertex_a = lerp(1.0, i.color.a, color_extra.w);
     if (blades.y > 0) {
@@ -272,7 +274,11 @@ float4 ps_main(Pixel i) : SV_Target {
                     luv = polar_uv(luv);
                 }
                 float m = mask(k, luv, ddx_uv, ddy_uv, is_polar);
-                a = layer_op[k] > .5 ? a * m : a + m;
+                if (post_mask[k] > .5) {
+                    post *= m;
+                } else {
+                    a = layer_op[k] > .5 ? a * m : a + m;
+                }
             }
         }
     }
@@ -343,6 +349,9 @@ float4 ps_main(Pixel i) : SV_Target {
         float detail = linear_from_srgb(layer0.Sample(clamped, layer_uv(uv, 0)).ggg).x;
         c = lerp(emission.rgb, c, detail);
     }
+    c *= lerp(float3(1, 1, 1), i.color.rgb, post_mask.w);
+    // Riot's DStone_IdleBeam_MAT: alpha = saturate(mask * op) with the LUT already read at op.
+    opacity = saturate(raw_op * post);
     // BLEND_TranslucentGreyTransmittance: emissive * opacity + background * (1 - opacity). The
     // HDR layer keeps the premultiplied emission; ps_composite tone maps it after the bloom.
     return float4(c * opacity, style.x > .5 ? 0 : opacity);
