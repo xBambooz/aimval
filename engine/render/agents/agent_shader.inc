@@ -16,6 +16,7 @@ cbuffer Actor : register(b1) {
     float4 outlineRgb;
     float4 teamTint;
     float4 contact;
+    float4 faceOptions;
 };
 Texture2D albedo : register(t0);
 Texture2D orm : register(t1);
@@ -177,18 +178,18 @@ float4 ps(Pixel input) : SV_TARGET {
 
 float4 ps_face(Pixel input) : SV_TARGET {
     // The stock face is projected into 0..1; the local visor mesh UV1 runs outside it.
-    if (teamTint.w <= 0 && (any(input.uv < 0) || any(input.uv > 1))) {
+    if (faceOptions.w <= 0 && (any(input.uv < 0) || any(input.uv > 1))) {
         discard;
     }
     float2 size;
     albedo.GetDimensions(size.x, size.y);
     const float2 halfTexel = .5 / size;
     // The glitch offset must not reach the neighbouring atlas cell.
-    float2 uv = clamp(actorOptions.xy + input.uv * actorOptions.zw + teamTint.xy,
+    float2 uv = clamp(actorOptions.xy + input.uv * actorOptions.zw + faceOptions.xy,
         actorOptions.xy + halfTexel, actorOptions.xy + actorOptions.zw - halfTexel);
     float4 sampleColor = albedo.Sample(atlas, uv);
     float3 color = sampleColor.rgb;
-    if (teamTint.w > 0) {
+    if (faceOptions.w > 0) {
         // Local mask atlases supply independent core and halo channels.
         const float pixels = orm.Sample(atlas, input.uv).r;
         color = sampleColor.r * outlineRgb.rgb + sampleColor.g * contact.rgb +
@@ -202,8 +203,14 @@ float4 ps_face(Pixel input) : SV_TARGET {
     if (sampleColor.a <= 0.004) {
         discard;
     }
-    color *= teamTint.z;
+    color *= faceOptions.z;
     color = environmentSky.w > 0 ? aces(color) : saturate(color);
+    if (teamTint.w > 0) {
+        // Replace the colored glow after tone mapping, keeping the white glyph.
+        float white = min(color.r, min(color.g, color.b));
+        float peak = max(color.r, max(color.g, color.b));
+        color = white + (peak - white) * teamTint.rgb;
+    }
     return float4(srgb(color), sampleColor.a);
 }
 
