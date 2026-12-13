@@ -610,6 +610,17 @@ TEST_CASE("Smooth aim preserves total movement across many reports")
     CHECK(applied == fed);
 }
 
+TEST_CASE("Window pump stays responsive past the Windows hung window timeout")
+{
+    av::Window window(av::WindowOptions{1, true, true, true});
+    const auto end = GetTickCount64() + 6500;
+    while (GetTickCount64() < end) {
+        REQUIRE(window.pump_messages());
+        Sleep(20);
+    }
+    CHECK_FALSE(IsHungAppWindow(window.handle()));
+}
+
 TEST_CASE("Bounded wait pumps posted messages and exits on timeout or signal")
 {
     std::unique_ptr<void, decltype(&CloseHandle)> event(
