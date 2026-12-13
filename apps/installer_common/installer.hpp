@@ -20,6 +20,8 @@ struct File {
     // Nonzero when the server also hosts blobs/<hash>.zst of this many bytes. The hash and size
     // always describe the decompressed file, and the raw blob stays available for old launchers.
     std::uint64_t packed_size{};
+    // Optional concatenation of small raw files in manifest order, addressed by SHA-256.
+    std::string bundle;
 };
 
 struct Manifest {

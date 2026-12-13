@@ -227,9 +227,17 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
     const auto content = options.root / L"content" / std::string(40, 'a');
     fs::create_directories(old);
     fs::create_directory(active);
+    const auto stale = content.parent_path() / std::string(40, 'c');
+    const auto partial = options.root / L"downloads" / (std::string(64, 'd') + ".zst.partial");
+    fs::create_directories(stale);
+    fs::create_directories(partial.parent_path());
+    std::ofstream(partial) << "obsolete";
     fs::create_directories(content / L"packs");
     fs::copy_file(executable(), old / L"aimval.exe");
     fs::copy_file(executable(), active / L"aimval.exe");
+    fs::create_directories(active / L"data");
+    std::ofstream(active / L"data/alpha") << "alpha";
+    std::ofstream(active / L"data/beta") << "beta";
     std::ofstream(options.root / L".aimval-install") << "AimVal";
     std::ofstream(active / L"aimval_import.exe") << "damaged";
     std::ofstream(old / L"data.txt") << "running version data";
@@ -297,6 +305,8 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
                 "Play must explain the shared import and become available when it finishes");
         fs::remove(content / L"packs" / L"hold-import");
     }
+    require(!fs::exists(stale) && !fs::exists(partial) && !fs::exists(active),
+            "Successful repair must retire inactive slots, content and partial downloads");
     require(!fs::exists(old) && read(content / L"packs" / L"fixture.pack") == "repaired",
             "Repair and cleanup must proceed after AimVal exits");
 
@@ -361,8 +371,8 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
     wchar_t expected[80]{};
     const auto size = fs::file_size(executable());
     const bool small = size < (1ull << 20);
-    std::swprintf(expected, std::size(expected), L"Downloading AimVal 0%%   0 of %.0f %ls",
-                  static_cast<double>(size) / (small ? 1024 : 1024 * 1024), small ? L"KB" : L"MB");
+    std::swprintf(expected, std::size(expected), L"Downloading AimVal 0%%    0 B of %.2f %ls",
+                  static_cast<double>(size) / (small ? 1024 : 1024 * 1024), small ? L"KiB" : L"MiB");
     std::jthread cancel([&] {
         saw_wait = wait_until([&] { return waiting.waiting.load(); }, 8000);
         if (saw_wait) {
@@ -379,8 +389,8 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
     });
     rejects([&] {
         apply_release(options, [&](std::wstring label, int percent) {
-            if (label == expected) saw_download = true;
-            if (label == L"Verifying files" && percent == -1 && fs::exists(staging / L"aimval_import.exe") &&
+            if (label.starts_with(expected) && label.ends_with(L" to install")) saw_download = true;
+            if (label == L"Verifying files" && percent == 100 && fs::exists(staging / L"aimval_import.exe") &&
                 !stand_in.process) {
                 stand_in.start(coexistence);
                 // pause_for_valorant caches its process scan for 250 ms. Release builds can
@@ -459,7 +469,8 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
             PostMessageW(window, WM_COMMAND, MAKEWPARAM(update_id, BN_CLICKED), 0);
             require(wait_until([&] { return fs::exists(versions / version / L"played-fixture"); }),
                     "Update now must finish the preserved update before queued Play");
-            require(installed(options).slot == version && read(packs / L"fixture.pack") == "forced" &&
+            require(installed(options).slot == version && !fs::exists(active) &&
+                        read(packs / L"fixture.pack") == "forced" &&
                         read(packs / L"resume-hit") == "reused" &&
                         WaitForSingleObject(stand_in.process.get(), 0) == WAIT_TIMEOUT,
                     "Launcher must resume completed import work while the stand-in still runs");
@@ -803,6 +814,21 @@ int wmain(int argc, wchar_t** argv) {
             live_opts.dev_access = L"SHOULDNOTSEND";
             live_opts.test = true;
             apply_release(live_opts, [](std::wstring, int) {}, nullptr, key);
+            const auto data = live_opts.root / L"versions" / installed(live_opts).slot / L"data";
+            require(fs::equivalent(data.parent_path() / L"aimval.exe", data.parent_path() / L"aimval_import.exe"),
+                    "Fresh installs should share identical files on NTFS");
+            require(read(data / L"alpha") == "alpha" && read(data / L"beta") == "beta",
+                    "Bundled files must be installed in manifest order");
+            live_opts.root = root / L"bundle-fallback";
+            apply_release(live_opts, [](std::wstring, int) {}, nullptr, key);
+            const auto fallback = live_opts.root / L"versions" / installed(live_opts).slot / L"data";
+            require(read(fallback / L"alpha") == "alpha" && read(fallback / L"beta") == "beta",
+                    "A corrupt bundle must fall back to verified individual downloads");
+            fs::remove(fallback / L"alpha");
+            live_opts.repair = true;
+            apply_release(live_opts, [](std::wstring, int) {}, nullptr, key);
+            require(read(live_opts.root / L"versions" / installed(live_opts).slot / L"data/alpha") == "alpha",
+                    "A sparse repair must download only the missing file");
 
             Options dev_opts;
             dev_opts.root = root / L"dev-access-dev";

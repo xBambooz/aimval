@@ -100,7 +100,11 @@ File read_file(const Json& value, bool content) {
         }
         packed_size = packed.get<std::uint64_t>();
     }
-    return {std::move(path), size.get<std::uint64_t>(), std::move(hash), packed_size};
+    auto bundle = value.value("bundle", std::string{});
+    if (!bundle.empty() && (content || packed_size || !hex(bundle, 64))) {
+        throw std::runtime_error("Invalid download bundle");
+    }
+    return {std::move(path), size.get<std::uint64_t>(), std::move(hash), packed_size, std::move(bundle)};
 }
 
 std::vector<File> read_files(const Json& values, bool content) {

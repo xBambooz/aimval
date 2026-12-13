@@ -191,7 +191,7 @@ struct BatchProgress {
     std::atomic<std::uint64_t> expected{0};
     std::atomic<std::uint64_t> network_bytes{0};
     std::mutex mutex;
-    std::wstring label{L"Downloading"};
+    std::uint64_t install_bytes{};
     std::chrono::steady_clock::time_point last_ui{};
     std::chrono::steady_clock::time_point speed_at{std::chrono::steady_clock::now()};
     std::uint64_t speed_bytes{0};
@@ -214,34 +214,36 @@ struct BatchProgress {
             const double elapsed = std::chrono::duration<double>(now - speed_at).count();
             if (elapsed >= 0.4) {
                 const double instant = static_cast<double>(net - speed_bytes) / (1024.0 * 1024.0) / elapsed;
-                mb_per_sec = mb_per_sec > 0.0 ? (mb_per_sec * 0.6 + instant * 0.4) : instant;
+                mb_per_sec = instant;
                 speed_at = now;
                 speed_bytes = net;
             }
             percent = total_bytes ? static_cast<int>(std::min<std::uint64_t>(100, (done * 100) / total_bytes)) : 100;
-            // Sizes use GB once the batch passes 1 GB so the line stays short.
-            const bool gigabytes = total_bytes >= (1ull << 30);
-            const bool kilobytes = total_bytes < (1ull << 20);
-            const double unit = gigabytes ? 1024.0 * 1024.0 * 1024.0 : kilobytes ? 1024.0 : 1024.0 * 1024.0;
-            const double done_size = static_cast<double>(done) / unit;
-            const double total_size = static_cast<double>(total_bytes) / unit;
-            const auto unit_name = gigabytes ? L"GB" : kilobytes ? L"KB" : L"MB";
             wchar_t buffer[200]{};
             if (done >= total_bytes) {
-                // Every byte is in; workers are unpacking and checking the last files.
-                std::swprintf(buffer, std::size(buffer), L"Verifying files");
-            } else if (net > 0 && mb_per_sec >= 0.05) {
-                std::swprintf(buffer, std::size(buffer), L"%ls %d%%   %.*f of %.*f %ls   %.1f MB/s",
-                              label.c_str(), percent, gigabytes ? 2 : 0, done_size,
-                              gigabytes ? 2 : 0, total_size, unit_name, mb_per_sec);
+                text = L"Verifying files";
             } else {
-                std::swprintf(buffer, std::size(buffer), L"%ls %d%%   %.*f of %.*f %ls",
-                              label.c_str(), percent, gigabytes ? 2 : 0, done_size,
-                              gigabytes ? 2 : 0, total_size, unit_name);
+                const auto size = [](std::uint64_t bytes) {
+                    wchar_t value[48]{};
+                    if (bytes < 1024) std::swprintf(value, std::size(value), L"%llu B", bytes);
+                    else {
+                        const bool large = bytes >= (1ull << 30);
+                        const bool small = bytes < (1ull << 20);
+                        const double unit = large ? 1073741824.0 : small ? 1024.0 : 1048576.0;
+                        std::swprintf(value, std::size(value), L"%.2f %ls", bytes / unit,
+                                      large ? L"GiB" : small ? L"KiB" : L"MiB");
+                    }
+                    return std::wstring(value);
+                };
+                std::swprintf(buffer, std::size(buffer),
+                    L"Downloading AimVal %d%%    %ls of %ls\n%ls/s    %ls to install",
+                    percent, size(done).c_str(), size(total_bytes).c_str(),
+                    size(static_cast<std::uint64_t>(mb_per_sec * 1048576.0)).c_str(),
+                    size(install_bytes).c_str());
+                text = buffer;
             }
-            text = buffer;
+            callback(text, percent);
         }
-        callback(text, percent);
     }
 };
 
@@ -263,7 +265,7 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
     const bool blob = !item.commit.empty();
     // A cancelled update can leave a hard link into the active slot. Never overwrite it.
     if (!blob) fs::remove(item.target);
-    // Returns true when the file was moved, which keeps the bytes that were just verified.
+    // A rename or hard link preserves the verified bytes. Copies need a new hash check.
     const auto install_copy = [&](const fs::path& source, bool move = false) {
         std::optional<InstalledFilesLock> lock;
         if (item.shared_content) {
@@ -274,6 +276,10 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
             std::error_code error;
             fs::rename(source, item.target, error);
             if (!error) return true;
+        } else if (!blob && fs::is_regular_file(fs::symlink_status(source))) {
+            std::error_code error;
+            fs::create_hard_link(source, item.target, error);
+            if (!error) return true;
         }
         fs::copy_file(source, item.target, fs::copy_options::overwrite_existing);
         return false;
@@ -282,13 +288,7 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
     const auto complete = cache / file.hash;
     const auto partial = cache / (file.hash + ".partial");
     if (!item.reuse.empty()) {
-        if (!blob && fs::is_regular_file(fs::symlink_status(item.reuse))) {
-            std::error_code error;
-            fs::create_hard_link(item.reuse, item.target, error);
-            if (!error) return;
-        }
-        install_copy(item.reuse);
-        verify_file(item.target, file, blob);
+        if (!install_copy(item.reuse)) verify_file(item.target, file, blob);
         return;
     }
     if (!matches(complete, file, blob)) {
@@ -362,21 +362,69 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
     batch.emit();
 }
 
+// A bundle is optional. Older servers and interrupted transfers can use the individual files.
+bool obtain_bundle(const Options& options, DownloadSession& session,
+                   const std::vector<DownloadItem*>& group, BatchProgress& batch,
+                   const std::atomic<bool>& cancel, const UpdatePause& pause, UpdateControl& update) {
+    const auto& digest = group.front()->file->bundle;
+    const auto path = options.root / L"downloads" / (digest + ".bundle");
+    fs::remove(path);
+    std::uint64_t received = 0;
+    try {
+        session.download(options.server + L"blobs/" + wide(digest), options.key, path,
+            [&](std::uint64_t, std::uint64_t delta) {
+                received += delta;
+                batch.network_bytes += delta;
+                batch.emit();
+            }, &cancel, pause, dev_access_header(options));
+        std::uint64_t size = 0;
+        for (const auto* item : group) size += item->file->size;
+        if (received != size || sha256(path) != digest) throw std::runtime_error("Invalid bundle");
+    } catch (const HttpAccessDenied&) {
+        throw;
+    } catch (const std::exception&) {
+        if (cancel || update.cancelled) throw;
+        batch.expected += received;
+        std::error_code ignored;
+        fs::remove(path, ignored);
+        return false;
+    }
+    std::ifstream input(path, std::ios::binary);
+    std::vector<char> buffer;
+    for (const auto* item : group) {
+        if (cancel || update.cancelled) throw std::runtime_error("Update cancelled.");
+        buffer.resize(static_cast<std::size_t>(item->file->size));
+        if (!input.read(buffer.data(), buffer.size())) throw std::runtime_error("Incomplete bundle");
+        // Staging may still be hard linked to the currently playable slot.
+        fs::remove(item->target);
+        std::ofstream output(item->target, std::ios::binary);
+        output.write(buffer.data(), buffer.size());
+        output.close();
+        if (!output) throw std::runtime_error("Cannot install " + item->file->path);
+        verify_file(item->target, *item->file);
+    }
+    input.close();
+    fs::remove(path);
+    return true;
+}
+
 void obtain_batch(const Options& options, std::vector<DownloadItem>& items,
-                  const Progress& progress, std::wstring label, const UpdatePause& pause,
+                  const Progress& progress, const UpdatePause& pause,
                   UpdateControl& update, bool headless) {
     if (items.empty()) return;
     progress(L"Verifying files", -1);
     const auto cache = options.root / L"downloads";
     fs::create_directories(cache);
     std::map<std::string_view, std::vector<DownloadItem*>> by_hash;
+    std::map<std::string_view, std::vector<DownloadItem*>> bundles;
     for (auto& item : items) {
         fs::create_directories(item.target.parent_path());
         by_hash[item.file->hash].push_back(&item);
+        if (!item.file->bundle.empty()) bundles[item.file->bundle].push_back(&item);
     }
     std::vector<const std::vector<DownloadItem*>*> groups;
     groups.reserve(by_hash.size());
-    std::uint64_t total = 0;
+    std::uint64_t total = 0, install_bytes = 0;
     for (auto& [hash, group] : by_hash) {
         if (update.cancelled) throw std::runtime_error("Update cancelled.");
         const auto& file = *group.front()->file;
@@ -400,6 +448,7 @@ void obtain_batch(const Options& options, std::vector<DownloadItem>& items,
         for (auto* item : group) item->reuse = source;
         if (!source.empty()) continue;
 
+        install_bytes += file.size;
         const auto complete = cache / file.hash;
         const auto partial = cache / (file.hash + ".partial");
         if (matches(complete, file, blob)) continue;
@@ -416,8 +465,24 @@ void obtain_batch(const Options& options, std::vector<DownloadItem>& items,
         group.front()->remaining = remaining;
         total += remaining;
     }
+    // Keep delta updates small. One cached, duplicated or partially downloaded member
+    // makes the whole bundle ineligible.
+    for (auto& [digest, members] : bundles) {
+        if (members.size() < 2 || !std::ranges::all_of(members, [&](const auto* item) {
+            return item->remaining && item->remaining == item->file->size &&
+                item->remaining <= 262144 && by_hash.at(item->file->hash).size() == 1;
+        })) continue;
+        for (const auto* member : members) by_hash.at(member->file->hash).clear();
+        groups.push_back(&members);
+    }
+    std::erase_if(groups, [](const auto* group) { return group->empty(); });
+    std::ranges::sort(groups, std::greater{}, [](const auto* group) {
+        std::uint64_t bytes = 0;
+        for (const auto* item : *group) bytes += item->remaining;
+        return bytes;
+    });
     BatchProgress batch{progress, total};
-    batch.label = std::move(label);
+    batch.install_bytes = install_bytes;
     batch.emit(true);
     const std::size_t workers = std::min<std::size_t>(8, groups.size());
     std::atomic<std::size_t> next{0};
@@ -438,13 +503,16 @@ void obtain_batch(const Options& options, std::vector<DownloadItem>& items,
                 const auto index = next.fetch_add(1, std::memory_order_relaxed);
                 if (index >= groups.size()) break;
                 const auto& group = *groups[index];
+                const bool bundled = group.size() > 1 && group[0]->file->hash != group[1]->file->hash;
+                session.background = update.override_wait.load();
+                if (bundled && obtain_bundle(options, session, group, batch, cancel, pause, update)) continue;
                 for (const auto* item : group) {
                     if (cancel.load(std::memory_order_relaxed)) return;
                     try {
                         if (update.cancelled) throw std::runtime_error("Update cancelled.");
                         session.background = update.override_wait.load();
                         auto current = *item;
-                        current.take_cache = item == group.back();
+                        current.take_cache = bundled || item == group.back();
                         obtain_one(options, session, current, batch, cancel, pause, update, headless);
                     } catch (const HttpAccessDenied&) {
                         throw;
@@ -704,6 +772,8 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
     const bool need_content = options.repair || previous_inputs != inputs;
 
     const auto staging = versions / L".staging";
+    std::vector<DownloadItem> items;
+    items.reserve((need_build ? manifest.files.size() : 0) + (need_content ? manifest.content.size() : 0) + 1);
     if (need_build) {
         // A retained slot can still be serving a game started before a channel switch.
         for (unsigned suffix = 1; slot == old.slot || fs::exists(target); ++suffix) {
@@ -711,8 +781,6 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
             target = versions / slot;
         }
         prepare_staging(staging, manifest.files);
-        std::vector<DownloadItem> items;
-        items.reserve(manifest.files.size());
         for (const auto& file : manifest.files) {
             items.push_back(DownloadItem{
                 &file,
@@ -721,13 +789,9 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
                 {},
             });
         }
-        obtain_batch(options, items, progress, L"Downloading AimVal", pause, update, unattended);
-        update.waiting = false;
     }
 
     if (need_content) {
-        std::vector<DownloadItem> items;
-        items.reserve(manifest.content.size());
         for (const auto& file : manifest.content) {
             items.push_back(DownloadItem{
                 &file,
@@ -738,8 +802,6 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
                 shared_content,
             });
         }
-        obtain_batch(options, items, progress, L"Downloading content", pause, update, unattended);
-        update.waiting = false;
     }
 
     const auto launcher = options.root / L"AimValLauncher.exe";
@@ -748,10 +810,10 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
     const bool self = executable() == launcher;
     const bool replace_launcher = !matches(launcher, *manifest.launcher);
     if (replace_launcher) {
-        std::vector<DownloadItem> items{{&*manifest.launcher, next, {}, {}}};
-        obtain_batch(options, items, progress, L"Downloading launcher", pause, update, unattended);
-        update.waiting = false;
+        items.push_back({&*manifest.launcher, next, {}, {}});
     }
+    obtain_batch(options, items, progress, pause, update, unattended);
+    update.waiting = false;
     cancel_only();
 
     if (need_content) {
@@ -824,12 +886,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
     settings["testBuild"] = AIMVAL_LOCAL_REVISION;
 #endif
     write(options.root / L"launcher.json", settings);
-    std::string keep;
     const auto current = options.root / L"current.json";
-    if (old.version != manifest.version) keep = old.slot;
-    else if (fs::exists(current)) {
-        keep = Json::parse(read(current)).value("previous", std::string{});
-    }
     if (need_build || !fs::exists(target / L"version.json")) {
         write(target / L"version.json", {{"version", manifest.version}});
     }
@@ -837,7 +894,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
     {
         InstalledFilesLock launch_guard;
         launch_guard.acquire();
-        write(current, {{"version", manifest.version}, {"slot", slot}, {"previous", keep},
+        write(current, {{"version", manifest.version}, {"slot", slot},
               {"content", manifest.upstream_commit}, {"notes", manifest.notes}});
         // After the switch Play can only start the slot we are keeping.
         const wchar_t* client = options.client_watch.empty() ? L"aimval.exe" : options.client_watch.c_str();
@@ -852,17 +909,33 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
     } catch (const std::exception&) {
         // The version match against current.json still serves notes for the active build.
     }
-    if (can_prune) {
+    // Prune only after committing the new slot. Interrupted updates keep their resume data.
+    const auto prune = [](const fs::path& dir, const auto& stale) {
         std::error_code scan;
-        for (fs::directory_iterator it(versions, scan), end; !scan && it != end; it.increment(scan)) {
-            const auto& entry = *it;
-            const auto name = entry.path().filename().string();
-            if (component(name) && _stricmp(name.c_str(), slot.c_str()) != 0 &&
-                _stricmp(name.c_str(), keep.c_str()) != 0) {
-                std::error_code error;
-                fs::remove_all(entry.path(), error);
-            }
+        for (fs::directory_iterator it(dir, scan), end; !scan && it != end; it.increment(scan)) {
+            std::error_code error;
+            const auto name = it->path().filename().wstring();
+            if (stale(name)) fs::remove_all(it->path(), error);
         }
+    };
+    const auto hash_name = [](std::wstring_view name) {
+        return (name.size() == 40 || name.size() == 64) &&
+            name.find_first_not_of(L"0123456789abcdefABCDEF") == name.npos;
+    };
+    prune(options.root / L"downloads", [&](const std::wstring& name) {
+        const auto dot = name.find(L'.');
+        return hash_name(name.substr(0, dot)) && (dot == name.npos ||
+            name.substr(dot) == L".partial" || name.substr(dot) == L".zst.partial" ||
+            name.substr(dot) == L".bundle");
+    });
+    if (can_prune) {
+        prune(versions, [&](const std::wstring& name) {
+            return name == L".staging" || (component(utf8(name)) && _wcsicmp(name.c_str(), wide(slot).c_str()) != 0);
+        });
+        prune(options.root / L"content", [&](const std::wstring& name) {
+            return name.size() == 40 && hash_name(name) &&
+                _wcsicmp(name.c_str(), wide(manifest.upstream_commit).c_str()) != 0;
+        });
     }
     if (!restart && self) {
         std::error_code error;
