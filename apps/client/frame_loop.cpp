@@ -5,6 +5,9 @@
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
 #include "death_camera.hpp"
+#ifdef AIMVAL_FRAME_WARP
+#include "frame_warp.hpp"
+#endif
 #include "drill_session.hpp"
 #include "drill_draw.hpp"
 #include "agent_world_fx.hpp"
@@ -74,6 +77,12 @@ struct Frame {
     std::int64_t dx{};
     std::int64_t dy{};
     av::MapCamera map_camera;
+#ifdef AIMVAL_FRAME_WARP
+    double frame_warp_sensitivity{};
+    bool frame_warp_invert{};
+    std::uint64_t benchmark_sample_ns{};
+    std::uint64_t benchmark_sim_start_ns{};
+#endif
     av::ViewmodelInput weapon;
     std::shared_ptr<av::Viewmodel> viewmodel;
     av::CrosshairInput hud;
@@ -753,7 +762,21 @@ nlohmann::json run(const Options& options, const Settings& settings,
     // --auto-walk as a numbered PNG in that folder. Dumping steps the session a fixed 1/60 s per
     // frame, so two runs walk the same path and their frames compare pixel for pixel.
     std::optional<std::filesystem::path> frame_dump;
-    if (const char* dir = std::getenv("AIMVAL_FRAME_DUMP"); dir && *dir && options.auto_walk) {
+#ifdef AIMVAL_FRAME_WARP
+    const char* benchmark_mode = std::getenv("AIMVAL_FRAME_WARP_BENCH");
+    const bool warp_benchmark = benchmark_mode && free_camera && options.latency_report &&
+                                !options.threaded && options.frames > 30;
+    const bool benchmark_warp = warp_benchmark && std::string_view(benchmark_mode) == "warp";
+    const bool benchmark_source = warp_benchmark && std::string_view(benchmark_mode) == "source";
+    const float benchmark_yaw = free_camera ? free_camera->camera().yaw : 0;
+    std::vector<double> benchmark_submit_ms;
+    std::vector<double> benchmark_camera_offsets(warp_benchmark ? options.frames + 1ULL : 0);
+    unsigned benchmark_warped{};
+#else
+    constexpr bool warp_benchmark = false;
+#endif
+    if (const char* dir = std::getenv("AIMVAL_FRAME_DUMP");
+        dir && *dir && (options.auto_walk || warp_benchmark)) {
         frame_dump = std::filesystem::path(dir);
         std::filesystem::create_directories(*frame_dump);
     }
@@ -792,6 +815,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
     Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_texture;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> frame_view;
     UINT frame_texture_w{}, frame_texture_h{};
+#ifdef AIMVAL_FRAME_WARP
+    FrameWarp frame_warp;
+    av::InputSample late_input;
+#endif
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
             stage_tracker.set(RenderStage::wait_latency, frame.id);
@@ -970,6 +997,36 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     return sight && !sight->sight_clear(from, to);
                 });
         }
+#ifdef AIMVAL_FRAME_WARP
+        if (benchmark_warp) {
+            auto target = frame.map_camera;
+            target.yaw += 0.035f;
+            frame.benchmark_sample_ns = av::monotonic_ns();
+            if (!frame_warp.ready(renderer.device()) ||
+                !frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                                  frame.map_camera, target)) {
+                throw std::runtime_error("Frame Warp benchmark: " + frame_warp.error());
+            }
+            ++benchmark_warped;
+        } else if (map && scene.samples() == 1 && frame.frame_warp_sensitivity != 0 && !menu_over &&
+            !frame.observing && !frame.death_age && frame.fade == 0 && window.focused() &&
+            frame_warp.ready(renderer.device())) {
+            late_input = input.drain(true);
+            if (late_input.dx || late_input.dy) {
+                constexpr double radians = std::numbers::pi / 180;
+                av::ViewAngles late_view;
+                late_view.yaw = frame.map_camera.yaw / radians;
+                late_view.pitch = frame.map_camera.pitch / radians;
+                late_view.apply_look(late_input, frame.frame_warp_sensitivity,
+                                     settings.pitch_limit, 1, frame.frame_warp_invert);
+                auto target = frame.map_camera;
+                target.yaw = static_cast<float>(late_view.yaw * radians);
+                target.pitch = static_cast<float>(late_view.pitch * radians);
+                frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                                 frame.map_camera, target);
+            }
+        }
+#endif
         if (frame.viewmodel && frame.hud.scope == 0) {
             gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
@@ -1192,6 +1249,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
         marker(frame, FrameStep::present_start, LatencyMarker::present_start);
         frame.trace.record(FrameStep::present);
         stage_tracker.set(RenderStage::present, frame.id);
+#ifdef AIMVAL_FRAME_WARP
+        if (warp_benchmark && frame.id > 30 && !frame_dump) {
+            benchmark_submit_ms.push_back((av::monotonic_ns() - frame.benchmark_sample_ns) / 1e6);
+            if (frame.id < benchmark_camera_offsets.size()) {
+                benchmark_camera_offsets[frame.id] =
+                    (frame.benchmark_sample_ns - frame.benchmark_sim_start_ns) / 1e6;
+            }
+        }
+#endif
         const bool visible = renderer.present(options.vsync);
         stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
@@ -1919,7 +1985,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 discord_link->set(discord::describe(place, discord_start));
             }
         }
-        const bool focused = window.focused();
+        const bool focused = warp_benchmark || window.focused();
         const bool minimized = IsIconic(window.handle());
         const bool menu_open = menus && menus->open();
         const bool match_overlay = menus && menus->match_overlay_open();
@@ -2569,6 +2635,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
             render_thread->begin(id);
         }
         marker(frame, FrameStep::simulation_start, LatencyMarker::simulation_start);
+#ifdef AIMVAL_FRAME_WARP
+        if (warp_benchmark) frame.benchmark_sim_start_ns = av::monotonic_ns();
+#endif
         frame.trace.record(FrameStep::pump_messages);
         if (!window.pump_messages()) {
             break;
@@ -2576,7 +2645,18 @@ nlohmann::json run(const Options& options, const Settings& settings,
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
         input.set_buffered(player_settings().raw_input_buffer);
+#ifdef AIMVAL_FRAME_WARP
+        auto raw = input.drain(options.capture && !ui_overlay);
+        if (options.capture && window.focused() && !ui_overlay) {
+            raw.dx += late_input.dx;
+            raw.dy += late_input.dy;
+            raw.wheel += late_input.wheel;
+            raw.edges.insert(raw.edges.begin(), late_input.edges.begin(), late_input.edges.end());
+        }
+        late_input = {};
+#else
         const auto& raw = input.drain(options.capture && !ui_overlay);
+#endif
         av::InputSample switch_sample;
         if (options.switch_test && drill && switch_stage < switch_stages.size()) {
             const auto& stage = switch_stages[switch_stage];
@@ -2664,6 +2744,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
             : options.switch_test ? switch_sample
             : options.play_test ? scripted : raw;
         marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
+#ifdef AIMVAL_FRAME_WARP
+        if (warp_benchmark) frame.benchmark_sample_ns = av::monotonic_ns();
+#endif
         const bool suppress_escape = awaiting_escape_release;
         const bool tabHeld = online && window.focused() && (GetAsyncKeyState(VK_TAB) & 0x8000);
         if (!tabHeld) dismissedRoster = false;
@@ -2956,6 +3039,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (free_camera) {
             free_camera->step(game_input, frame.yaw, frame.pitch);
             frame.map_camera = free_camera->camera();
+#ifdef AIMVAL_FRAME_WARP
+            if (warp_benchmark) {
+                frame.map_camera.fov_16_9 = 42.f;
+                frame.map_camera.yaw = benchmark_yaw + 0.09f * std::sin(float(frame.id) / 18.f);
+                if (benchmark_warp || benchmark_source) frame.map_camera.yaw -= 0.035f;
+                if (frame_dump && frame.id > 30) frame.dump_index = unsigned(frame.id - 31);
+            }
+#endif
         }
         frame.dx = sample.dx;
         frame.dy = sample.dy;
@@ -3899,6 +3990,16 @@ nlohmann::json run(const Options& options, const Settings& settings,
             marker(frame, FrameStep::trigger_flash, LatencyMarker::trigger_flash);
         }
         marker(frame, FrameStep::simulation_end, LatencyMarker::simulation_end);
+#ifdef AIMVAL_FRAME_WARP
+        if (!render_thread && options.capture && !suppress_game_input && !options.play_test &&
+            !options.switch_test && !options.perf_sweep && !player_settings().smooth_aim &&
+            player_settings().frame_warp &&
+            std::abs(frame.map_camera.fov_16_9 - settings.fov_16_9) < 0.01) {
+            frame.frame_warp_sensitivity = settings.yaw_per_count *
+                (free_camera ? settings.sens : player_settings().sensitivity);
+            frame.frame_warp_invert = !free_camera && player_settings().invert_mouse_y;
+        }
+#endif
         if (render_thread) {
             render_thread->submit(std::move(frame));
         } else {
@@ -3930,6 +4031,20 @@ nlohmann::json run(const Options& options, const Settings& settings,
         throw std::runtime_error("Installed Duel smoke ended before the fight");
     }
     auto report = make_report(results, options, settings, latency, renderer, cap);
+#ifdef AIMVAL_FRAME_WARP
+    if (warp_benchmark) {
+        const auto driver = latency.stats(benchmark_camera_offsets);
+        std::ranges::sort(benchmark_submit_ms);
+        report["frame_warp_benchmark"] = {
+            {"mode", benchmark_mode}, {"warped_frames", benchmark_warped},
+            {"samples", benchmark_submit_ms.size()},
+            {"camera_to_gpu_samples", driver.camera_frames},
+            {"camera_to_gpu_ms", driver.camera_to_gpu_ms},
+            {"camera_sample_to_present_call_p50_ms", benchmark_submit_ms.empty() ? 0.0 :
+                benchmark_submit_ms[benchmark_submit_ms.size() / 2]},
+        };
+    }
+#endif
     if (pass_profiler) report["passTimings"] = pass_timings(*pass_profiler, results);
     if (duel_smoke) report["duel_image"] = std::move(duel_smoke_image);
     const bool device_open = audio && audio->mixer.playback_device_open();
