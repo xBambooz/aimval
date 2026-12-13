@@ -164,7 +164,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read(doc, "left_handed", value.left_handed);
     read(doc, "vsync", value.vsync);
     read(doc, "invert_mouse_y", value.invert_mouse_y);
-    read(doc, "raw_input_buffer", value.raw_input_buffer);
+    // "raw_input_buffer" (retired, buffered reading is always on) is ignored and not saved again.
     read(doc, "default_to_walk", value.default_to_walk);
     read(doc, "killBanner", value.killBanner);
     read(doc, "minimapRotates", value.minimap_rotates);
@@ -397,7 +397,6 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"scroll_jump", value.scroll_jump}, {"scroll_cycle", value.scroll_cycle},
         {"left_handed", value.left_handed},
         {"vsync", value.vsync}, {"invert_mouse_y", value.invert_mouse_y},
-        {"raw_input_buffer", value.raw_input_buffer},
         {"default_to_walk", value.default_to_walk},
         {"killBanner", value.killBanner},
         {"minimapRotates", value.minimap_rotates},

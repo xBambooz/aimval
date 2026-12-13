@@ -346,6 +346,16 @@ private:
     double melee_inspect_start_{-1};
     bool melee_inspect_queued_ = false;
     bool jump_{}, click_{}, reload_{}, alternate_{}, walk_held_{}, crouch_held_{};
+    // Ordered look for one step(): motion with the zoom it arrived under, and fire presses.
+    struct LookStep {
+        std::int64_t dx;
+        std::int64_t dy;
+        int zoom;
+        bool click;
+    };
+    std::vector<LookStep> look_steps_;
+    // Yaw and pitch in degrees at the fire press that set click_.
+    std::optional<std::pair<double, double>> click_view_;
     bool crouch_last_pressed_{}, crouch_toggled_{};
     bool kayo_arms_{true};
     float capture_fire_seconds_{-1.f};
