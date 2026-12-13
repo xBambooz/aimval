@@ -115,6 +115,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read_range(doc, "maxFpsBackground", value.max_fps_background, 1, 10000);
     read(doc, "limitFpsBackground", value.limit_fps_background);
     read_range(doc, "reflex", value.reflex, 0, 2);
+    read(doc, "frame_warp", value.frame_warp);
     read_range(doc, "anti_aliasing", value.anti_aliasing, 0, 3);
     int filtering = value.anisotropic_filtering;
     read_range(doc, "anisotropic_filtering", filtering, 1, 16);
@@ -377,7 +378,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"dpi", value.dpi}, {"monitor", value.monitor}, {"cap", value.cap},
         {"limitFpsBackground", value.limit_fps_background},
         {"maxFpsBackground", value.max_fps_background},
-        {"reflex", value.reflex}, {"borderless", value.borderless},
+        {"reflex", value.reflex}, {"frame_warp", value.frame_warp}, {"borderless", value.borderless},
         {"show_network_rtt", value.show_network_rtt}, {"show_packet_loss", value.show_packet_loss},
         {"discordPresence", value.discord_presence},
         {"shootingErrorGraph", shot_graph_mode_names[static_cast<std::size_t>(value.shot_graph)]},
