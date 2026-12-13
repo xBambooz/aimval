@@ -209,6 +209,21 @@
       ]
     },
     {
+      "pass": "skin_fx",
+      "source": "skin_fx.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        { "entry": "vs_unlit", "profile": "vs_5_0" },
+        { "entry": "vs_hull", "profile": "vs_5_0" },
+        { "entry": "ps_unlit", "profile": "ps_5_0" },
+        { "entry": "ps_hull", "profile": "ps_5_0" },
+        { "entry": "ps_beam", "profile": "ps_5_0" },
+        { "entry": "ps_blade_rays", "profile": "ps_5_0" },
+        { "entry": "ps_solar_mid", "profile": "ps_5_0" },
+        { "entry": "ps_headhunter", "profile": "ps_5_0" }
+      ]
+    },
+    {
       "pass": "viewmodel",
       "source": "viewmodel.hlsl",
       "flags": ["STRICTNESS"],

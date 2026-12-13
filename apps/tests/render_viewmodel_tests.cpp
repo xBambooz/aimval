@@ -2226,3 +2226,48 @@ TEST_CASE("viewmodel ADS during the draw clip reaches the ADS placement")
         CHECK(std::abs((*during_draw)[axis] - (*after_draw)[axis]) < 0.002f);
     }
 }
+
+TEST_CASE("Parity viewmodel packs load and render without error")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &ctx)));
+
+    D3D11_TEXTURE2D_DESC rt_desc{};
+    rt_desc.Width = 64;
+    rt_desc.Height = 64;
+    rt_desc.MipLevels = 1;
+    rt_desc.ArraySize = 1;
+    rt_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rt_desc.SampleDesc.Count = 1;
+    rt_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> rt;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &rt)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(rt.Get(), nullptr, &rtv)));
+
+    for (const char* id : {
+             "bandit", "warden", "headhunter", "rogue-vandal", "solarstride-vandal-blue",
+             "vct-2025-vandal", "champions-vandal-mvp", "champions-2024-blade",
+             "vct-2026-sigil-americas-mvp", "evori-vandal-pink", "recon-phantom",
+             "gaia-vandal-blue", "mystbloom-phantom", "soulstrife", "prime-kunai",
+             "phaseguard-splitter"}) {
+        const auto path = source / "content/viewmodels" / (std::string(id) + ".pack");
+        if (!std::filesystem::is_regular_file(path)) continue;
+        av::Viewmodel vm(gpu.Get(), path, source, id);
+        av::ViewmodelInput in;
+        in.seconds = 0.5f;
+        in.ads = 0.8f;
+        in.equip_seconds = 0.4f;
+        in.inspect_seconds = 0.5f;
+        in.fire_seconds = 0.1f;
+        vm.prepare(in);
+        vm.draw(ctx.Get(), rtv.Get(), 64, 64, in);
+        CHECK(vm.muzzle_view_position().has_value() == (std::string_view(id) != "champions-2024-blade" &&
+              std::string_view(id) != "vct-2026-sigil-americas-mvp" &&
+              std::string_view(id) != "soulstrife" && std::string_view(id) != "prime-kunai" &&
+              std::string_view(id) != "phaseguard-splitter"));
+    }
+}
