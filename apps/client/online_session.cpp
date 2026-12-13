@@ -652,7 +652,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
         if (edge.down) {
-            jump_ |= bound("jump", edge.key);
+            jump_ |= fresh_down && bound("jump", edge.key);
             click_ |= bound("fire", edge.key);
             reload_ |= bound("reload", edge.key);
             inspect_down |= fresh_down && bound("inspect", edge.key);

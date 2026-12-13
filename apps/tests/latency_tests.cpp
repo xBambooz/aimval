@@ -100,4 +100,11 @@ TEST_CASE("Missing Reflex device leaves the waitable timer in control")
     CHECK(latency.effective_mode() == av::ReflexMode::off);
     CHECK(latency.driver_interval_us() == 0);
     CHECK(latency.stats().frames == 0);
+
+    latency.configure(av::ReflexMode::boost, 30, 0, false);
+    latency.sleep();
+    const auto background = av::monotonic_ns();
+    latency.sleep();
+    CHECK(av::monotonic_ns() - background >= 33'000'000);
+    CHECK(latency.effective_mode() == av::ReflexMode::off);
 }

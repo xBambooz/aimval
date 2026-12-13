@@ -133,7 +133,11 @@ struct AbilityBarLayout {
 }
 
 struct IngameHudData {
-    std::vector<std::array<std::string, 8>> roster;
+    struct RosterRow {
+        std::array<std::string, 8> cells;
+        bool selected{}, self{}, opponent{};
+    };
+    std::vector<RosterRow> roster;
     std::string rosterRange, rosterKit;
     bool active{};
     bool minimap_rotates{false};
@@ -251,6 +255,8 @@ private:
     ImFont* font_big_{};
     ImFont* font_med_{};
     ImFont* font_small_{};
+    ImFont* roster_regular_{};
+    ImFont* roster_medium_{};
 
     Microsoft::WRL::ComPtr<ID3D11VertexShader> sprite_vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> sprite_ps_;
