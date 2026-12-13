@@ -70,26 +70,53 @@ inline nlohmann::json status_json(const Config& config, std::string_view version
     return result;
 }
 
+[[nodiscard]] inline bool is_status_query(std::string_view packet)
+{
+    return packet == statusQuery;
+}
+
+class StatusCache {
+public:
+    template <class Build>
+    const std::string& get(std::uint64_t tick, Build&& build)
+    {
+        if (!valid_ || tick_ != tick) {
+            cached_ = build();
+            tick_ = tick;
+            valid_ = true;
+        }
+        return cached_;
+    }
+
+    void invalidate() { valid_ = false; }
+
+private:
+    std::uint64_t tick_ = 0;
+    bool valid_ = false;
+    std::string cached_;
+};
+
 template <class Status>
 bool respond_to_status(const net::UdpSocket& socket, net::UdpEndpoint from,
                        std::string_view packet, Status make_status)
 {
-    if (packet != statusQuery) {
+    if (!is_status_query(packet)) {
         return false;
     }
-    const auto reply = make_status();
+    const auto& reply = make_status();
     if (reply.size() <= packet.size()) {
         static_cast<void>(socket.send(from, reply));
     }
     return true;
 }
 
-template <class Receive>
-void receive_datagrams(const net::UdpSocket& socket, int budget, Receive receive)
+template <class CanContinue, class Receive>
+void receive_datagrams_budgeted(const net::UdpSocket& socket, int budget, CanContinue can_continue,
+                                Receive receive)
 {
     std::array<char, net::maxDatagram> buffer{};
     net::UdpEndpoint sender{};
-    for (int i = 0; i < budget; ++i) {
+    for (int i = 0; i < budget && can_continue(); ++i) {
         const auto packet = socket.receive(buffer, sender);
         if (!packet) {
             break;
@@ -98,6 +125,12 @@ void receive_datagrams(const net::UdpSocket& socket, int budget, Receive receive
             receive(sender, *packet);
         }
     }
+}
+
+template <class Receive>
+void receive_datagrams(const net::UdpSocket& socket, int budget, Receive receive)
+{
+    receive_datagrams_budgeted(socket, budget, [] { return true; }, std::move(receive));
 }
 
 template <class Status>
