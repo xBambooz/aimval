@@ -62,6 +62,14 @@ public:
     void set_buffered(bool buffered) noexcept { buffered_ = buffered; }
     [[nodiscard]] bool buffered() const noexcept { return buffered_; }
 
+    // A key held across a cursor overlay must still deliver its next raw key-up.
+    void sync_movement(const InputSample& movement)
+    {
+        for (const auto& event : movement.edges) {
+            if (event.key < held_.size()) held_.set(event.key, event.down);
+        }
+    }
+
     void begin_sample();
     void consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc);
     // Cancel the in-progress sample, keeping one release per previously held key.

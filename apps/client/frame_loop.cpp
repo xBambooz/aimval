@@ -1056,11 +1056,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
         } else if (!frame.room_status.empty() && frame.fade < 1 && !match_overlay_visible && !buy_menu_visible) {
             menus->draw_online_hud(renderer, frame.room_status);
         }
-        if (kill_banner && frame.kill_banner && !frame.combat_report && frame.fade < 1) {
-            kill_banner->draw(renderer.context(), renderer.target(), renderer.width(),
-                              renderer.height(), frame.kills, frame.drill_seconds,
-                              frame.kill_skin);
-        }
         // S42 performance counter: player choice, shown only while a round runs.
         const int frame_meter = menus ? menus->settings().performance_counter : 1;
         overlay.draw(renderer, latency, results.last_frame_ms, frame.dx, frame.dy,
@@ -1671,6 +1666,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     unsigned background_cap{};
     std::uint64_t next_background_frame{};
     bool online_in_summary = false;
+    bool movement_overlay = false;
     const auto show_duel_summary = [&] {
         if (options.smoke || duel_smoke || options.play_test || options.death_shot) return false;
         auto summary = online->take_summary();
@@ -2913,6 +2909,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 inspect_test_log_frames = 3;
             }
         }
+        const bool was_overlay = movement_overlay;
+        movement_overlay = (buy_menu || showRoster) && !match_overlay && options.capture && window.focused();
+        const bool restore_movement = was_overlay && first_game_input && !match_overlay &&
+            options.capture && window.focused();
+        const auto movement = movement_overlay || restore_movement
+            ? overlay_movement(player.binds, [](unsigned key) { return (GetAsyncKeyState(key) & 0x8000) != 0; })
+            : av::InputSample{};
+        if (movement_overlay && !was_overlay && drill) drill->resume();
+        if (restore_movement) input.sync_movement(movement);
         av::InputSample melee_test_sample;
         if (melee_test && online && !suppress_game_input) {
             const auto& duel = online->client().latest().duel;
@@ -2940,7 +2945,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 view_input.inspect_seconds, view_input.inspect_seconds >= 0 ? "inspecting" : "rejected"));
         };
         if (drill) {
-            drill->apply_input(game_input, menus->settings(), settings);
+            drill->apply_input(movement_overlay || restore_movement ? movement : game_input,
+                               menus->settings(), settings);
         } else if (!online) {
             view.apply_look(game_input, settings.yaw_per_count * settings.sens,
                             settings.pitch_limit);
@@ -2962,7 +2968,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (audio) update_audio_volume();
         if (drill) {
             const auto now = av::monotonic_ns();
-            if (!match_overlay && !buy_menu) {
+            if (!match_overlay) {
                 const auto switch_start = av::monotonic_ns();
                 const int previous_slot = drill->active_slot();
                 const bool fast_test = options.play_test && !options.smoke && !options.auto_walk &&
@@ -3108,11 +3114,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 std::scoped_lock lock(displayed_mutex);
                 seen = displayed;
             }
-            auto onlineInput = game_input;
-            if (showRoster) onlineInput = {};
-            fired = online->step(onlineInput, menus->settings(), settings,
+            // Reset held combat keys once before accepting movement under the overlay.
+            const bool allow_input = movement_overlay ? was_overlay
+                : restore_movement || (options.capture && window.focused() && !suppress_game_input);
+            fired = online->step(movement_overlay || restore_movement ? movement : game_input,
+                menus->settings(), settings,
                 frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, (options.capture && window.focused() && !suppress_game_input && !showRoster) ||
+                seen, allow_input ||
                     inspect_test_active || !melee_test_sample.edges.empty(),
                 audio ? &*audio : nullptr);
             log_inspect_test(online->weapon_view(), online->start_weapon());
@@ -3547,21 +3555,22 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 };
                 for (int i = rosterStart; i < end; ++i) {
                     const auto& row = rows[i];
-                    hud.roster.push_back({
-                        std::format("{}{}{}", i == rosterSelection ? "> " : "",
-                                    row.session == self ? "You  " : row.opponent == self ? "Rival  " : "", name(row.session)),
+                    hud.roster.push_back({{
+                        name(row.session),
                         row.opponent ? "Playing" : row.watching ? "Watching" :
                             row.session == self && online->client().latest().duel ? "Practice" : "Waiting",
                         row.opponent ? name(row.opponent) : row.watching ? name(row.watching) : "-",
                         std::to_string(row.kills), std::to_string(row.deaths),
                         row.hits ? std::format("{:.0f}%", 100.0 * row.headshots / row.hits) : "-",
-                        std::to_string(row.streak), row.ping ? std::format("{} ms", row.ping) : "-"});
+                        std::to_string(row.streak), row.ping ? std::format("{} ms", row.ping) : "-"},
+                        i == rosterSelection, row.session == self, row.opponent == self});
                 }
             }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
-            frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom;
+            // The HUD projection uses 1.5 at the default 0.9 setting.
+            frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom / .6f;
             frame.ingame_hud.minimap_centered = menus->settings().minimap_centered;
             frame.ingame_hud.blinded = frame.blind.active(frame.drill_seconds);
             frame.ingame_hud.minimap_size = menus->settings().minimap_size;

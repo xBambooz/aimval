@@ -21,15 +21,17 @@ TEST_CASE("Minimap settings default persist and reject invalid zoom")
     std::ofstream(path) << "{}";
     auto settings = load_player_settings(path, {});
     CHECK_FALSE(settings.minimap_rotates);
-    CHECK(settings.minimap_zoom == doctest::Approx(1.5));
+    CHECK(settings.minimap_zoom == doctest::Approx(.9));
+    std::ofstream(path) << R"({"minimapZoom":2})";
+    CHECK(load_player_settings(path, {}).minimap_zoom == doctest::Approx(1.2));
     settings.minimap_rotates = true;
-    settings.minimap_zoom = 3.25f;
+    settings.minimap_zoom = 1.25f;
     save_player_settings(path, settings);
     const auto saved = load_player_settings(path, {});
     CHECK(saved.minimap_rotates);
-    CHECK(saved.minimap_zoom == doctest::Approx(3.25));
+    CHECK(saved.minimap_zoom == doctest::Approx(1.25));
     std::ofstream(path) << R"({"minimapZoom":99})";
-    CHECK(load_player_settings(path, {}).minimap_zoom == doctest::Approx(1.5));
+    CHECK(load_player_settings(path, {}).minimap_zoom == doctest::Approx(.9));
 }
 
 TEST_CASE("Minimap import reads two lines and defaults the rest")
@@ -45,7 +47,7 @@ TEST_CASE("Minimap import reads two lines and defaults the rest")
     CHECK_FALSE(next.minimap_centered);
     CHECK(next.minimap_size == doctest::Approx(1.2));
     CHECK(next.minimap_rotates);
-    CHECK(next.minimap_zoom == doctest::Approx(1.5));
+    CHECK(next.minimap_zoom == doctest::Approx(.9));
     CHECK(next.minimap_vision_cones);
 
     std::ofstream(ini, std::ios::binary)
@@ -59,7 +61,7 @@ TEST_CASE("Minimap import reads two lines and defaults the rest")
     CHECK_FALSE(all.minimap_rotates);
     CHECK(all.minimap_centered);
     CHECK(all.minimap_size == doctest::Approx(.8));
-    CHECK(all.minimap_zoom == doctest::Approx(1.0));
+    CHECK(all.minimap_zoom == doctest::Approx(.6));
     CHECK_FALSE(all.minimap_vision_cones);
 
     const auto path = root / "settings.json";
@@ -748,6 +750,17 @@ TEST_CASE("VALORANT import reads copies from a single fixture account")
     CHECK(std::string(std::istreambuf_iterator<char>(stored), {}) == source);
     CHECK_THROWS(import_valorant({riot, riot}, settings));
     CHECK(settings.sensitivity == .39);
+}
+
+TEST_CASE("Overlay movement polls rebound keys and excludes combat and mouse buttons")
+{
+    const nlohmann::json binds = {{"moveForward", {87, 73}}, {"fire", {1, 70}}, {"jump", {32, 2}}};
+    const auto sample = overlay_movement(binds, [](unsigned key) { return key == 73; });
+    REQUIRE(sample.edges.size() == 3);
+    CHECK_FALSE(sample.edges[0].down);
+    CHECK(sample.edges[1].key == 73);
+    CHECK(sample.edges[1].down);
+    CHECK(sample.edges[2].key == 32);
 }
 
 TEST_CASE("Match overlay closes on Escape and only Leave exits")

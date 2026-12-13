@@ -40,4 +40,10 @@ inline std::size_t first_unseen_kill(std::size_t& seen, std::size_t total)
     return first;
 }
 
+inline bool kill_banner_restart(double previous_seconds, double seconds,
+                                std::size_t seen, std::size_t total)
+{
+    return seconds < previous_seconds || total < seen;
+}
+
 } // namespace aimval

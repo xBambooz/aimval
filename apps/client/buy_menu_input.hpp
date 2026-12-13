@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <av/input/raw_input.hpp>
 
 namespace aimval {
 
@@ -12,6 +13,21 @@ inline bool matches_buy_bind(const nlohmann::json& binds, unsigned key)
     return it != binds.end() && it->is_array() && std::ranges::any_of(*it, [&](const auto& code) {
         return code.is_number_integer() && code.template get<int>() == static_cast<int>(key);
     });
+}
+
+// The buy menu owns the cursor. Sample only movement binds while raw capture is off.
+inline av::InputSample overlay_movement(const nlohmann::json& binds, auto down)
+{
+    av::InputSample sample;
+    for (auto action : {"moveForward", "moveBack", "moveLeft", "moveRight", "walk", "crouch", "jump"}) {
+        const auto it = binds.find(action);
+        if (it == binds.end()) continue;
+        for (const auto& slot : *it) {
+            const auto key = slot.get<unsigned>();
+            if (key > 6 && key < 255) sample.edges.push_back({key, down(key), 0});
+        }
+    }
+    return sample;
 }
 
 enum class BuyMenuKey { pass, swallow, close };

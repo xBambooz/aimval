@@ -308,8 +308,7 @@ void riot_settings(const std::string& text, ValorantImport& result)
             [](PlayerSettings& s, bool v) { s.default_to_walk = v; });
     // VALORANT writes only values that differ from the game default, so a missing minimap key
     // means the default (bDefaultValue and DefaultValue of SDA_Bool_Minimap* and SDA_Float_Minimap*
-    // in VALORANT_13.09). Zoom is VALORANT's 0.5 to 2 (default 0.9) scaled so the default lands on
-    // AimVal's 1.5; the pixels per meter behind VALORANT's own numbers are not in the game files.
+    // in VALORANT_13.09). Keep the original units through import, editing and storage.
     const auto or_default = [&](const char* key, const char* fallback) {
         auto raw = ini.setting(key);
         return raw ? raw : std::optional<std::string>(fallback);
@@ -321,7 +320,7 @@ void riot_settings(const std::string& text, ValorantImport& result)
     number(or_default("MinimapSize", "1.1"), "Minimap size", .8, 1.2, result, thousandths,
            [](PlayerSettings& s, double v) { s.minimap_size = static_cast<float>(v); });
     number(or_default("MinimapZoom", "0.9"), "Minimap zoom", .5, 2, result,
-           [](double v) { return std::round(v * 1.5 / .9 * 100) / 100; },
+           thousandths,
            [](PlayerSettings& s, double v) { s.minimap_zoom = static_cast<float>(v); });
     boolean(or_default("EnableMinimapVisionCones", "True"), "Minimap vision cones", "On",
             "Off", result, [](PlayerSettings& s, bool v) { s.minimap_vision_cones = v; });
