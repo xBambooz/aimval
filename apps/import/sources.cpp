@@ -835,6 +835,58 @@ Inputs Sources::viewmodel(const std::string& id) const
             find_references(read_json(file.source.path), refs);
         }
     }
+    const auto pack_aux = [&](const std::string& aux_id) {
+        if (aux_id.empty()) {
+            return;
+        }
+        auto aux_json = resolve(dir + aux_id + ".json");
+        auto aux_bin = resolve(dir + aux_id + ".bin");
+        if (!aux_json || !aux_bin) {
+            return;
+        }
+        find_references(read_json(aux_json->path), refs);
+        append(inputs, std::move(*aux_json));
+        append(inputs, std::move(*aux_bin));
+    };
+    const auto vm_json = read_json(require(dir + id + ".json").path);
+    if (id == "viewmodel" || id == "phantom") {
+        pack_aux("native-held-rifles");
+    }
+    if (const auto it = vm_json.find("rogueLaser"); it != vm_json.end() && it->is_object()) {
+        pack_aux(it->value("glowPack", std::string{}));
+    }
+    if (const auto it = vm_json.find("solarstrideFx"); it != vm_json.end() && it->is_object()) {
+        pack_aux(it->value("pack", std::string{}));
+    }
+    if (const auto it = vm_json.find("primeKunai"); it != vm_json.end() && it->is_object()) {
+        pack_aux(it->value("fx", std::string{}));
+    }
+    if (id.starts_with("phaseguard-splitter")) {
+        pack_aux("prime-kunai-fx");
+    }
+    if (id == "evori-vandal-pink") {
+        pack_aux("evori-familiar");
+    }
+    if (const auto gun_it = vm_json.find("gun");
+        gun_it != vm_json.end() && gun_it->is_object() && gun_it->contains("sigilOutline")) {
+        for (const auto* name : {"vct-2026-sigil-outline-scroll.png",
+                                 "vct-2026-sigil-outline-smoke.png"}) {
+            if (auto tex = resolve(dir + name)) {
+                append(inputs, std::move(*tex), {}, usage_for(name));
+            }
+        }
+    }
+    if (id == "headhunter") {
+        const std::string hh_dir = "aim-ads/reflex/headhunter-sight/";
+        if (auto sight_json = resolve(hh_dir + "sight.json")) {
+            append(inputs, std::move(*sight_json));
+            for (const auto& name : names("aim-ads/reflex/headhunter-sight")) {
+                if (is_image(name)) {
+                    append(inputs, require(hh_dir + name), {}, usage_for(name));
+                }
+            }
+        }
+    }
     for (const auto& ref : refs) {
         const auto name = ref.starts_with('/') ? ref.substr(1) : dir + ref;
         const auto normalized = fs::path(name).lexically_normal().generic_string();
