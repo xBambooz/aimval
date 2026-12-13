@@ -2012,8 +2012,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         action_ = MenuAction::update_restart;
     } else if (action == "updates") {
         menus_.dismissed_update.clear();
-        // The launcher owns updates; the game only asks it to show this build's notes.
-        if (!open_updates_notes(running_build_version(av::executable_folder()))) {
+        // With a pending update, show the restart prompt instead of opening old notes.
+        if (!menus_.update_watcher.available() && !open_updates_notes(running_build_version(av::executable_folder()))) {
             menus_.error("Could not open the AimVal launcher.");
         }
     } else if (action == "bar-sens") {
@@ -2021,6 +2021,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         menus_.settings_.sensitivity =
             std::clamp(menus_.settings_.sensitivity + step, 0.001, 10.0);
         menus_.save();
+        update_ = true;
     } else if (action == "settings-back") {
         menus_.return_from_settings();
     } else if (action == "overlay-resume") {
