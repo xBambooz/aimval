@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #ifdef AIMVAL_TRACY
@@ -53,12 +54,16 @@ struct FrameTimingSummary {
     std::ranges::sort(sorted);
 
     const auto percentile = [&](double fraction) {
-        const auto rank = static_cast<std::size_t>(std::ceil(fraction * sorted.size()));
+        const auto rank =
+            static_cast<std::size_t>(std::ceil(fraction * static_cast<double>(sorted.size())));
         const auto index = std::min(sorted.size() - 1, rank == 0 ? std::size_t{0} : rank - 1);
         return sorted[index];
     };
 
     const std::size_t count = sorted.size();
+    const std::size_t mid = count / 2;
+    const double median_ms =
+        (count % 2 != 0) ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0;
     const std::size_t slow_count = std::max<std::size_t>(
         1, static_cast<std::size_t>(std::ceil(0.01 * static_cast<double>(count))));
     double slow_total = 0.0;
@@ -71,7 +76,7 @@ struct FrameTimingSummary {
     FrameTimingSummary summary;
     summary.valid = true;
     summary.samples = count;
-    summary.p50_ms = percentile(0.50);
+    summary.p50_ms = median_ms;
     summary.p95_ms = percentile(0.95);
     summary.p99_ms = percentile(0.99);
     summary.worst_ms = sorted.back();
@@ -79,6 +84,42 @@ struct FrameTimingSummary {
     summary.native_fps = 1000.0 / mean_ms;
     summary.one_percent_low_fps = 1000.0 / slow_mean_ms;
     return summary;
+}
+
+// Validated per-run benchmark metrics separating wall-clock FPS from CPU draw and GPU span 1% lows.
+struct BenchmarkRunSummary {
+    double fps{};
+    FrameTimingSummary cpu{};
+    FrameTimingSummary gpu{};
+};
+
+// Validates benchmark run inputs and throws std::runtime_error before any JSON serialization.
+[[nodiscard]] inline BenchmarkRunSummary summarize_benchmark_run(
+    unsigned frames, double elapsed_ms, std::span<const double> cpu_frames_ms,
+    std::span<const double> gpu_frames_ms)
+{
+    if (frames == 0) {
+        throw std::runtime_error("Benchmark run frame count must be positive");
+    }
+    if (!std::isfinite(elapsed_ms) || elapsed_ms <= 0.0) {
+        throw std::runtime_error("Benchmark run elapsed time must be positive and finite");
+    }
+    if (gpu_frames_ms.empty()) {
+        throw std::runtime_error("GPU pass profiler produced no samples");
+    }
+    const auto cpu = summarize_frame_times(cpu_frames_ms);
+    if (!cpu.valid) {
+        throw std::runtime_error("CPU frame timing summary is invalid");
+    }
+    const auto gpu = summarize_frame_times(gpu_frames_ms);
+    if (!gpu.valid) {
+        throw std::runtime_error("GPU frame timing summary is invalid");
+    }
+    return BenchmarkRunSummary{
+        .fps = static_cast<double>(frames) * 1000.0 / elapsed_ms,
+        .cpu = cpu,
+        .gpu = gpu,
+    };
 }
 
 } // namespace av
