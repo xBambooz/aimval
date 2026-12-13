@@ -5,6 +5,7 @@
 #include <commctrl.h>
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -26,6 +27,21 @@ bool register_devices(HWND window)
 {
     throw std::system_error(GetLastError(), std::system_category(), action);
 }
+
+std::int64_t qpc_now() noexcept
+{
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+constexpr std::size_t max_buffer_words = 4 * 1024 * 1024 / sizeof(std::uint64_t);
+// Bound on one drain's retrieval loop. Each pass takes at least one report, so this only
+// matters under a flood, where the rest waits for the next drain instead of stalling the frame.
+constexpr unsigned max_batches_per_drain = 4096;
+// Upper bound on events kept for one frame. Past it motion folds into the previous motion
+// event, which keeps every count and loses only intermediate pitch-clamp order.
+constexpr std::size_t max_events = 1u << 15;
 
 void add_angle(double& angle, double& error, double delta)
 {
@@ -142,32 +158,46 @@ void RawInput::set_capture(bool capture)
     }
 }
 
-void RawInput::drain_buffered()
+bool RawInput::drain_buffered()
 {
-    for (;;) {
-        UINT size = static_cast<UINT>(buffer_.size());
+    for (unsigned pass = 0; pass < max_batches_per_drain; ++pass) {
+        UINT size = static_cast<UINT>(buffer_.size() * sizeof(std::uint64_t));
         const UINT count = GetRawInputBuffer(reinterpret_cast<PRAWINPUT>(buffer_.data()),
                                              &size, sizeof(RAWINPUTHEADER));
         if (count == UINT(-1)) {
-            input_error("GetRawInputBuffer");
+            const DWORD error = GetLastError();
+            if (error == ERROR_INSUFFICIENT_BUFFER && buffer_.size() < max_buffer_words) {
+                // A single report outgrew the buffer. Nothing was read, so grow and retry.
+                const std::size_t needed = (std::size_t{size} + 7) / 8;
+                buffer_.resize(std::min(max_buffer_words, std::max(buffer_.size() * 2, needed)));
+                ++stats_.buffer_grows;
+                continue;
+            }
+            ++stats_.api_errors;
+            stats_.last_error_code = error;
+            return false;
         }
         if (count == 0) {
-            break;
+            return true;
         }
+        note_batch(count);
         if (captured_) {
-            LARGE_INTEGER now{};
-            QueryPerformanceCounter(&now);
-            consume(buffer_, count, now.QuadPart);
+            consume(std::as_bytes(std::span{buffer_}), count, qpc_now());
+        } else {
+            stats_.discarded_reports += count;
         }
     }
+    return true;
 }
 
 void RawInput::drain_messages()
 {
     // The window pump leaves WM_INPUT in the queue, so this is the only place it is read.
     MSG message{};
+    unsigned batch = 0;
     while (PeekMessageW(&message, nullptr, WM_INPUT, WM_INPUT, PM_REMOVE)) {
-        UINT size = static_cast<UINT>(buffer_.size());
+        // GetRawInputData needs the same alignment the buffered path keeps.
+        UINT size = static_cast<UINT>(buffer_.size() * sizeof(std::uint64_t));
         const UINT bytes = GetRawInputData(reinterpret_cast<HRAWINPUT>(message.lParam), RID_INPUT,
                                            buffer_.data(), &size, sizeof(RAWINPUTHEADER));
         // We removed WM_INPUT ourselves. Windows still needs to clean up the
@@ -176,13 +206,48 @@ void RawInput::drain_messages()
             DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
         }
         // A report whose data is already gone (device removed) is skipped, not an error.
-        if (bytes == UINT(-1) || bytes == 0 || !captured_) {
+        if (bytes == UINT(-1) || bytes == 0) {
             continue;
         }
-        LARGE_INTEGER now{};
-        QueryPerformanceCounter(&now);
-        consume(std::span<const std::byte>(buffer_.data(), bytes), 1, now.QuadPart);
+        ++batch;
+        if (!captured_) {
+            ++stats_.discarded_reports;
+            continue;
+        }
+        consume(std::span<const std::byte>(reinterpret_cast<const std::byte*>(buffer_.data()), bytes),
+                1, qpc_now());
     }
+    if (batch) note_batch(batch);
+}
+
+void RawInput::note_batch(unsigned records)
+{
+    ++stats_.batches;
+    stats_.max_batch = std::max<std::uint64_t>(stats_.max_batch, records);
+}
+
+void RawInput::set_diagnostics(bool on)
+{
+    diagnostics_ = on;
+    if (on) ages_us_.reserve(1u << 20);
+}
+
+InputAgeSummary RawInput::age_summary() const
+{
+    InputAgeSummary out;
+    out.samples = ages_us_.size();
+    if (ages_us_.empty()) return out;
+    auto sorted = ages_us_;
+    std::ranges::sort(sorted);
+    const auto at = [&](double fraction) {
+        return static_cast<double>(sorted[static_cast<std::size_t>(
+                   fraction * static_cast<double>(sorted.size() - 1))]) / 1000.0;
+    };
+    out.p50_ms = at(.50);
+    out.p95_ms = at(.95);
+    out.p99_ms = at(.99);
+    out.max_ms = static_cast<double>(sorted.back()) / 1000.0;
+    return out;
 }
 
 const InputSample& RawInput::drain(bool capture)
@@ -190,9 +255,8 @@ const InputSample& RawInput::drain(bool capture)
     begin_sample();
     const bool interrupted = std::exchange(capture_interrupted_, false);
     set_capture(!interrupted && capture && window_ && window_->focused());
-    if (buffered_) {
-        drain_buffered();
-    } else {
+    if (standard_ || !drain_buffered()) {
+        if (!standard_) ++stats_.fallback_drains;
         drain_messages();
     }
     // PeekMessageW can deliver a sent focus change while draining WM_INPUT.
@@ -200,20 +264,54 @@ const InputSample& RawInput::drain(bool capture)
     if (std::exchange(capture_interrupted_, false) && captured_) {
         set_capture(false);
     }
-    if (captured_) {
-        // Always consume the immediate path too: switching smoothing off flushes
-        // the previous frame's pending counts into it.
-        const bool smooth = retimer_.enabled();
-        const bool mouse_press = smooth && std::ranges::any_of(sample_.edges, [](const auto& edge) {
-            return edge.down && edge.key >= VK_LBUTTON && edge.key <= VK_XBUTTON2;
-        });
-        const double now_ms = smooth ? static_cast<double>(monotonic_ns()) / 1'000'000.0 : 0;
-        retimer_.feed(sample_.dx, sample_.dy, now_ms);
-        const auto delta = retimer_.take(now_ms - MouseRetimer::delay_ms, mouse_press);
-        sample_.dx = delta.dx;
-        sample_.dy = delta.dy;
-    }
+    if (captured_) finish_sample();
     return sample_;
+}
+
+void RawInput::finish_sample()
+{
+    // Always consume the immediate path too: switching smoothing off flushes
+    // the previous frame's pending counts into it.
+    const bool smooth = retimer_.enabled();
+    const bool mouse_press = smooth && std::ranges::any_of(sample_.edges, [](const auto& edge) {
+        return edge.down && edge.key >= VK_LBUTTON && edge.key <= VK_XBUTTON2;
+    });
+    const double now_ms = smooth ? static_cast<double>(monotonic_ns()) / 1'000'000.0 : 0;
+    const auto raw_dx = sample_.dx;
+    const auto raw_dy = sample_.dy;
+    retimer_.feed(sample_.dx, sample_.dy, now_ms);
+    const auto delta = retimer_.take(now_ms - MouseRetimer::delay_ms, mouse_press);
+    sample_.dx = delta.dx;
+    sample_.dy = delta.dy;
+    if (smooth || delta.dx != raw_dx || delta.dy != raw_dy) {
+        // Parity mode never gets here. Smooth aim, or the flush that follows turning it off,
+        // moves motion in time, so click-time orientation no longer exists. Replace the motion
+        // with one event holding the retimed counts, ahead of the key events.
+        std::erase_if(sample_.events, [](const InputEvent& event) {
+            return event.kind == InputEvent::Kind::motion;
+        });
+        if (delta.dx || delta.dy) {
+            InputEvent merged;
+            merged.dx = delta.dx;
+            merged.dy = delta.dy;
+            merged.qpc = qpc_now();
+            merged.sequence = next_sequence_++;
+            sample_.events.insert(sample_.events.begin(), merged);
+        }
+    }
+    stats_.max_events_in_sample = std::max<std::uint64_t>(stats_.max_events_in_sample,
+                                                         sample_.events.size());
+    if (diagnostics_) {
+        const auto done = qpc_now();
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        for (const auto& event : sample_.events) {
+            if (event.kind != InputEvent::Kind::motion || event.qpc == 0) continue;
+            const double age_us = static_cast<double>(done - event.qpc) * 1e6 /
+                                  static_cast<double>(frequency.QuadPart);
+            if (ages_us_.size() < ages_us_.capacity()) ages_us_.push_back(static_cast<float>(age_us));
+        }
+    }
 }
 
 void RawInput::begin_sample()
@@ -222,6 +320,8 @@ void RawInput::begin_sample()
     sample_.dy = 0;
     sample_.wheel = 0;
     sample_.edges.clear();
+    sample_.events.clear();
+    has_motion_ = false;
 }
 
 void RawInput::release_state(std::int64_t qpc)
@@ -231,6 +331,7 @@ void RawInput::release_state(std::int64_t qpc)
     sample_.wheel = 0;
     wheel_rest_ = 0;
     retimer_.clear();
+    has_motion_ = false;
     // edge() only records transitions. A first up releases an already published
     // press. A first down and any subsequent changes belong to the canceled sample.
     decltype(held_) changed;
@@ -240,6 +341,15 @@ void RawInput::release_state(std::int64_t qpc)
         changed.set(event.key);
     }
     sample_.edges.resize(kept);
+    // The ordered stream drops its motion and the same canceled key edges.
+    decltype(held_) seen;
+    std::size_t kept_events = 0;
+    for (const auto& event : sample_.events) {
+        if (event.kind != InputEvent::Kind::key) continue;
+        if (!seen[event.key] && !event.down) sample_.events[kept_events++] = event;
+        seen.set(event.key);
+    }
+    sample_.events.resize(kept_events);
     held_ &= ~changed;
     for (unsigned key = 0; key < held_.size(); ++key) {
         if (held_[key]) edge(key, false, qpc);
@@ -253,6 +363,48 @@ void RawInput::edge(unsigned key, bool down, std::int64_t qpc)
     }
     held_[key] = down;
     sample_.edges.push_back({key, down, qpc});
+    InputEvent event;
+    event.kind = InputEvent::Kind::key;
+    event.down = down;
+    event.key = key;
+    event.qpc = qpc;
+    event.sequence = next_sequence_++;
+    sample_.events.push_back(event);
+    ++stats_.events;
+    has_motion_ = false;
+}
+
+void RawInput::motion(std::int64_t dx, std::int64_t dy, std::int64_t qpc)
+{
+    if (dx == 0 && dy == 0) return;
+    sample_.dx += dx;
+    sample_.dy += dy;
+    stats_.counts_x += static_cast<std::uint64_t>(dx < 0 ? -dx : dx);
+    stats_.counts_y += static_cast<std::uint64_t>(dy < 0 ? -dy : dy);
+    if (has_motion_) {
+        auto& last = sample_.events[last_motion_];
+        // Summing is exact for yaw, which has no limit, and for pitch while it keeps moving
+        // one way. A reversal could change what a pitch clamp does in between, so it starts
+        // a new event. A full event list merges anyway to keep every count.
+        const bool same_pitch_direction = (last.dy >= 0) == (dy >= 0) || last.dy == 0 || dy == 0;
+        const bool full = sample_.events.size() >= max_events;
+        if (same_pitch_direction || full) {
+            last.dx += dx;
+            last.dy += dy;
+            ++stats_.merged_motion;
+            if (!same_pitch_direction) ++stats_.overflow_merges;
+            return;
+        }
+    }
+    InputEvent event;
+    event.dx = dx;
+    event.dy = dy;
+    event.qpc = qpc;
+    event.sequence = next_sequence_++;
+    last_motion_ = sample_.events.size();
+    has_motion_ = true;
+    sample_.events.push_back(event);
+    ++stats_.events;
 }
 
 void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc)
@@ -267,6 +419,7 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
         if (header.dwSize < payload_offset || header.dwSize > bytes.size()) {
             throw std::runtime_error("Invalid raw input record size");
         }
+        ++stats_.reports;
         const auto* data = bytes.data() + payload_offset;
         const auto payload_size = header.dwSize - payload_offset;
 
@@ -288,9 +441,13 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
         } else if (header.dwType == RIM_TYPEMOUSE && payload_size >= sizeof(RAWMOUSE)) {
             RAWMOUSE mouse{};
             std::memcpy(&mouse, data, sizeof(mouse));
+            ++stats_.mouse_reports;
+            // Absolute reports (remote desktop, tablets, some synthetic input) carry a screen
+            // position, not a delta. They never turn the camera.
             if ((mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
-                sample_.dx += mouse.lLastX;
-                sample_.dy += mouse.lLastY;
+                motion(mouse.lLastX, mouse.lLastY, qpc);
+            } else {
+                ++stats_.absolute_ignored;
             }
             constexpr unsigned buttons[] = {
                 VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2
@@ -325,15 +482,45 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
     }
 }
 
-void ViewAngles::apply_look(const InputSample& sample, double degrees_per_count,
-                            double pitch_limit, double zoom, bool invert)
+void ViewAngles::apply_counts(std::int64_t dx, std::int64_t dy, double degrees_per_count,
+                              double pitch_limit, double zoom, bool invert)
 {
     const double scale = degrees_per_count * zoom;
-    add_angle(yaw, yaw_error_, -static_cast<double>(sample.dx) * scale);
-    add_angle(pitch, pitch_error_, -static_cast<double>(sample.dy) * scale * (invert ? -1 : 1));
+    add_angle(yaw, yaw_error_, -static_cast<double>(dx) * scale);
+    add_angle(pitch, pitch_error_, -static_cast<double>(dy) * scale * (invert ? -1 : 1));
     if (pitch < -pitch_limit || pitch > pitch_limit) {
         pitch = std::clamp(pitch, -pitch_limit, pitch_limit);
         pitch_error_ = 0;
+    }
+}
+
+void ViewAngles::apply_look(const InputSample& sample, double degrees_per_count,
+                            double pitch_limit, double zoom, bool invert)
+{
+    if (sample.events.empty()) {
+        apply_counts(sample.dx, sample.dy, degrees_per_count, pitch_limit, zoom, invert);
+        return;
+    }
+    for (const auto& event : sample.events) {
+        if (event.kind == InputEvent::Kind::motion) {
+            apply_counts(event.dx, event.dy, degrees_per_count, pitch_limit, zoom, invert);
+        }
+    }
+}
+
+void InputSample::prepend(const InputSample& earlier)
+{
+    dx += earlier.dx;
+    dy += earlier.dy;
+    wheel += earlier.wheel;
+    edges.insert(edges.begin(), earlier.edges.begin(), earlier.edges.end());
+    if (earlier.events.empty() && (earlier.dx || earlier.dy)) {
+        InputEvent motion_event;
+        motion_event.dx = earlier.dx;
+        motion_event.dy = earlier.dy;
+        events.insert(events.begin(), motion_event);
+    } else {
+        events.insert(events.begin(), earlier.events.begin(), earlier.events.end());
     }
 }
 
