@@ -208,6 +208,43 @@ TEST_CASE("A click inside a frame shoots where the camera pointed at that input 
     CHECK(std::abs(degrees_between(middle.direction, move_first.direction) - 1.4) < .15);
 }
 
+TEST_CASE("An ADS press between two motion reports changes sensitivity from that report on")
+{
+    const auto run = [](const std::vector<std::pair<int, int>>& steps) {
+        DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+        PlayerSettings player;
+        player.binds = av::read_json(source / "data/input/default-binds.json");
+        player.ads_toggle = false;
+        Settings settings{};
+        settings.yaw_per_count = .07;
+        settings.pitch_limit = 89;
+        const auto ads = player.binds.at("ads").at(0).get<unsigned>();
+        for (int i = 0; i < 80; ++i) session.advance(tick_seconds, nullptr);
+        av::InputSample sample;
+        for (const auto& [counts, kind] : steps) {
+            av::InputEvent event;
+            if (kind == 1) {
+                event.kind = av::InputEvent::Kind::key;
+                event.key = ads;
+                event.down = true;
+                sample.edges.push_back({ads, true, 0});
+            } else {
+                event.dx = counts;
+                sample.dx += counts;
+            }
+            sample.events.push_back(event);
+        }
+        session.apply_input(sample, player, settings);
+        return session.view().yaw;
+    };
+    const double ads_first = run({{0, 1}, {100, 0}, {100, 0}});
+    const double ads_last = run({{100, 0}, {100, 0}, {0, 1}});
+    const double ads_between = run({{100, 0}, {0, 1}, {100, 0}});
+    REQUIRE(std::abs(ads_first - ads_last) > .5);
+    // Each 100 counts keeps the sensitivity in force when it arrived.
+    CHECK(ads_between == doctest::Approx((ads_first + ads_last) / 2).epsilon(1e-9));
+}
+
 TEST_CASE("Match overlay pauses a drill round and resume continues the same round")
 {
     DrillSession session(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
