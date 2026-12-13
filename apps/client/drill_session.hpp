@@ -340,6 +340,8 @@ public:
     [[nodiscard]] av::MapCamera camera(double fov, double alpha) const;
     // The local pawn at the same interpolated state the camera uses (feet, eye, crouch).
     [[nodiscard]] av::sim::MovementPose render_pose(double alpha) const;
+    // The camera as the last input left it, before recoil or spring offsets.
+    [[nodiscard]] const av::ViewAngles& view() const noexcept { return view_; }
     [[nodiscard]] av::ViewmodelInput weapon_view() const;
     [[nodiscard]] av::ViewmodelInput weapon_view(double alpha) const;
     [[nodiscard]] av::CrosshairInput crosshair(unsigned height) const;
@@ -500,6 +502,8 @@ private:
     av::vm::LandingCameraShake land_shake_;
     av::vm::HitRollShake hit_roll_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
+    // Camera at the fire press that set click_, before motion that came after it in the frame.
+    std::optional<av::sim::ViewAngles> click_view_;
     std::array<int, 2> auto_move_{};
     bool auto_fire_{};
     bool jump_{}, reload_{}, alternate_{}, inspect_{}, click_{}, release_fire_{}, ads_held_{}, zoom2_held_{};

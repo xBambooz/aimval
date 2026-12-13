@@ -639,6 +639,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         held_.reset();
         if (!player.ads_toggle) desired_zoom_ = 0;
         jump_ = click_ = reload_ = alternate_ = false;
+        click_view_.reset();
         // An inspect that already started keeps playing while the menu blocks input (VALORANT
         // only cancels it on a shot, reload, ADS or switch, which the checks below still do).
         crouch_last_pressed_ = crouch_toggled_ = false;
@@ -647,13 +648,19 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     const auto& current_duel = client_.latest().duel;
     bool inspect_down = false, ads_down = false;
     const bool zoom2_bound = scope_zoom_key_bound(player);
-    for (const auto& edge : sample.edges) {
-        if (!active || edge.key >= held_.size()) continue;
+    look_steps_.clear();
+    const auto on_edge = [&](const av::KeyEdge& edge) {
+        if (!active || edge.key >= held_.size()) return;
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
         if (edge.down) {
             jump_ |= fresh_down && bound("jump", edge.key);
-            click_ |= bound("fire", edge.key);
+            if (bound("fire", edge.key)) {
+                click_ = true;
+                // Marks where in the ordered motion this press happened; applied after the
+                // motion before it, so the shot aims where the camera pointed at the click.
+                look_steps_.push_back({0, 0, desired_zoom_, true});
+            }
             reload_ |= bound("reload", edge.key);
             inspect_down |= fresh_down && bound("inspect", edge.key);
             if (fresh_down && bound("ads", edge.key)) {
@@ -715,6 +722,23 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
                 ? std::min(2, static_cast<int>(loadout_.weapon().levels.size())) : 0;
             if (zoom2_bound && bound("adsZoom2", edge.key))
                 desired_zoom_ = pressed("ads") && desired_zoom_ > 0 ? 1 : 0;
+        }
+    };
+    if (sample.events.empty()) {
+        for (const auto& edge : sample.edges) on_edge(edge);
+        // Read as motion after the edges, so a click in it aims at the end of the motion.
+        const bool clicked = std::erase_if(look_steps_, [](const LookStep& step) { return step.click; }) > 0;
+        if (sample.dx || sample.dy) look_steps_.push_back({sample.dx, sample.dy, desired_zoom_, false});
+        if (clicked) look_steps_.push_back({0, 0, desired_zoom_, true});
+    } else {
+        for (const auto& event : sample.events) {
+            if (event.kind == av::InputEvent::Kind::motion) {
+                // Each stretch of motion keeps the zoom in force when it arrived, so an ADS
+                // press between two reports changes the sensitivity from there on.
+                look_steps_.push_back({event.dx, event.dy, desired_zoom_, false});
+            } else {
+                on_edge({event.key, event.down, event.qpc});
+            }
         }
     }
     if (active) {
@@ -859,11 +883,16 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         set_view_angles(client_.predicted().movement.view.yaw / radians,
                         client_.predicted().movement.view.pitch / radians);
     } else if (active && !local_dead) {
-        view_.apply_look(sample, settings.yaw_per_count * player.sensitivity,
-            settings.pitch_limit,
-            av::sim::look_sensitivity(gun_, loadout_.weapon(), desired_zoom_, player.ads,
-                                      player.scope),
-            player.invert_mouse_y);
+        for (const auto& step : look_steps_) {
+            if (step.dx || step.dy) {
+                view_.apply_counts(step.dx, step.dy, settings.yaw_per_count * player.sensitivity,
+                    settings.pitch_limit,
+                    av::sim::look_sensitivity(gun_, loadout_.weapon(), step.zoom, player.ads,
+                                              player.scope),
+                    player.invert_mouse_y);
+            }
+            if (step.click && !click_view_) click_view_ = std::pair{view_.yaw, view_.pitch};
+        }
         aim_spring_.configure(weapon());
         if (last_spring_yaw_ && last_spring_pitch_) {
             // Upstream feeds the spring -yaw (AdsSession yawDeg): a turn to the right is negative.
@@ -935,7 +964,17 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         const bool alternate = std::exchange(alternate_, false) && combat &&
             (weapon() == "classic" || weapon() == "melee");
         if (alternate) input.buttons |= alternateButton;
-        const bool trigger = std::exchange(click_, false) || pressed("fire");
+        const bool clicked = std::exchange(click_, false);
+        const bool trigger = clicked || pressed("fire");
+        // The shot a click starts carries the aim at the click. Later ticks and held fire
+        // carry the camera as of the end of the frame.
+        const auto frame_yaw = input.yaw;
+        const auto frame_pitch = input.pitch;
+        if (clicked && click_view_ && combat) {
+            input.yaw = static_cast<std::uint16_t>(std::lround(click_view_->first * angle_units));
+            input.pitch = static_cast<std::int16_t>(std::lround(click_view_->second * angle_units));
+        }
+        if (clicked) click_view_.reset();
         const bool burst_view = combat && !trigger && !alternate && zoom > 0 &&
             gun_.burstRemaining > 0;
         if (burst_view) input.buttons |= burstViewButton;
@@ -946,6 +985,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         predicted_shot_.reset();
         av::net::ShotViews shot_views{displayed};
         const auto packet = client_.step(++tick_, input, &shot_views);
+        input.yaw = frame_yaw;
+        input.pitch = frame_pitch;
         gun_ = loadout_.gun();
         if (active_slot() != previous_slot) {
             ++swaps_;

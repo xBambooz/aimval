@@ -76,8 +76,9 @@ enum class FrameStep : unsigned {
     sleep,
     simulation_start,
     pump_messages,
-    drain,
+    // Marked right before the raw input read, the point where the frame takes its input.
     input_sample,
+    drain,
     apply_look,
     advance,
     fire,
