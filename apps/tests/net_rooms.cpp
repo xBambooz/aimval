@@ -1689,6 +1689,8 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
         Tick viewCapturedTick = 0;
         Tick fireTick = 0;
         std::uint8_t targetSlotAtFire = 0;
+        std::uint16_t targetAdsAtFire = 0;
+        std::uint8_t targetZoomAtFire = 0;
         bool hit = false;
         bool sawShot = false;
         EventPoint impact{};
@@ -1696,8 +1698,10 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
     };
 
     const auto run_duel = [&](bool targetStrafeBeforeView, bool targetStrafeAfterView,
-                              bool targetSwitchMeleeAfterView, std::uint16_t shotInputFraction,
-                              const std::function<av::sim::Vec3(const RemoteView&, const av::sim::Vec3&)>&
+                              bool targetSwitchMeleeAfterView, bool targetAdsAfterView,
+                              std::uint16_t shotInputFraction,
+                              const std::function<av::sim::Vec3(const RemoteView&,
+                                                                const av::sim::Vec3&, Tick)>&
                                   choose_target) -> RunResult {
         auto setups = make_setups();
         Exchange net(1, [&](auto, auto) {
@@ -1737,7 +1741,8 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
                     targetInput.moveAxes[1] = 127;
                 } else if (fixedView) {
                     if (targetStrafeAfterView) targetInput.moveAxes[1] = 127;
-                    if (targetSwitchMeleeAfterView) targetInput.buttons = 3u << 6;
+                    if (targetSwitchMeleeAfterView) targetInput.buttons |= 3u << 6;
+                    if (targetAdsAfterView) targetInput.buttons |= aimButton;
                 }
             }
 
@@ -1774,14 +1779,16 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
             if (!fixedView && ready) {
                 if (const auto view = clients[0].remote_view(32768)) {
                     if (view->time.previousSequence != view->time.snapshotSequence
-                        && view->time.fraction == 32768) {
+                        && view->time.fraction == 32768
+                        && (!targetStrafeBeforeView
+                            || std::hypot(view->velocity.x, view->velocity.z) > 1.0)) {
                         const auto& shooterState = find_player(clients[0].latest(), clients[0].id());
                         shooterEye = movement.interpolate(shooterState.movement,
                                                           shooterState.movement, 1).eye;
                         fixedView = *view;
-                        aimTarget = choose_target(*fixedView, shooterEye);
                         viewCapturedTick = tick;
                         fireTick = viewCapturedTick + 6;
+                        aimTarget = choose_target(*fixedView, shooterEye, fireTick);
                         result.fixedView = *fixedView;
                         result.shooterEye = shooterEye;
                         result.viewCapturedTick = viewCapturedTick;
@@ -1791,7 +1798,10 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
             }
 
             if (fireTick != 0 && tick == fireTick) {
-                result.targetSlotAtFire = find_player(clients[1].latest(), clients[1].id()).weapon.slot;
+                const auto& targetWeapon = find_player(clients[1].latest(), clients[1].id()).weapon;
+                result.targetSlotAtFire = targetWeapon.slot;
+                result.targetAdsAtFire = targetWeapon.ads;
+                result.targetZoomAtFire = targetWeapon.zoom;
             }
             if (fireTick != 0 && tick >= fireTick + 10) {
                 result.targetHealth = find_player(clients[0].latest(), clients[1].id()).weapon.health;
@@ -1804,10 +1814,8 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
         return result;
     };
 
-    const auto body_pose_from_view = [](const RemoteView& view) {
-        const double seconds =
-            (static_cast<double>(view.time.tick) + std::ldexp(double(view.time.fraction), -16))
-            * av::sim::tick_seconds;
+    const auto body_pose_at_tick = [](const RemoteView& view, Tick tick) {
+        const double seconds = static_cast<double>(tick) * av::sim::tick_seconds;
         return av::sim::DrillBodies::player_pose(av::sim::DrillBodies::PlayerMotion{
             {view.player.x, view.player.y, view.player.z},
             view.velocity,
@@ -1817,7 +1825,11 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
             seconds});
     };
 
-    const auto head_target = [&](const RemoteView& view, const av::sim::Vec3&) -> av::sim::Vec3 {
+    const auto body_pose_from_view = [&](const RemoteView& view) {
+        return body_pose_at_tick(view, view.time.tick);
+    };
+
+    const auto head_target = [&](const RemoteView& view, const av::sim::Vec3&, Tick) -> av::sim::Vec3 {
         av::sim::ActorBody body;
         body.weapon = "vandal";
         const auto head = rules->bodies.bone_center(body, body_pose_from_view(view), "Head");
@@ -1825,26 +1837,23 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
         return *head;
     };
 
-    const auto off_target = [&](const RemoteView& view, const av::sim::Vec3&) -> av::sim::Vec3 {
+    const auto off_target = [&](const RemoteView& view, const av::sim::Vec3&, Tick) -> av::sim::Vec3 {
         return {view.player.x + 1.5, view.player.y + 1.2, view.player.z};
     };
 
-    const auto vandal_only_target = [&](const RemoteView& view, const av::sim::Vec3& eye) -> av::sim::Vec3 {
-        const auto pose = body_pose_from_view(view);
-        av::sim::ActorBody vandalBody;
-        vandalBody.weapon = "vandal";
-        av::sim::ActorBody meleeBody;
-        meleeBody.weapon = "melee";
-
-        av::sim::DrillBodies::Shapes vandalStorage;
-        av::sim::DrillBodies::Shapes meleeStorage;
-        const auto vandalShapes = rules->bodies.place(vandalBody, pose, vandalStorage);
-        const auto meleeShapes = rules->bodies.place(meleeBody, pose, meleeStorage);
-        const std::array vandalActors{av::sim::ShotTarget{1, vandalShapes}};
-        const std::array meleeActors{av::sim::ShotTarget{1, meleeShapes}};
+    const auto find_discriminating_target =
+        [&](const av::sim::Vec3& eye, const av::sim::ActorBody& hitBody,
+            const av::sim::DrillBodies::Pose& hitPose, const av::sim::ActorBody& missBody,
+            const av::sim::DrillBodies::Pose& missPose, const char* failureMsg) -> av::sim::Vec3 {
+        av::sim::DrillBodies::Shapes hitStorage;
+        av::sim::DrillBodies::Shapes missStorage;
+        const auto hitShapes = rules->bodies.place(hitBody, hitPose, hitStorage);
+        const auto missShapes = rules->bodies.place(missBody, missPose, missStorage);
+        const std::array hitActors{av::sim::ShotTarget{1, hitShapes}};
+        const std::array missActors{av::sim::ShotTarget{1, missShapes}};
         const auto& weapon = rules->weapons.weapon("vandal");
 
-        for (const auto& shape : vandalShapes) {
+        for (const auto& shape : hitShapes) {
             if (shape.zone == av::sim::HitZone::head) continue;
             for (const double dx : {0.0, -0.06, 0.06, -0.12, 0.12, -0.18, 0.18}) {
                 for (const double dy : {0.0, -0.06, 0.06, -0.12, 0.12}) {
@@ -1859,29 +1868,63 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
                         const double cosP = std::cos(qPitch);
                         const av::sim::Vec3 dir{
                             -std::sin(qYaw) * cosP, std::sin(qPitch), -std::cos(qYaw) * cosP};
-                        const auto hitVandal = av::sim::hitscan(
-                            map->projectiles, rules->weapons, weapon, eye, dir, vandalActors);
-                        const auto hitMelee = av::sim::hitscan(
-                            map->projectiles, rules->weapons, weapon, eye, dir, meleeActors);
-                        if (hitVandal.first.has_value() && hitVandal.first->actor.has_value()
-                            && (!hitMelee.first.has_value() || !hitMelee.first->actor.has_value())) {
+                        const auto hitA = av::sim::hitscan(
+                            map->projectiles, rules->weapons, weapon, eye, dir, hitActors);
+                        const auto hitB = av::sim::hitscan(
+                            map->projectiles, rules->weapons, weapon, eye, dir, missActors);
+                        if (hitA.first.has_value() && hitA.first->actor.has_value()
+                            && (!hitB.first.has_value() || !hitB.first->actor.has_value())) {
                             return pt;
                         }
                     }
                 }
             }
         }
-        FAIL("Expected at least one vandal arm/hand bone center outside melee hitboxes");
+        FAIL(std::string(failureMsg));
         return {};
     };
 
+    const auto vandal_only_target =
+        [&](const RemoteView& view, const av::sim::Vec3& eye, Tick) -> av::sim::Vec3 {
+        const auto pose = body_pose_from_view(view);
+        av::sim::ActorBody vandalBody;
+        vandalBody.weapon = "vandal";
+        av::sim::ActorBody meleeBody;
+        meleeBody.weapon = "melee";
+        return find_discriminating_target(
+            eye, vandalBody, pose, meleeBody, pose,
+            "Expected at least one vandal arm/hand bone center outside melee hitboxes");
+    };
+
+    const auto hipfire_only_target =
+        [&](const RemoteView& view, const av::sim::Vec3& eye, Tick) -> av::sim::Vec3 {
+        const auto pose = body_pose_from_view(view);
+        av::sim::ActorBody hipBody;
+        hipBody.weapon = "vandal";
+        av::sim::ActorBody adsBody;
+        adsBody.weapon = "vandal";
+        adsBody.weaponPose = std::string("ads");
+        return find_discriminating_target(
+            eye, hipBody, pose, adsBody, pose,
+            "Expected at least one vandal hipfire limb point outside ADS hitboxes");
+    };
+
+    const auto moving_tick_target =
+        [&](const RemoteView& view, const av::sim::Vec3& eye, Tick fireTick) -> av::sim::Vec3 {
+        av::sim::ActorBody vandalBody;
+        vandalBody.weapon = "vandal";
+        return find_discriminating_target(
+            eye, vandalBody, body_pose_from_view(view), vandalBody, body_pose_at_tick(view, fireTick),
+            "Expected at least one moving-target limb point distinguishing view.tick from fireTick");
+    };
+
     // Positive control: fixed ShotView on target registers a hit.
-    const auto positive = run_duel(false, false, false, 0, head_target);
+    const auto positive = run_duel(false, false, false, false, 0, head_target);
     CHECK(positive.hit);
     CHECK(positive.targetHealth < 10000);
 
     // Negative control: aim at later strafe destination misses the rewound ShotView pose.
-    const auto negative = run_duel(false, true, false, 0, off_target);
+    const auto negative = run_duel(false, true, false, false, 0, off_target);
     CHECK(negative.targetHealth == 10000);
 
     const auto check_same_view = [](const RemoteView& a, const RemoteView& b) {
@@ -1897,17 +1940,27 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
     };
 
     // Timestamp applied once: ShotInput::fraction must not shift a fixed ShotView sample.
-    const auto onceZero = run_duel(true, false, false, 0, head_target);
-    const auto onceHalf = run_duel(true, false, false, 49152, head_target);
+    const auto onceZero = run_duel(true, false, false, false, 0, head_target);
+    const auto onceHalf = run_duel(true, false, false, false, 49152, head_target);
     check_same_view(onceZero.fixedView, onceHalf.fixedView);
     CHECK(onceZero.hit == onceHalf.hit);
     CHECK(onceZero.impact == onceHalf.impact);
     CHECK(onceZero.targetHealth == onceHalf.targetHealth);
 
+    // Moving-target animation clock: must sample view.time.tick rather than server now_ (fireTick).
+    const auto movingBaseline = run_duel(true, false, false, false, 0, moving_tick_target);
+    const auto movingDivergent = run_duel(true, true, false, false, 49152, moving_tick_target);
+    check_same_view(movingBaseline.fixedView, movingDivergent.fixedView);
+    CHECK(movingBaseline.hit);
+    CHECK(movingBaseline.targetHealth < 10000);
+    CHECK(movingDivergent.hit == movingBaseline.hit);
+    CHECK(movingDivergent.impact == movingBaseline.impact);
+    CHECK(movingDivergent.targetHealth == movingBaseline.targetHealth);
+
     // Matching histories through ShotView with divergent later weapon/pose after span.last:
     // the rewound hit outcome must remain invariant to post-ShotView state.
-    const auto baseline = run_duel(false, false, false, 0, vandal_only_target);
-    const auto divergent = run_duel(false, false, true, 0, vandal_only_target);
+    const auto baseline = run_duel(false, false, false, false, 0, vandal_only_target);
+    const auto divergent = run_duel(false, false, true, false, 0, vandal_only_target);
     INFO("viewTick=", baseline.fixedView.time.tick,
          " captured=", baseline.viewCapturedTick,
          " fire=", baseline.fireTick,
@@ -1926,6 +1979,19 @@ TEST_CASE("Duel rewind isolates fixed ShotView from later target poses and appli
     CHECK(divergent.hit == baseline.hit);
     CHECK(divergent.impact == baseline.impact);
     CHECK(divergent.targetHealth == baseline.targetHealth);
+
+    // Matching histories through ShotView with divergent later ADS/zoom after span.last.
+    const auto adsBaseline = run_duel(false, false, false, false, 0, hipfire_only_target);
+    const auto adsDivergent = run_duel(false, false, false, true, 0, hipfire_only_target);
+    CHECK(adsBaseline.targetZoomAtFire == 0);
+    CHECK(adsBaseline.targetAdsAtFire == 0);
+    CHECK(adsDivergent.targetZoomAtFire == 1);
+    CHECK(adsDivergent.targetAdsAtFire > 0);
+    check_same_view(adsBaseline.fixedView, adsDivergent.fixedView);
+    CHECK(adsBaseline.hit);
+    CHECK(adsDivergent.hit == adsBaseline.hit);
+    CHECK(adsDivergent.impact == adsBaseline.impact);
+    CHECK(adsDivergent.targetHealth == adsBaseline.targetHealth);
 }
 
 } // namespace

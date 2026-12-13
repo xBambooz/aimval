@@ -21,7 +21,7 @@ struct PlayerHitboxes {
     std::size_t count = 0;
     std::optional<sim::PlayerState> pose;
     std::string weapon;
-    double adsAmount = 0;
+    std::uint16_t ads = 0;
     std::uint8_t zoomLevel = 0;
 };
 

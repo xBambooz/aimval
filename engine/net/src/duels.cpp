@@ -255,9 +255,9 @@ public:
                 result[i].tick = now_;
                 result[i].pose = players[i].movement;
                 result[i].weapon = std::string(loadouts_[i].weapon().id);
-                const auto& gun = loadouts_[i].gun();
-                result[i].adsAmount = gun.adsAmount;
-                result[i].zoomLevel = gun.zoomLevel;
+                const auto weapon = loadouts_[i].snapshot();
+                result[i].ads = weapon.ads;
+                result[i].zoomLevel = weapon.zoom;
             }
         }
         return result;
@@ -306,13 +306,13 @@ public:
             sim::ActorBody targetBody = body_;
             if (!target.weapon.empty()) {
                 targetBody.weapon = target.weapon;
-                if (target.zoomLevel > 0 || target.adsAmount > 0.5) {
+                if (target.zoomLevel > 0 || target.ads >= 32768) {
                     targetBody.weaponPose = std::string("ads");
                 }
             } else {
-                const auto& targetGun = loadouts_[other].gun();
+                const auto targetWeapon = loadouts_[other].snapshot();
                 targetBody.weapon = std::string(loadouts_[other].weapon().id);
-                if (targetGun.zoomLevel > 0 || targetGun.adsAmount > 0.5) {
+                if (targetWeapon.zoom > 0 || targetWeapon.ads >= 32768) {
                     targetBody.weaponPose = std::string("ads");
                 }
             }
