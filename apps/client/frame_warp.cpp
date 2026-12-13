@@ -56,17 +56,24 @@ bool FrameWarp::ready(ID3D11Device* device)
     if (tried_) return parameters_ && !failed_;
     tried_ = true;
     const auto* configured = _wgetenv(L"AIMVAL_FRAME_WARP_RUNTIME");
+    const auto* local_app_data = _wgetenv(L"LOCALAPPDATA");
+    std::filesystem::path runtime;
+    if (configured && *configured) {
+        runtime = configured;
+    } else if (local_app_data && *local_app_data) {
+        runtime = std::filesystem::path(local_app_data) / L"AimVal" / L"FrameWarp";
+    }
     std::error_code error;
-    if (!configured || !std::filesystem::path(configured).is_absolute() ||
-        !std::filesystem::is_regular_file(
-            std::filesystem::path(configured) / L"nvngx_latewarp.dll", error)) {
-        return fail("Frame Warp requires AIMVAL_FRAME_WARP_RUNTIME to point to the runtime folder");
+    if (!runtime.is_absolute() ||
+        !std::filesystem::is_regular_file(runtime / L"nvngx_latewarp.dll", error)) {
+        return fail("Frame Warp requires nvngx_latewarp.dll in the local AimVal FrameWarp folder "
+                    "or in the folder set by AIMVAL_FRAME_WARP_RUNTIME");
     }
     const auto logs = std::filesystem::temp_directory_path(error) / L"AimVal-NGX";
     if (error) return fail("Frame Warp cannot locate the temporary directory: " + error.message());
     std::filesystem::create_directories(logs, error);
     if (error) return fail("Frame Warp cannot create its log directory: " + error.message());
-    const wchar_t* paths[]{configured};
+    const wchar_t* paths[]{runtime.c_str()};
     NVSDK_NGX_FeatureCommonInfo info{};
     info.PathListInfo = {paths, 1};
     // Public NGX sample application ID for the experimental build.
