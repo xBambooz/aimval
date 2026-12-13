@@ -568,11 +568,11 @@ glm::vec3 drop_dead_to_ground(const av::sim::ProjectileWorld* world, glm::vec3 p
 
 }
 
-nlohmann::json run(const Options& options, const Settings& settings,
+nlohmann::json run(Options options, const Settings& settings,
                    const nlohmann::json& binds)
 {
     const auto exit_keys = binds.at("exit").get<std::vector<unsigned>>();
-    const auto cap = options.cap_fps.value_or(options.perf_idle ? 0U
+    auto cap = options.cap_fps.value_or(options.perf_idle ? 0U
         : options.smoke ? settings.smoke_cap_fps
                                                            : settings.cap_fps);
     av::Window window(options.window);
@@ -2135,7 +2135,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                            renderer.context(), renderer.target());
                     break;
                 }
-                (void)renderer.present(false);
+                // Settings and imports run here with the gameplay render thread stopped.
+                const auto display = options.window;
+                const auto reflex = options.reflex;
+                options.apply_video_edits(menus->settings(), GetSystemMetrics(SM_CMONITORS));
+                cap = options.cap_fps.value_or(cap);
+                if (options.reflex != reflex) pacing_configured = false;
+                (void)renderer.present(options.vsync);
+                if (display.monitor != options.window.monitor || display.borderless != options.window.borderless)
+                    window.set_display(options.window);
             }
             if (options.play_test && drill && drill->result().complete && !options.smoke) {
                 if (!results_started) {
