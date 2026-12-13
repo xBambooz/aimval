@@ -5,6 +5,7 @@
 #include "map_cache.hpp"
 #include "room_profile.hpp"
 #include "status.hpp"
+#include "tick_profile.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -316,7 +317,8 @@ int query(std::string_view target)
     return 1;
 }
 
-int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDuels)
+int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool profileTickPhases,
+          bool draftDuels)
 {
 #ifdef _WIN32
     if (!SetConsoleCtrlHandler(stop_on_ctrl, TRUE)) {
@@ -432,6 +434,12 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
     };
     av::server::Console console;
     av::server::RoomProfile roomProfile;
+    av::server::TickPhaseProfile tickProfile(profileTickPhases);
+    av::server::StatusCache statusCache;
+    constexpr auto adminTimeBudget = 2ms;
+    const auto phaseNow = [&] {
+        return tickProfile.enabled() ? Clock::now() : Clock::time_point{};
+    };
     while (!stopping.load(std::memory_order_relaxed)) {
         const auto deadline = schedule.deadline();
         std::this_thread::sleep_until(deadline - 150us);
@@ -439,20 +447,26 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
         }
 
         const auto started = Clock::now();
-        for (const auto& line : console.read_lines()) {
-            if (line == "stop") {
-                roomProfile.report();
-                return 0;
-            }
-            if (line == "status") {
-                std::cout << status() << std::endl;
-            } else if (line == "help") {
-                std::cout << "Commands: status, stop, help" << std::endl;
-            } else {
-                std::cout << "Unknown command. Type help." << std::endl;
+        const auto tick = schedule.tick();
+        auto phaseStart = started;
+        if (tick % 8 == 0) {
+            for (const auto& line : console.read_lines()) {
+                if (line == "stop") {
+                    roomProfile.report();
+                    tickProfile.report(std::cout);
+                    return 0;
+                }
+                if (line == "status") {
+                    std::cout << statusCache.get(tick, status) << std::endl;
+                } else if (line == "help") {
+                    std::cout << "Commands: status, stop, help" << std::endl;
+                } else {
+                    std::cout << "Unknown command. Type help." << std::endl;
+                }
             }
         }
-        const auto tick = schedule.tick();
+        auto phaseEnd = phaseNow();
+        tickProfile.record(av::server::TickPhase::console, phaseEnd - phaseStart);
         const auto unixSeconds = std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         const av::net::SendPacket gameSend = [&](UdpEndpoint to, std::string_view packet) {
@@ -460,6 +474,7 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
         };
         const int budget = static_cast<int>(std::max<std::size_t>(256, rooms.peer_count() * 2 + 64));
         int adminBudget = 16;
+        phaseStart = phaseEnd;
         av::server::receive_datagrams(socket, budget, [&](UdpEndpoint from,
                                                           std::string_view packet) {
             av::net::Reader reader(packet);
@@ -469,21 +484,32 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
                     --adminBudget;
                     rooms.admin(from, packet, tick, gameSend);
                 }
-            } else if (!av::server::respond_to_status(socket, from, packet, status)) {
+            } else if (!av::server::respond_to_status(socket, from, packet,
+                           [&]() -> const std::string& { return statusCache.get(tick, status); })) {
                 rooms.receive(from, packet, tick, static_cast<std::uint64_t>(unixSeconds),
                               gameSend);
             }
         });
+        phaseEnd = phaseNow();
+        tickProfile.record(av::server::TickPhase::gameNet, phaseEnd - phaseStart);
+        phaseStart = phaseEnd;
         if (admin) {
             const av::net::SendPacket adminSend = [&](UdpEndpoint to, std::string_view packet) {
                 static_cast<void>(admin->send(to, packet));
             };
-            av::server::receive_datagrams(*admin, 16, [&](UdpEndpoint from,
-                                                          std::string_view packet) {
-                rooms.admin(from, packet, tick, adminSend);
-            });
+            av::server::receive_datagrams_budgeted(*admin, 16,
+                [&] { return (Clock::now() - started) < adminTimeBudget; },
+                [&](UdpEndpoint from, std::string_view packet) {
+                    rooms.admin(from, packet, tick, adminSend);
+                });
         }
+        phaseEnd = phaseNow();
+        tickProfile.record(av::server::TickPhase::admin, phaseEnd - phaseStart);
+        phaseStart = phaseEnd;
         maps.poll_scenes();
+        phaseEnd = phaseNow();
+        tickProfile.record(av::server::TickPhase::mapPoll, phaseEnd - phaseStart);
+        phaseStart = phaseEnd;
         if (profileRoomTicks && rooms.peer_count() > 0) {
             const auto start = av::server::RoomProfile::sample();
             const auto active = rooms.step(tick, gameSend);
@@ -492,7 +518,10 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
         } else {
             rooms.step(tick, gameSend);
         }
-        const auto finished = Clock::now();
+        phaseEnd = phaseNow();
+        tickProfile.record(av::server::TickPhase::roomStep, phaseEnd - phaseStart);
+        phaseStart = phaseEnd;
+        const auto finished = tickProfile.enabled() ? phaseEnd : Clock::now();
         schedule.finish(started, finished);
         if (finished >= nextReport) {
             const auto health = schedule.take_health();
@@ -504,8 +533,14 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
                       << " of " << health.ticks << std::endl;
             nextReport += 60s;
         }
+        if (tickProfile.enabled()) {
+            const auto reportEnd = Clock::now();
+            tickProfile.record(av::server::TickPhase::report, reportEnd - phaseStart);
+            tickProfile.finish_tick(reportEnd - started, finished > schedule.deadline());
+        }
     }
     roomProfile.report();
+    tickProfile.report(std::cout);
     return 0;
 }
 
@@ -521,6 +556,8 @@ int main(int argc, char** argv)
         std::string_view port;
         bool loopback = false;
         bool profileRoomTicks = false;
+        const char* profileTicksEnv = std::getenv("AIMVAL_PROFILE_TICKS");
+        bool profileTickPhases = profileTicksEnv && std::string_view(profileTicksEnv) == "1";
         bool draftDuels = false;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option(argv[i]);
@@ -530,12 +567,14 @@ int main(int argc, char** argv)
                 loopback = true;
             } else if (option == "--profile-room-ticks") {
                 profileRoomTicks = true;
+            } else if (option == "--profile-tick-phases") {
+                profileTickPhases = true;
             } else if (option == "--dev-duel-drafts") {
                 draftDuels = true;
             } else {
                 throw std::runtime_error(
                     "Usage: aimval_server [--port PORT] [--loopback] [--profile-room-ticks]"
-                    " [--dev-duel-drafts]"
+                    " [--profile-tick-phases] [--dev-duel-drafts]"
                     " | --query HOST:PORT");
             }
         }
@@ -543,7 +582,8 @@ int main(int argc, char** argv)
             const char* env = std::getenv("SERVER_PORT");
             port = env && *env ? env : "7000";
         }
-        return serve(parse_port(port, loopback), loopback, profileRoomTicks, draftDuels);
+        return serve(parse_port(port, loopback), loopback, profileRoomTicks, profileTickPhases,
+                     draftDuels);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
