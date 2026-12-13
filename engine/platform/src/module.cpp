@@ -78,6 +78,31 @@ void dispatch_sent_messages()
 
 }
 
+static RECT window_rect(const WindowOptions& options)
+{
+    const auto monitor = get_monitor(options.monitor);
+    RECT rect = options.borderless ? monitor.rcMonitor : monitor.rcWork;
+    if (!options.borderless) {
+        const auto dx = (rect.right - rect.left) / 8;
+        const auto dy = (rect.bottom - rect.top) / 8;
+        InflateRect(&rect, -dx, -dy);
+    }
+    return rect;
+}
+
+void Window::set_display(const WindowOptions& options)
+{
+    const auto rect = window_rect(options);
+    const auto style = GetWindowLongPtrW(handle_, GWL_STYLE);
+    const auto frame = options.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
+    if (!SetWindowLongPtrW(handle_, GWL_STYLE, (style & ~(WS_POPUP | WS_OVERLAPPEDWINDOW)) | frame))
+        window_error("SetWindowLongPtrW");
+    borderless_ = options.borderless;
+    if (!SetWindowPos(handle_, nullptr, rect.left, rect.top, rect.right - rect.left,
+                      rect.bottom - rect.top, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER))
+        window_error("SetWindowPos");
+}
+
 Window::Window(const WindowOptions& options)
     : no_activate_(options.no_activate), borderless_(options.borderless)
 {
@@ -91,15 +116,9 @@ Window::Window(const WindowOptions& options)
             window_error("SetProcessDpiAwarenessContext");
         }
     }
-    const auto monitor = get_monitor(options.monitor);
     const DWORD style = options.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
     const DWORD ex_style = WS_EX_APPWINDOW | (no_activate_ ? WS_EX_NOACTIVATE : 0);
-    RECT rect = options.borderless ? monitor.rcMonitor : monitor.rcWork;
-    if (!options.borderless) {
-        const auto dx = (rect.right - rect.left) / 8;
-        const auto dy = (rect.bottom - rect.top) / 8;
-        InflateRect(&rect, -dx, -dy);
-    }
+    const auto rect = window_rect(options);
 
     const auto instance = GetModuleHandleW(nullptr);
     WNDCLASSW cls{};

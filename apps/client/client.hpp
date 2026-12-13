@@ -108,6 +108,21 @@ struct Options {
         else window.monitor.reset();
     }
 
+    // Keep launch overrides until the player edits that particular setting.
+    void apply_video_edits(const PlayerSettings& next, int monitor_count)
+    {
+        auto& previous = *player;
+        if (previous.monitor != next.monitor) {
+            previous.monitor = next.monitor;
+            window.monitor = next.monitor <= monitor_count ? next.monitor : 1;
+        }
+        if (previous.borderless != next.borderless) window.borderless = previous.borderless = next.borderless;
+        if (previous.threaded != next.threaded) threaded = previous.threaded = next.threaded;
+        if (previous.cap != next.cap) cap_fps = static_cast<unsigned>(previous.cap = next.cap);
+        if (previous.reflex != next.reflex) reflex = static_cast<av::ReflexMode>(previous.reflex = next.reflex);
+        if (previous.vsync != next.vsync) vsync = previous.vsync = next.vsync;
+    }
+
     void apply_saved_video(const PlayerSettings& saved, int monitor_count)
     {
         if (online.solo.map.empty() && ((!join_code && !duel_preview) || capture)) {
@@ -144,7 +159,7 @@ struct Settings {
     DuelCapturePose duel_capture_pose;
 };
 
-nlohmann::json run(const Options& options, const Settings& settings,
+nlohmann::json run(Options options, const Settings& settings,
                    const nlohmann::json& binds);
 
 }
