@@ -1,6 +1,6 @@
 #include "av/render/scene_target.hpp"
 
-#include <d3dcompiler.h>
+#include "shader_bytecode.hpp"
 #include <stdexcept>
 
 namespace av
@@ -13,39 +13,6 @@ void require(HRESULT hr)
     if (FAILED(hr))
         throw std::runtime_error("Scene target D3D11 operation failed");
 }
-constexpr char shader[] = R"(
-Texture2D image : register(t0);
-SamplerState linearClamp : register(s0);
-cbuffer Post : register(b0) { float fxaa; float fade; float2 pad; }
-struct Vertex { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
-Vertex vs(uint id : SV_VertexID) {
-    Vertex v; v.uv = float2((id << 1) & 2, id & 2);
-    v.position = float4(v.uv * float2(2,-2) + float2(-1,1), 0, 1); return v;
-}
-float luma(float3 c) { return dot(c, float3(.299,.587,.114)); }
-float3 antiAlias(float2 uv, float3 c) {
-    uint w,h; image.GetDimensions(w,h); float2 px = 1.0 / float2(w,h);
-    float3 nw = image.Sample(linearClamp,uv+float2(-1,-1)*px).rgb;
-    float3 ne = image.Sample(linearClamp,uv+float2(1,-1)*px).rgb;
-    float3 sw = image.Sample(linearClamp,uv+float2(-1,1)*px).rgb;
-    float3 se = image.Sample(linearClamp,uv+float2(1,1)*px).rgb;
-    float m=luma(c), a=luma(nw), b=luma(ne), d=luma(sw), e=luma(se);
-    float low=min(m,min(min(a,b),min(d,e))), high=max(m,max(max(a,b),max(d,e)));
-    if (high-low < max(.0312,high*.125)) return c;
-    float2 dir=float2(-((a+b)-(d+e)), (a+d)-(b+e));
-    float reduce=max((a+b+d+e)*(.25*.125),1.0/128.0);
-    dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),-8,8)*px;
-    float3 ca=.5*(image.Sample(linearClamp,uv+dir*(1.0/3.0-.5)).rgb+
-                  image.Sample(linearClamp,uv+dir*(2.0/3.0-.5)).rgb);
-    float3 cb=ca*.5+.25*(image.Sample(linearClamp,uv-dir*.5).rgb+
-                           image.Sample(linearClamp,uv+dir*.5).rgb);
-    float lb=luma(cb); return lb<low || lb>high ? ca : cb;
-}
-float4 ps(Vertex v) : SV_TARGET {
-    float3 c = image.Sample(linearClamp,v.uv).rgb;
-    if (fxaa > 0) c = antiAlias(v.uv, c);
-    return float4(c * (1.0 - fade), 1);
-})";
 } // namespace
 
 unsigned target_samples(ID3D11RenderTargetView *target)
@@ -122,15 +89,12 @@ void SceneTarget::reset(ID3D11Device *device, unsigned w, unsigned h, unsigned s
                                              &view_));
     if (!vs_)
     {
-        ComPtr<ID3DBlob> code;
-        require(D3DCompile(shader, sizeof(shader), nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0,
-                           &code, nullptr));
-        require(device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+        static ShaderBytecode bytecode = ShaderBytecode::from_library("scene_target");
+        const auto vs_code = bytecode.get("vs", "vs_5_0");
+        require(device->CreateVertexShader(vs_code->GetBufferPointer(), vs_code->GetBufferSize(), nullptr,
                                            &vs_));
-        code.Reset();
-        require(D3DCompile(shader, sizeof(shader), nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0,
-                           &code, nullptr));
-        require(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+        const auto ps_code = bytecode.get("ps", "ps_5_0");
+        require(device->CreatePixelShader(ps_code->GetBufferPointer(), ps_code->GetBufferSize(), nullptr,
                                           &ps_));
         D3D11_SAMPLER_DESC sampling{};
         sampling.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
