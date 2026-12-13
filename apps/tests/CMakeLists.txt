@@ -3,7 +3,6 @@ find_package(ZLIB REQUIRED)
 
 add_executable(aimval_tests
     core_tests.cpp
-    discord_presence_tests.cpp
     minimap_tests.cpp
     rope_visual_tests.cpp
     weapon_wheel_tests.cpp
@@ -48,6 +47,8 @@ if(MSVC)
 endif()
 target_include_directories(aimval_tests PRIVATE ../../engine/sim/src ../client)
 if(NOT AIMVAL_HEADLESS)
+    set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS AV_TEST_RENDERER)
+    target_sources(aimval_tests PRIVATE discord_presence_tests.cpp)
     target_sources(aimval_tests PRIVATE ui_rml_tests.cpp)
     target_link_libraries(aimval_tests PRIVATE av_ui)
     target_sources(aimval_tests PRIVATE
@@ -153,8 +154,18 @@ set_tests_properties(aimval_net_simulator PROPERTIES WORKING_DIRECTORY "${PROJEC
 
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 add_test(NAME aimval_rust_net_codec_tests
-    COMMAND "${CARGO_EXECUTABLE}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
+    COMMAND "${CARGO_EXECUTABLE}" test --locked --manifest-path "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
 set_tests_properties(aimval_rust_net_codec_tests PROPERTIES TIMEOUT 60)
+
+# Both platforms replay the same checked-in traces. A validation build must
+# fail when the map or drill data needed to exercise those traces is missing.
+option(AIMVAL_REQUIRE_REPLAYS "Treat missing replay fixtures as failures" OFF)
+get_property(registered_tests DIRECTORY PROPERTY TESTS)
+list(FILTER registered_tests INCLUDE REGEX "^aimval_(trace_.*|shot_.*|drill_traces|ability_traces|net_simulator)$")
+set_property(TEST ${registered_tests} APPEND PROPERTY LABELS replay)
+if(AIMVAL_REQUIRE_REPLAYS)
+    set_property(TEST ${registered_tests} PROPERTY SKIP_RETURN_CODE)
+endif()
 
 if(AIMVAL_HEADLESS)
     return()
