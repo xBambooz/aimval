@@ -726,7 +726,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     };
     if (sample.events.empty()) {
         for (const auto& edge : sample.edges) on_edge(edge);
+        // Read as motion after the edges, so a click in it aims at the end of the motion.
+        const bool clicked = std::erase_if(look_steps_, [](const LookStep& step) { return step.click; }) > 0;
         if (sample.dx || sample.dy) look_steps_.push_back({sample.dx, sample.dy, desired_zoom_, false});
+        if (clicked) look_steps_.push_back({0, 0, desired_zoom_, true});
     } else {
         for (const auto& event : sample.events) {
             if (event.kind == av::InputEvent::Kind::motion) {
