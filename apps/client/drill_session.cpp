@@ -1546,19 +1546,26 @@ void DrillSession::apply_angle_aids(
     const auto up = glm::cross(right, forward);
     const auto tan_y = std::tan(camera.fov_16_9 * radians / 2) * 9 / 16;
 
-    std::vector<RouteBotSnapshot> snapshots;
-    snapshots.reserve(bots().size());
+    const auto& active_bots = bots();
+    const std::size_t bot_count = active_bots.size();
+    if (angle_aid_snapshots_.size() < bot_count) {
+        angle_aid_snapshots_.resize(bot_count);
+    }
     DrillBodies::Shapes buffer;
-    for (const auto& bot : bots()) {
-        RouteBotSnapshot snap;
+    for (std::size_t i = 0; i < bot_count; ++i) {
+        const auto& bot = active_bots[i];
+        auto& snap = angle_aid_snapshots_[i];
         snap.id = bot.id;
-        snap.spawnerId = std::string(bot.spawnerId);
+        snap.spawnerId.assign(bot.spawnerId);
+        snap.head = {};
+        snap.sightPoints.clear();
         snap.alive = bot.alive;
         snap.visible = bot.visible;
         if (bot.alive && bot.visible && bot.body) {
             // port: app/site/next/js/OkAdunfX.js:39 (da simple pose sight sample points) @91eb5be
             const auto shapes = bodies_.place(*bot.body,
-                {bot.position + bot.offset, bot.yaw, bot.scale, bot.crouch}, buffer);
+                {bot.position + bot.offset, bot.yaw, bot.scale, bot.crouch},
+                buffer, body_scratch_);
             const auto head = std::ranges::find(shapes, HitZone::head, &HitShape::zone);
             if (head != shapes.end()) {
                 snap.head = head->center;
@@ -1571,22 +1578,20 @@ void DrillSession::apply_angle_aids(
                     const double horiz = std::hypot(head->center.x - eye.x, head->center.z - eye.z);
                     const double sx = horiz > 1e-6 ? -(head->center.z - eye.z) / horiz : 1.0;
                     const double sz = horiz > 1e-6 ? (head->center.x - eye.x) / horiz : 0.0;
-                    snap.sightPoints = {
-                        head->center,
-                        {feet.x, chest_y, feet.z},
-                        {feet.x, feet.y + dy * 0.5, feet.z},
-                        {feet.x, feet.y + dy * 0.2, feet.z},
-                        {feet.x + sx * 0.22, chest_y, feet.z + sz * 0.22},
-                        {feet.x - sx * 0.22, chest_y, feet.z - sz * 0.22},
-                    };
+                    snap.sightPoints.push_back(head->center);
+                    snap.sightPoints.push_back({feet.x, chest_y, feet.z});
+                    snap.sightPoints.push_back({feet.x, feet.y + dy * 0.5, feet.z});
+                    snap.sightPoints.push_back({feet.x, feet.y + dy * 0.2, feet.z});
+                    snap.sightPoints.push_back({feet.x + sx * 0.22, chest_y, feet.z + sz * 0.22});
+                    snap.sightPoints.push_back({feet.x - sx * 0.22, chest_y, feet.z - sz * 0.22});
                 }
             } else {
                 snap.visible = false;
             }
         }
-        snapshots.push_back(std::move(snap));
     }
 
+    const std::span<const RouteBotSnapshot> snapshots(angle_aid_snapshots_.data(), bot_count);
     const auto route_out = route_session_->update(
         result().time, round_.player().position, eye, forward, snapshots, projectiles_);
 
@@ -1676,7 +1681,7 @@ std::shared_ptr<const std::vector<HeadWallLine>> DrillSession::head_wall_lines()
     DrillBodies::Shapes buffer;
     ActorBody reference;
     reference.weapon = "vandal";
-    const auto shapes = bodies_.place(reference, {}, buffer);
+    const auto shapes = bodies_.place(reference, {}, buffer, body_scratch_);
     const auto head = std::ranges::find(shapes, HitZone::head, &HitShape::zone);
     if (head == shapes.end()) return {};
     const double height = head->center.y;
