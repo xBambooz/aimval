@@ -63,8 +63,12 @@ public:
     [[nodiscard]] bool is_skull(std::size_t shape) const { return skull_[shape]; }
     using Shapes = std::array<HitShape, shapeCount>;
 
+    struct Scratch;
+
     [[nodiscard]] std::span<const HitShape> place(const ActorBody& body, const Pose& pose,
                                                   Shapes& output) const;
+    [[nodiscard]] std::span<const HitShape> place(const ActorBody& body, const Pose& pose,
+                                                  Shapes& output, Scratch& scratch) const;
 
     // World centre of a named rig bone for a pose, in metres above the pose feet. Tests and dev
     // overlays use it to check that a shape stays attached to its bone through a clip.
@@ -81,8 +85,21 @@ private:
         Vec3 translation{};
         glm::dquat orientation{1, 0, 0, 0};
     };
-    struct Skeleton {
+
+public:
+    // Reusable CPU working buffers for skeleton evaluation so repeated place calls avoid
+    // per-frame heap allocations.
+    struct Scratch {
+        std::string baseBuf;
+        std::string keyBuf;
+        std::vector<Joint> anim;
+        std::vector<Joint> mix;
+        std::vector<Joint> local;
         std::vector<glm::dmat4> bones;
+    };
+
+private:
+    struct SkeletonPose {
         double scale = 1;
         glm::dquat yaw{1, 0, 0, 0};
     };
@@ -107,7 +124,8 @@ private:
         double weight = 0;
     };
 
-    [[nodiscard]] Skeleton skeleton(const ActorBody& body, const Pose& pose) const;
+    [[nodiscard]] SkeletonPose skeleton(const ActorBody& body, const Pose& pose,
+                                        Scratch& scratch) const;
 
     Shapes shapes_{};
     std::array<Attachment, shapeCount> attachments_{};

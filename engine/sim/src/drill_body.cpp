@@ -92,32 +92,37 @@ bool is_native_motion(std::string_view motion)
     return false;
 }
 
-std::string resolve_clip(const auto& clips, std::string_view base, std::string_view suffix)
+template <class ClipMap>
+auto find_clip(const ClipMap& clips, std::string_view base, std::string_view suffix,
+               std::string& keyBuf)
+    -> std::pair<std::string_view, const typename ClipMap::mapped_type*>
 {
     if (!suffix.empty()) {
-        std::string key(base);
-        key += suffix;
-        if (clips.contains(key)) {
-            return key;
+        keyBuf.assign(base);
+        keyBuf.append(suffix);
+        if (const auto it = clips.find(std::string_view(keyBuf)); it != clips.end()) {
+            return {it->first, &it->second};
         }
     }
-    return std::string(base);
+    if (const auto it = clips.find(base); it != clips.end()) {
+        return {it->first, &it->second};
+    }
+    return {{}, nullptr};
 }
 
-std::string crouch_motion(std::string_view key)
+void write_crouch_motion(std::string_view key, std::string& out)
 {
     const auto colon = key.find(':');
     const auto motion = key.substr(0, colon);
     const auto suffix = colon == key.npos ? std::string_view{} : key.substr(colon);
-    std::string next = (motion == "stand" || motion == "crouch") ? "crouch" : "crouchWalk";
+    out.assign((motion == "stand" || motion == "crouch") ? "crouch" : "crouchWalk");
     if (!motion.empty() && motion != "stand" && motion != "crouch") {
         const char last = motion.back();
         if (last == 'E' || last == 'W' || last == 'S') {
-            next += last;
+            out.push_back(last);
         }
     }
-    next += suffix;
-    return next;
+    out.append(suffix);
 }
 
 void decompose_world(const glm::dmat4& m, Vec3& center, glm::dquat& orientation)
@@ -290,36 +295,38 @@ DrillBodies::Pose DrillBodies::player_pose(const PlayerMotion& motion)
 
 // port: app/site/next/js/CnrSARj_.js (122-145, 732-746, 1029-1076, 1120-1154) @91eb5be
 // port: app/site/next/js/BiMsX6Xn.js (4276-4304, _S / aimActorPose) @91eb5be
-DrillBodies::Skeleton DrillBodies::skeleton(const ActorBody& body, const Pose& pose) const
+DrillBodies::SkeletonPose DrillBodies::skeleton(const ActorBody& body, const Pose& pose,
+                                                Scratch& scratch) const
 {
     constexpr double pi = std::numbers::pi;
     constexpr double halfPi = pi / 2.0;
     constexpr double aimAirJumpLead = 0.05;
 
-    std::string suffix;
+    std::string_view suffix;
     if (body.weapon && !body.weapon->empty() && *body.weapon != "melee") {
         suffix = body.weaponPose == "ads" ? ":vandal:ads" : ":vandal";
     }
     const double amount = std::clamp(pose.crouch, 0.0, 1.0);
     double crouchBlend = amount;
     double seconds = pose.walkTime;
-    std::string motion;
-    std::string m2;
+    std::string_view motionKey;
+    const Clip* clip1 = nullptr;
+    const Clip* clip2 = nullptr;
     double w = 0.0;
 
     const bool motionValid = !body.motion || body.motion->empty() || is_native_motion(*body.motion);
     if (!motionValid) {
-        motion = resolve_clip(clips_, "stand", suffix);
+        std::tie(motionKey, clip1) = find_clip(clips_, "stand", suffix, scratch.keyBuf);
         crouchBlend = 0.0;
     } else if (pose.airPhase != 0) {
         const bool low = amount > 0.5 || (body.motion && body.motion->starts_with("crouch"));
         const std::string_view name = pose.airPhase == 1 ? (low ? "crouchJump" : "jump")
             : pose.airPhase == 2 ? (low ? "crouchFall" : "fall") : "land";
-        motion = resolve_clip(clips_, name, suffix);
-        if (!clips_.contains(motion)) {
-            motion = std::string(name);
+        std::tie(motionKey, clip1) = find_clip(clips_, name, suffix, scratch.keyBuf);
+        if (clip1 == nullptr) {
+            throw std::out_of_range("Missing rig clip");
         }
-        const double duration = clips_.at(motion).duration;
+        const double duration = clip1->duration;
         seconds = pose.airTime + (pose.airPhase == 1 ? aimAirJumpLead : 0.0);
         if (pose.airPhase != 2) {
             seconds = std::min(seconds, std::max(0.0, duration - 1e-3));
@@ -327,10 +334,10 @@ DrillBodies::Skeleton DrillBodies::skeleton(const ActorBody& body, const Pose& p
         crouchBlend = 0.0;
     } else if (!pose.moving) {
         const std::string_view base = amount >= 1.0 ? "crouch" : "stand";
-        motion = resolve_clip(clips_, base, suffix);
+        std::tie(motionKey, clip1) = find_clip(clips_, base, suffix, scratch.keyBuf);
         crouchBlend = amount >= 1.0 ? 0.0 : amount;
     } else {
-        const std::string family = amount >= 1.0 ? "crouchWalk" : pose.running ? "run" : "walk";
+        const std::string_view family = amount >= 1.0 ? "crouchWalk" : pose.running ? "run" : "walk";
         crouchBlend = amount >= 1.0 ? 0.0 : amount;
         double vx = pose.velocity.x;
         double vz = pose.velocity.z;
@@ -368,19 +375,31 @@ DrillBodies::Skeleton DrillBodies::skeleton(const ActorBody& body, const Pose& p
         }
         const auto& a = dirs[j];
         const auto& b = dirs[j + 1];
-        motion = resolve_clip(clips_, family + a.tag, suffix);
-        m2 = resolve_clip(clips_, family + b.tag, suffix);
+        scratch.baseBuf.assign(family);
+        scratch.baseBuf.append(a.tag);
+        std::tie(motionKey, clip1) = find_clip(clips_, scratch.baseBuf, suffix, scratch.keyBuf);
+        scratch.baseBuf.assign(family);
+        scratch.baseBuf.append(b.tag);
+        clip2 = find_clip(clips_, scratch.baseBuf, suffix, scratch.keyBuf).second;
         w = (angle - a.angle) / (b.angle - a.angle);
     }
 
     if (crouchBlend >= 1.0) {
-        motion = crouch_motion(motion);
+        write_crouch_motion(motionKey, scratch.baseBuf);
+        const auto it = clips_.find(std::string_view(scratch.baseBuf));
+        if (it == clips_.end()) {
+            throw std::out_of_range("Missing rig clip");
+        }
+        motionKey = it->first;
+        clip1 = &it->second;
         crouchBlend = 0.0;
     }
+    if (clip1 == nullptr) {
+        throw std::out_of_range("Missing rig clip");
+    }
 
-    const auto sample_clip = [&](std::string_view clipName, double t, std::vector<Joint>& out) {
-        const auto& clip = clips_.at(std::string(clipName));
-        out = *clip.base;
+    const auto sample_clip = [](const Clip& clip, double t, std::vector<Joint>& out) {
+        out.assign(clip.base->begin(), clip.base->end());
         if (clip.frames <= 1 || clip.duration <= 0.0 || !clip.track) {
             return;
         }
@@ -402,37 +421,38 @@ DrillBodies::Skeleton DrillBodies::skeleton(const ActorBody& body, const Pose& p
         }
     };
 
-    std::vector<Joint> anim;
-    std::vector<Joint> mix;
-    sample_clip(motion, seconds, anim);
+    auto& anim = scratch.anim;
+    auto& mix = scratch.mix;
+    sample_clip(*clip1, seconds, anim);
 
-    if (!m2.empty() && w > 0.001 && clips_.contains(m2)) {
-        const double d1 = clips_.at(motion).duration;
-        const double d2 = clips_.at(m2).duration;
+    if (clip2 != nullptr && w > 0.001) {
+        const double d1 = clip1->duration;
+        const double d2 = clip2->duration;
         const double g2 = (d1 > 0.0 && d2 > 0.0)
             ? (std::fmod(std::fmod(seconds, d1) + d1, d1) / d1) * d2 : seconds;
-        sample_clip(m2, g2, mix);
+        sample_clip(*clip2, g2, mix);
         for (std::size_t k = 0; k < anim.size(); ++k) {
             anim[k].translation += (mix[k].translation - anim[k].translation) * w;
             anim[k].orientation = nlerp(anim[k].orientation, mix[k].orientation, w);
         }
     }
 
-    double stageY = -clips_.at(motion).ground;
+    double stageY = -clip1->ground;
     if (crouchBlend > 0.0) {
-        const auto crouchKey = crouch_motion(motion);
-        if (clips_.contains(crouchKey)) {
-            sample_clip(crouchKey, seconds, mix);
+        write_crouch_motion(motionKey, scratch.keyBuf);
+        if (const auto it = clips_.find(std::string_view(scratch.keyBuf)); it != clips_.end()) {
+            sample_clip(it->second, seconds, mix);
             for (std::size_t k = 0; k < anim.size(); ++k) {
                 anim[k].translation += (mix[k].translation - anim[k].translation) * crouchBlend;
                 anim[k].orientation = nlerp(anim[k].orientation, mix[k].orientation, crouchBlend);
             }
-            stageY = -(clips_.at(motion).ground * (1.0 - crouchBlend)
-                       + clips_.at(crouchKey).ground * crouchBlend);
+            stageY = -(clip1->ground * (1.0 - crouchBlend)
+                       + it->second.ground * crouchBlend);
         }
     }
 
-    std::vector<Joint> local = bind_;
+    auto& local = scratch.local;
+    local.assign(bind_.begin(), bind_.end());
     for (std::size_t k = 0; k < animated_.size(); ++k) {
         local[animated_[k]] = anim[k];
     }
@@ -482,22 +502,26 @@ DrillBodies::Skeleton DrillBodies::skeleton(const ActorBody& body, const Pose& p
         * glm::mat4_cast(wq)
         * glm::scale(glm::dmat4(1.0), Vec3{0.01, -0.01, 0.01});
 
-    std::vector<glm::dmat4> world(local.size());
+    auto& world = scratch.bones;
+    world.resize(local.size());
     for (std::size_t i = 0; i < local.size(); ++i) {
         const glm::dmat4 m = glm::translate(glm::dmat4(1.0), local[i].translation)
             * glm::mat4_cast(local[i].orientation);
         world[i] = (parents_[i] >= 0 ? world[parents_[i]] : stageMat) * m;
     }
 
-    Skeleton result;
-    result.bones = std::move(world);
-    result.scale = pose.scale * body.hitbox_scale();
-    result.yaw = glm::angleAxis(pose.yaw, Vec3{0, 1, 0});
-    return result;
+    return {pose.scale * body.hitbox_scale(), glm::angleAxis(pose.yaw, Vec3{0, 1, 0})};
 }
 
 std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& pose,
                                              Shapes& output) const
+{
+    thread_local Scratch scratch;
+    return place(body, pose, output, scratch);
+}
+
+std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& pose,
+                                             Shapes& output, Scratch& scratch) const
 {
     if (body.shape == BodyShape::sphere) {
         output[0] = {HitShapeKind::sphere, HitZone::head, pose.position};
@@ -505,12 +529,12 @@ std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& 
         return std::span(output).first(1);
     }
 
-    const auto skeleton = this->skeleton(body, pose);
+    const auto skeleton = this->skeleton(body, pose, scratch);
     output = shapes_;
     for (std::size_t i = 0; i < shapeCount; ++i) {
         Vec3 localCenter;
         glm::dquat localOrientation;
-        decompose_world(skeleton.bones[attachments_[i].bone] * attachments_[i].frame,
+        decompose_world(scratch.bones[attachments_[i].bone] * attachments_[i].frame,
                         localCenter, localOrientation);
         auto& shape = output[i];
         shape.center = pose.position + skeleton.yaw * (localCenter * skeleton.scale);
@@ -528,9 +552,10 @@ std::optional<Vec3> DrillBodies::bone_center(const ActorBody& body, const Pose& 
     if (body.shape == BodyShape::sphere) return std::nullopt;
     const auto index = std::ranges::find(names_, bone);
     if (index == names_.end()) return std::nullopt;
-    const auto skeleton = this->skeleton(body, pose);
+    thread_local Scratch scratch;
+    const auto skeleton = this->skeleton(body, pose, scratch);
     return pose.position
-        + skeleton.yaw * (Vec3(skeleton.bones[index - names_.begin()][3]) * skeleton.scale);
+        + skeleton.yaw * (Vec3(scratch.bones[index - names_.begin()][3]) * skeleton.scale);
 }
 
 }
