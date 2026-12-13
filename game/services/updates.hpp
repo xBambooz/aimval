@@ -13,8 +13,6 @@ namespace aimval {
 bool needs_update(std::string_view running, std::string_view channel);
 bool toast_visible(bool menu_screen, bool modal_open, std::string_view dismissed_version,
                    const std::optional<std::string>& available);
-std::optional<std::string> read_pending_update(const std::filesystem::path& path);
-void write_pending_update(const std::filesystem::path& path, std::string_view version);
 std::wstring update_launcher_command(const std::filesystem::path& root);
 bool update_and_restart(const std::filesystem::path& root);
 
@@ -27,7 +25,7 @@ public:
     std::optional<std::string> available() const;
 private:
     void run();
-    std::filesystem::path root_, pending_path_;
+    std::filesystem::path root_;
     std::string running_;
     mutable std::mutex mutex_;
     std::condition_variable wake_;
