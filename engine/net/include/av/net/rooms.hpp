@@ -116,6 +116,7 @@ public:
           DuelHistory history = {}, std::function<bool(std::string_view)> refreshScenes = {},
           DuelFlagSink flags = {});
     ~Rooms();
+    void set_movement_log(std::function<void(std::string)> sink);
 
     void receive(UdpEndpoint from, std::string_view packet, Tick now, std::uint64_t unixSeconds,
                  const SendPacket& send);

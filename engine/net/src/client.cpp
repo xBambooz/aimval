@@ -32,6 +32,7 @@ void Client::reconnect(RoomToken token)
     lastPacket_ = 0;
     session_ = 0;
     sequence_ = 0;
+    leadAdjustedThrough_ = positionCorrections_ = 0;
     snapshotAck_ = 0;
     eventAck_ = 0;
     eventClock_ = localEventClock_ = 0;
@@ -179,6 +180,9 @@ void Client::reconcile(const Snapshot& snapshot)
         spawned_ = true;
     } else if (!corrected.same_movement(predicted_)) {
         ++corrections_;
+        const auto delta = corrected.movement.position - predicted_.movement.position;
+        if (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z > 0.0001)
+            ++positionCorrections_;
         predicted_ = corrected;
         if (correctionMode_ == CorrectionMode::blend) {
             correction_ = sim::Vec3(before.x, before.y, before.z) - corrected.movement.position;
@@ -456,9 +460,18 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
     }
     auto packet = seal(Kind::input, {session_, ++sequence_, snapshotAck_}, encode_moves(batch_), key_);
     const auto now = now_();
-    inputSendTimes_[sequence_ % inputSendTimes_.size()] = {sequence_, now};
+    inputSendTimes_[sequence_ % inputSendTimes_.size()] = {sequence_, now, input.tick};
     update_network_stats(now);
     return packet;
+}
+
+std::string Client::movement_report() const
+{
+    if (status_ != Status::connected || !sequence_) return {};
+    Writer body;
+    body.put(positionCorrections_);
+    // Out of band. This must never advance the input acknowledgement.
+    return seal(Kind::movementReport, {session_, sequence_, snapshotAck_}, body.data, key_);
 }
 
 std::string Client::arena_name(std::string_view name)
@@ -604,6 +617,18 @@ void Client::receive(std::string_view packet, Tick localTick)
         snapshotAck_ = header.sequence;
         previous_ = latest_;
         latest_ = *snapshot;
+        // A hitch can exhaust the initial lead. Rebudget once from a fresh
+        // late acknowledgement, ignoring packets already in flight at adjustment.
+        const auto& sent = inputSendTimes_[header.ack % inputSendTimes_.size()];
+        if (header.ack > leadAdjustedThrough_ && sent.sequence == header.ack &&
+            sent.moveTick < latest_.tick) {
+            // Count steps since send, not ticks missed while the client was stalled.
+            const auto lead = std::min(maxMoveLead - 1, sequence_ - header.ack + 1 + moveRedundancy);
+            nextMove_ = std::max(nextMove_, latest_.tick + lead);
+            leadAdjustedThrough_ = sequence_;
+            batch_.count = 0; // The codec infers consecutive ticks from the newest move.
+        }
+        leadAdjustedThrough_ = std::max(leadAdjustedThrough_, header.ack);
         if (watching_ != target || latest_.generation != previous_.generation
             || (latest_.duel && (!previous_.duel || latest_.duel->round != previous_.duel->round))) {
             kits_.seats = {};
