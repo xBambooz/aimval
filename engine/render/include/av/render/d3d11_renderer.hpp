@@ -10,7 +10,36 @@
 #include <dxgi1_5.h>
 #include <wrl/client.h>
 
+#include <stdexcept>
+#include <string>
+
 namespace av {
+
+enum class DxgiFailureKind {
+    none,
+    occluded,
+    would_block,
+    swapchain_lost,
+    device_lost,
+    other_error,
+};
+
+class DeviceRemovedError final : public std::runtime_error {
+public:
+    DeviceRemovedError(HRESULT status, HRESULT reason, const char* operation);
+
+    [[nodiscard]] HRESULT status() const noexcept { return status_; }
+    [[nodiscard]] HRESULT reason() const noexcept { return reason_; }
+
+private:
+    HRESULT status_;
+    HRESULT reason_;
+};
+
+[[nodiscard]] DxgiFailureKind classify_dxgi_result(HRESULT hr) noexcept;
+[[nodiscard]] const char* dxgi_error_name(HRESULT hr) noexcept;
+[[nodiscard]] std::string format_device_removed_message(
+    const char* operation, HRESULT status, HRESULT reason);
 
 class D3D11Renderer {
 public:
@@ -42,6 +71,8 @@ public:
 private:
     void create_swapchain();
     void create_target();
+    void check_result(HRESULT result, const char* operation) const;
+    [[noreturn]] void fail_device_lost(HRESULT status, const char* operation) const;
 
     HWND window_;
     bool stretched_;
