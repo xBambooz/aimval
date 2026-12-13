@@ -37,7 +37,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
+#include "render_thread.hpp"
 #include <cstdlib>
 #include <deque>
 #include <exception>
@@ -103,7 +103,12 @@ struct Frame {
     std::vector<CloudburstVisual> clouds;
     // Map ropes deformed by the players hanging on them, built once per frame.
     std::vector<RopeVisual> ropes;
-    std::vector<av::sim::IsoOrb> iso_orbs;
+    std::int64_t drill_tick{};
+    av::sim::AbilityState abilities;
+    av::sim::DrillSpecialView special;
+    std::vector<ShieldBot> living_bots;
+    std::string smoke_text;
+    bool log_smoke{};
     av::sim::DrillBlind blind;
     bool nearsight = false;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
@@ -241,244 +246,6 @@ nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& r
     add("total", std::vector<double>(results.recent_ms.begin(), results.recent_ms.end()));
     return table;
 }
-
-enum class RenderStage : std::uint8_t {
-    idle,
-    wait_latency,
-    resize,
-    render,
-    ui,
-    present,
-    post_present,
-};
-
-const char* stage_name(RenderStage stage) noexcept
-{
-    switch (stage) {
-    case RenderStage::idle: return "idle";
-    case RenderStage::wait_latency: return "wait_latency";
-    case RenderStage::resize: return "resize";
-    case RenderStage::render: return "render";
-    case RenderStage::ui: return "ui";
-    case RenderStage::present: return "present";
-    case RenderStage::post_present: return "post_present";
-    }
-    return "unknown";
-}
-
-struct RenderStageTracker {
-    std::atomic<RenderStage> stage{RenderStage::idle};
-    std::atomic<std::uint64_t> started_ns{0};
-    std::atomic<std::uint64_t> frame_id{0};
-
-    void set(RenderStage next, std::uint64_t id = 0) noexcept
-    {
-        if (id) {
-            frame_id.store(id, std::memory_order_relaxed);
-        }
-        started_ns.store(av::monotonic_ns(), std::memory_order_relaxed);
-        stage.store(next, std::memory_order_release);
-    }
-};
-
-// The game waits for the oldest in-flight job before sampling another frame.
-// Dispatch sent messages while waiting because DXGI can call into the window thread.
-class RenderThread {
-public:
-    template<class Draw>
-    RenderThread(unsigned lag, Draw draw, std::uint64_t previous = 0,
-                 av::Window* window = nullptr, RenderStageTracker* tracker = nullptr)
-        : lag_(lag), progress_(CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle),
-          window_(window), tracker_(tracker),
-          submitted_(previous), completed_(previous)
-    {
-        if (!progress_) {
-            throw std::runtime_error("Cannot create the render completion event");
-        }
-        worker_ = std::thread([this, draw] {
-            try {
-                for (;;) {
-                    if (tracker_) {
-                        tracker_->set(RenderStage::idle);
-                    }
-                    std::unique_lock lock(mutex_);
-                    ready_.wait(lock, [&] {
-                        return stopping_ || (!pending_.empty() &&
-                               started_ >= pending_.front().id + lag_);
-                    });
-                    if (pending_.empty()) {
-                        return;
-                    }
-                    auto frame = std::move(pending_.front());
-                    pending_.pop_front();
-                    lock.unlock();
-                    if (tracker_) {
-                        tracker_->set(RenderStage::render, frame.id);
-                    }
-                    draw(frame);
-                    if (tracker_) {
-                        tracker_->set(RenderStage::idle);
-                    }
-                    lock.lock();
-                    completed_ = frame.id;
-                    SetEvent(progress_.get());
-                }
-            } catch (...) {
-                if (tracker_) {
-                    tracker_->set(RenderStage::idle);
-                }
-                std::scoped_lock lock(mutex_);
-                error_ = std::current_exception();
-                SetEvent(progress_.get());
-            }
-        });
-    }
-
-    ~RenderThread()
-    {
-        finish();
-    }
-
-    [[nodiscard]] bool wait_for_slot(std::uint64_t id)
-    {
-        return wait_until(id > lag_ ? id - lag_ - 1 : 0);
-    }
-
-    void begin(std::uint64_t id)
-    {
-        {
-            std::scoped_lock lock(mutex_);
-            started_ = id;
-        }
-        ready_.notify_one();
-    }
-
-    void submit(Frame frame)
-    {
-        {
-            std::scoped_lock lock(mutex_);
-            pending_.push_back(std::move(frame));
-            submitted_ = pending_.back().id;
-        }
-        ready_.notify_one();
-    }
-
-    void flush()
-    {
-        stop();
-        if (wait_until(submitted_)) {
-            worker_.join();
-        } else {
-            finish();
-        }
-    }
-
-private:
-    void stop()
-    {
-        {
-            std::scoped_lock lock(mutex_);
-            stopping_ = true;
-        }
-        ready_.notify_one();
-    }
-
-    void finish() noexcept
-    {
-        if (worker_.joinable()) {
-            stop();
-            // Bounded wait so shutdown never hangs if the render worker is stalled.
-            const auto pump = [this] {
-                // WM_CLOSE ends gameplay, but DXGI still needs messages until the worker exits.
-                if (window_) (void)window_->pump_messages();
-                return true;
-            };
-            const auto result = av::wait_bounded_pumping(
-                worker_.native_handle(), 5000, 50, 2000, {},
-                [this](std::uint64_t waited_ms) { log_watchdog("finish", submitted_, waited_ms); },
-                pump);
-            if (result == av::WaitResult::signaled) {
-                worker_.join();
-            } else {
-                av::log(av::LogLevel::warning,
-                        "RenderThread::finish timed out waiting for worker; detaching");
-                worker_.detach();
-            }
-        }
-    }
-
-    void log_watchdog(const char* context, std::uint64_t frame, std::uint64_t waited_ms)
-    {
-        std::uint64_t completed{};
-        std::uint64_t submitted{};
-        {
-            std::scoped_lock lock(mutex_);
-            completed = completed_;
-            submitted = submitted_;
-        }
-        const auto now = av::monotonic_ns();
-        const auto stage = tracker_
-            ? tracker_->stage.load(std::memory_order_acquire)
-            : RenderStage::idle;
-        const auto stage_start = tracker_
-            ? tracker_->started_ns.load(std::memory_order_relaxed)
-            : 0ULL;
-        const auto stage_ms = stage_start && now >= stage_start
-            ? (now - stage_start) / 1'000'000ULL : 0ULL;
-        const auto worker_frame = tracker_
-            ? tracker_->frame_id.load(std::memory_order_relaxed)
-            : 0ULL;
-        const auto messages = window_
-            ? window_->recent_messages_summary()
-            : std::string("unavailable");
-        av::log(av::LogLevel::warning, std::format(
-            "RenderThread::{} waited {} ms for frame {} (completed {}, submitted {}); "
-            "worker stage={} ({} ms, frame {}); recent window msgs: {}",
-            context, waited_ms, frame, completed, submitted,
-            stage_name(stage), stage_ms, worker_frame, messages));
-    }
-
-    bool wait_until(std::uint64_t frame)
-    {
-        std::exception_ptr pending_error;
-        const auto ready = [&] {
-            std::scoped_lock lock(mutex_);
-            if (error_) {
-                pending_error = error_;
-                return true;
-            }
-            return completed_ >= frame;
-        };
-        const auto pump = [this] {
-            return window_ ? window_->pump_messages() : true;
-        };
-        const auto result = av::wait_bounded_pumping(
-            progress_.get(), 5000, 50, 2000, ready,
-            [this, frame](std::uint64_t waited_ms) { log_watchdog("wait_until", frame, waited_ms); },
-            pump);
-        if (pending_error) {
-            std::rethrow_exception(pending_error);
-        }
-        if (result == av::WaitResult::timed_out) {
-            log_watchdog("wait_until_timeout", frame, 5000);
-        }
-        return result == av::WaitResult::signaled;
-    }
-
-    unsigned lag_;
-    std::unique_ptr<void, decltype(&CloseHandle)> progress_;
-    av::Window* window_{};
-    RenderStageTracker* tracker_{};
-    std::thread worker_;
-    std::mutex mutex_;
-    std::condition_variable ready_;
-    std::deque<Frame> pending_;
-    std::exception_ptr error_;
-    std::uint64_t started_{};
-    std::uint64_t submitted_{};
-    std::uint64_t completed_{};
-    bool stopping_{};
-};
 
 const char* mode_name(ReflexMode mode)
 {
@@ -776,9 +543,10 @@ nlohmann::json run(Options options, const Settings& settings,
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
     // Diagnostic: AIMVAL_SMOKE_LOG=1 writes smoke-log.txt next to the executable (scene smoke age and phase).
-    std::FILE* smoke_log = std::getenv("AIMVAL_SMOKE_LOG")
-        ? std::fopen((av::executable_folder() / "smoke-log.txt").string().c_str(), "w") : nullptr;
-    std::string smoke_now;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> smoke_log(
+        std::getenv("AIMVAL_SMOKE_LOG")
+            ? std::fopen((av::executable_folder() / "smoke-log.txt").string().c_str(), "w") : nullptr,
+        &std::fclose);
     std::optional<std::filesystem::path> arena_shot_dir;
     if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
         arena_shot_dir = std::filesystem::path(folder);
@@ -973,6 +741,10 @@ nlohmann::json run(Options options, const Settings& settings,
                 av::log(av::LogLevel::warning, std::string("agent world fx off: ") + e.what());
             }
         }
+        auto& orbs = frame.abilities.iso.orbs;
+        if (!agent_world_fx) {
+            std::erase_if(orbs, [&](const auto& orb) { return orb.until <= frame.drill_tick; });
+        }
         const float background[] = {0.035f, 0.047f, 0.060f, 1.0f};
         const auto draw_shapes = [&](ID3D11RenderTargetView* target,
                                      ID3D11DepthStencilView* depth, unsigned w, unsigned h) {
@@ -989,17 +761,16 @@ nlohmann::json run(Options options, const Settings& settings,
                              frame.blood_impacts, frame.effects_epoch,
                              frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
                                                    : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds, frame.iso_orbs,
+                             frame.player_floor, frame.clouds,
+                             agent_world_fx ? std::span<const av::sim::IsoOrb>{} : std::span<const av::sim::IsoOrb>{orbs},
                              frame.agent_seconds, frame.ropes);
             // Reyna, Iso and Raze ability effects and the Counter Raze rocket, from the openVaim port.
             if (drill && agent_world_fx) {
-                const auto special = drill->round().special();
                 agent_world_fx->draw(renderer.context(), target,
                                      depth ? depth : drill_draw->arena_depth(), w, h,
                                      frame.map_camera, frame.drill_seconds,
-                                     static_cast<std::int64_t>(drill->round().tick()),
-                                     drill->round().ability_state(), drill->round().bots(),
-                                     &special);
+                                     frame.drill_tick, frame.abilities, frame.living_bots,
+                                     &frame.special);
             }
         };
         if (map) {
@@ -1020,12 +791,11 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         // Flash particles before the gun, skipping the ones behind walls (web Lm.apply).
         if (drill && drill_draw && frame.flash_rules && !frame.flash_throws.empty()) {
-            const av::sim::ProjectileWorld* sight = drill->camera_world();
             drill_draw->draw_flash_particles(
                 renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
                 frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
-                frame.nearsight, [sight](av::sim::Vec3 from, av::sim::Vec3 to) {
-                    return sight && !sight->sight_clear(from, to);
+                frame.nearsight, [&](av::sim::Vec3 from, av::sim::Vec3 to) {
+                    return drill->flash_blocked(from, to);
                 });
         }
 #ifdef AIMVAL_FRAME_WARP
@@ -1177,6 +947,10 @@ nlohmann::json run(Options options, const Settings& settings,
                 death_captured = true;
             }
         }
+        if (frame.log_smoke) {
+            std::fputs(frame.smoke_text.c_str(), smoke_log.get());
+            std::fflush(smoke_log.get());
+        }
         if (solo && options.output && !captured && frame.room_ready && frame.network_stats.rtt_ms
             && (!options.buy_menu || (buy_menu_visible && ++buy_menu_frames > 4))) {
             const bool knife_kill = melee_test && std::ranges::any_of(frame.ingame_hud.killfeed,
@@ -1191,8 +965,8 @@ nlohmann::json run(Options options, const Settings& settings,
                 std::filesystem::rename(temporary, *options.output);
                 captured = true;
                 if (smoke_log) {
-                    std::fprintf(smoke_log, "CAPTURE\n%s", smoke_now.c_str());
-                    std::fflush(smoke_log);
+                    std::fprintf(smoke_log.get(), "CAPTURE\n%s", frame.smoke_text.c_str());
+                    std::fflush(smoke_log.get());
                 }
             }
         }
@@ -1367,7 +1141,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
     };
 
-    std::optional<RenderThread> render_thread;
+    std::optional<RenderThread<Frame>> render_thread;
     const auto start_render_thread = [&](std::uint64_t previous) {
         render_thread.emplace(settings.lag, draw, previous, &window, &stage_tracker);
     };
@@ -1833,6 +1607,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     first_game_frame = true;
                 } else if (drill) {
+                    // Saving a loadout can change the error text drawn by the buy menu.
+                    stop_render_thread();
                     bool bought = true;
                     if (armor) {
                         bought = drill->buy_armor(item);
@@ -1852,6 +1628,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (bought && !armor) {
                         dismiss_buy_menu(0);
                     }
+                    if (options.threaded) start_render_thread(id - 1);
                 }
             }
             const auto request = menus->poll_match_overlay();
@@ -2379,6 +2156,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (!connection.token.expires || connection.local) {
                         const std::wstring map_id(connection.map.begin(), connection.map.end());
                         const auto pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
+                        stop_render_thread();
                         drill.reset();
                         if (audio) audio->stop_ambience();
                         audio.reset();
@@ -3141,9 +2919,12 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto throws = drill->flash_throws();
             frame.flash_throws.assign(throws.begin(), throws.end());
             const auto xray_id = drill->next_bot_xray_id(presentation->hud.bot_order);
-            const auto& cloud = drill->round().ability_state().cloudburst;
+            frame.abilities = drill->round().ability_state();
+            frame.special = drill->round().special();
+            const auto& cloud = frame.abilities.cloudburst;
             const auto& cloud_rules = drill->round().cloudburst_rules();
             const auto cloud_tick = static_cast<std::int64_t>(drill->round().tick());
+            frame.drill_tick = cloud_tick;
             if (cloud.phase == 2) {
                 const double age = (cloud_tick - cloud.since + alpha) * av::sim::tick_seconds;
                 const auto f = av::map_forward(frame.map_camera.yaw, frame.map_camera.pitch);
@@ -3165,12 +2946,11 @@ nlohmann::json run(Options options, const Settings& settings,
                 frame.clouds.push_back({zone.position, cloud_rules.radius * scale, seconds,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
             }
-            for (const auto& orb : drill->round().ability_state().iso.orbs) {
-                if (!agent_world_fx && orb.until > static_cast<std::int64_t>(drill->round().tick())) {
-                    frame.iso_orbs.push_back(orb);
-                }
-            }
+            frame.living_bots.reserve(drill->bots().size());
             for (const auto& bot : drill->bots()) {
+                if (bot.alive) {
+                    frame.living_bots.push_back({bot.id, bot.position + bot.offset, bot.isoShield});
+                }
                 const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
                     ? std::optional<double>((drill->round().tick() - *bot.deathTick) * av::sim::tick_seconds)
                     : std::nullopt;
@@ -3448,7 +3228,6 @@ nlohmann::json run(Options options, const Settings& settings,
             if (snapshot.duel) {
                 // Scene smokes (AV19). Stand-in sphere with the real radius and timing.
                 const double smoke_tick = static_cast<double>(snapshot.tick) + alpha;
-                smoke_now.clear();
                 for (const auto& smoke : snapshot.duel->smokes) {
                     const auto* kind = online->smoke_table().find(smoke.agent);
                     if (!kind) continue;
@@ -3462,11 +3241,8 @@ nlohmann::json run(Options options, const Settings& settings,
                                       static_cast<unsigned>(snapshot.tick), size_t(smoke.agent),
                                       smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
                                       smoke.position[2] / 1000.0, age, phase);
-                        smoke_now += line;
-                        if (snapshot.tick % 32 == 0) {
-                            std::fputs(line, smoke_log);
-                            std::fflush(smoke_log);
-                        }
+                        frame.smoke_text += line;
+                        frame.log_smoke = snapshot.tick % 32 == 0;
                     }
                     double scale = 1;
                     if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);

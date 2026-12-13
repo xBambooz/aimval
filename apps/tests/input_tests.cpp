@@ -1,5 +1,6 @@
 #include "av/input/raw_input.hpp"
 #include "av/platform/window.hpp"
+#include "render_thread.hpp"
 
 #include <doctest/doctest.h>
 
@@ -635,6 +636,39 @@ TEST_CASE("Window pump stays responsive past the Windows hung window timeout")
         Sleep(20);
     }
     CHECK_FALSE(IsHungAppWindow(window.handle()));
+}
+
+TEST_CASE("Render worker drains lagged frames and pumps close before returning")
+{
+    struct Frame { std::uint64_t id; };
+    av::Window window(av::WindowOptions{1, true, true, true});
+    std::vector<std::uint64_t> drawn;
+    aimval::RenderThread<Frame> worker(1, [&](Frame& frame) {
+        drawn.push_back(frame.id);
+        if (frame.id == 2) {
+            SendMessageW(window.handle(), WM_CLOSE, 0, 0);
+        }
+    }, 0, &window);
+    worker.begin(1);
+    worker.submit({1});
+    worker.begin(2);
+    worker.submit({2});
+    worker.flush();
+    CHECK(window.closed());
+    CHECK(drawn == std::vector<std::uint64_t>{1, 2});
+}
+
+TEST_CASE("Render worker reports a draw failure after window close")
+{
+    struct Frame { std::uint64_t id; };
+    av::Window window(av::WindowOptions{1, true, true, true});
+    aimval::RenderThread<Frame> worker(1, [&](Frame&) {
+        SendMessageW(window.handle(), WM_CLOSE, 0, 0);
+        throw std::runtime_error("draw failed");
+    }, 0, &window);
+    worker.submit({1});
+    CHECK_THROWS_WITH(worker.flush(), "draw failed");
+    CHECK(window.closed());
 }
 
 TEST_CASE("Bounded wait pumps posted messages and exits on timeout or signal")
