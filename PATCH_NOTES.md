@@ -2,6 +2,11 @@
 
 ## Next release
 
+## 0.1.4
+
+- The Sens buttons update immediately and Updates brings back the restart prompt when a new build is available.
+- Both Live and Dev let you check for updates when you press Play.
+
 ## 0.1.3
 
 - The scoreboard uses smaller labels and larger numbers for match stats.
