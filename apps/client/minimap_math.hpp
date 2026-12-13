@@ -30,12 +30,13 @@ inline float minimap_rotation(float yaw, bool rotates, int quarter_turns)
 inline constexpr float minimap_fixed_fraction = .8f;
 
 inline MinimapPoint project_minimap_fixed(double u, double v, float hud_scale = 1.f,
-                                          int quarter_turns = 0, bool clamp_marker = true)
+                                          int quarter_turns = 0, bool clamp_marker = true,
+                                          float zoom = 1.5f, bool rotates = false, float yaw = 0.f)
 {
-    const float size = 190.f * minimap_fixed_fraction * hud_scale;
+    const float size = 190.f * minimap_fixed_fraction * hud_scale * zoom / 1.5f;
     const float du = static_cast<float>(u - .5) * size;
     const float dv = static_cast<float>(v - .5) * size;
-    const float angle = minimap_rotation(0.f, false, quarter_turns);
+    const float angle = minimap_rotation(yaw, rotates, quarter_turns);
     MinimapPoint p{du * std::cos(angle) - dv * std::sin(angle),
                    du * std::sin(angle) + dv * std::cos(angle)};
     const float distance = std::hypot(p.x, p.y);

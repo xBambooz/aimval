@@ -410,6 +410,10 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
             font_small_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 18.f);
         }
     }
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Regular.ttf"))
+        roster_regular_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Medium.ttf"))
+        roster_medium_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
     ComPtr<ID3D11DeviceContext> ctx;
     device_->GetImmediateContext(&ctx);
     if (!ImGui_ImplDX11_Init(device_.Get(), ctx.Get())) {
@@ -842,11 +846,11 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
 
     const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
     const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
-    const bool rotates = data.minimap_rotates && !fixed_layout;
+    const bool rotates = data.minimap_rotates;
     const float rotation = minimap_rotation(data.player_yaw, rotates,
                                              minimap_quarter_turns(data.map_id));
     // Centered: 1.5 px per meter times zoom around the player. Fixed: the whole map, 80% wide.
-    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * mm_scale
+    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * mm_scale * data.minimap_zoom / 1.5
         : 1.5 * data.minimap_zoom * mm_scale / scale_u_;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
@@ -855,7 +859,8 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const float facing_angle = std::atan2(facing.y, facing.x);
     // Where the player sits relative to the circle centre.
     const auto player_point = fixed_layout
-        ? project_minimap_fixed(u0, v0, mm_scale, minimap_quarter_turns(data.map_id), false)
+        ? project_minimap_fixed(u0, v0, mm_scale, minimap_quarter_turns(data.map_id), false,
+                                data.minimap_zoom, rotates, data.player_yaw)
         : MinimapPoint{};
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -1039,6 +1044,14 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                     width, height, symbol_tint);
     }
 
+    const auto portrait_sprite = [&](const HudPortrait& p) -> const Sprite* {
+        const auto idx = static_cast<std::size_t>(p.kind);
+        if (!idx || idx > portraits_.size()) return nullptr;
+        if (p.kind == HudPortraitKind::kayo && p.color >= 0 &&
+            static_cast<std::size_t>(p.color) < kayo_colors_.size() && kayo_colors_[p.color].view)
+            return &kayo_colors_[p.color];
+        return &portraits_[idx - 1];
+    };
     const auto draw_team_portraits = [&](const std::vector<HudPortrait>& list, float dir) {
         const float slot_pitch = (336.0f / 5.0f) * scale;
         const float portrait_size = 34.0f * scale;
@@ -1048,20 +1061,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         for (std::size_t i = 0; i < count; ++i) {
             const auto& p = list[i];
             const float slot_cx = cx + dir * (bar_inner_x + (static_cast<float>(i) + 0.5f) * slot_pitch);
-            const auto idx = static_cast<int>(p.kind);
-            if (idx >= 1 && idx <= 5) {
+            if (const auto* portrait = portrait_sprite(p); portrait && portrait->view) {
                 const std::array<float, 4> ptint = p.alive
                     ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}
                     : std::array<float, 4>{0.42f, 0.44f, 0.48f, 0.55f};
-                const Sprite* portrait = &portraits_[static_cast<std::size_t>(idx - 1)];
-                if (p.kind == HudPortraitKind::kayo && p.color >= 0 &&
-                    p.color < static_cast<int>(kayo_colors_.size()) &&
-                    kayo_colors_[static_cast<std::size_t>(p.color)].view) {
-                    portrait = &kayo_colors_[static_cast<std::size_t>(p.color)];
-                }
                 draw_sprite(ctx, *portrait,
                             {slot_cx - portrait_size * 0.5f, bar_y + 1.0f * scale, portrait_size, portrait_size},
-                            width, height, ptint);
+                            width, height, ptint, 0.f, dir > 0.f && p.kind == HudPortraitKind::kayo);
             }
             const std::array<float, 4> stint = p.alive
                 ? std::array<float, 4>{0.96f, 0.98f, 1.0f, 0.95f}
@@ -1249,7 +1255,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         const auto project = [&](float x, float z, bool clamp = true) {
             if (!data.minimap_centered) {
                 return project_minimap_fixed(x * scale_u_ + offset_u_, z * scale_v_ + offset_v_,
-                    mm_scale, minimap_quarter_turns(data.map_id), clamp);
+                    mm_scale, minimap_quarter_turns(data.map_id), clamp,
+                    data.minimap_zoom, data.minimap_rotates, data.player_yaw);
             }
             return project_minimap(x, z, data.player_x, data.player_z, data.player_yaw,
                 scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, mm_scale,
@@ -1288,7 +1295,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             if (p.radius_meters > 0.f) {
                 const float pixels_per_meter = data.minimap_centered
                     ? 1.5f * data.minimap_zoom * mm_scale
-                    : static_cast<float>(190.0 * minimap_fixed_fraction * mm_scale * scale_u_);
+                    : static_cast<float>(190.0 * minimap_fixed_fraction * mm_scale * data.minimap_zoom / 1.5 * scale_u_);
                 const float area_px = p.radius_meters * pixels_per_meter;
                 dl->AddCircleFilled(pt, area_px, IM_COL32(255, 70, 85, 36), 32);
                 dl->AddCircle(pt, area_px * (0.65f + 0.5f * phase), col, 32, 1.5f * scale);
@@ -1512,30 +1519,55 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     }
 
     if (!data.roster.empty()) {
-        const float unit = std::min(scale, width / 1220.f);
-        const float left = cx - 590 * unit;
-        const float top = height * .5f - (data.roster.size() + 3) * 18.f * unit;
-        dl->AddRectFilled({left, top}, {left + 1180 * unit, height - top},
-                          hud_color(theme::background, 241), 6 * unit);
-        constexpr float columns[] = {22, 330, 465, 704, 780, 872, 990, 1080};
-        const auto line = [&](int index, const std::array<std::string, 8>& cells, ImU32 color) {
+        const float unit = std::min({scale * 1.25f, width / 812.f,
+            height / (30.f + 50.f * data.roster.size() + 64.f)});
+        const float left = cx - 386.f * unit;
+        const float top = (height - (30.f + 50.f * data.roster.size() + 64.f) * unit) * .5f;
+        constexpr float columns[] = {50, 220, 310, 460, 520, 580, 658, 718, 772};
+        auto* regular = roster_regular_ ? roster_regular_ : f_small;
+        auto* medium = roster_medium_ ? roster_medium_ : f_med;
+        const auto line = [&](float y, float row_height, bool header, const std::array<std::string, 8>& cells, ImU32 color) {
             for (std::size_t i = 0; i < cells.size(); ++i) {
-                const float right = i + 1 < cells.size() ? columns[i + 1] - 8 : 1172;
-                dl->PushClipRect({left + columns[i] * unit, top}, {left + right * unit, height - top}, true);
-                dl->AddText(f_med, 17 * unit, {left + columns[i] * unit, top + (10 + index * 36) * unit},
-                            color, cells[i].c_str());
+                // ScoreboardHeader and player cards use 9 pt labels and 11 pt stats at 96 dpi.
+                const bool stat = !header && i >= 3 && i <= 6;
+                auto* font = header || stat ? medium : regular;
+                const float size = (stat ? 11.f : 9.f) * (96.f / 72.f) * unit;
+                const float x0 = left + columns[i] * unit;
+                const float x1 = left + columns[i + 1] * unit;
+                dl->PushClipRect({x0 + 4 * unit, y}, {x1 - 4 * unit, y + row_height}, true);
+                if (i < 3)
+                    dl->AddText(font, size, {x0 + 8 * unit, y + (row_height - size) * .5f},
+                                color, cells[i].c_str());
+                else
+                    draw_centered_text(dl, font, size, {(x0 + x1) * .5f, y + row_height * .5f},
+                                       color, cells[i].c_str());
                 dl->PopClipRect();
             }
         };
-        line(0, {"Player", "State", "Opponent / target", "Kills", "Deaths", "Headshots", "Streak", "Ping"},
+        dl->AddRectFilled({left, top}, {left + 772 * unit, top + 30 * unit}, hud_color(theme::background, 235));
+        line(top, 30 * unit, true, {"Player", "State", "Opponent / target", "Kills", "Deaths", "HS %", "Streak", "Ping"},
              hud_color(theme::muted));
-        int index = 1;
-        for (const auto& row : data.roster)
-            line(index++, row, hud_color(row[0].starts_with("> ") ? theme::accent
-                : row[0].starts_with("You ") ? theme::green : theme::text));
-        dl->AddText(f_small, 15 * unit, {left + 22 * unit, top + (10 + index * 36) * unit},
+        float y = top + 30 * unit;
+        for (const auto& row : data.roster) {
+            const auto fill = row.self ? IM_COL32(15, 92, 83, 212) : row.opponent
+                ? IM_COL32(126, 39, 52, 212) : IM_COL32(15, 24, 36, 212);
+            const ImVec2 start{left, y + unit}, end{left + 772 * unit, y + 49 * unit};
+            dl->AddRectFilled(start, end, fill);
+            if (row.selected) dl->AddRect(start, end, IM_COL32(255, 255, 255, 192));
+            const auto& team = row.self ? data.ally_portraits : data.enemy_portraits;
+            if ((row.self || row.opponent) && !team.empty()) {
+                if (const auto* face = portrait_sprite(team.front()); face && face->view) {
+                    const auto image = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(face->view.Get()));
+                    dl->AddImage(image, {left + 3 * unit, y + 3 * unit}, {left + 47 * unit, y + 47 * unit});
+                }
+            }
+            line(y, 50 * unit, false, row.cells, hud_color(theme::text));
+            y += 50 * unit;
+        }
+        dl->AddRectFilled({left, y}, {left + 772 * unit, y + 56 * unit}, IM_COL32(0, 0, 0, 150));
+        dl->AddText(regular, 12 * unit, {left + 8 * unit, y + 10 * unit},
                     hud_color(theme::muted), data.rosterRange.c_str());
-        dl->AddText(f_small, 15 * unit, {left + 22 * unit, top + (46 + index * 36) * unit},
+        dl->AddText(regular, 12 * unit, {left + 8 * unit, y + 34 * unit},
                     hud_color(theme::text), data.rosterKit.c_str());
     }
     ImGui::Render();
