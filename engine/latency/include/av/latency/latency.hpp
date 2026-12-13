@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <span>
 
 struct ID3D11Device;
 
@@ -23,6 +24,8 @@ enum class LatencyMarker {
 
 struct LatencyStats {
     unsigned frames{};
+    unsigned camera_frames{};
+    double camera_to_gpu_ms{};
     double pc_ms{};
     double simulation_ms{};
     double render_submit_ms{};
@@ -43,7 +46,7 @@ public:
                    bool foreground = true) noexcept;
     void sleep();
     void mark(std::uint64_t frame, LatencyMarker marker) noexcept;
-    [[nodiscard]] LatencyStats stats() const noexcept;
+    [[nodiscard]] LatencyStats stats(std::span<const double> camera_offsets_ms = {}) const noexcept;
     [[nodiscard]] bool available() const noexcept { return available_; }
     [[nodiscard]] ReflexMode effective_mode() const noexcept;
     [[nodiscard]] unsigned driver_interval_us() const noexcept;

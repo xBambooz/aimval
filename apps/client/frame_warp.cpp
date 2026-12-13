@@ -29,14 +29,19 @@ XMFLOAT4X4 view_matrix(const av::MapCamera& camera)
     return matrix;
 }
 
-bool check(NVSDK_NGX_Result result, const char* operation)
+}
+
+bool FrameWarp::fail(std::string message)
 {
-    if (NVSDK_NGX_SUCCEED(result)) return true;
-    av::log(av::LogLevel::warning, std::format("Frame Warp {} failed ({:#010x})",
-                                              operation, static_cast<unsigned>(result)));
+    error_ = std::move(message);
+    av::log(av::LogLevel::warning, error_);
     return false;
 }
 
+bool FrameWarp::check(unsigned result, const char* operation)
+{
+    if (NVSDK_NGX_SUCCEED(static_cast<NVSDK_NGX_Result>(result))) return true;
+    return fail(std::format("Frame Warp {} failed ({:#010x})", operation, result));
 }
 
 FrameWarp::~FrameWarp()
@@ -55,13 +60,12 @@ bool FrameWarp::ready(ID3D11Device* device)
     if (!configured || !std::filesystem::path(configured).is_absolute() ||
         !std::filesystem::is_regular_file(
             std::filesystem::path(configured) / L"nvngx_latewarp.dll", error)) {
-        av::log(av::LogLevel::warning, "Frame Warp requires AIMVAL_FRAME_WARP_RUNTIME to point to the runtime folder");
-        return false;
+        return fail("Frame Warp requires AIMVAL_FRAME_WARP_RUNTIME to point to the runtime folder");
     }
     const auto logs = std::filesystem::temp_directory_path(error) / L"AimVal-NGX";
-    if (error) return false;
+    if (error) return fail("Frame Warp cannot locate the temporary directory: " + error.message());
     std::filesystem::create_directories(logs, error);
-    if (error) return false;
+    if (error) return fail("Frame Warp cannot create its log directory: " + error.message());
     const wchar_t* paths[]{configured};
     NVSDK_NGX_FeatureCommonInfo info{};
     info.PathListInfo = {paths, 1};
@@ -88,10 +92,14 @@ bool FrameWarp::prepare(ID3D11DeviceContext* context, const D3D11_TEXTURE2D_DESC
     depth_.Reset();
     auto desc = scene;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &output_))) return false;
+    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &output_))) {
+        return fail("Frame Warp could not allocate the color output");
+    }
     desc.Format = DXGI_FORMAT_R32_FLOAT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &depth_))) return false;
+    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &depth_))) {
+        return fail("Frame Warp could not allocate the depth input");
+    }
     width_ = scene.Width;
     height_ = scene.Height;
     parameters_->Set("Latewarp.Output.Width", width_);
@@ -100,23 +108,28 @@ bool FrameWarp::prepare(ID3D11DeviceContext* context, const D3D11_TEXTURE2D_DESC
                                               parameters_, &feature_), "create feature");
 }
 
-void FrameWarp::apply(ID3D11DeviceContext* context, ID3D11RenderTargetView* scene,
+bool FrameWarp::apply(ID3D11DeviceContext* context, ID3D11RenderTargetView* scene,
                       ID3D11Texture2D* depth, const av::MapCamera& rendered,
                       const av::MapCamera& target)
 {
     ComPtr<ID3D11Resource> resource;
     scene->GetResource(&resource);
     ComPtr<ID3D11Texture2D> color;
-    if (FAILED(resource.As(&color)) || !depth) return;
+    if (FAILED(resource.As(&color)) || !depth) return fail("Frame Warp is missing color or depth");
     D3D11_TEXTURE2D_DESC desc{}, depth_desc{};
     color->GetDesc(&desc);
     depth->GetDesc(&depth_desc);
     if (desc.SampleDesc.Count != 1 || depth_desc.SampleDesc.Count != 1 ||
-        depth_desc.Width != desc.Width || depth_desc.Height != desc.Height) return;
+        depth_desc.Width != desc.Width || depth_desc.Height != desc.Height) {
+        failed_ = true;
+        return fail(std::format("Frame Warp input mismatch: color {}x{} at {} samples, depth {}x{} at {} samples",
+                                desc.Width, desc.Height, desc.SampleDesc.Count,
+                                depth_desc.Width, depth_desc.Height, depth_desc.SampleDesc.Count));
+    }
     context->OMSetRenderTargets(0, nullptr, nullptr);
     if (!prepare(context, desc)) {
         failed_ = true;
-        return;
+        return false;
     }
     context->CopyResource(depth_.Get(), depth);
 
@@ -149,6 +162,7 @@ void FrameWarp::apply(ID3D11DeviceContext* context, ID3D11RenderTargetView* scen
             av::log(av::LogLevel::info, std::format("Frame Warp active at {}x{}", width_, height_));
         }
     }
+    return !failed_;
 }
 
 }
