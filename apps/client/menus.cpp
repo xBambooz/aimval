@@ -1658,7 +1658,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         ImGui::SameLine();
         if (button("Updates")) {
             dismissed_update.clear();
-            if (!open_updates_notes(running_build_version(av::executable_folder()))) {
+            if (!available_update && !open_updates_notes(running_build_version(av::executable_folder()))) {
                 error("Could not open the AimVal launcher.");
             }
         }

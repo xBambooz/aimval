@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <stdexcept>
 #include <fstream>
 #include <chrono>
@@ -52,7 +53,22 @@ std::wstring widen(std::string_view value)
 
 bool needs_update(std::string_view running, std::string_view channel)
 {
-    return !running.empty() && !channel.empty() && running != channel;
+    if (running.empty() || channel.empty() || running == channel) return false;
+    // Live uses dotted numbers. Dev revisions and local builds have unordered commit IDs.
+    if (running.find_first_not_of("0123456789.") != running.npos ||
+        channel.find_first_not_of("0123456789.") != channel.npos) return true;
+    const auto next = [](std::string_view& version) {
+        unsigned value = 0;
+        const auto part = version.substr(0, version.find('.'));
+        if (!part.empty()) std::from_chars(part.data(), part.data() + part.size(), value);
+        version.remove_prefix(std::min(part.size() + 1, version.size()));
+        return value;
+    };
+    while (!running.empty() || !channel.empty()) {
+        const auto local = next(running), remote = next(channel);
+        if (local != remote) return remote > local;
+    }
+    return false;
 }
 
 bool toast_visible(bool menu_screen, bool modal_open, std::string_view dismissed_version,
@@ -60,28 +76,6 @@ bool toast_visible(bool menu_screen, bool modal_open, std::string_view dismissed
 {
     return menu_screen && !modal_open && available && !available->empty() &&
            *available != dismissed_version;
-}
-
-std::optional<std::string> read_pending_update(const fs::path& path)
-{
-    try {
-        const auto version = av::read_json(path).value("pendingVersion", std::string{});
-        if (version_token(version)) return version;
-    } catch (const std::exception&) {}
-    return std::nullopt;
-}
-
-void write_pending_update(const fs::path& path, std::string_view version)
-{
-    std::error_code error;
-    if (version.empty()) {
-        fs::remove(path, error);
-        return;
-    }
-    fs::create_directories(path.parent_path(), error);
-    if (error) return;
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (output) output << nlohmann::json{{"pendingVersion", version}}.dump();
 }
 
 std::wstring update_launcher_command(const fs::path& root)
@@ -107,15 +101,7 @@ UpdateWatcher::UpdateWatcher(const fs::path& executable_folder)
     : root_(executable_folder.parent_path().parent_path()),
       running_(running_build_version(executable_folder))
 {
-    if (const wchar_t* appdata = _wgetenv(L"APPDATA"); appdata && *appdata)
-        pending_path_ = fs::path(appdata) / L"AimVal" / L"updates.json";
-    if (!running_.empty() && !pending_path_.empty()) {
-        pending_ = read_pending_update(pending_path_);
-        if (pending_ && !needs_update(running_, *pending_)) {
-            pending_.reset();
-            write_pending_update(pending_path_, {});
-        }
-    }
+    // Only advertise a version confirmed for this install and channel during this session.
     const char* test = std::getenv("AIMVAL_TEST_UPDATE_AVAILABLE");
     if (!running_.empty() && !(test && *test)) worker_ = std::thread(&UpdateWatcher::run, this);
 }
@@ -141,12 +127,11 @@ std::optional<std::string> UpdateWatcher::available() const
 void UpdateWatcher::run()
 {
     std::unique_lock lock(mutex_);
-    auto delay = std::chrono::seconds(30);
+    auto delay = std::chrono::seconds(1);
 #ifdef AIMVAL_DISTRIBUTION_TEST
     const wchar_t* test_server = _wgetenv(L"AIMVAL_TEST_UPDATE_SERVER");
     const bool local_test = test_server && std::wstring_view(test_server).starts_with(L"http://127.0.0.1:") &&
         std::wstring_view(test_server).find_first_of(L"?#@") == std::wstring_view::npos;
-    if (local_test) delay = std::chrono::seconds(1);
 #endif
     while (!wake_.wait_for(lock, delay, [this] { return stopped_; })) {
         delay = std::chrono::seconds(600);
@@ -181,7 +166,6 @@ void UpdateWatcher::run()
             const auto found = channels.find(channel);
             if (found != channels.end() && version_token(found->second)) {
                 const auto version = needs_update(running_, found->second) ? found->second : std::string{};
-                if (!pending_path_.empty()) write_pending_update(pending_path_, version);
                 std::lock_guard guard(mutex_);
                 pending_ = version.empty() ? std::nullopt : std::optional<std::string>(version);
             }

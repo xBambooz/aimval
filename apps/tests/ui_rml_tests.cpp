@@ -150,6 +150,22 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     ui.render(1280, 720);
     REQUIRE(listener.actions.size() == 1);
     CHECK(listener.actions.back() == "quick-start");
+    auto* sensitivity = lobby->GetElementById("tb-sens-val");
+    REQUIRE(sensitivity);
+    for (auto* button : {sensitivity->GetPreviousSibling(), sensitivity->GetNextSibling()}) {
+        REQUIRE(button);
+        const auto pos = button->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto point = MAKELPARAM(int(pos.x + button->GetClientWidth() / 2),
+                                      int(pos.y + button->GetClientHeight() / 2));
+        ui.process_message(nullptr, WM_MOUSEMOVE, 0, point);
+        ui.process_message(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, point);
+        ui.process_message(nullptr, WM_LBUTTONUP, 0, point);
+        ui.render(1280, 720);
+        CHECK(listener.actions.back() == "bar-sens");
+        CHECK(button->GetAttribute<double>("step", 0.0) ==
+              doctest::Approx(button == sensitivity->GetPreviousSibling() ? -0.01 : 0.01));
+    }
+    CHECK(listener.actions.size() == 3);
     lobby->Close();
 
     auto* loading = open("ui/screens/loading.rml");

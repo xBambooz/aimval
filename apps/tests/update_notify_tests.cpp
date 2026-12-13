@@ -7,6 +7,10 @@ TEST_CASE("update notification helpers")
     CHECK_FALSE(aimval::needs_update("", "1.0"));
     CHECK_FALSE(aimval::needs_update("1.0", "1.0"));
     CHECK(aimval::needs_update("1.0", "1.1"));
+    CHECK_FALSE(aimval::needs_update("0.1.3", "0.1.2"));
+    CHECK(aimval::needs_update("0.1.9", "0.1.10"));
+    CHECK_FALSE(aimval::needs_update("0.1.10", "0.1.9"));
+    CHECK_FALSE(aimval::needs_update("1.1", "1.1.0"));
     CHECK(aimval::needs_update("1.0-dev.1", "1.0-dev.2"));
     CHECK(aimval::needs_update("1.0+abc", "1.0+def"));
     const std::optional<std::string> version = "1.1";
@@ -18,13 +22,4 @@ TEST_CASE("update notification helpers")
     const auto root = std::filesystem::path(L"C:/AimVal");
     CHECK(aimval::update_launcher_command(root) ==
           L"\"" + (root / L"AimValLauncher.exe").wstring() + L"\" --play");
-}
-
-TEST_CASE("update notification pending file")
-{
-    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "update-notify" / "updates.json";
-    aimval::write_pending_update(path, "1.2+abc");
-    CHECK(aimval::read_pending_update(path) == std::optional<std::string>("1.2+abc"));
-    aimval::write_pending_update(path, "");
-    CHECK_FALSE(aimval::read_pending_update(path));
 }
