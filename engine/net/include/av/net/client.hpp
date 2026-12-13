@@ -139,6 +139,7 @@ private:
     std::array<PacketTime, 256> inputSendTimes_{};
     std::uint64_t newestMeasuredAck_ = 0;
     std::uint64_t leadAdjustedThrough_ = 0;
+    bool trimIdleLead_ = false;
     std::uint64_t positionCorrections_ = 0;
     std::deque<RttSample> rttSamples_;
     std::uint64_t lossBaseline_ = 0;

@@ -204,6 +204,50 @@ TEST_CASE("Duel inputs shed temporary network delay when the next round starts")
     CHECK(clients[1].next_move_tick() == clients[1].latest().tick + 1 + moveRedundancy);
 }
 
+TEST_CASE("Duel spray starts on time after a delay spike in the same fight")
+{
+    DuelFixture fixture;
+    fixture.setups->front().limit = 600;
+    auto& net = fixture.exchange;
+    const auto room = net.create(net.create_request(0, "duels"), 0);
+    const std::array endpoints{UdpEndpoint{10, 9000}, UdpEndpoint{10, 9001}};
+    std::array clients{Client(issue_token(net.secret, room, 1030), predict_placeholder_move),
+                       Client(issue_token(net.secret, room, 1030), predict_placeholder_move)};
+    for (std::size_t i = 0; i < 2; ++i) net.join(clients[i], endpoints[i], 1);
+    std::deque<std::string> delayed;
+    std::vector<Tick> shots;
+    for (Tick tick = 2; tick <= 410; ++tick) {
+        net.rooms.receive(endpoints[1], clients[1].step(tick, {}), tick, 1000, net.send);
+        av::sim::PlayerInput input;
+        input.yaw = 16384; // Fire across the empty map, away from the other player.
+        input.shotCount = tick >= 300 && tick < 380;
+        const auto packet = clients[0].step(tick, input);
+        delayed.push_back(packet);
+        while (delayed.size() > (tick >= 50 && tick < 105 ? 32u : 3u)) {
+            if (!delayed.front().empty())
+                net.rooms.receive(endpoints[0], delayed.front(), tick, 1000, net.send);
+            delayed.pop_front();
+        }
+        net.rooms.step(tick, [&](UdpEndpoint to, std::string_view packet) {
+            auto& client = clients[to == endpoints[1]];
+            client.receive(packet, tick);
+            if (client.latest().duel && client.latest().duel->phase == DuelPhase::loading)
+                client.map_ready(client.latest().duel->loadId);
+        });
+        if (tick == 104) CHECK(clients[0].next_move_tick() >= tick + 32);
+        for (const auto& event : clients[1].take_events(tick))
+            if (std::holds_alternative<ShotEvent>(event.payload)) shots.push_back(tick);
+    }
+    REQUIRE(clients[0].latest().duel);
+    REQUIRE(clients[0].latest().duel->round == 1);
+    REQUIRE(shots.size() >= 6);
+    CHECK(shots.front() <= 310);
+    CHECK(shots.back() < 390);
+    for (std::size_t i = 1; i < shots.size(); ++i) {
+        CHECK(shots[i] - shots[i - 1] <= 14);
+    }
+}
+
 TEST_CASE("Duel movement recovers after a frame stall consumes the network lead")
 {
     DuelFixture fixture;
