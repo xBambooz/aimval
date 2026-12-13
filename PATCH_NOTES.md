@@ -2,6 +2,12 @@
 
 ## Next release
 
+## 0.1.3
+
+- The scoreboard uses smaller labels and larger numbers for match stats.
+- Restarting drills clears old kill effects, movement works with the scoreboard or shop open, and the grass above Ascent Tree supports players again.
+- You can move again after a frame hitch leaves your Duel inputs behind the server.
+
 ## 0.1.2
 
 - Flash drills now show each agent's effects and hide the minimap while you are blinded.
