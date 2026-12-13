@@ -12,6 +12,7 @@
 #include <random>
 #include <span>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -732,4 +733,388 @@ TEST_CASE("Bounded wait pumps posted messages and exits on timeout or signal")
     CHECK(window.closed());
 }
 
+// Ordered subframe input and the buffered path as the canonical reader.
+namespace {
 
+RAWINPUT button_report(USHORT button_flags, LONG dx = 0, LONG dy = 0)
+{
+    auto record = mouse_report(dx, dy);
+    record.data.mouse.usButtonFlags = button_flags;
+    return record;
+}
+
+// Feeds records through the decoder in one call, as one GetRawInputBuffer batch.
+void feed(av::RawInput& input, std::span<const RAWINPUT> records, std::int64_t qpc = 0)
+{
+    input.consume(std::as_bytes(records), static_cast<unsigned>(records.size()), qpc);
+}
+
+constexpr double test_dpc = 0.07 * 0.2;
+
+// Camera yaw and pitch after every motion event up to the first press of the left button.
+struct ClickAim {
+    double yaw{};
+    double pitch{};
+    bool seen{};
+};
+
+ClickAim click_aim(const av::InputSample& sample, double pitch_limit = 89.9)
+{
+    av::ViewAngles view;
+    ClickAim out;
+    for (const auto& event : sample.events) {
+        if (event.kind == av::InputEvent::Kind::motion) {
+            view.apply_counts(event.dx, event.dy, test_dpc, pitch_limit);
+        } else if (event.down && event.key == VK_LBUTTON && !out.seen) {
+            out = {view.yaw, view.pitch, true};
+        }
+    }
+    return out;
+}
+
+}
+
+TEST_CASE("Click aim follows the order of motion and button reports")
+{
+    const std::array reports{mouse_report(100, 0), button_report(RI_MOUSE_LEFT_BUTTON_DOWN),
+                             mouse_report(20, 0)};
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    feed(input, reports, 77);
+    const auto& sample = input.sample();
+    REQUIRE(sample.events.size() == 3);
+    CHECK(sample.events[0].kind == av::InputEvent::Kind::motion);
+    CHECK(sample.events[1].kind == av::InputEvent::Kind::key);
+    CHECK(sample.events[2].kind == av::InputEvent::Kind::motion);
+    CHECK(sample.events[0].sequence < sample.events[1].sequence);
+    CHECK(sample.events[1].sequence < sample.events[2].sequence);
+    // One batch shares one retrieval time. Order comes from the sequence.
+    CHECK(sample.events[0].qpc == 77);
+    CHECK(sample.events[2].qpc == 77);
+    const auto aim = click_aim(sample);
+    REQUIRE(aim.seen);
+    CHECK(aim.yaw == doctest::Approx(-100 * test_dpc).epsilon(1e-12));
+    av::ViewAngles final_view;
+    final_view.apply_look(sample, test_dpc, 89.9);
+    CHECK(final_view.yaw == doctest::Approx(-120 * test_dpc).epsilon(1e-12));
+    CHECK(sample.dx == 120);
+}
+
+TEST_CASE("Click then move and move then click share a final camera but not a click aim")
+{
+    const std::array click_first{button_report(RI_MOUSE_LEFT_BUTTON_DOWN), mouse_report(120, 0)};
+    const std::array move_first{mouse_report(120, 0), button_report(RI_MOUSE_LEFT_BUTTON_DOWN)};
+    av::RawInput a(nullptr), b(nullptr);
+    a.begin_sample();
+    b.begin_sample();
+    feed(a, click_first);
+    feed(b, move_first);
+    const auto first = click_aim(a.sample());
+    const auto second = click_aim(b.sample());
+    CHECK(first.yaw == doctest::Approx(0));
+    CHECK(second.yaw == doctest::Approx(-120 * test_dpc).epsilon(1e-12));
+    av::ViewAngles va, vb;
+    va.apply_look(a.sample(), test_dpc, 89.9);
+    vb.apply_look(b.sample(), test_dpc, 89.9);
+    CHECK(va.yaw == doctest::Approx(vb.yaw).epsilon(1e-12));
+}
+
+TEST_CASE("Repeated presses and releases inside one frame all stay, in order")
+{
+    std::vector<RAWINPUT> reports;
+    for (int i = 0; i < 4; ++i) {
+        reports.push_back(mouse_report(i + 1, 0));
+        reports.push_back(button_report(RI_MOUSE_LEFT_BUTTON_DOWN));
+        reports.push_back(mouse_report(10, 0));
+        reports.push_back(button_report(RI_MOUSE_LEFT_BUTTON_UP));
+    }
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    feed(input, reports);
+    const auto& sample = input.sample();
+    REQUIRE(sample.edges.size() == 8);
+    std::size_t keys = 0;
+    bool expect_down = true;
+    for (const auto& event : sample.events) {
+        if (event.kind != av::InputEvent::Kind::key) continue;
+        CHECK(event.down == expect_down);
+        expect_down = !expect_down;
+        ++keys;
+    }
+    CHECK(keys == 8);
+    CHECK(sample.dx == 4 * 10 + 1 + 2 + 3 + 4);
+}
+
+TEST_CASE("Motion and a button in one report apply the motion first")
+{
+    // A RAWMOUSE report carries counts gathered up to the poll and the button state at the
+    // poll. Windows does not say which came first inside it, so motion goes before buttons.
+    const std::array report{button_report(RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_LEFT_BUTTON_UP, 50, 0)};
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    feed(input, report);
+    const auto& events = input.sample().events;
+    REQUIRE(events.size() == 3);
+    CHECK(events[0].kind == av::InputEvent::Kind::motion);
+    CHECK(events[1].kind == av::InputEvent::Kind::key);
+    CHECK(events[1].down);
+    CHECK_FALSE(events[2].down);
+    CHECK(click_aim(input.sample()).yaw == doctest::Approx(-50 * test_dpc).epsilon(1e-12));
+}
+
+TEST_CASE("Pitch limit then a reversal matches the sequential reference")
+{
+    // Up past the limit, then back. A summed delta would end below the limit instead of at it.
+    const std::array reports{mouse_report(0, -1000), mouse_report(0, 300)};
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    feed(input, reports);
+    // The direction change must not merge the two reports.
+    REQUIRE(input.sample().events.size() == 2);
+    av::ViewAngles ordered;
+    ordered.apply_look(input.sample(), 0.07, 30);
+    av::ViewAngles reference;
+    reference.apply_counts(0, -1000, 0.07, 30);
+    reference.apply_counts(0, 300, 0.07, 30);
+    CHECK(ordered.pitch == doctest::Approx(reference.pitch).epsilon(1e-12));
+    av::ViewAngles summed;
+    summed.apply_counts(0, -700, 0.07, 30);
+    CHECK(ordered.pitch != doctest::Approx(summed.pitch));
+}
+
+TEST_CASE("Ordered replay is the same for any frame and batch split")
+{
+    // 4 kHz for 6 s of signed motion with presses, played through random frame and batch cuts.
+    std::mt19937 random{4242};
+    std::uniform_int_distribution<int> counts{-60, 60};
+    std::uniform_int_distribution<int> press{0, 40};
+    std::vector<RAWINPUT> reports;
+    for (int i = 0; i < 24'000; ++i) {
+        reports.push_back(mouse_report(counts(random), counts(random)));
+        if (press(random) == 0) {
+            reports.push_back(button_report((i / 40) % 2 ? RI_MOUSE_LEFT_BUTTON_UP : RI_MOUSE_LEFT_BUTTON_DOWN));
+        }
+    }
+    const auto run = [&](unsigned seed) {
+        std::mt19937 cut{seed};
+        std::uniform_int_distribution<std::size_t> frame{1, 400};
+        std::uniform_int_distribution<std::size_t> batch{1, 90};
+        av::RawInput input(nullptr);
+        av::ViewAngles view;
+        std::int64_t dx = 0, dy = 0;
+        std::uint64_t last_sequence = 0;
+        bool first = true;
+        std::size_t next = 0;
+        while (next < reports.size()) {
+            input.begin_sample();
+            const std::size_t end = std::min(reports.size(), next + frame(cut));
+            while (next < end) {
+                const std::size_t take = std::min(batch(cut), end - next);
+                feed(input, std::span<const RAWINPUT>(reports).subspan(next, take));
+                next += take;
+            }
+            for (const auto& event : input.sample().events) {
+                if (!first) CHECK(event.sequence > last_sequence);
+                first = false;
+                last_sequence = event.sequence;
+            }
+            view.apply_look(input.sample(), test_dpc, 60);
+            dx += input.sample().dx;
+            dy += input.sample().dy;
+        }
+        return std::tuple{view.yaw, view.pitch, dx, dy};
+    };
+    av::ViewAngles reference;
+    std::int64_t dx = 0, dy = 0;
+    for (const auto& report : reports) {
+        reference.apply_counts(report.data.mouse.lLastX, report.data.mouse.lLastY, test_dpc, 60);
+        dx += report.data.mouse.lLastX;
+        dy += report.data.mouse.lLastY;
+    }
+    for (const unsigned seed : {1u, 2u, 3u}) {
+        const auto [yaw, pitch, got_dx, got_dy] = run(seed);
+        CHECK(got_dx == dx);
+        CHECK(got_dy == dy);
+        CHECK(yaw == doctest::Approx(reference.yaw).epsilon(1e-9));
+        CHECK(pitch == doctest::Approx(reference.pitch).epsilon(1e-9));
+    }
+}
+
+TEST_CASE("Yaw wraps and tiny steps keep their counts")
+{
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    std::vector<RAWINPUT> reports(20'000, mouse_report(1, 0));
+    feed(input, reports);
+    av::ViewAngles view;
+    view.apply_look(input.sample(), 0.07 * 0.01, 89.9);
+    CHECK(view.yaw == doctest::Approx(-20'000 * 0.07 * 0.01).epsilon(1e-12));
+    CHECK(input.sample().dx == 20'000);
+}
+
+TEST_CASE("A frame with more reports than the event cap keeps every count")
+{
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    std::vector<RAWINPUT> reports;
+    std::int64_t dy = 0;
+    for (int i = 0; i < 100'000; ++i) {
+        const int step = i % 2 ? 3 : -2;
+        reports.push_back(mouse_report(1, step));
+        dy += step;
+    }
+    feed(input, reports);
+    CHECK(input.sample().dx == 100'000);
+    CHECK(input.sample().dy == dy);
+    CHECK(input.sample().events.size() <= (1u << 15) + 1);
+    CHECK(input.stats().overflow_merges > 0);
+    CHECK(input.stats().reports == 100'000);
+    std::int64_t event_dx = 0, event_dy = 0;
+    for (const auto& event : input.sample().events) {
+        event_dx += event.dx;
+        event_dy += event.dy;
+    }
+    CHECK(event_dx == input.sample().dx);
+    CHECK(event_dy == input.sample().dy);
+}
+
+TEST_CASE("Report streams from 125 to 8000 Hz deliver each report exactly once")
+{
+    for (const int rate : {125, 500, 1000, 2000, 4000, 8000}) {
+        CAPTURE(rate);
+        const auto stream = make_stream(static_cast<unsigned>(rate) + 9, 4, rate);
+        const auto played = play(stream, true, 12, 0.07 * 0.3);
+        CHECK(played.dx == stream.dx);
+        CHECK(played.dy == stream.dy);
+    }
+}
+
+TEST_CASE("Frame rate does not change the angle from the same reports")
+{
+    const auto stream = make_stream(31, 3, 1000);
+    constexpr double dpc = 0.07 * 0.3;
+    av::ViewAngles reference;
+    for (const auto& report : stream.reports) {
+        reference.apply_counts(report.data.mouse.lLastX, report.data.mouse.lLastY, dpc, 89.9);
+    }
+    for (const int fps : {60, 144, 240, 360, 480, 1000}) {
+        CAPTURE(fps);
+        av::RawInput input(nullptr);
+        av::ViewAngles view;
+        const std::int64_t frame_us = 1'000'000 / fps;
+        std::size_t next = 0;
+        for (std::int64_t end = frame_us; next < stream.reports.size(); end += frame_us) {
+            input.begin_sample();
+            while (next < stream.reports.size() && stream.at_us[next] < end) {
+                feed(input, std::span<const RAWINPUT>(stream.reports).subspan(next, 1));
+                ++next;
+            }
+            view.apply_look(input.sample(), dpc, 89.9);
+        }
+        CHECK(view.yaw == doctest::Approx(reference.yaw).epsilon(1e-9));
+        CHECK(view.pitch == doctest::Approx(reference.pitch).epsilon(1e-9));
+    }
+}
+
+TEST_CASE("Canceling a sample drops its motion events and keeps one release per held key")
+{
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    const std::array first{button_report(RI_MOUSE_LEFT_BUTTON_DOWN, 5, 5)};
+    feed(input, first, 1);
+    input.begin_sample();
+    const std::array second{mouse_report(9, 9), button_report(RI_MOUSE_LEFT_BUTTON_UP)};
+    feed(input, second, 2);
+    input.release_state(3);
+    const auto& sample = input.sample();
+    CHECK(sample.dx == 0);
+    REQUIRE(sample.events.size() == 1);
+    CHECK(sample.events[0].kind == av::InputEvent::Kind::key);
+    CHECK_FALSE(sample.events[0].down);
+    CHECK(sample.edges.size() == 1);
+}
+
+TEST_CASE("Parity mode leaves ordered motion alone and smooth aim collapses it")
+{
+    const std::array reports{mouse_report(40, 0), button_report(RI_MOUSE_LEFT_BUTTON_DOWN),
+                             mouse_report(40, 0)};
+    av::RawInput parity(nullptr);
+    parity.begin_sample();
+    feed(parity, reports, 5);
+    parity.finish_sample();
+    CHECK(parity.sample().events.size() == 3);
+    CHECK(parity.sample().dx == 80);
+    CHECK(parity.stats().api_errors == 0);
+
+    av::RawInput smooth(nullptr);
+    smooth.set_smooth_aim(true);
+    smooth.begin_sample();
+    feed(smooth, reports, 5);
+    smooth.finish_sample();
+    std::size_t motions = 0;
+    std::int64_t event_dx = 0;
+    for (const auto& event : smooth.sample().events) {
+        if (event.kind == av::InputEvent::Kind::motion) {
+            ++motions;
+            event_dx += event.dx;
+        }
+    }
+    CHECK(motions <= 1);
+    CHECK(event_dx == smooth.sample().dx);
+}
+
+TEST_CASE("Late input added in front keeps aggregates and events in step")
+{
+    av::InputSample late;
+    late.dx = 4;
+    late.dy = -2;
+    late.edges.push_back({'E', true, 1});
+    av::InputSample frame;
+    frame.dx = 10;
+    frame.events.push_back({av::InputEvent::Kind::motion, false, 0, 10, 0, 2, 1});
+    frame.prepend(late);
+    CHECK(frame.dx == 14);
+    CHECK(frame.dy == -2);
+    REQUIRE(frame.events.size() == 2);
+    CHECK(frame.events[0].dx == 4);
+    CHECK(frame.events[1].dx == 10);
+    CHECK(frame.edges.size() == 1);
+}
+
+TEST_CASE("Absolute reports are counted and ignored")
+{
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    const std::array reports{mouse_report(30000, 20000, MOUSE_MOVE_ABSOLUTE | MOUSE_VIRTUAL_DESKTOP),
+                             mouse_report(2, 3)};
+    feed(input, reports);
+    CHECK(input.sample().dx == 2);
+    CHECK(input.stats().absolute_ignored == 1);
+    CHECK(input.stats().mouse_reports == 2);
+}
+
+TEST_CASE("Sensitivity maps counts to angles with the documented hipfire factor")
+{
+    // Community-measured VALORANT hipfire yaw: 0.07 degrees per count at sensitivity 1. This is
+    // an external target, not a Riot constant. 1600 DPI at sensitivity 0.2.
+    constexpr double dpi = 1600;
+    constexpr double sensitivity = 0.2;
+    constexpr double degrees_per_count = 0.07 * sensitivity;
+    CHECK(360 * 2.54 / (dpi * degrees_per_count) == doctest::Approx(40.82142857).epsilon(1e-9));
+    av::RawInput input(nullptr);
+    input.begin_sample();
+    const std::vector<RAWINPUT> reports(1000, mouse_report(1, 0));
+    feed(input, reports);
+    av::ViewAngles view;
+    view.apply_look(input.sample(), degrees_per_count, 89.9);
+    CHECK(view.yaw == doctest::Approx(-14.0).epsilon(1e-12));
+    // Counts for a full turn come back to a whole 360 degrees without drift.
+    av::ViewAngles turn;
+    for (int i = 0; i < 100; ++i) turn.apply_counts(7200, 0, 0.05, 89.9);
+    CHECK(std::abs(std::remainder(turn.yaw, 360.0)) < 1e-6 * 100);
+    // Inversion flips pitch only.
+    av::ViewAngles inverted;
+    inverted.apply_counts(10, 10, 0.07, 89.9, 1, true);
+    CHECK(inverted.yaw < 0);
+    CHECK(inverted.pitch > 0);
+}
