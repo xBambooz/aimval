@@ -14,7 +14,7 @@
 #include "av/core/log.hpp"
 
 #include <DirectXCollision.h>
-#include <d3dcompiler.h>
+#include "../shader_bytecode.hpp"
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
@@ -33,11 +33,6 @@ namespace {
 using namespace DirectX;
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
-
-constexpr char shader[] =
-#include "src/sun_shadow_shader.inc"
-#include "agent_shader.inc"
-;
 
 map_detail::Lighting default_lighting()
 {
@@ -86,17 +81,10 @@ void require(HRESULT status, const char* action)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
+ShaderBlob compile(const char* entry, const char* profile)
 {
-    ComPtr<ID3DBlob> code, diagnostics;
-    const auto status = D3DCompile(shader, sizeof(shader) - 1, "Agent shader", nullptr, nullptr,
-                                  entry, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                                  &code, &diagnostics);
-    if (FAILED(status) && diagnostics) {
-        throw std::runtime_error(static_cast<const char*>(diagnostics->GetBufferPointer()));
-    }
-    require(status, "Compile agent shader");
-    return code;
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("agent");
+    return bytecode.get(entry, profile);
 }
 
 ComPtr<ID3D11Buffer> buffer(ID3D11Device* device, unsigned bytes, unsigned flag,

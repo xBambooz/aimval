@@ -21,10 +21,6 @@ using nlohmann::json;
 using Microsoft::WRL::ComPtr;
 using Rgba = std::array<float, 4>;
 
-constexpr const char shader[] =
-#include "crosshair_shader.inc"
-;
-
 constexpr std::array palette{0xffffff, 0x00ff00, 0x7fff00, 0xdfff00,
                             0xffff00, 0x00ffff, 0xff00ff, 0xff0000};
 
@@ -101,9 +97,9 @@ void require(HRESULT status, const char* action)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
+ShaderBlob compile(const char* entry, const char* profile)
 {
-    static ShaderBytecode bytecode(shader, "crosshair");
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("crosshair");
     return bytecode.get(entry, profile);
 }
 
