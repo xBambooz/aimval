@@ -252,7 +252,12 @@ public:
         for (std::size_t i = 0; i < players.size(); ++i) {
             if (players[i].id != 0 && health_[i] > 0 && state_.phase == DuelPhase::fight) {
                 result[i].id = players[i].id;
+                result[i].tick = now_;
                 result[i].pose = players[i].movement;
+                result[i].weapon = std::string(loadouts_[i].weapon().id);
+                const auto& gun = loadouts_[i].gun();
+                result[i].adsAmount = gun.adsAmount;
+                result[i].zoomLevel = gun.zoomLevel;
             }
         }
         return result;
@@ -298,15 +303,22 @@ public:
         sim::ShotTarget actor{1, {}};
         if (target.pose && target.id == players_[other].id && health_[other] > 0) {
             const auto& p = *target.pose;
-            const auto& targetGun = loadouts_[other].gun();
             sim::ActorBody targetBody = body_;
-            targetBody.weapon = std::string(loadouts_[other].weapon().id);
-            if (targetGun.zoomLevel > 0 || targetGun.adsAmount > 0.5) {
-                targetBody.weaponPose = std::string("ads");
+            if (!target.weapon.empty()) {
+                targetBody.weapon = target.weapon;
+                if (target.zoomLevel > 0 || target.adsAmount > 0.5) {
+                    targetBody.weaponPose = std::string("ads");
+                }
+            } else {
+                const auto& targetGun = loadouts_[other].gun();
+                targetBody.weapon = std::string(loadouts_[other].weapon().id);
+                if (targetGun.zoomLevel > 0 || targetGun.adsAmount > 0.5) {
+                    targetBody.weaponPose = std::string("ads");
+                }
             }
             const sim::DrillBodies::PlayerMotion motion{
                 p.position, p.velocity, p.view.yaw, p.crouchAmount, p.grounded,
-                static_cast<double>(now_) * sim::tick_seconds};
+                static_cast<double>(target.tick) * sim::tick_seconds};
             actor.shapes = rules_->bodies.place(
                 targetBody, sim::DrillBodies::player_pose(motion), storage);
             actor.position = p.position;

@@ -64,14 +64,19 @@ Hitboxes HitboxHistory::sample(Tick now, ShotView view, ViewSpan span,
             player.pose.reset();
             continue;
         }
-        player = *a;
+        player = fraction < 0.5 ? *a : *b;
+        player.tick = view.tick;
         if (a->pose && b->pose) {
             auto& pose = *player.pose;
-            pose.position += (b->pose->position - pose.position) * fraction;
-            pose.crouchAmount = std::lerp(pose.crouchAmount, b->pose->crouchAmount, fraction);
-            pose.view.yaw += std::remainder(b->pose->view.yaw - pose.view.yaw,
-                                           2 * std::numbers::pi) * fraction;
+            pose.position = a->pose->position + (b->pose->position - a->pose->position) * fraction;
+            pose.velocity = a->pose->velocity + (b->pose->velocity - a->pose->velocity) * fraction;
+            pose.crouchAmount = std::lerp(a->pose->crouchAmount, b->pose->crouchAmount, fraction);
+            pose.view.yaw = a->pose->view.yaw
+                + std::remainder(b->pose->view.yaw - a->pose->view.yaw, 2 * std::numbers::pi) * fraction;
+            pose.view.pitch = std::lerp(a->pose->view.pitch, b->pose->view.pitch, fraction);
+            pose.grounded = fraction < 0.5 ? a->pose->grounded : b->pose->grounded;
         }
+        player.adsAmount = std::lerp(a->adsAmount, b->adsAmount, fraction);
         for (std::size_t i = 0; i < player.count; ++i) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 player.bounds[i].min[axis] = std::lerp(a->bounds[i].min[axis],
