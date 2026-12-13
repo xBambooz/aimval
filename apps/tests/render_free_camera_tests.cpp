@@ -2,6 +2,7 @@
 
 #include "av/core/json.hpp"
 #include "av/input/raw_input.hpp"
+#include "av/render/map_profiler.hpp"
 
 #include <doctest/doctest.h>
 
@@ -93,4 +94,116 @@ TEST_CASE("free camera shift is faster than walking speed")
     settle(fast, 0, 0);
     fast.step(keys({key_w, key_shift}), 0, 0);
     CHECK(distance(fast.camera().eye, start.eye) > distance(slow.camera().eye, start.eye) * 2);
+}
+
+TEST_CASE("default map pass registry validates and preserves execution order")
+{
+    const auto& registry = av::default_map_pass_registry();
+    CHECK(registry.passes().size() == av::map_pass_count);
+
+    const auto validation = registry.validate(true);
+    INFO([&] {
+        std::string joined;
+        for (const auto& err : validation.errors) {
+            joined += err + "\n";
+        }
+        return joined;
+    }());
+    CHECK(validation.valid);
+
+    for (unsigned i = 0; i < av::map_pass_count; ++i) {
+        const auto pass = static_cast<av::MapPass>(i);
+        const auto* desc = registry.find(pass);
+        REQUIRE(desc != nullptr);
+        CHECK(desc->name == av::map_pass_name(pass));
+    }
+
+    const auto ordered = registry.ordered_passes();
+    REQUIRE(ordered.size() == av::map_pass_count);
+    const std::array<av::MapPass, av::map_pass_count> expected_order{
+        av::MapPass::full_shadow,
+        av::MapPass::cascade0,
+        av::MapPass::cascade1,
+        av::MapPass::cascade2,
+        av::MapPass::ssao_depth,
+        av::MapPass::ssao_ao,
+        av::MapPass::map_draw,
+        av::MapPass::map_sky,
+        av::MapPass::map_prepass,
+        av::MapPass::map_lit,
+        av::MapPass::map_blend,
+        av::MapPass::map_post,
+        av::MapPass::viewmodel,
+        av::MapPass::finish,
+        av::MapPass::ui,
+    };
+    for (std::size_t i = 0; i < expected_order.size(); ++i) {
+        CHECK(ordered[i]->pass == expected_order[i]);
+    }
+
+    CHECK_FALSE(registry.find(av::MapPass::map_draw)->optional);
+    CHECK(registry.find(av::MapPass::full_shadow)->optional);
+    CHECK(registry.find(av::MapPass::ssao_ao)->optional);
+    CHECK_FALSE(registry.find(av::MapPass::finish)->optional);
+    CHECK_FALSE(registry.find(av::MapPass::ui)->optional);
+}
+
+TEST_CASE("map pass registry detects cycles, ordering errors, duplicates and unproduced reads")
+{
+    av::MapPassRegistry missing;
+    missing.add_pass({av::MapPass::map_draw, "map_draw", av::PassScope::map, false, false, {}, 0});
+    CHECK_FALSE(missing.validate(true).valid);
+    CHECK(missing.validate(false).valid);
+
+    av::MapPassRegistry duplicate;
+    duplicate.add_pass({av::MapPass::map_draw, "map_draw", av::PassScope::map, false, false, {}, 0});
+    duplicate.add_pass({av::MapPass::map_draw, "map_draw", av::PassScope::map, false, false, {}, 1});
+    CHECK_FALSE(duplicate.validate(false).valid);
+
+    av::MapPassRegistry cycle;
+    cycle.add_pass({av::MapPass::ssao_depth, "ssao_depth", av::PassScope::map, true, false, {}, 0,
+                    {}, {{av::MapPass::ssao_ao, true}}});
+    cycle.add_pass({av::MapPass::ssao_ao, "ssao_ao", av::PassScope::map, true, false, {}, 1,
+                    {}, {{av::MapPass::ssao_depth, true}}});
+    CHECK_FALSE(cycle.validate(false).valid);
+
+    av::MapPassRegistry bad_resource;
+    bad_resource.add_pass({av::MapPass::ssao_ao, "ssao_ao", av::PassScope::map, true, false, {}, 0,
+                           {{av::PassResource::ssao_depth, av::PassAccess::read},
+                            {av::PassResource::ssao_occlusion, av::PassAccess::write}},
+                           {}});
+    CHECK_FALSE(bad_resource.validate(false).valid);
+}
+
+TEST_CASE("map pass registry validates runtime pass samples")
+{
+    const auto& registry = av::default_map_pass_registry();
+
+    av::MapPassSample minimal{};
+    minimal.pass_ms.fill(-1.0f);
+    minimal.pass_ms[static_cast<unsigned>(av::MapPass::map_draw)] = 1.2f;
+    CHECK(registry.validate_sample(minimal, false, false).valid);
+    CHECK_FALSE(registry.validate_sample(minimal, true, false).valid);
+    CHECK_FALSE(registry.validate_sample(minimal, false, true).valid);
+
+    av::MapPassSample detail_and_client = minimal;
+    detail_and_client.pass_ms[static_cast<unsigned>(av::MapPass::map_lit)] = 0.7f;
+    detail_and_client.pass_ms[static_cast<unsigned>(av::MapPass::map_blend)] = 0.2f;
+    detail_and_client.pass_ms[static_cast<unsigned>(av::MapPass::finish)] = 0.3f;
+    detail_and_client.pass_ms[static_cast<unsigned>(av::MapPass::ui)] = 0.4f;
+    CHECK(registry.validate_sample(detail_and_client, true, true).valid);
+
+    av::MapPassSample bad_ssao = minimal;
+    bad_ssao.pass_ms[static_cast<unsigned>(av::MapPass::ssao_ao)] = 0.5f;
+    CHECK_FALSE(registry.validate_sample(bad_ssao, false, false).valid);
+
+    av::MapPassSample detail_while_disabled = minimal;
+    detail_while_disabled.pass_ms[static_cast<unsigned>(av::MapPass::map_sky)] = 0.1f;
+    CHECK_FALSE(registry.validate_sample(detail_while_disabled, false, false).valid);
+
+    av::MapPassSample orphan_child{};
+    orphan_child.pass_ms.fill(-1.0f);
+    orphan_child.pass_ms[static_cast<unsigned>(av::MapPass::map_lit)] = 0.7f;
+    orphan_child.pass_ms[static_cast<unsigned>(av::MapPass::map_blend)] = 0.2f;
+    CHECK_FALSE(registry.validate_sample(orphan_child, true, false).valid);
 }
