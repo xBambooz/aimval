@@ -57,6 +57,7 @@ struct ActorConstants {
     glm::vec4 outline_rgb;
     glm::vec4 team_tint;
     glm::vec4 contact;
+    glm::vec4 face_options{};
 };
 
 struct Model {
@@ -818,11 +819,11 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                 if (local_face) {
                     d.actor.bones[0] = joints[d.rig.head()] * *model.head_effect * face_local_transform(fc);
                     d.actor.outline_rgb = {spec.color_a, spec.pixel_blue};
-                    d.actor.team_tint = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, d.face_pixel_mask ? 1.f : 0.f};
+                    d.actor.face_options = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, d.face_pixel_mask ? 1.f : 0.f};
                     d.actor.contact = {spec.color_b, 0};
                 } else {
                     d.actor.outline_rgb = {0, 0, 0, 0};
-                    d.actor.team_tint = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, 0};
+                    d.actor.face_options = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, 0};
                     d.actor.contact = {};
                 }
                 context->UpdateSubresource(d.actor_cb.Get(), 0, nullptr, &d.actor, 0, 0);
