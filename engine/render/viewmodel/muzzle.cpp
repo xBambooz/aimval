@@ -633,10 +633,6 @@ Emitter read_emitter(const json& e, const Material* material, const json& meshes
     return out;
 }
 
-constexpr char shader[] =
-#include "muzzle_shader.inc"
-;
-
 ComPtr<ID3D11BlendState> blend(ID3D11Device* device, D3D11_BLEND source, D3D11_BLEND destination,
                               D3D11_BLEND source_alpha, D3D11_BLEND destination_alpha)
 {
@@ -703,7 +699,7 @@ struct MuzzleFlash::Impl {
 void MuzzleFlash::Impl::prepare_gpu()
 {
     auto* gpu = device.Get();
-    static ShaderBytecode bytecode(shader, "muzzle");
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("muzzle");
     const auto vs = bytecode.get("particle_vs", "vs_5_0");
     const auto ps = bytecode.get("particle_ps", "ps_5_0");
     const auto screen = bytecode.get("screen_vs", "vs_5_0");

@@ -16,7 +16,7 @@
 #include "shadow_cascades.hpp"
 #include "ssao_targets.hpp"
 
-#include <d3dcompiler.h>
+#include "shader_bytecode.hpp"
 
 #include "av/render/ab_switch.hpp"
 
@@ -40,12 +40,6 @@ using namespace map_detail;
 using Float3 = std::array<float, 3>;
 using Float4 = std::array<float, 4>;
 
-constexpr const char* shader =
-#include "agents/ground_shadow_shader.inc"
-#include "ssao_shader.inc"
-#include "sun_shadow_shader.inc"
-#include "map_shader.inc"
-    ;
 constexpr DXGI_FORMAT color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT depth_format = DXGI_FORMAT_D32_FLOAT;
 // Batches smaller than this half diagonal in metres are always drawn, see the PVS note below.
@@ -59,17 +53,10 @@ void require(HRESULT result, const char* operation)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* model)
+ShaderBlob compile(const char* entry, const char* model)
 {
-    ComPtr<ID3DBlob> bytecode;
-    ComPtr<ID3DBlob> errors;
-    if (FAILED(D3DCompile(shader, std::char_traits<char>::length(shader), "map_shader.inc",
-                          nullptr, nullptr, entry, model, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                          &bytecode, &errors))) {
-        throw std::runtime_error(std::string(entry) + ": " +
-            (errors ? static_cast<const char*>(errors->GetBufferPointer()) : "compile failed"));
-    }
-    return bytecode;
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("static_map");
+    return bytecode.get(entry, model);
 }
 
 ComPtr<ID3D11Buffer> make_buffer(ID3D11Device* device, UINT kind, std::size_t size,

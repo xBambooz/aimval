@@ -44,10 +44,6 @@ using Microsoft::WRL::ComPtr;
 using nlohmann::json;
 using namespace vm;
 
-constexpr const char shader[] =
-#include "shader.inc"
-;
-
 struct Vertex {
     glm::vec3 position;
     glm::vec3 normal;
@@ -134,9 +130,9 @@ void require(HRESULT status, const char* action)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
+ShaderBlob compile(const char* entry, const char* profile)
 {
-    static ShaderBytecode bytecode(shader, "viewmodel");
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("viewmodel");
     return bytecode.get(entry, profile);
 }
 
