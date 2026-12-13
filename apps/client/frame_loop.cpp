@@ -172,6 +172,7 @@ glm::vec3 drop_dead_to_ground(const av::sim::ProjectileWorld* world, glm::vec3 p
 nlohmann::json run(Options options, const Settings& settings,
                    const nlohmann::json& binds)
 {
+    AV_TRACY_SET_THREAD_NAME("Main");
     const auto exit_keys = binds.at("exit").get<std::vector<unsigned>>();
     auto cap = options.cap_fps.value_or(options.perf_idle ? 0U
         : options.smoke ? settings.smoke_cap_fps
@@ -427,6 +428,7 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
             stage_tracker.set(RenderStage::wait_latency, frame.id);
+            AV_TRACY_ZONE("Render::wait_for_frame");
             renderer.wait_for_frame();
         }
         const bool match_overlay_visible = menus && menus->match_overlay_visible();
@@ -450,11 +452,15 @@ nlohmann::json run(Options options, const Settings& settings,
         const bool menu_over = match_overlay_visible || buy_menu_visible || frame.combat_report;
         renderer.set_width_scale(shaped && !menu_over ? applied_hud_stretch(screen) : 1.);
         stage_tracker.set(RenderStage::resize, frame.id);
-        if (!renderer.resize()) {
-            return;
+        {
+            AV_TRACY_ZONE("Render::resize");
+            if (!renderer.resize()) {
+                return;
+            }
         }
         // Do not reveal the map until the server has every player's map-ready acknowledgement.
         if (online && menus && !frame.room_ready) {
+            AV_TRACY_ZONE("Render::connecting_ui");
             stage_tracker.set(RenderStage::ui, frame.id);
             menus->draw_connecting(renderer);
             return;
@@ -462,6 +468,8 @@ nlohmann::json run(Options options, const Settings& settings,
         stage_tracker.set(RenderStage::render, frame.id);
         marker(frame, FrameStep::render_submit_start, LatencyMarker::render_submit_start);
         frame.trace.record(FrameStep::render);
+        {
+            AV_TRACY_ZONE("Render::frame");
         const bool profile_gpu = map &&
             (options.profile_passes || (menus && menus->settings().profile_passes));
         if (profile_gpu && !pass_profiler) {
@@ -523,21 +531,24 @@ nlohmann::json run(Options options, const Settings& settings,
         scene.reset(renderer.device(), layout.scene_width, layout.scene_height, video.samples, aa == 1);
         video.samples = 1;
         const av::agents::GroundShadows* agent_shadows = nullptr;
-        if (drill_draw) {
-            agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
-                options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
-        }
-        if (drill_draw) {
-            drill_draw->set_blood_anchors(frame.blood_anchors);
-        }
-        std::optional<std::array<float, 3>> muzzle_view;
-        if (frame.viewmodel && frame.hud.scope == 0) {
-            frame.viewmodel->prepare(frame.weapon);
-            muzzle_view = frame.viewmodel->muzzle_view_position();
-        }
-        if (drill_draw && !frame.tracers.empty()) {
-            drill_draw->resolve_tracers(frame.tracers, frame.map_camera,
-                                        frame.weapon.fov_horizontal, muzzle_view);
+        {
+            AV_TRACY_ZONE("Render::prepare");
+            if (drill_draw) {
+                agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
+                    options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
+            }
+            if (drill_draw) {
+                drill_draw->set_blood_anchors(frame.blood_anchors);
+            }
+            std::optional<std::array<float, 3>> muzzle_view;
+            if (frame.viewmodel && frame.hud.scope == 0) {
+                frame.viewmodel->prepare(frame.weapon);
+                muzzle_view = frame.viewmodel->muzzle_view_position();
+            }
+            if (drill_draw && !frame.tracers.empty()) {
+                drill_draw->resolve_tracers(frame.tracers, frame.map_camera,
+                                            frame.weapon.fov_horizontal, muzzle_view);
+            }
         }
         if (drill && drill_draw && !agent_world_fx_tried) {
             agent_world_fx_tried = true;
@@ -579,30 +590,33 @@ nlohmann::json run(Options options, const Settings& settings,
                                      &frame.special);
             }
         };
-        if (map) {
-            map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
-                                   layout.scene_height, frame.map_camera, map_environment,
-                                   video, options.pvs && video.map_culling, -1,
-                                   drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
-                                   agent_shadows, pass_profiler.get());
-        } else if (drill_draw) {
-            renderer.clear(background);
-            renderer.context()->ClearRenderTargetView(scene.target(), background);
-            draw_shapes(scene.target(), nullptr, layout.scene_width, layout.scene_height);
-        } else {
-            renderer.clear(background);
-            renderer.context()->ClearRenderTargetView(scene.target(), background);
-            renderer.draw_reference(frame.yaw, frame.pitch, settings.fov_16_9, scene.target(),
-                                    layout.scene_width, layout.scene_height);
-        }
-        // Flash particles before the gun, skipping the ones behind walls (web Lm.apply).
-        if (drill && drill_draw && frame.flash_rules && !frame.flash_throws.empty()) {
-            drill_draw->draw_flash_particles(
-                renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
-                frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
-                frame.nearsight, [&](av::sim::Vec3 from, av::sim::Vec3 to) {
-                    return drill->flash_blocked(from, to);
-                });
+        {
+            AV_TRACY_ZONE("Render::scene");
+            if (map) {
+                map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
+                                       layout.scene_height, frame.map_camera, map_environment,
+                                       video, options.pvs && video.map_culling, -1,
+                                       drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
+                                       agent_shadows, pass_profiler.get());
+            } else if (drill_draw) {
+                renderer.clear(background);
+                renderer.context()->ClearRenderTargetView(scene.target(), background);
+                draw_shapes(scene.target(), nullptr, layout.scene_width, layout.scene_height);
+            } else {
+                renderer.clear(background);
+                renderer.context()->ClearRenderTargetView(scene.target(), background);
+                renderer.draw_reference(frame.yaw, frame.pitch, settings.fov_16_9, scene.target(),
+                                        layout.scene_width, layout.scene_height);
+            }
+            // Flash particles before the gun, skipping the ones behind walls (web Lm.apply).
+            if (drill && drill_draw && frame.flash_rules && !frame.flash_throws.empty()) {
+                drill_draw->draw_flash_particles(
+                    renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
+                    frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
+                    frame.nearsight, [&](av::sim::Vec3 from, av::sim::Vec3 to) {
+                        return drill->flash_blocked(from, to);
+                    });
+            }
         }
 #ifdef AIMVAL_FRAME_WARP
         if (benchmark_warp) {
@@ -635,6 +649,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
 #endif
         if (frame.viewmodel && frame.hud.scope == 0) {
+            AV_TRACY_ZONE("Render::viewmodel");
             gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
             weapon.world_camera = frame.map_camera;
@@ -647,13 +662,15 @@ nlohmann::json run(Options options, const Settings& settings,
                                   layout.scene_height, weapon);
             gpu_pass_end();
         }
-        gpu_pass(av::MapPass::finish);
         // Black bars: the world and the HUD draw into the game frame only, which is then
         // placed between the bars; the window keeps the menus and the performance counter.
         const bool barred = game_frame.Width < float(renderer.width()) ||
                             game_frame.Height < float(renderer.height());
         ID3D11RenderTargetView* hud_target = renderer.target();
         unsigned hud_w = renderer.width(), hud_h = renderer.height();
+        {
+            AV_TRACY_ZONE("Render::finish");
+            gpu_pass(av::MapPass::finish);
         if (barred) {
             const auto fw = static_cast<UINT>(game_frame.Width);
             const auto fh = static_cast<UINT>(game_frame.Height);
@@ -674,9 +691,12 @@ nlohmann::json run(Options options, const Settings& settings,
             hud_w = fw;
             hud_h = fh;
         }
-        scene.finish(renderer.context(), hud_target, frame.fade);
-        gpu_pass_end();
-        gpu_pass(av::MapPass::ui);
+            scene.finish(renderer.context(), hud_target, frame.fade);
+            gpu_pass_end();
+        }
+        {
+            AV_TRACY_ZONE("Render::ui");
+            gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
         // Whiteout covers the scene and viewmodel. The HUD stays legible above it.
         if (drill_draw && frame.flash_rules && !frame.combat_report && frame.fade == 0 &&
@@ -725,10 +745,11 @@ nlohmann::json run(Options options, const Settings& settings,
         overlay.draw(renderer, latency, results.last_frame_ms, frame.dx, frame.dy,
                      frame.network_stats, frame.damage_angle, frame_meter,
                      frame.ingame_hud.active, pass_profiler ? &live_pass_timings : nullptr);
-        if (match_overlay_visible) {
-            menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
-        } else if (buy_menu_visible) {
-            menus->draw_buy_menu(renderer, settings.fov_16_9, latency.available());
+            if (match_overlay_visible) {
+                menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
+            } else if (buy_menu_visible) {
+                menus->draw_buy_menu(renderer, settings.fov_16_9, latency.available());
+            }
         }
         if (options.death_shot && !death_captured && frame.death_age) {
             if (std::getenv("AIMVAL_TEST_DEATH_SEQ")) {
@@ -856,6 +877,7 @@ nlohmann::json run(Options options, const Settings& settings,
             pass_profiler->collect(renderer.context(), false);
             if (results.frames % 30 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
         }
+        } // Render::frame
         marker(frame, FrameStep::render_submit_end, LatencyMarker::render_submit_end);
         marker(frame, FrameStep::present_start, LatencyMarker::present_start);
         frame.trace.record(FrameStep::present);
@@ -869,7 +891,11 @@ nlohmann::json run(Options options, const Settings& settings,
             }
         }
 #endif
-        const bool visible = renderer.present(options.vsync);
+        bool visible = false;
+        {
+            AV_TRACY_ZONE("Render::present");
+            visible = renderer.present(options.vsync);
+        }
         stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
         if (visible && !frame.room_status.empty()) {
@@ -944,6 +970,9 @@ nlohmann::json run(Options options, const Settings& settings,
                     Sleep(250);
                 }
             }
+        }
+        if (options.threaded) {
+            AV_TRACY_FRAME_MARK_NAMED("Render");
         }
     };
 
@@ -2250,10 +2279,14 @@ nlohmann::json run(Options options, const Settings& settings,
                 continue;
             }
         } else if (!pace_online && !minimized) {
+            AV_TRACY_ZONE("Main::wait_for_frame");
             renderer.wait_for_frame();
         }
         frame.trace.record(FrameStep::sleep);
-        latency.sleep();
+        {
+            AV_TRACY_ZONE("Latency::sleep");
+            latency.sleep();
+        }
         if (render_thread && !pace_online) {
             render_thread->begin(id);
         }
@@ -2262,8 +2295,11 @@ nlohmann::json run(Options options, const Settings& settings,
         if (warp_benchmark) frame.benchmark_sim_start_ns = av::monotonic_ns();
 #endif
         frame.trace.record(FrameStep::pump_messages);
-        if (!window.pump_messages()) {
-            break;
+        {
+            AV_TRACY_ZONE("Window::pump_messages");
+            if (!window.pump_messages()) {
+                break;
+            }
         }
         // The window pump leaves WM_INPUT queued, so the drain below is the first read of this
         // frame's mouse reports. Reflex INPUT_SAMPLE belongs just ahead of that read.
@@ -2271,14 +2307,16 @@ nlohmann::json run(Options options, const Settings& settings,
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
         input.set_standard_retrieval(standard_raw_input);
+        av::InputSample raw;
+        {
+            AV_TRACY_ZONE("Input::drain");
+            raw = input.drain(options.capture && !ui_overlay);
+        }
 #ifdef AIMVAL_FRAME_WARP
-        auto raw = input.drain(options.capture && !ui_overlay);
         if (options.capture && window.focused() && !ui_overlay) {
             raw.prepend(late_input);
         }
         late_input = {};
-#else
-        const auto& raw = input.drain(options.capture && !ui_overlay);
 #endif
         av::InputSample switch_sample;
         if (options.switch_test && drill && switch_stage < switch_stages.size()) {
@@ -2675,6 +2713,8 @@ nlohmann::json run(Options options, const Settings& settings,
         frame.trace.record(FrameStep::advance);
         bool fired = false;
         std::optional<SessionPresentation> presentation;
+        {
+            AV_TRACY_ZONE("Sim::frame");
         const bool left_handed = options.weapon_view.left_handed ||
             (menus ? menus->settings().left_handed
                    : options.player && options.player->left_handed);
@@ -2691,7 +2731,10 @@ nlohmann::json run(Options options, const Settings& settings,
                     ? av::sim::tick_seconds
                     : fast_test ? .1
                     : std::min(.1, static_cast<double>(now - previous_frame_time) / 1e9);
-                drill->advance(elapsed, audio ? &*audio : nullptr);
+                {
+                    AV_TRACY_ZONE("Drill::advance");
+                    drill->advance(elapsed, audio ? &*audio : nullptr);
+                }
                 log_inspect_test(drill->weapon_view(), drill->active_weapon());
                 fired = drill->fired();
                 if (options.switch_test && previous_slot != drill->active_slot()) {
@@ -2832,12 +2875,15 @@ nlohmann::json run(Options options, const Settings& settings,
             // Reset held combat keys once before accepting movement under the overlay.
             const bool allow_input = movement_overlay ? was_overlay
                 : restore_movement || (options.capture && window.focused() && !suppress_game_input);
-            fired = online->step(movement_overlay || restore_movement ? movement : game_input,
-                menus->settings(), settings,
-                frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, allow_input ||
-                    inspect_test_active || !melee_test_sample.edges.empty(),
-                audio ? &*audio : nullptr);
+            {
+                AV_TRACY_ZONE("Online::step");
+                fired = online->step(movement_overlay || restore_movement ? movement : game_input,
+                    menus->settings(), settings,
+                    frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
+                    seen, allow_input ||
+                        inspect_test_active || !melee_test_sample.edges.empty(),
+                    audio ? &*audio : nullptr);
+            }
             log_inspect_test(online->weapon_view(), online->start_weapon());
             frame.drill_seconds = online->seconds();
             frame.agent_seconds = online->render_seconds(online->alpha());
@@ -3608,6 +3654,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 agent ? agent->position.z : 0.f);
         }
         if (walking && frame_dump && dumped_frames < 600) frame.dump_index = dumped_frames++;
+        } // Sim::frame
         frame.trace.record(FrameStep::fire);
         if (fired) {
             marker(frame, FrameStep::trigger_flash, LatencyMarker::trigger_flash);
@@ -3628,6 +3675,7 @@ nlohmann::json run(Options options, const Settings& settings,
         } else {
             draw(frame);
         }
+        AV_TRACY_FRAME_MARK();
         ++id;
         if (death_captured && !options.play_test) break;
         if (presentation && presentation->result && presentation->result->stats.complete &&
