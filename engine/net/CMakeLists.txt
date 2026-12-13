@@ -38,11 +38,12 @@ endif()
 file(GLOB_RECURSE av_net_codec_sources CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/rust/av_net_codec/src/*.rs"
     "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml"
+    "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.lock"
     "${PROJECT_SOURCE_DIR}/rust/av_net_codec/include/av_net_codec.h"
 )
 add_custom_command(
     OUTPUT "${av_net_codec_lib}"
-    COMMAND "${CARGO_EXECUTABLE}" build --manifest-path "${av_net_codec_manifest}" ${av_net_codec_cargo_flags}
+    COMMAND "${CARGO_EXECUTABLE}" build --locked --target-dir "${av_net_codec_target_dir}" --manifest-path "${av_net_codec_manifest}" ${av_net_codec_cargo_flags}
     DEPENDS ${av_net_codec_sources}
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust/av_net_codec"
     COMMENT "Building Rust av_net_codec (${av_net_codec_profile})"
@@ -70,12 +71,14 @@ target_sources(av_net PRIVATE
     src/simulation.cpp
     src/smokes.cpp
     src/snapshots.cpp
-    src/transport.cpp
-    src/udp_socket.cpp
 )
-target_link_libraries(av_net PUBLIC av_sim PRIVATE OpenSSL::Crypto av_net_codec)
+# Transport compiles without simulation headers. Replication and rooms share game rules.
+add_library(av_transport STATIC src/transport.cpp src/udp_socket.cpp)
+target_include_directories(av_transport PUBLIC include PRIVATE "${PROJECT_SOURCE_DIR}/rust/av_net_codec/include")
+target_link_libraries(av_transport PRIVATE OpenSSL::Crypto av_net_codec)
+target_link_libraries(av_net PUBLIC av_transport av_sim PRIVATE OpenSSL::Crypto av_net_codec)
 if(WIN32)
-    target_link_libraries(av_net PRIVATE ws2_32 bcrypt userenv ntdll synchronization)
+    target_link_libraries(av_transport PRIVATE ws2_32 bcrypt userenv ntdll synchronization)
 else()
-    target_link_libraries(av_net PRIVATE pthread dl m)
+    target_link_libraries(av_transport PRIVATE pthread dl m)
 endif()

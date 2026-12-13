@@ -174,7 +174,7 @@ if(NOT AIMVAL_HEADLESS)
     )
     add_custom_command(
         OUTPUT "${AV_PACK_RUST_LIB}"
-        COMMAND "${CARGO_EXECUTABLE}" build --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack ${AV_RUST_CARGO_FLAGS}
+        COMMAND "${CARGO_EXECUTABLE}" build --locked --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack ${AV_RUST_CARGO_FLAGS}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         DEPENDS ${AV_PACK_RUST_SOURCES}
         COMMENT "Building Rust static library av_pack (${AV_RUST_PROFILE})"
