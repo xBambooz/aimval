@@ -26,6 +26,12 @@
 
 namespace aimval {
 
+struct ShieldBot {
+    std::uint32_t id;
+    av::sim::Vec3 position;
+    bool isoShield;
+};
+
 class AgentWorldFx {
 public:
     AgentWorldFx(ID3D11Device*, const std::filesystem::path& root);
@@ -33,7 +39,7 @@ public:
     void draw(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
               unsigned width, unsigned height, const av::MapCamera&, double seconds,
               std::int64_t tick, const av::sim::AbilityState&,
-              std::span<const av::sim::DrillBot> bots,
+              std::span<const ShieldBot> bots,
               const av::sim::DrillSpecialView* special = nullptr);
     void reset();
 
@@ -139,10 +145,10 @@ private:
                     unsigned width, unsigned height, double seconds, std::int64_t tick,
                     const av::sim::AbilityState&);
     void draw_bot_shields(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&, double seconds,
-                          std::span<const av::sim::DrillBot> bots);
+                          std::span<const ShieldBot> bots);
     void draw_iso(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
                   unsigned width, unsigned height, double seconds, std::int64_t tick,
-                  const av::sim::AbilityState&, std::span<const av::sim::DrillBot> bots);
+                  const av::sim::AbilityState&);
     void draw_raze(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
                    double seconds, std::int64_t tick, const av::sim::AbilityState&);
     // Counter Raze drill: the enemy Raze's Showstopper rocket from the special view.
