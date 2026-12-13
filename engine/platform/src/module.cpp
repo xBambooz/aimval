@@ -55,6 +55,9 @@ MONITORINFO get_monitor(std::optional<unsigned> index)
 bool pump_posted_non_raw_input()
 {
     MSG message{};
+    // Filtered peeks alone leave Windows' hung-window timer running after Alt+Tab.
+    // Acknowledge the whole queue without removing buffered mouse reports.
+    PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
     // Leave WM_INPUT in the queue for the buffered read.
     while (PeekMessageW(&message, nullptr, 0, WM_INPUT - 1, PM_REMOVE) ||
            PeekMessageW(&message, nullptr, WM_INPUT + 1, 0xffff, PM_REMOVE)) {
