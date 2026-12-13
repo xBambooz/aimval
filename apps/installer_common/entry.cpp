@@ -288,7 +288,7 @@ void uninstall(const Options& options) {
     for (const auto* name : {L"versions", L"content", L"downloads", L"AimValLauncher.exe",
          L"AimValLauncher.old.exe", L"AimValLauncher.new.exe", L"launcher.json",
          L"dev-access.json", L"current.json", L".aimval-install", L".skip-dev-play-check",
-         L"manifest.partial", L"played.json", L"logs"}) {
+         L".skip-live-play-check", L"notes", L"manifest.partial", L"played.json", L"logs"}) {
         fs::remove_all(root / name);
     }
     if (options.test) return;

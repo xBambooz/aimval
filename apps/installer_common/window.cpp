@@ -6,6 +6,8 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <objidl.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 #include "theme.hpp"
 
 #include <algorithm>
@@ -27,7 +29,7 @@ namespace av::installer {
 namespace {
 constexpr UINT refresh = WM_APP + 1;
 constexpr UINT complete = WM_APP + 2;
-enum Id { channel = 101, primary, repair, folder, key, desktop, notes, version, status, dev_check };
+enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play };
 constexpr wchar_t notes_class[] = L"AimValNotes";
 
 struct Result {
@@ -408,7 +410,7 @@ struct Window {
     bool setup;
     std::string_view verification_key;
     HWND hwnd{};
-    HWND controls[dev_check - channel + 1]{};
+    HWND controls[check_on_play - channel + 1]{};
     HFONT body{}, heading{};
     HBRUSH panel{CreateSolidBrush(theme::panel)};
     HBRUSH raised{CreateSolidBrush(theme::raised)};
@@ -424,7 +426,7 @@ struct Window {
     bool error{};
     bool pending_join{};
     bool shortcut{true};
-    bool dev_play_check{true};
+    bool play_check{true};
     HFONT strong{};
     // Patch notes view: scroll offset in pixels and scrollbar thumb interaction.
     int notes_scroll{};
@@ -484,25 +486,57 @@ struct Window {
             SelectObject(dc, previous);
             ReleaseDC(hwnd, dc);
             const int inset = (px(field_height) - metrics.tmHeight) / 2;
-            MoveWindow(control(folder), px(35), px(folder_top) + inset, px(460),
+            MoveWindow(control(folder), px(35), px(folder_top) + inset, px(340),
                        metrics.tmHeight, TRUE);
+            place(browse, 398, folder_top, 108, field_height);
             place(desktop, 24, 145, 156, 34);
             place(primary, 374, 270, 132, 38);
         } else {
             place(version, 230, 102, 276, 20);
             place(notes, 24, 102 + label_to_panel, 482, 252 - 102 - label_to_panel);
-            place(dev_check, 24, 270, 218, 38);
+            place(check_on_play, 24, 270, 218, 38);
             place(repair, 254, 270, 108, 38);
             place(primary, 374, 270, 132, 38);
         }
         InvalidateRect(hwnd, nullptr, TRUE);
     }
 
+    std::filesystem::path play_marker() const {
+        return options.root / (options.channel == "dev" ? L".skip-dev-play-check" : L".skip-live-play-check");
+    }
+
+    void load_play_check() {
+        std::error_code error_code;
+        play_check = !std::filesystem::exists(play_marker(), error_code);
+        InvalidateRect(control(check_on_play), nullptr, FALSE);
+    }
+
+    void choose_folder() {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IFileOpenDialog> dialog;
+        ComPtr<IShellItem> selected;
+        PWSTR path{};
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&dialog))) &&
+            SUCCEEDED(dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST))) {
+            dialog->SetTitle(L"Choose an AimVal install folder");
+            const auto result = dialog->Show(hwnd);
+            if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+            if (SUCCEEDED(result) && SUCCEEDED(dialog->GetResult(&selected)) &&
+                SUCCEEDED(selected->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                SetWindowTextW(control(folder), path);
+                CoTaskMemFree(path);
+                return;
+            }
+        }
+        SetWindowTextW(control(status), L"Could not open the folder picker. Enter a path instead.");
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
     void display() {
         const auto state = installed(options);
         if (!setup) {
-            ShowWindow(control(dev_check), options.channel == "dev" ?
-                SW_SHOWNOACTIVATE : SW_HIDE);
+            load_play_check();
             auto shown = state.version;
             auto message_text = state.notes;
             if (options.notes_requested) {
@@ -610,6 +644,7 @@ struct Window {
         SendMessageW(control(channel), CB_ADDSTRING, 0, LPARAM(L"Dev"));
         SendMessageW(control(channel), CB_SETCURSEL, options.channel == "dev", 0);
         if (setup) {
+            add(browse, L"BUTTON", L"Browse...", WS_TABSTOP | BS_OWNERDRAW);
             add(folder, L"EDIT", options.root.c_str(), WS_TABSTOP | ES_AUTOHSCROLL);
             add(desktop, L"BUTTON", L"Desktop shortcut", WS_TABSTOP | BS_OWNERDRAW);
         } else {
@@ -617,8 +652,7 @@ struct Window {
             add(notes, notes_class, L"", WS_TABSTOP);
             SetWindowLongPtrW(control(notes), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             add(repair, L"BUTTON", L"Repair", WS_TABSTOP | BS_OWNERDRAW);
-            add(dev_check, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_OWNERDRAW);
-            dev_play_check = !std::filesystem::exists(options.root / L".skip-dev-play-check");
+            add(check_on_play, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_OWNERDRAW);
         }
         add(primary, L"BUTTON", setup ? L"Install" : L"Play", WS_TABSTOP | BS_OWNERDRAW);
         add(status, L"STATIC", L"", SS_NOPREFIX);
@@ -737,7 +771,9 @@ struct Window {
         if (setup && !options.test) {
             const auto path = value(control(folder));
             if (path.empty() || !std::filesystem::path(path).is_absolute()) {
+                error = true;
                 SetWindowTextW(control(status), L"Enter an absolute path for the install folder.");
+                InvalidateRect(hwnd, nullptr, FALSE);
                 return;
             }
             options.root = std::filesystem::path(path).lexically_normal();
@@ -748,7 +784,7 @@ struct Window {
             if (code.empty()) {
                 SendMessageW(control(channel), CB_SETCURSEL, 0, 0);
                 options.channel = "live";
-                if (const auto item = control(dev_check)) ShowWindow(item, SW_HIDE);
+                if (!setup) load_play_check();
                 return;
             }
             options.dev_access = code;
@@ -770,10 +806,9 @@ struct Window {
         update_control.coexistence_watch = options.coexistence_watch;
         error = false;
         percent = -1;
-        ShowWindow(control(dev_check), !setup && options.channel == "dev" ?
-            SW_SHOWNOACTIVATE : SW_HIDE);
+        if (!setup) load_play_check();
         if (setup) EnableWindow(control(primary), FALSE);
-        for (const auto id : {repair, channel, folder, key, desktop, dev_check}) {
+        for (const auto id : {repair, channel, folder, browse, desktop, check_on_play}) {
             if (const auto item = control(id)) EnableWindow(item, FALSE);
         }
         SetWindowTextW(control(status), L"Checking for updates");
@@ -828,7 +863,7 @@ struct Window {
             options.dev_access.clear();
             options.channel = "live";
             SendMessageW(control(channel), CB_SETCURSEL, 0, 0);
-            if (const auto item = control(dev_check)) ShowWindow(item, SW_HIDE);
+            if (!setup) load_play_check();
         }
         if (!setup && !result.dev_access_denied && (pending_join || options.play)) {
             try {
@@ -846,7 +881,7 @@ struct Window {
         options.play = false;
         error = !result.error.empty();
         SetWindowTextW(control(status), result.error.c_str());
-        for (const auto id : {repair, channel, folder, key, desktop, dev_check}) {
+        for (const auto id : {repair, channel, folder, browse, desktop, check_on_play}) {
             if (const auto item = control(id)) EnableWindow(item, TRUE);
         }
         display();
@@ -875,9 +910,9 @@ struct Window {
         }
         if (setup) {
             label(24, 78, L"Install folder", theme::muted);
-            fill(dc, {px(24), px(folder_top), px(506), px(folder_top + field_height)},
+            fill(dc, {px(24), px(folder_top), px(386), px(folder_top + field_height)},
                  GetFocus() == control(folder) ? theme::accent_hover : theme::border);
-            fill(dc, {px(25), px(folder_top + 1), px(505), px(folder_top + field_height - 1)},
+            fill(dc, {px(25), px(folder_top + 1), px(385), px(folder_top + field_height - 1)},
                  theme::raised);
         } else {
             label(24, 102, L"Patch notes", theme::muted);
@@ -923,7 +958,7 @@ struct Window {
         const auto color = disabled ? theme::panel : accent ?
             (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
             (pressed ? theme::border : hovered ? theme::hover : theme::raised);
-        const bool box = item.CtlID == desktop || item.CtlID == dev_check;
+        const bool box = item.CtlID == desktop || item.CtlID == check_on_play;
         if (box) {
             fill(dc, rect, theme::background);
         } else {
@@ -940,7 +975,7 @@ struct Window {
             caption = item.itemID == 1 ? L"Dev" : L"Live";
         } else if (box) {
             // One checkbox style for both options: an 18 px square, red when checked.
-            const bool checked = item.CtlID == desktop ? shortcut : dev_play_check;
+            const bool checked = item.CtlID == desktop ? shortcut : play_check;
             caption = value(item.hwndItem);
             const int size = px(18);
             const int top = (rect.bottom - rect.top - size) / 2;
@@ -1224,14 +1259,16 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             window->show_waiting(false);
         } else if (LOWORD(wp) == repair && !window->busy) {
             window->start(true);
+        } else if (LOWORD(wp) == browse && window->setup && !window->busy) {
+            window->choose_folder();
         } else if (LOWORD(wp) == desktop) {
             window->shortcut = !window->shortcut;
             InvalidateRect(window->control(desktop), nullptr, FALSE);
-        } else if (LOWORD(wp) == dev_check && HIWORD(wp) == BN_CLICKED && !window->busy) {
-            const auto item = window->control(dev_check);
-            const auto checked = window->dev_play_check = !window->dev_play_check;
+        } else if (LOWORD(wp) == check_on_play && HIWORD(wp) == BN_CLICKED && !window->busy) {
+            const auto item = window->control(check_on_play);
+            const auto checked = window->play_check = !window->play_check;
             InvalidateRect(item, nullptr, FALSE);
-            const auto marker = window->options.root / L".skip-dev-play-check";
+            const auto marker = window->play_marker();
             std::error_code failure;
             if (checked) std::filesystem::remove(marker, failure);
             else {
@@ -1240,16 +1277,16 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!output) failure = std::make_error_code(std::errc::io_error);
             }
             if (failure) {
-                window->dev_play_check = !checked;
+                window->play_check = !checked;
                 InvalidateRect(item, nullptr, FALSE);
                 window->error = true;
-                SetWindowTextW(window->control(status), L"Could not save the Dev update setting.");
+                SetWindowTextW(window->control(status), L"Could not save the update setting.");
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
         } else if (LOWORD(wp) == primary) {
             if (window->setup) {
                 if (!window->busy) window->start(false);
-            } else if (!window->busy && window->options.channel == "dev" && window->dev_play_check) {
+            } else if (!window->busy && window->play_check) {
                 window->start(false, true);
             }
             else if (window->playable && !window->update_control.shared_import) {
@@ -1269,6 +1306,7 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const std::unique_ptr<Update> update(reinterpret_cast<Update*>(lp));
         window->percent = update->percent;
         SetWindowTextW(window->control(status), update->text.c_str());
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
     case complete: {
