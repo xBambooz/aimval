@@ -61,6 +61,10 @@ if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(aimval PRIVATE AIMVAL_DISTRIBUTION_TEST)
 endif()
 target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32)
+if(AIMVAL_TRACY)
+    target_link_libraries(aimval PRIVATE Tracy::TracyClient)
+    target_compile_definitions(aimval PRIVATE AIMVAL_TRACY)
+endif()
 
 add_custom_target(aimval_data
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data"
