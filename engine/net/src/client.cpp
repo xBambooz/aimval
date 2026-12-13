@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace av::net {
@@ -33,6 +34,7 @@ void Client::reconnect(RoomToken token)
     session_ = 0;
     sequence_ = 0;
     leadAdjustedThrough_ = positionCorrections_ = 0;
+    trimIdleLead_ = false;
     snapshotAck_ = 0;
     eventAck_ = 0;
     eventClock_ = localEventClock_ = 0;
@@ -386,6 +388,18 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
         return {};
     }
 
+    // Let the server consume one surplus tick without renumbering queued moves.
+    // Never skip a press, a release, a turn, or a tick of a held spray.
+    if (std::exchange(trimIdleLead_, false) && batch_.count && !duelControl_) {
+        const auto& last = batch_.moves.front();
+        if (!input.buttons && !last.buttons && !input.shotCount && !last.shotCount &&
+            !input.moveAxes[0] && !input.moveAxes[1] && input.moveAxes == last.moveAxes &&
+            input.yaw == last.yaw && input.pitch == last.pitch) {
+            leadAdjustedThrough_ = sequence_;
+            currentLocalTick_ = std::max(currentLocalTick_, localTick);
+            return {};
+        }
+    }
     input.tick = nextMove_++;
     if (!watching_ && spawned_ && (!latest_.duel || latest_.duel->phase == DuelPhase::fight ||
                      (rebaseWeapon_ && (latest_.duel->phase == DuelPhase::freeze ||
@@ -622,8 +636,12 @@ void Client::receive(std::string_view packet, Tick localTick)
         const bool newRound = latest_.duel && previous_.duel &&
             latest_.duel->round != previous_.duel->round;
         const auto& sent = inputSendTimes_[header.ack % inputSendTimes_.size()];
-        if (header.ack > leadAdjustedThrough_ && sent.sequence == header.ack &&
-            (newRound || sent.moveTick < latest_.tick)) {
+        const bool fresh = header.ack > leadAdjustedThrough_ && sent.sequence == header.ack;
+        // Wait for an acknowledgement of each adjustment and keep two ticks of jitter margin.
+        trimIdleLead_ = fresh && !target && !newRound && latest_.duel &&
+            latest_.duel->phase == DuelPhase::fight &&
+            sent.moveTick > latest_.tick + moveRedundancy + 2;
+        if (fresh && (newRound || sent.moveTick < latest_.tick)) {
             // Count steps since send, not ticks missed while the client was stalled.
             const auto lead = std::min(maxMoveLead - 1, sequence_ - header.ack + 1 + moveRedundancy);
             nextMove_ = newRound ? latest_.tick + lead : std::max(nextMove_, latest_.tick + lead);

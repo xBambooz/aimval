@@ -610,6 +610,32 @@ TEST_CASE("Smooth aim preserves total movement across many reports")
     CHECK(applied == fed);
 }
 
+TEST_CASE("Live video display changes preserve the hidden window")
+{
+    av::Window window({1, true, true, true});
+    const auto hwnd = window.handle();
+    for (bool borderless : {false, true}) {
+        window.set_display({1, borderless, true, true});
+        CHECK(window.handle() == hwnd);
+        CHECK_FALSE(IsWindowVisible(hwnd));
+        CHECK(((GetWindowLongW(hwnd, GWL_STYLE) & WS_POPUP) != 0) == borderless);
+        RECT rect{};
+        REQUIRE(GetWindowRect(hwnd, &rect));
+        CHECK((rect.right - rect.left == GetSystemMetrics(SM_CXSCREEN)) == borderless);
+    }
+}
+
+TEST_CASE("Window pump stays responsive past the Windows hung window timeout")
+{
+    av::Window window(av::WindowOptions{1, true, true, true});
+    const auto end = GetTickCount64() + 6500;
+    while (GetTickCount64() < end) {
+        REQUIRE(window.pump_messages());
+        Sleep(20);
+    }
+    CHECK_FALSE(IsHungAppWindow(window.handle()));
+}
+
 TEST_CASE("Bounded wait pumps posted messages and exits on timeout or signal")
 {
     std::unique_ptr<void, decltype(&CloseHandle)> event(

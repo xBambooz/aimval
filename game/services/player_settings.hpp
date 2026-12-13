@@ -249,29 +249,6 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
     }
 }
 
-[[nodiscard]] inline bool video_restart_pending(
-    const PlayerSettings& startup, const PlayerSettings& current) noexcept
-{
-    return (video_choice_requires_restart(VideoChoice::display_mode) &&
-            startup.borderless != current.borderless) ||
-           (video_choice_requires_restart(VideoChoice::monitor) &&
-            startup.monitor != current.monitor) ||
-           (video_choice_requires_restart(VideoChoice::pipeline) &&
-            startup.threaded != current.threaded) ||
-           (video_choice_requires_restart(VideoChoice::fps_cap) &&
-            startup.cap != current.cap) ||
-           (video_choice_requires_restart(VideoChoice::reflex) &&
-            startup.reflex != current.reflex) ||
-           (video_choice_requires_restart(VideoChoice::anti_aliasing) &&
-            startup.anti_aliasing != current.anti_aliasing) ||
-           (video_choice_requires_restart(VideoChoice::map_lamps) &&
-            startup.few_map_lamps != current.few_map_lamps) ||
-           (video_choice_requires_restart(VideoChoice::sun_shadows) &&
-            startup.sun_shadows != current.sun_shadows) ||
-           (video_choice_requires_restart(VideoChoice::vsync) &&
-            startup.vsync != current.vsync);
-}
-
 inline constexpr int network_buffering_ticks(int mode)
 {
     if (mode == 1) return 2;
