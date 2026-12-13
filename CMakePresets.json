@@ -25,6 +25,25 @@
       }
     },
     {
+      "name": "windows-replay",
+      "inherits": "release",
+      "cacheVariables": { "AIMVAL_HEADLESS": "ON", "AIMVAL_REQUIRE_REPLAYS": "ON" }
+    },
+    {
+      "name": "linux-replay",
+      "inherits": "linux-server",
+      "cacheVariables": { "AIMVAL_REQUIRE_REPLAYS": "ON" }
+    },
+    {
+      "name": "linux-sanitize",
+      "inherits": "linux-replay",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
       "name": "linux-server",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
@@ -44,6 +63,9 @@
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev", "jobs": 4 },
     { "name": "release", "configurePreset": "release", "jobs": 4 },
+    { "name": "windows-replay", "configurePreset": "windows-replay", "targets": ["aimval_tests", "aimval_netbot"], "jobs": 4 },
+    { "name": "linux-replay", "configurePreset": "linux-replay", "targets": ["aimval_tests", "aimval_netbot"], "jobs": 2 },
+    { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "targets": ["aimval_tests", "aimval_netbot"], "jobs": 2 },
     { "name": "linux-server", "configurePreset": "linux-server", "targets": ["aimval_server"],
       "jobs": 2 },
     { "name": "linux-server-check", "configurePreset": "linux-server",
@@ -51,6 +73,15 @@
       "jobs": 2 }
   ],
   "testPresets": [
+    {
+      "name": "windows-replay",
+      "configurePreset": "windows-replay",
+      "filter": { "include": { "label": "replay" } },
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "linux-replay", "inherits": "windows-replay", "configurePreset": "linux-replay" },
+    { "name": "linux-sanitize", "inherits": "windows-replay", "configurePreset": "linux-sanitize" },
     {
       "name": "dev",
       "configurePreset": "dev",

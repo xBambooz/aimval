@@ -1,5 +1,7 @@
 #include "av/core/json.hpp"
+#ifdef AV_TEST_RENDERER
 #include "av/render/static_map.hpp"
+#endif
 #include "av/sim/movement.hpp"
 
 #include <algorithm>
@@ -452,10 +454,12 @@ int main(int argc, char** argv)
         if (argc == 5 && std::string_view(argv[1]) == "--diagnose-scenes") {
             return diagnose_scene_file_cli(argv[2], argv[3], argv[4]);
         }
+#ifdef AV_TEST_RENDERER
         if (argc == 3 && std::string_view(argv[1]) == "--audit-map-overlaps") {
             std::cout << av::audit_map_overlaps(argv[2]);
             return 0;
         }
+#endif
         if (argc >= 2 && std::string_view(argv[1]) == "--fix-drafts") {
             return fix_duel_drafts_cli(argc >= 3 ? argv[2] : "");
         }
