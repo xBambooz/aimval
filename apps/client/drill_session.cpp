@@ -907,6 +907,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
                         fresh_down && zoom2_bound && bound("adsZoom2", edge.key));
         }
     };
+    const bool had_click_view = click_view_.has_value();
     if (sample.events.empty()) {
         for (const auto& edge : sample.edges) on_edge(edge);
     } else {
@@ -959,6 +960,10 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         // Motion was applied in order above.
     } else {
         apply_motion(sample.dx, sample.dy);
+        // A hand-built sample reads as motion after its edges, so its click aims at the end.
+        if (!had_click_view && click_view_) {
+            click_view_ = av::sim::ViewAngles{view_.yaw * radians, view_.pitch * radians};
+        }
     }
     aim_spring_.configure(weapon().id);
     if (last_spring_yaw_ && last_spring_pitch_) {

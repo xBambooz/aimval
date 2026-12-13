@@ -510,6 +510,12 @@ void ViewAngles::apply_look(const InputSample& sample, double degrees_per_count,
 
 void InputSample::prepend(const InputSample& earlier)
 {
+    if (events.empty() && (dx || dy)) {
+        InputEvent own;
+        own.dx = dx;
+        own.dy = dy;
+        events.push_back(own);
+    }
     dx += earlier.dx;
     dy += earlier.dy;
     wheel += earlier.wheel;

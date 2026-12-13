@@ -3788,6 +3788,8 @@ nlohmann::json run(Options options, const Settings& settings,
                 : age;
 
             av::InputSample look_sample = game_input;
+            const auto test_dx = look_sample.dx;
+            const auto test_dy = look_sample.dy;
             if (options.death_shot && !suppress_game_input && !started) {
                 if (const char* dx = std::getenv("AIMVAL_TEST_DEATH_DX")) {
                     look_sample.dx += std::strtoll(dx, nullptr, 10);
@@ -3796,6 +3798,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     look_sample.dy += std::strtoll(dy, nullptr, 10);
                 }
             }
+            if (look_sample.dx != test_dx || look_sample.dy != test_dy) look_sample.events.clear();
             death_look.apply_look(look_sample,
                 settings.yaw_per_count * player_settings().sensitivity,
                 settings.pitch_limit, 1.0, player_settings().invert_mouse_y);
