@@ -849,7 +849,12 @@ Inputs Sources::viewmodel(const std::string& id) const
         append(inputs, std::move(*aux_bin));
     };
     const auto vm_json = read_json(require(dir + id + ".json").path);
-    if (id == "viewmodel" || id == "phantom") {
+    // The module supplies its default noise path outside the manifest.
+    if (const auto fx = vm_json.find("skinFx"); fx != vm_json.end() && fx->is_object() &&
+        fx->value("module", "") == "soulstrife-fx.mjs" && !fx->contains("noise")) {
+        refs.insert("solarstride-fx-t-noise-1-003.png");
+    }
+    if (id == "viewmodel" || id == "default-vandal" || id == "phantom") {
         pack_aux("native-held-rifles");
     }
     if (const auto it = vm_json.find("rogueLaser"); it != vm_json.end() && it->is_object()) {

@@ -161,6 +161,9 @@ struct Constants {
     glm::vec4 skin_color2{0};
 };
 
+static_assert(offsetof(Constants, skin_mode) == 257 * 64 + 41 * 16);
+static_assert(sizeof(Constants) == 257 * 64 + 46 * 16);
+
 void require(HRESULT status, const char* action)
 {
     if (FAILED(status)) {
@@ -3323,6 +3326,15 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         sf.melee_heavy = input.melee_heavy;
         sf.melee_combo = input.melee_combo;
         skin_fx->draw(context, cb.projection, gun_mount, gw, aw, sf);
+        if (effects) {
+            // The HDR mesh pass below uses the model layout and constants again.
+            context->RSSetState(raster.Get());
+            context->IASetInputLayout(layout.Get());
+            context->VSSetShader(vs.Get(), nullptr, 0);
+            context->VSSetConstantBuffers(0, 1, constants.GetAddressOf());
+            context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
+            context->PSSetSamplers(0, 3, samplers.data());
+        }
     }
     if (effects) {
         effects->begin_hdr(context, target, depth.Get());

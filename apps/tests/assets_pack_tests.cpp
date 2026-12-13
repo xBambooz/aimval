@@ -90,6 +90,21 @@ struct ScopedEnv {
 
 } // namespace
 
+TEST_CASE("viewmodel import includes the default Soulstrife noise once")
+{
+    const auto root = std::filesystem::path(AV_TEST_SCRATCH) / "soulstrife-inputs";
+    const auto dir = root / "assets-local" / "aim-viewmodel";
+    std::filesystem::create_directories(dir);
+    const ScopedEnv assets("AIMVAL_ASSETS", dir.parent_path().string());
+    std::ofstream(dir / "sample.json") << R"({"skinFx":{"module":"soulstrife-fx.mjs"}})";
+    std::ofstream(dir / "sample.bin") << "mesh";
+    std::ofstream(dir / "solarstride-fx-t-noise-1-003.png") << "noise";
+    const auto inputs = av::import::Sources(root).viewmodel("sample");
+    CHECK(std::ranges::count_if(inputs.files, [](const auto& file) {
+        return file.name == "aim-viewmodel/solarstride-fx-t-noise-1-003.png";
+    }) == 1);
+}
+
 TEST_CASE("registry skin import plan tracks sources and Collection unlocks once pack is built")
 {
     namespace fs = std::filesystem;

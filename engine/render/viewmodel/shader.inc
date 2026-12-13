@@ -29,11 +29,6 @@ cbuffer Model : register(b0) {
     float4 armTint;
     float4 armMaskInfo; // x = channel (0..3), y = mask strength (0 = off)
     float4 albedo;      // x = albedo lift, y = albedo floor (0 lift = off)
-    float4 skinMode;    // x = skin shader mode, y = skip ACES, z/w = extra flags
-    float4 skinParams;  // mode-specific scalar parameters
-    float4 skinParams2; // mode-specific vector parameters
-    float4 skinColor;   // mode-specific primary color
-    float4 skinColor2;  // mode-specific secondary color
 };
 Texture2D colorMap : register(t0);
 Texture2D normalMap : register(t1);
@@ -43,8 +38,6 @@ Texture2D iridescenceMask : register(t4);
 Texture2D iridescenceGradient : register(t5);
 Texture2D shadowMap : register(t6);
 Texture2D armMask : register(t7);
-Texture2D skinTex0 : register(t8);
-Texture2D skinTex1 : register(t9);
 SamplerState materialSampler : register(s0);
 SamplerState clampedSampler : register(s1);
 SamplerComparisonState shadowSampler : register(s2);
@@ -63,8 +56,6 @@ struct Pixel {
     float3 n : TEXCOORD1;
     float2 uv : TEXCOORD2;
     float4 t : TEXCOORD3;
-    float3 lp : TEXCOORD4;
-    float3 ln : TEXCOORD5;
 };
 Pixel vs_main(Vertex v) {
     float4x4 skin = bones[v.joints.x] * v.weights.x + bones[v.joints.y] * v.weights.y
@@ -75,8 +66,6 @@ Pixel vs_main(Vertex v) {
     o.n = mul((float3x3)skin, v.n);
     o.t = float4(mul((float3x3)skin, v.tangent.xyz), v.tangent.w);
     o.uv = v.uv;
-    o.lp = v.p;
-    o.ln = v.n;
     return o;
 }
 
@@ -188,51 +177,6 @@ float3 display_emission(float3 emitTint, float3 emitMask) {
     return energy * emitMask;
 }
 
-float3 skin_emission(Pixel i, float3 n, float3 v, float3 glow, float3 base_emit, float3 ch_emit) {
-    if (skinMode.x > 8.5 && skinMode.x < 9.5) {
-        return float3(0, 0, 0); // reconProjectedCamo suppresses glowMap emission
-    }
-    if (skinMode.x > 9.5 && skinMode.x < 10.5) {
-        return ch_emit;
-    }
-    float3 out_e = base_emit;
-    if (skinMode.x > 1.5 && skinMode.x < 2.5) {
-        float n1 = skinTex0.Sample(materialSampler, i.uv * 1.6 + float2(0, -viewTime.x * .05)).r;
-        float n2 = skinTex0.Sample(materialSampler, i.uv * 3.2 + float2(viewTime.x * .035, -viewTime.x * .09)).r;
-        float smoke = smoothstep(.4, .95, n1 * .6 + n2 * .4);
-        float pulse = .85 + .15 * sin(viewTime.x * 1.6);
-        float edge = dot(out_e, float3(.333, .333, .333));
-        float rim = pow(1 - abs(dot(n, v)), 3);
-        return skinColor.rgb * skinParams.x * (edge * (.45 + .9 * smoke) * pulse + rim * (.35 + smoke) * .18);
-    }
-    if (skinMode.x > 2.5 && skinMode.x < 3.5) {
-        float vein = glow.g;
-        float feather = glowMap.SampleBias(materialSampler, i.uv, 2.25).g;
-        float core = smoothstep(.025, .60, vein);
-        return float3(.015, .42, 1.06) * core + float3(.012, .14, .47) * max(0, feather - vein) * .62;
-    }
-    if (skinMode.x > 3.5 && skinMode.x < 4.5) {
-        float rim = pow(1 - abs(dot(n, v)), 3);
-        float3 halfA = normalize(v + normalize(float3(-.55, .84, .76)));
-        float glint = pow(max(0, dot(n, halfA)), 28);
-        return out_e + float3(.025, .25, .54) * rim + float3(.55, .77, 1.) * glint * .34;
-    }
-    if (skinMode.x > 4.5 && skinMode.x < 5.5) {
-        float2 tDx = ddx(i.uv) * 1.4;
-        float2 tDy = ddy(i.uv) * 1.4;
-        float trim = glow.r;
-        float n0 = glowMap.Sample(materialSampler, i.uv - tDx).r;
-        float n1 = glowMap.Sample(materialSampler, i.uv + tDx).r;
-        float n2 = glowMap.Sample(materialSampler, i.uv - tDy).r;
-        float n3 = glowMap.Sample(materialSampler, i.uv + tDy).r;
-        float trimMin = min(min(n0, n1), min(n2, n3));
-        float trimCore = saturate(trim - trimMin);
-        float trimHalo = .25 * (n0 + n1 + n2 + n3);
-        return out_e * (.045 * trim + .18 * trimHalo) + float3(1., .82, .58) * trimCore * .95;
-    }
-    return out_e;
-}
-
 float3 kuronami_water(float3 base, float3 aem, float2 uv) {
     float crystal = pow(saturate(aem.b), .66);
     float2 cuv = uv * 1.3 + viewTime.x * float2(.02, .06);
@@ -269,65 +213,9 @@ float4 ps_main(Pixel i) : SV_Target {
     if (albedo.z > .5) {
         alpha_out *= glow.g;
     }
-    if (skinMode.x > 6.5 && skinMode.x < 8.5) {
-        // Midas animated glow/line unlit shader.
-        float alpha_m = color.a * skinParams.y;
-        float3 out_c = color.rgb;
-        if (skinMode.x < 7.5) {
-            float mMain = skinTex0.Sample(materialSampler, frac(i.uv * skinParams2.zw + skinParams2.xy * viewTime.x)).r;
-            float mNoise = skinTex1.Sample(materialSampler, frac(i.uv * skinColor2.zw + skinColor2.xy * viewTime.x)).r;
-            float2 packed = colorMap.Sample(materialSampler, i.uv).rg;
-            float gMask = max(packed.r, packed.g);
-            out_c = skinColor.rgb * gMask * lerp(.35, 1., pow(max(mMain, 0), skinParams.z));
-            alpha_m *= lerp(1., mNoise, saturate(skinParams.w / 6.));
-        } else {
-            float reveal = skinParams.x <= 0 ? 1. : smoothstep(skinParams.x - .05, skinParams.x + .05, i.uv.x);
-            float shimmer = skinTex0.Sample(materialSampler, frac(i.uv * skinParams2.zw + skinParams2.xy * viewTime.x)).r;
-            alpha_m *= reveal * lerp(.7, 1., shimmer);
-        }
-        return float4(srgb(out_c), alpha_m);
-    }
-    if (skinMode.x > 2.5 && skinMode.x < 3.5) {
-        color.rgb = pow(max(color.rgb, 0), .75) * float3(1.12, 1.05, .99);
-    } else if (skinMode.x > 5.5 && skinMode.x < 6.5) {
-        float lMask = colorMap.Sample(materialSampler, i.uv).a;
-        float core = smoothstep(.32, .84, lMask);
-        float2 dx = ddx(i.uv) * .85;
-        float2 dy = ddy(i.uv) * .85;
-        float halo = .25 * (colorMap.Sample(materialSampler, i.uv - dx).a +
-            colorMap.Sample(materialSampler, i.uv + dx).a +
-            colorMap.Sample(materialSampler, i.uv - dy).a +
-            colorMap.Sample(materialSampler, i.uv + dy).a);
-        color.rgb = lerp(float3(1, .57, .22), float3(1, .94, .79), core);
-        alpha_out *= min(1., 1.4 * core + .17 * halo);
-    } else if (skinMode.x > 8.5 && skinMode.x < 9.5) {
-        if (skinParams.x > 1.5) {
-            float uMask = smoothstep(skinParams2.x, skinParams2.y, i.lp.z);
-            float3 rcN = glowMap.Sample(materialSampler, i.uv).rgb;
-            float rcNL = dot(rcN, float3(.2126, .7152, .0722));
-            float3 rcChar = clamp(rcNL * .22 + .008, .008, .085).xxx * float3(.97, .985, 1.);
-            color.rgb = lerp(color.rgb, rcChar, uMask);
-        } else {
-            float3 rcP = i.lp * .061 + skinParams2.xyz;
-            rcP += .11 * sin(rcP.zxy * 2.7 + float3(.7, 2.1, 4.3));
-            float3 rcW = pow(abs(normalize(i.ln)), 6.);
-            rcW /= max(.001, rcW.x + rcW.y + rcW.z);
-            float3 rcPat = glowMap.Sample(materialSampler, frac(rcP.yz)).rgb * rcW.x +
-                glowMap.Sample(materialSampler, frac(rcP.xz)).rgb * rcW.y +
-                glowMap.Sample(materialSampler, frac(rcP.xy)).rgb * rcW.z;
-            float rcL = dot(color.rgb, float3(.2126, .7152, .0722));
-            float rcM = skinParams.x > .5
-                ? smoothstep(.05, .2, i.lp.z - 9.3) * smoothstep(1.15, 1.65, color.r / max(.008, max(color.g, color.b)))
-                : smoothstep(.012, .065, rcL);
-            float3 rcPaint = rcPat * clamp(pow(max(rcL, .001), .32) * 1.5, .38, 1.15);
-            color.rgb = lerp(color.rgb, rcPaint, rcM);
-        }
-    }
-    if (skinMode.x > 4.5 && skinMode.x < 5.5) {
-        color.rgb *= 1 - .12 * glow.r;
-    }
-    if (skinMode.x > 9.5 && skinMode.x < 10.5) {
+    if (surface.w > .5) {
         orm = float3(glow.r, orm.g, orm.r);
+        glow = color.rgb * glow.g;
     }
     if (iridescence.w > 1.5) {
         color.rgb = saturate(color.rgb + iridescence.z * blend_iridescence_grad(n, i.p));
@@ -345,28 +233,6 @@ float4 ps_main(Pixel i) : SV_Target {
     float roughness = max(.06, material.z * orm.g);
     float metalness = saturate(material.w * orm.b);
     float3 v = -normalize(i.p);
-    float3 ch_emit = float3(0, 0, 0);
-    if (skinMode.x > 9.5 && skinMode.x < 10.5) {
-        float2 logoUv = float2(.5 - (i.lp.x - skinParams2.x) / skinParams2.z,
-                               .5 - (i.lp.z - skinParams2.y) / skinParams2.w);
-        float bounds = step(0., logoUv.x) * step(logoUv.x, 1.) * step(0., logoUv.y) * step(logoUv.y, 1.);
-        float side = step(.5, abs(normalize(i.ln).y));
-        float logo = skinTex0.Sample(clampedSampler, saturate(logoUv)).b * bounds * side * skinParams.w;
-        float3 gold = iridescenceGradient.Sample(clampedSampler, float2(saturate(abs(dot(n, v))), .5)).rgb;
-        color.rgb = lerp(color.rgb, gold, logo);
-        metalness = lerp(metalness, .95, logo);
-        roughness = lerp(roughness, .15, logo);
-        float goldTrim = step(color.b * 1.25, color.g) * step(color.b * 1.5, color.r) *
-                         step(color.r * .48, color.g) * step(.08, color.r);
-        roughness = max(roughness, goldTrim * .36);
-        float song = skinParams.y * skinParams.z;
-        ch_emit = color.rgb * goldTrim * (.12 + skinParams.x * .30) +
-                  skinColor.rgb * logo * (skinColor.a * skinParams.x + song) +
-                  skinColor2.rgb * glow.g * song;
-    } else if (surface.w > .5) {
-        orm = float3(glow.r, orm.g, orm.r);
-        glow = color.rgb * glow.g;
-    }
     if (lightingFlags.x > 0) {
         static const float pi = 3.14159265;
         static const float3 luminance = float3(.2126, .7152, .0722);
@@ -424,7 +290,7 @@ float4 ps_main(Pixel i) : SV_Target {
             if (albedo.z > .5) {
                 emitMask = float3(1, 1, 1);
             }
-            rgb += skin_emission(i, n, v, glow, display_emission(emitTint, emitMask), ch_emit);
+            rgb += display_emission(emitTint, emitMask);
         }
         if (armTint.w > 0 && armMaskInfo.y <= 0) {
             float armRim = pow(1 - saturate(dot(n, v)), 3);
@@ -434,11 +300,9 @@ float4 ps_main(Pixel i) : SV_Target {
             float2 wuv = i.uv + float2(.030, .050) * viewTime.x;
             rgb = kuronami_water(rgb, glowMap.Sample(materialSampler, wuv).rgb, i.uv);
         }
-        if (skinMode.y < .5) {
-            rgb = aces(rgb);
-            float gray = dot(rgb, luminance);
-            rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));
-        }
+        rgb = aces(rgb);
+        float gray = dot(rgb, luminance);
+        rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));
         return float4(srgb(rgb), alpha_out);
     }
     float3 l = normalize(float3(.6, 1, .8));
@@ -472,7 +336,7 @@ float4 ps_main(Pixel i) : SV_Target {
         if (albedo.z > .5) {
             emitMask = float3(1, 1, 1);
         }
-        lit += skin_emission(i, n, v, glow, display_emission(emitTint, emitMask), ch_emit);
+        lit += display_emission(emitTint, emitMask);
     }
     if (armTint.w > 0 && armMaskInfo.y <= 0) {
         float armRim = pow(1 - saturate(dot(n, v)), 3);
