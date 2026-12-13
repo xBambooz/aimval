@@ -467,6 +467,8 @@ private:
     AngleAidSettings angle_aids_;
     bool used_unranked_aids_{};
     std::optional<av::sim::RouteSession> route_session_;
+    av::sim::DrillBodies::Scratch body_scratch_;
+    std::vector<av::sim::RouteBotSnapshot> angle_aid_snapshots_;
     bool route_session_attempted_{};
     std::shared_ptr<const std::vector<HeadWallLine>> head_wall_lines_;
     std::array<double, 3> wall_lines_view_{};

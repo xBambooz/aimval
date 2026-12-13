@@ -1691,7 +1691,15 @@ TEST_CASE("DrillSession angle aids advances RouteSession once per paused or runn
     auto pres = running.presentation();
     const auto cam = running.camera(103);
     running.apply_angle_aids(pres.hud, cam, 16.f / 9.f);
-    running.apply_angle_aids(pres.hud, cam, 16.f / 9.f);
+    auto pres2 = running.presentation();
+    running.apply_angle_aids(pres2.hud, cam, 16.f / 9.f);
+    CHECK(pres.hud.bot_order.ready == pres2.hud.bot_order.ready);
+    CHECK(pres.hud.bot_order.total == pres2.hud.bot_order.total);
+    CHECK(pres.hud.bot_order.left == pres2.hud.bot_order.left);
+    CHECK(pres.hud.bot_order.next == pres2.hud.bot_order.next);
+    CHECK(pres.hud.bot_order.next_id == pres2.hud.bot_order.next_id);
+    CHECK(pres.hud.guide_alpha == pres2.hud.guide_alpha);
+    CHECK(pres.hud.markers.size() == pres2.hud.markers.size());
     CHECK(running.route_session()->advance_count() == 1);
     CHECK(running.route_session()->total_budget_ms() == doctest::Approx(3.0));
 }
