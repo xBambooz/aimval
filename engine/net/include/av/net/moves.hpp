@@ -66,7 +66,7 @@ public:
         held_.yaw = yaw;
     }
     void insert(Tick now, const MoveBatch& batch);
-    [[nodiscard]] sim::PlayerInput take(Tick now, ShotViews* views = nullptr);
+    [[nodiscard]] sim::PlayerInput take(Tick now, ShotViews* views = nullptr, bool* fresh = nullptr);
 
 private:
     struct QueuedMove {

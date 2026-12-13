@@ -1043,6 +1043,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
                 }
             }
             if (tick_ % av::net::tickRate == 0) {
+                const auto report = client_.movement_report();
+                if (!report.empty()) (void)socket_->send(connection_.server, report);
                 const auto name = client_.arena_name(own_name_);
                 if (!name.empty()) (void)socket_->send(connection_.server, name);
                 if (client_.in_arena()) {

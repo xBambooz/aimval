@@ -54,7 +54,18 @@ Tag token_signature(std::string_view secret, const RoomToken& token)
     return mac(secret, claim.data);
 }
 
+struct MovementStats {
+    Tick lastFresh = 0, lastLog = 0, still = 0, maxGap = 0, lastAck = 0;
+    std::uint64_t packets = 0, gaps = 0, late = 0, early = 0, missingAck = 0, wrongRound = 0;
+    std::uint64_t held = 0, rewinds = 0, reportSequence = 0, corrections = 0;
+    int ping = -1;
+    sim::Vec3 position{};
+    std::array<std::int8_t, 2> received{}, applied{};
+    std::string_view rejection, issue;
+};
+
 struct Peer {
+    MovementStats motion;
     UdpEndpoint endpoint{};
     std::uint64_t session = 0;
     Tag joinNonce{};
@@ -324,6 +335,58 @@ struct Rooms::State {
     std::uint64_t nextSession = 1;
     std::uint64_t hits = 0;
     std::optional<Arena> arena;
+    std::function<void(std::string)> movementLog;
+
+    void report(const Room& room, Peer& peer, Tick now, std::string_view event)
+    {
+        if (!movementLog || peer.endpoint == soloEndpoint) return;
+        const auto seat = static_cast<std::size_t>(&peer - room.players.data());
+        auto& m = peer.motion;
+        constexpr std::array phases{"waiting", "loading", "freeze", "fight", "death", "result",
+                                    "paused", "complete"};
+        const auto& duel = room.lastState;
+        const auto& pos = m.position;
+        nlohmann::json row{{"event", event}, {"room", hex_tag(room.id)}, {"peer", peer.session},
+            {"session", hex_tag(room.seats[seat]).substr(0, 8)}, {"seat", seat}, {"tick", now},
+            {"map", room.map}, {"scene", room.simulation->setup_id()}, {"round", duel.round},
+            {"phase", phases[static_cast<unsigned>(duel.phase)]}, {"pingMs", m.ping},
+            {"packetAge", now - peer.lastPacket}, {"ackAge", now - std::max(m.lastAck, peer.joined)},
+            {"maxGap", std::max(m.maxGap, now - peer.lastPacket)}, {"packets", m.packets},
+            {"sequenceGaps", m.gaps}, {"heldTicks", m.held}, {"late", m.late}, {"early", m.early},
+            {"missingAck", m.missingAck}, {"wrongRound", m.wrongRound}, {"rewinds", m.rewinds},
+            {"received", m.received}, {"applied", m.applied}, {"position", {pos.x, pos.y, pos.z}},
+            {"stillTicks", m.still}, {"issue", m.issue}};
+        if (m.reportSequence) row["positionCorrections"] = m.corrections;
+        movementLog(row.dump());
+        m.lastLog = now;
+        m.maxGap = m.packets = m.gaps = m.late = m.early = m.missingAck = m.wrongRound = 0;
+        m.held = m.rewinds = 0;
+    }
+
+    void observe(const Room& room, Peer& peer, Tick now, const sim::Vec3& pos)
+    {
+        auto& m = peer.motion;
+        const bool intent = m.applied[0] || m.applied[1];
+        const auto dx = pos.x - m.position.x, dz = pos.z - m.position.z;
+        m.still = intent && room.lastState.phase == DuelPhase::fight && dx*dx + dz*dz < 1e-10
+            ? m.still + 1 : 0;
+        m.position = pos;
+        std::string_view issue;
+        if (now - peer.lastPacket >= tickRate / 4) issue = "packet_gap";
+        else if (now - std::max(m.lastFresh, peer.joined) >= tickRate / 4)
+            issue = m.rejection.empty() ? "no_fresh_move" : m.rejection;
+        else if (m.still >= tickRate / 2) issue = "input_without_displacement";
+        else if (intent && (room.lastState.phase == DuelPhase::freeze ||
+                            room.lastState.phase == DuelPhase::paused ||
+                            room.lastState.phase == DuelPhase::loading)) issue = "phase_locked";
+        else if (m.rewinds) issue = "rewind_missing";
+        if (issue != m.issue && (m.lastLog == 0 || now - m.lastLog >= tickRate / 4)) {
+            m.issue = issue;
+            report(room, peer, now, issue.empty() ? "recovered" : issue);
+        } else if (!m.lastLog || now - m.lastLog >= 10 * tickRate) {
+            report(room, peer, now, m.lastLog ? "summary" : "connected");
+        }
+    }
 
     State(std::size_t limit, std::string secret, SimulationFactory simulation, RewindMode rewind,
           SoloBotFactory soloBot, DuelHistory history,
@@ -334,6 +397,7 @@ struct Rooms::State {
 
     void remove(Room& room, Peer& peer, Tick now)
     {
+        report(room, peer, now, now - peer.lastPacket >= peerTimeout ? "timeout" : "disconnected");
         const auto seat = static_cast<std::size_t>(&peer - room.players.data());
         room.skins[seat] = {};
         sessions.erase(peer.session);
@@ -894,6 +958,11 @@ Rooms::Rooms(std::size_t limit, std::string secret, SimulationFactory simulation
 
 Rooms::~Rooms() = default;
 
+void Rooms::set_movement_log(std::function<void(std::string)> sink)
+{
+    state_->movementLog = std::move(sink);
+}
+
 void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
                     std::uint64_t unixSeconds, const SendPacket& send)
 {
@@ -914,7 +983,8 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
     } else if (kind == Kind::connect) {
         state.connect(from, body, now, send);
     } else if (kind == Kind::leave || kind == Kind::input || kind == Kind::arenaChoice
-               || kind == Kind::arenaName || kind == Kind::arenaAgent || kind == Kind::arenaCrosshair) {
+               || kind == Kind::arenaName || kind == Kind::arenaAgent || kind == Kind::arenaCrosshair
+               || kind == Kind::movementReport) {
         std::uint64_t session = 0;
         if (!body.get(session)) {
             return;
@@ -926,6 +996,15 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         auto [room, peer] = found->second;
         Header header;
         if (peer->endpoint != from || !open(*kind, packet, peer->key, header, body)) {
+            return;
+        }
+        auto& m = peer->motion;
+        if (kind == Kind::movementReport) {
+            std::uint64_t count;
+            if (header.sequence > m.reportSequence && body.get(count) && body.rest.empty()) {
+                m.reportSequence = header.sequence;
+                m.corrections = count;
+            }
             return;
         }
         if (kind == Kind::arenaCrosshair) {
@@ -988,9 +1067,16 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
             return;
         }
         auto batch = decode_moves(body);
+        const auto previous = peer->received.newest();
         const bool newest = header.sequence > peer->received.newest();
         if (!batch || !peer->received.accept(header.sequence)) {
             return;
+        }
+        ++m.packets;
+        m.maxGap = std::max(m.maxGap, now - peer->lastPacket);
+        if (newest) {
+            m.gaps += header.sequence - previous - 1;
+            m.received = batch->moves.front().moveAxes;
         }
         peer->lastPacket = now;
         if (newest && batch->skins) {
@@ -1008,6 +1094,10 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         const auto* ack = peer->snapshots.find(header.ack);
         if (header.ack > peer->snapshotAck && ack) {
             peer->snapshotAck = header.ack;
+            if (now >= ack->tick) {
+                m.ping = static_cast<int>((now - ack->tick) * 1000 / tickRate);
+                m.lastAck = now;
+            }
             if (room->arenaPod && from != soloEndpoint && now >= ack->tick)
                 state.arena->seats.at(session).score.ping = static_cast<std::uint16_t>(
                     std::min<Tick>(65535, (now - ack->tick) * 1000 / tickRate));
@@ -1037,6 +1127,23 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
             }
         }
         const auto round = room->simulation->round();
+        if (newest) {
+            const auto tick = batch->moves.front().tick;
+            m.rejection = {};
+            if (round && (!ack || !ack->duel)) {
+                ++m.missingAck;
+                m.rejection = "missing_snapshot";
+            } else if (round && ack->duel->round != round) {
+                ++m.wrongRound;
+                m.rejection = "wrong_round";
+            } else if (tick < now) {
+                ++m.late;
+                m.rejection = "late_input";
+            } else if (tick - now >= maxMoveLead) {
+                ++m.early;
+                m.rejection = "early_input";
+            }
+        }
         if (round == 0 || (ack && ack->duel && ack->duel->round == round)) {
             if (!room->arenaPod || !state.arena->mask || !ack || !ack->duel
                 || (ack->duel->phase != DuelPhase::fight && ack->duel->phase != DuelPhase::death)
@@ -1325,7 +1432,11 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         for (std::size_t i = 0; i < room.players.size(); ++i) {
             auto& peer = room.players[i];
             if (peer.session != 0) {
-                moves[i] = {peer.session, peer.moves.take(now, &views[i])};
+                bool fresh = false;
+                moves[i] = {peer.session, peer.moves.take(now, &views[i], &fresh)};
+                peer.motion.applied = moves[i].input.moveAxes;
+                if (fresh) peer.motion.lastFresh = now;
+                else ++peer.motion.held;
                 active = true;
             }
         }
@@ -1340,6 +1451,13 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         room.record_controls(now);
         const auto round = room.simulation->round();
         const auto* afterDuel = room.simulation->duel_state();
+        if (state.movementLog && !room.watching) {
+            for (std::size_t i = 0; i < room.players.size(); ++i) {
+                auto& peer = room.players[i];
+                if (peer.session && peer.endpoint != soloEndpoint)
+                    state.observe(room, peer, now, players[i].movement.position);
+            }
+        }
         const auto currentMapGeneration = afterDuel ? afterDuel->mapGeneration : 0;
         if (round != previousRound || currentMapGeneration != previousMapGeneration) {
             room.hitboxes = {};
@@ -1360,6 +1478,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 const auto* first = view ? snapshots.find(view->previousSequence) : nullptr;
                 const auto* last = view ? snapshots.find(view->snapshotSequence) : nullptr;
                 if (state.rewind == RewindMode::enabled && view && (!first || !last)) {
+                    ++room.players[i].motion.rewinds;
                     av::log(av::LogLevel::warning,
                             "Rewind rejected: shot snapshot sequence missing from peer history");
                 }

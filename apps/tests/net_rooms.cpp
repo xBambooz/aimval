@@ -7,6 +7,7 @@
 #include "av/net/moves.hpp"
 
 #include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
 
 #include <tuple>
 #include <vector>
@@ -172,6 +173,61 @@ struct DuelFixture {
         setups->push_back({"test", {{{a, a, 0, 0, a}, {b, b, 0, 0, b}}}, 1, 2, 1});
     }
 };
+
+TEST_CASE("Duel movement recovers after a frame stall consumes the network lead")
+{
+    DuelFixture fixture;
+    fixture.setups->front().limit = 500;
+    const std::array floor{
+        av::sim::Triangle{{{-30, 0, -30}, {30, 0, 30}, {30, 0, -30}}},
+        av::sim::Triangle{{{-30, 0, -30}, {-30, 0, 30}, {30, 0, 30}}}};
+    auto map = std::make_shared<MovementMap>();
+    map->collision = av::sim::CollisionWorld(floor);
+    Exchange net(1, [&](auto, auto) {
+        return make_duel_simulation(map, fixture.movement, fixture.rules, fixture.setups, 105);
+    });
+    std::vector<nlohmann::json> events;
+    net.rooms.set_movement_log([&](std::string row) { events.push_back(nlohmann::json::parse(row)); });
+    const auto room = net.create(net.create_request(0, "duels"), 0);
+    const std::array endpoints{UdpEndpoint{10, 9000}, UdpEndpoint{10, 9001}};
+    std::array clients{Client(issue_token(net.secret, room, 1030), predict_placeholder_move),
+                       Client(issue_token(net.secret, room, 1030), predict_placeholder_move)};
+    for (std::size_t i = 0; i < 2; ++i) net.join(clients[i], endpoints[i], 1);
+    std::deque<std::string> upstream;
+    for (Tick tick = 2; tick <= 180; ++tick) {
+        net.rooms.receive(endpoints[1], clients[1].step(tick, {}), tick, 1000, net.send);
+        if (tick < 20 || tick >= 60) {
+            av::sim::PlayerInput input;
+            if (tick >= 60) input.moveAxes[0] = 127;
+            upstream.push_back(clients[0].step(tick < 20 ? tick : tick - 40, input));
+        }
+        if (!upstream.empty() && (tick < 20 || tick >= 63)) {
+            net.rooms.receive(endpoints[0], upstream.front(), tick, 1000, net.send);
+            upstream.pop_front();
+        }
+        if (tick == 18)
+            net.rooms.receive(endpoints[0], clients[0].movement_report(), tick, 1000, net.send);
+        net.rooms.step(tick, [&](UdpEndpoint to, std::string_view packet) {
+            auto& client = clients[to == endpoints[1]];
+            if (to == endpoints[0] && tick >= 20 && tick < 60) return;
+            client.receive(packet, to == endpoints[0] && tick >= 60 ? tick - 40 : tick);
+            if (client.latest().duel && client.latest().duel->phase == DuelPhase::loading)
+                client.map_ready(client.latest().duel->loadId);
+        });
+    }
+    REQUIRE(clients[1].latest().duel);
+    REQUIRE(clients[1].latest().duel->phase == DuelPhase::fight);
+    const auto& pos = clients[1].latest().players[0].movement.position;
+    CHECK(std::hypot(pos.x, pos.z - 2) > 0.2);
+    REQUIRE(clients[0].status() == Client::Status::connected);
+    REQUIRE(events.size() >= 4);
+    CHECK(events[2]["event"] == "packet_gap");
+    CHECK(events[2]["seat"] == 0);
+    CHECK(events[2].contains("positionCorrections"));
+    CHECK(events.back()["event"] == "recovered");
+    CHECK(events.back()["applied"][0] == 127);
+    CHECK(events.back()["late"] > 0);
+}
 
 TEST_CASE("Duel clients acknowledge staged maps over UDP and skipped scenes leave seat counters alone")
 {

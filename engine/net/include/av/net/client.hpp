@@ -65,6 +65,7 @@ public:
     [[nodiscard]] std::string select_agent(sim::AgentId);
     [[nodiscard]] std::string arena_choice(ArenaChoice choice, std::uint64_t target = 0);
     [[nodiscard]] std::string arena_name(std::string_view name);
+    [[nodiscard]] std::string movement_report() const;
     [[nodiscard]] std::string arena_crosshair(std::string_view profile);
     [[nodiscard]] const std::string& observed_crosshair() const { return observedCrosshair_; }
     [[nodiscard]] const SlotSkins& observed_skins() const { return roomSkins_[seat_]; }
@@ -123,6 +124,7 @@ private:
     struct PacketTime {
         std::uint64_t sequence = 0;
         Clock::time_point time;
+        Tick moveTick = 0;
     };
 
     struct RttSample {
@@ -136,6 +138,8 @@ private:
     std::function<Clock::time_point()> now_;
     std::array<PacketTime, 256> inputSendTimes_{};
     std::uint64_t newestMeasuredAck_ = 0;
+    std::uint64_t leadAdjustedThrough_ = 0;
+    std::uint64_t positionCorrections_ = 0;
     std::deque<RttSample> rttSamples_;
     std::uint64_t lossBaseline_ = 0;
     std::uint64_t newestSnapshot_ = 0;

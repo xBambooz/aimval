@@ -15,6 +15,9 @@
 #include <atomic>
 #include <charconv>
 #include <csignal>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +58,51 @@ std::uint64_t unix_seconds()
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count());
 }
+
+// Keep disk latency off the simulation thread. Bound memory if storage stalls.
+class MovementLog {
+    std::mutex mutex;
+    std::condition_variable_any ready;
+    std::deque<std::pair<std::uint64_t, std::string>> pending;
+    std::atomic<unsigned> dropped = 0;
+    std::jthread worker{[this](std::stop_token stop) {
+        std::ofstream file;
+        std::uint64_t hour = 0;
+        bool failed = false;
+        for (;;) {
+            std::unique_lock lock(mutex);
+            ready.wait(lock, stop, [&] { return !pending.empty(); });
+            if (pending.empty()) return;
+            auto [time, row] = std::move(pending.front());
+            pending.pop_front();
+            lock.unlock();
+            if (!file.is_open() || hour != time / 3600 || !file) {
+                hour = time / 3600;
+                std::error_code error;
+                std::filesystem::create_directories("movement-logs", error);
+                file = std::ofstream("movement-logs/movement-" + std::to_string(hour) + ".jsonl",
+                                     std::ios::app);
+            }
+            file << "{\"time\":" << time << ',' << std::string_view(row).substr(1) << std::endl;
+            if (!file && !failed) std::cerr << "Cannot write movement logs\n";
+            failed = !file;
+            if (const auto count = dropped.exchange(0))
+                std::cerr << "Dropped " << count << " movement log entries\n";
+        }
+    }};
+
+public:
+    void append(std::string row)
+    {
+        std::lock_guard lock(mutex);
+        if (pending.size() >= 1024) {
+            ++dropped;
+            return;
+        }
+        pending.emplace_back(unix_seconds(), std::move(row));
+        ready.notify_one();
+    }
+};
 
 std::string hex_tag(const av::net::Tag& tag)
 {
@@ -286,6 +334,7 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
                               settings.maxLoadedMaps, draftDuels, std::move(settings.duelSceneUrl));
     std::ofstream history;
     bool historyError = false;
+    MovementLog movement;
     av::net::Rooms rooms(settings.status.maxRooms, std::move(settings.lobbySecret),
         [&](std::string_view map, std::string_view mode) { return maps.create(map, mode); },
         av::net::RewindMode::enabled, [](std::string_view rank) {
@@ -348,6 +397,7 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool draftDu
             std::ofstream("duel-flags.jsonl", std::ios::app) << payload << '\n';
             return true;
         });
+    rooms.set_movement_log([&](std::string row) { movement.append(std::move(row)); });
     if (settings.arena) {
         if (!roomsEnabled) throw std::runtime_error("The arena needs a lobby secret");
         maps.prepare_arena(*settings.arena);
