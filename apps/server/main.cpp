@@ -334,6 +334,14 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool profile
     const bool roomsEnabled = !settings.lobbySecret.empty();
     av::server::MapCache maps(settings.collisionPath, settings.fetchCollision,
                               settings.maxLoadedMaps, draftDuels, std::move(settings.duelSceneUrl));
+    if (roomsEnabled) {
+        try {
+            maps.preload_rules();
+        } catch (const std::exception& error) {
+            // Keep status queries available and retry when a room is requested.
+            std::cerr << "Duel rules preload deferred: " << error.what() << '\n';
+        }
+    }
     std::ofstream history;
     bool historyError = false;
     MovementLog movement;

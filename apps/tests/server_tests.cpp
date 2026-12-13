@@ -176,6 +176,8 @@ TEST_CASE("Room creation with empty rulesets folder returns RoomError::rulesetMi
     std::error_code ignored;
     fs::remove_all(dir, ignored);
     fs::create_directories(dir);
+    av::server::MapCache maps(dir, false, 1, false, {}, dir, dir);
+    CHECK_THROWS_AS(maps.preload_rules(), av::net::RulesetMissing);
 
     const auto secret = av::net::random_secret();
     av::net::Rooms rooms(4, secret, [&](std::string_view, std::string_view)
