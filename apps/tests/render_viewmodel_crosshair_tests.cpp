@@ -16,10 +16,10 @@ TEST_CASE("shader bytecode is shared across concurrent loads and keyed by entry 
     auto concurrent = std::async(std::launch::async, [&] { return cache.get("red", "ps_5_0"); });
     const auto red = cache.get("red", "ps_5_0");
     REQUIRE(red->GetBufferSize() > 0);
-    CHECK(concurrent.get().Get() == red.Get());
-    CHECK(cache.get("red", "ps_5_0").Get() == red.Get());
-    CHECK(cache.get("red", "ps_4_0").Get() != red.Get());
-    CHECK(cache.get("blue", "ps_5_0").Get() != red.Get());
+    CHECK(concurrent.get().GetBufferPointer() == red.GetBufferPointer());
+    CHECK(cache.get("red", "ps_5_0").GetBufferPointer() == red.GetBufferPointer());
+    CHECK(cache.get("red", "ps_4_0").GetBufferPointer() != red.GetBufferPointer());
+    CHECK(cache.get("blue", "ps_5_0").GetBufferPointer() != red.GetBufferPointer());
 }
 
 TEST_CASE("rendered crosshair uses imported ADS and error settings")
