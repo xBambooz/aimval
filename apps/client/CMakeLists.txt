@@ -12,6 +12,17 @@ target_sources(aimval PRIVATE online_session.cpp duel_announcer.cpp)
 target_link_libraries(aimval PRIVATE av_net winhttp)
 target_link_libraries(aimval PRIVATE windowscodecs ole32 d3dcompiler)
 
+set(AIMVAL_NGX_SDK "$ENV{AIMVAL_NGX_SDK}" CACHE PATH "NGX SDK for the experimental Frame Warp build")
+if(AIMVAL_NGX_SDK)
+    target_sources(aimval PRIVATE frame_warp.cpp)
+    target_compile_definitions(aimval PRIVATE AIMVAL_FRAME_WARP)
+    target_include_directories(aimval PRIVATE "${AIMVAL_NGX_SDK}/include")
+    target_link_libraries(aimval PRIVATE
+        debug "${AIMVAL_NGX_SDK}/lib/Windows_x86_64/nvsdk_ngx_d_dbg.lib"
+        optimized "${AIMVAL_NGX_SDK}/lib/Windows_x86_64/nvsdk_ngx_d.lib"
+        advapi32 version)
+endif()
+
 find_package(imgui CONFIG REQUIRED)
 target_sources(aimval PRIVATE overlay.cpp)
 target_compile_definitions(aimval PRIVATE "$<$<CONFIG:Debug>:AV_DEV_OVERLAY>")

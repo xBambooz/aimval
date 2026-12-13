@@ -80,3 +80,9 @@ More FAQ answers can be found [here](https://bambooz.dev/aimval/#faq).
 ## Credits
 
 Built on [openVaim](https://github.com/unkwsr/open-aim), which provides the drills, maps, agents and skins AimVal imports. openVaim is MIT licensed. Its maps, models and sounds belong to Riot Games, and AimVal never redistributes them. AimVal is not affiliated with or endorsed by Riot Games.
+
+## Experimental Frame Warp build
+
+Configure with `-DAIMVAL_NGX_SDK=<path to Streamline v2.12.0 external/ngx-sdk>` to include the Frame Warp toggle. The SDK checkout needs Git LFS for the NGX library. Before launching AimVal, set `AIMVAL_FRAME_WARP_RUNTIME` to the absolute folder containing `nvngx_latewarp.dll` in your THE FINALS install. Use an NVIDIA RTX GPU.
+
+Choose the lowest latency pipeline, disable Smooth aim, and select Off or FXAA for anti-aliasing. Enable **NVIDIA Reflex Frame Warp** in Video settings. The prototype warps unzoomed first-person frames on maps, then draws the weapon and HUD. The setting defaults to Off.
