@@ -100,7 +100,55 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
     if (profile.trackingTurnDegreesPerSecond <= 0) throw std::runtime_error("Invalid bot tracking turn rate");
     profile.verificationSeconds = read_knob_or(r, "verificationSeconds", 0.035, 0.25);
     profile.verificationToleranceDegrees = read_knob_or(r, "verificationToleranceDegrees", 0.8, 15);
+    if (r.contains("duelCalibration")) {
+        const auto& calibration = r.at("duelCalibration");
+        const auto& quantiles = calibration.at("sightToShotSeconds");
+        if (!quantiles.is_array() || quantiles.size() != 5)
+            throw std::runtime_error("Expected five duel sight-to-shot quantiles");
+        std::array<double, 5> values{};
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values[i] = quantiles.at(i).get<double>();
+            if (!std::isfinite(values[i]) || values[i] <= 0 || values[i] > 5
+                || (i > 0 && values[i] < values[i - 1]))
+                throw std::runtime_error("Invalid duel sight-to-shot quantiles");
+        }
+        profile.sightToShotSeconds = values;
+        profile.duelFirstHitTarget = read_knob(calibration, "firstShotHitTarget", 1);
+        profile.duelLandedHeadTarget = read_knob(calibration, "landedHeadTarget", 1);
+    }
     return profile;
+}
+
+double BotProfile::contact_shot_target(double draw) const
+{
+    draw = std::clamp(draw, 0.0, 1.0);
+    if (!sightToShotSeconds)
+        return std::max(0.0, reaction.mean + (draw * 2 - 1) * reaction.spread);
+    const auto& q = *sightToShotSeconds;
+    constexpr std::array probabilities{0.0, 0.10, 0.25, 0.50, 0.75, 0.90, 1.0};
+    // Only five quantiles are anchored; extrapolate finite tails rather than
+    // inventing extreme observations or a rank-specific parametric distribution.
+    const std::array values{std::max(0.0, q[0] - (q[1] - q[0]) * 2 / 3),
+        q[0], q[1], q[2], q[3], q[4], q[4] + (q[4] - q[3])};
+    for (std::size_t i = 1; i < probabilities.size(); ++i) {
+        if (draw <= probabilities[i]) {
+            const double fraction = (draw - probabilities[i - 1])
+                / (probabilities[i] - probabilities[i - 1]);
+            return std::lerp(values[i - 1], values[i], fraction);
+        }
+    }
+    return values.back();
+}
+
+double BotProfile::opening_reaction(double draw) const
+{
+    const double target = contact_shot_target(draw);
+    if (!sightToShotSeconds) return target;
+    // The observed outcome already contains aiming time. Deduct a reference
+    // 0.25 rad correction, not the actual correction: a well-placed crosshair
+    // remains faster, and a wide swing costs more. Keep visual latency floor;
+    // real braking, angular speed, verification and visibility still gate shots.
+    return std::max(visualLagSeconds, target - flickBase - 0.25 * flickAngle);
 }
 
 bool BotProfile::verified_shot(double angularErrorDegrees, double elapsedSeconds, double distance) const
@@ -362,7 +410,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 seen_ = now;
                 strafeUntil_ = 0;
                 strafeDirection_ = 0;
-                reaction_ = ticks(sample(profile_.reaction));
+                reaction_ = ticks(profile_.opening_reaction(uniform()));
                 brake_ = ticks(sample(profile_.brake));
                 flickFrom_ = aim_;
                 const auto angle = std::hypot(std::remainder(wanted.yaw - aim_.yaw, 2 * pi),

@@ -1794,3 +1794,46 @@ TEST_CASE("Unseen angle clearing changes yaw without a target")
     CHECK(bot_clear_yaw(nullptr, {}, 0, 0.8) == doctest::Approx(0.8));
     CHECK(bot_clear_yaw(nullptr, {}, 0, -0.8) == doctest::Approx(-0.8));
 }
+
+TEST_CASE("Human duel calibration preserves anchors and scales the standard rank ladder")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const std::array ranks{"iron", "bronze", "silver", "gold", "platinum", "diamond",
+                           "ascendant", "immortal", "radiant"};
+    double lastMedian = 10, lastHit = 0, lastHead = 0;
+    for (const auto rank : ranks) {
+        CAPTURE(rank);
+        const auto p = BotProfile::load(path, rank);
+        REQUIRE(p.sightToShotSeconds.has_value());
+        CHECK(p.contact_shot_target(.5) < lastMedian);
+        CHECK(p.duelFirstHitTarget > lastHit);
+        CHECK(p.duelLandedHeadTarget > lastHead);
+        lastMedian = p.contact_shot_target(.5);
+        lastHit = p.duelFirstHitTarget;
+        lastHead = p.duelLandedHeadTarget;
+        double previous = 0;
+        for (int i = 0; i <= 100; ++i) {
+            const double draw = i / 100.0;
+            const auto sampled = p.contact_shot_target(draw);
+            CHECK(sampled >= previous);
+            CHECK(p.opening_reaction(draw) >= p.visualLagSeconds);
+            previous = sampled;
+        }
+    }
+    const auto asc = BotProfile::load(path, "ascendant");
+    const auto imm = BotProfile::load(path, "immortal");
+    CHECK(asc.contact_shot_target(.1) == doctest::Approx(.1953125));
+    CHECK(asc.contact_shot_target(.5) == doctest::Approx(.296875));
+    CHECK(asc.contact_shot_target(.9) == doctest::Approx(.51015625));
+    CHECK(imm.contact_shot_target(.1) == doctest::Approx(.1328125));
+    CHECK(imm.contact_shot_target(.5) == doctest::Approx(.2890625));
+    CHECK(imm.contact_shot_target(.9) == doctest::Approx(.46796875));
+    CHECK(asc.duelFirstHitTarget == doctest::Approx(405.0 / 1721));
+    CHECK(imm.duelFirstHitTarget == doctest::Approx(499.0 / 1809));
+    CHECK(asc.duelLandedHeadTarget == doctest::Approx(749.0 / 1648));
+    CHECK(imm.duelLandedHeadTarget == doctest::Approx(1020.0 / 2200));
+    CHECK(imm.opening_reaction(.1) < asc.opening_reaction(.1));
+    const auto pro = BotProfile::load(path, "nrg-zekken");
+    CHECK_FALSE(pro.sightToShotSeconds.has_value());
+    CHECK(pro.opening_reaction(.5) == doctest::Approx(pro.reaction.mean));
+}
