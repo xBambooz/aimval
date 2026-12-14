@@ -31,6 +31,7 @@ struct RoomConnection {
     std::string ticket;
     bool bot{};
     std::wstring lobby;
+    std::string bot_rank;
 };
 
 [[nodiscard]] nlohmann::json duel_lobby_request(const std::filesystem::path& root,
@@ -102,7 +103,8 @@ public:
     [[nodiscard]] std::optional<av::net::DuelState> duel_state() const { return client_.latest().duel; }
     [[nodiscard]] std::string opponent_label() const
     {
-        return !opponent_name_.empty() ? opponent_name_ : connection_.bot ? "Bot" : std::string{};
+        if (connection_.bot || connection_.local) return killfeed::duel_bot_name(connection_.bot_rank);
+        return opponent_name_;
     }
     [[nodiscard]] const std::string& weapon() const { return loadout_.weapon().id; }
     [[nodiscard]] std::string_view start_weapon() const { return loadout_.start_weapon(); }
