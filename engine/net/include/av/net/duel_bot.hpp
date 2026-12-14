@@ -23,6 +23,11 @@ struct BotProfile {
     double headBelowEye, waypointTolerance, defenderHold, jiggleTime, jiggleOut;
     double jiggleOutFraction, jiggleBackFraction, shotInterval, burstRecovery;
     SmokeTable smokes{};
+    double headshotBenchmark = 0.2, headAimChance = 0.25;
+    double tapShare = 0.05, burstShare = 0.4, deadzoneChance = 0;
+    double movingShotChance = 0;
+    // Shares describe bullets, not trigger pulls; convert to per-group weights.
+    [[nodiscard]] int firing_group(double distance, double choice, double length) const;
 
     [[nodiscard]] static BotProfile load(const std::filesystem::path& path, std::string_view rank);
 };
@@ -48,7 +53,12 @@ private:
     sim::ViewAngles aim_{}, flickFrom_{};
     Tick fightStart_ = 0, seen_ = 0, reaction_ = 0, brake_ = 0, ready_ = 0, nextBurst_ = 0;
     Tick crouchUntil_ = 0, strafeUntil_ = 0;
-    int spray_ = 0, strafeDirection_ = 0;
+    int spray_ = 0, groupLength_ = 0, strafeDirection_ = 0;
+    bool headAim_ = true, deadzone_ = false, movingShot_ = false;
+    sim::Vec3 searchAnchor_{}, progressPosition_{};
+    Tick progressTick_ = 0, searchUntil_ = 0;
+    int searchDirection_ = 0;
+    bool searching_ = false;
     double overshoot_ = 0, miss_ = 0, peekDistance_ = 0;
     double preAimYaw_ = 0, preAimPitch_ = 0;
     bool fighting_ = false, tracking_ = false, jiggle_ = false;
