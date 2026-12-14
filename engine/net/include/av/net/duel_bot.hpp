@@ -94,7 +94,7 @@ private:
     sim::Vec3 searchAnchor_{}, progressPosition_{}, recoveryGoal_{};
     std::array<sim::Vec3, 6> recentRecovery_{};
     std::size_t recentCount_ = 0, recentCursor_ = 0;
-    double spawnYaw_ = 0, clearYaw_ = 0;
+    double spawnYaw_ = 0, clearYaw_ = 0, clearPitch_ = 0;
     Tick nextClear_ = 0;
     bool recoveryValid_ = false;
     Tick progressTick_ = 0, searchUntil_ = 0;

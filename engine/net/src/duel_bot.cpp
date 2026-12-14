@@ -1,4 +1,5 @@
 #include "av/net/duel_bot.hpp"
+#include "duel_common_angles.hpp"
 #include "av/net/duels.hpp"
 #include "av/core/json.hpp"
 #include "av/net/map_assets.hpp"
@@ -464,17 +465,37 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             // how quickly and accurately it clears the sector. No hidden tracking.
             const double quality = 1.0 - std::clamp(profile_.preAim / 12.0, 0.0, 1.0);
             const double seconds = double(now - fightStart_) / tickRate;
+            const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
+            const bool holding = now - fightStart_ < hold;
             const double sweep = std::sin(seconds * (1.3 + quality * 1.7)) *
-                                 (0.65 + quality * 0.65);
+                                 (holding ? 0.15 : (0.65 + quality * 0.65));
             if (now >= nextClear_) {
                 clearYaw_ = bot_clear_yaw(collision, eye, anchor, sweep) + preAimYaw_;
+                clearPitch_ = pitch;
+                // Authored map positions, not live player coordinates. Prioritize a
+                // visible common angle in the current sector, with rank-scaled error.
+                if (!sawEnemy_ && world && quality >= 0.35) {
+                    const double desired = anchor + sweep;
+                    double best = (0.20 + 0.30 * quality);
+                    for (const auto& feet : duel_common_angles(duel.map)) {
+                        const auto delta = feet + sim::Vec3(0, eyeHeight - profile_.headBelowEye, 0) - eye;
+                        const double distance = std::hypot(delta.x, delta.z);
+                        if (distance < 2 || distance > 45) continue;
+                        const auto candidate = look(delta);
+                        const double error = std::abs(std::remainder(candidate.yaw - desired, 2 * pi));
+                        if (error >= best || std::abs(candidate.pitch) > 0.65) continue;
+                        if (!duel_visible(*world, eye, eye + delta)) continue;
+                        best = error;
+                        clearYaw_ = candidate.yaw + preAimYaw_;
+                        clearPitch_ = candidate.pitch + preAimPitch_;
+                    }
+                }
                 nextClear_ = now + ticks(0.18 + (1.0 - quality) * 0.32);
             }
-            aim_ = bot_track_toward(aim_, {clearYaw_, pitch},
+            aim_ = bot_track_toward(aim_, {clearYaw_, clearPitch_},
                 profile_.trackingTurnDegreesPerSecond * radians / tickRate);
             // Attackers swing first. Defenders hold the spawn angle, then clear the corner.
             const auto elapsed = now - fightStart_;
-            const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
             if (elapsed < hold) {
                 progressTick_ = now;
                 progressPosition_ = self.position;

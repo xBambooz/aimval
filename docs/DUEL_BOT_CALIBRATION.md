@@ -32,3 +32,9 @@ Initial candidate set: first pinned catalog scenario per map, finite humanoid sp
 - triad: scenarios/creator-haven-a-long-hold.json (0 centres)
 
 Native validation required: both sides, all maps/scenes and spawn extremes, hidden target invariance, elevation, no-route detection, server tick cost and native combat metric distributions. Local recovery is not global navigation. A wider drill corpus and consented per-tick telemetry are needed for more complete angle and movement modelling. No parity claim.
+
+Supplementary source: jam: scenarios/lotus-a-main-attack-easy.json (20 centres).
+
+Supplementary source: triad: scenarios/creator-haven-c-holding-immortal-op.json (1 centres).
+
+At runtime the controller considers authored points in a rank-dependent view sector, rejects statically occluded points, preserves defender hold with a smaller sweep, and adjusts both pitch and yaw. Existing noisy spawn hint is retained as a sector anchor, not a live hidden target. No native accuracy claims.
