@@ -595,9 +595,7 @@ nlohmann::json run(Options options, const Settings& settings,
                              frame.flash_rules ? *frame.flash_rules : empty_flash, frame.blind,
                              frame.bursts, video.anisotropy, video.ssao, map != nullptr,
                              frame.blood_impacts, frame.effects_epoch,
-                             frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
-                                                   : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds,
+                             {}, 0, frame.clouds,
                              agent_world_fx ? std::span<const av::sim::IsoOrb>{} : std::span<const av::sim::IsoOrb>{orbs},
                              frame.agent_seconds, frame.ropes);
             // Reyna, Iso and Raze ability effects and the Counter Raze rocket, from the openVaim port.
@@ -3350,7 +3348,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                 }
             }
-            if (showRoster && showDuelBoard && snapshot.duel) {
+            if (showRoster && showDuelBoard && online->client().latest().duel) {
+                const auto& snapshot = online->client().latest();
                 auto& hud = frame.ingame_hud;
                 const auto stats = online->duel_scoreboard();
                 const auto seat = snapshot.duel->slot;
