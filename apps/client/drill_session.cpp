@@ -1710,6 +1710,43 @@ std::shared_ptr<const std::vector<HeadWallLine>> DrillSession::head_wall_lines()
     return head_wall_lines_;
 }
 
+ScoreboardHud DrillSession::scoreboard_hud(
+    std::string_view player_name, int agent_color, std::string_view drill_name) const
+{
+    const auto& r = result();
+    const auto& df = drill_file();
+    DrillScoreboardInput in;
+    in.player_name = player_name.empty() ? std::string("Player") : std::string(player_name);
+    in.agent = scoreboard_agent_name(round_.abilities().agent, "jett");
+    in.agent_color = agent_color;
+    const auto& wid = active_weapon();
+    in.weapon = wid.empty() ? std::string("-") : combat_display_name(wid);
+    in.drill_name = !drill_name.empty() ? std::string(drill_name)
+        : !df.item.name.empty() ? df.item.name
+        : !df.source.empty() ? df.source
+        : !df.item.shareCode.empty() ? combat_display_name(df.item.shareCode)
+        : std::string("Drill");
+    in.rank = r.rank.empty() ? std::string("Unranked") : combat_display_name(r.rank);
+    in.map = df.doc.environment.map.value_or("Empty arena");
+    in.stats = {r.kills, r.playerDied ? 1u : 0u, 0, r.hits, r.headshots};
+    in.score = r.score;
+    in.time = r.time;
+    in.targets = r.kills;
+    in.targets_total = r.targetsTotal;
+    in.expired = r.expired;
+    in.shots = r.shots;
+    const auto active_bots = bots();
+    for (std::size_t i = 0; i < active_bots.size(); ++i) {
+        const auto& bot = active_bots[i];
+        std::string name;
+        if (!bot.spawnerId.empty()) name = combat_display_name(bot.spawnerId);
+        else if (!bot.templateId.empty()) name = combat_display_name(bot.templateId);
+        else name = std::format("Bot {}", i + 1);
+        in.bots.push_back({std::move(name), bot.alive});
+    }
+    return make_drill_scoreboard(in);
+}
+
 SessionPresentation DrillSession::presentation() const
 {
     SessionPresentation out(weapon(), round_.weapon_state(), active_slot());
