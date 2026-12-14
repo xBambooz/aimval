@@ -97,10 +97,11 @@ if(NOT AIMVAL_HEADLESS)
         ../client/raze_vfx.cpp raze_vfx_tests.cpp
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
-    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp ../client/online_session.cpp
+    find_package(LibDataChannel CONFIG REQUIRED)
+    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp quick_host_tests.cpp ../client/online_session.cpp
         ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
         ../client/duel_announcer.cpp)
-    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp)
+    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp LibDataChannel::LibDataChannel)
     if(AIMVAL_ALLOC_PROBE)
         target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
         target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)

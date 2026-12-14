@@ -143,8 +143,11 @@
                 </div>
                 <div class="dh-actions">
                     <button action="panel-host" class="es-primary">Host a lobby</button>
+                    <button action="panel-quick-host" class="es-control">Quick Host</button>
                     <button action="panel-solo" class="es-control">Play vs bot</button>
                 </div>
+                <div id="panel-quick-warn" class="dh-note es-muted">Direct connections reveal your IP address.</div>
+                <div id="panel-quick-status" class="dh-quick-status hidden"></div>
             </section>
             <section class="dh-section es-line">
                 <div class="dh-title-row">
@@ -156,7 +159,7 @@
                 </div>
                 <div class="dh-field dh-code">
                     <label for="panel-code">Code</label>
-                    <input id="panel-code" type="text" class="es-input" maxlength="6"/>
+                    <input id="panel-code" type="text" class="es-input" maxlength="96"/>
                     <button action="panel-join" class="es-control">Join</button>
                 </div>
                 <div id="panel-lobbies" class="dh-list"></div>

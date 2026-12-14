@@ -102,6 +102,8 @@
 #duels .dh-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 #duels .dh-actions button { flex: 1 1 0; min-width: 0; }
 #duels .dh-note { padding: 6px 0; }
+#duels .dh-quick-status { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 0; }
+#duels .dh-quick-text { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 #duels #panel-lobbies .server-row { gap: 8px; padding: 5px 8px; }
 #duels #panel-lobbies .server-row + .server-row { margin-top: 4px; }
 #duels #panel-lobbies .server-thumb { flex: 0 0 52px; width: 52px; height: 30px; }
