@@ -1037,6 +1037,7 @@ void PlayerScreens::update_settings()
                         std::format("{}%", sfx_pct), std::format("{}", sfx_pct), -10, 10);
         body += num_row("vol-announcer", "Announcer volume",
                         std::format("{}%", announcer_pct), std::format("{}", announcer_pct), -10, 10);
+        body += toggle_row("hrtf-toggle", "", "Headphone HRTF", menus_.settings_.hrtf);
     } else if (active_tab == 5) {
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Interface language"));
         body += "<div class='lang-grid'>";
@@ -1539,6 +1540,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "discord-presence") {
         s.discord_presence = !s.discord_presence;
+        menus_.save();
+        return true;
+    }
+    if (action == "hrtf-toggle") {
+        s.hrtf = !s.hrtf;
         menus_.save();
         return true;
     }

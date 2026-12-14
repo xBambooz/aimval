@@ -146,6 +146,17 @@ void DrillAudio::set_announcer_volume(float volume)
     }
 }
 
+void DrillAudio::set_hrtf(bool enabled)
+{
+    if (enabled == hrtf_) return;
+    hrtf_ = enabled;
+    mixer.hrtf(enabled);
+    if (!ambience_map_.empty()) bank_.play_ambience(mixer, ambience_map_);
+    if (trace_enabled_) {
+        trace(std::format("hrtf={}", enabled));
+    }
+}
+
 bool DrillAudio::announcer(std::string_view event)
 {
     const bool started = bank_.play_announcer(mixer, event, 1.f);
@@ -175,6 +186,7 @@ void DrillAudio::confirm_kill(std::string_view weapon, std::string_view skin, un
 
 std::size_t DrillAudio::start_ambience(std::string_view map)
 {
+    ambience_map_ = map;
     const auto started = bank_.play_ambience(mixer, map);
     if (trace_enabled_) trace(std::format("ambience map={} voices={}", map, started));
     return started;
@@ -182,6 +194,7 @@ std::size_t DrillAudio::start_ambience(std::string_view map)
 
 void DrillAudio::stop_ambience()
 {
+    ambience_map_.clear();
     mixer.stop(av::audio::VoiceGroup::ambience);
 }
 
@@ -190,6 +203,7 @@ void DrillAudio::reset_equip() noexcept
     equipped_ = false;
     step_time_ = 0;
     reload_ = 0;
+    missing_reload_tick_ = -1;
     melee_tick_ = -1;
     mixer.stop(av::audio::VoiceGroup::action);
     mixer.stop(av::audio::VoiceGroup::remote_action);
@@ -539,14 +553,27 @@ void DrillAudio::step(const av::sim::PlayerState& player, const av::sim::Movemen
         mixer.stop(av::audio::VoiceGroup::action);
         gun_inspecting_ = false;
     }
-    const auto reload = gun.reloadEndTick;
-    if (reload && reload != reload_) {
-        emit(Cue::reload, weapon);
-    } else if (!reload && reload_ && !swapped &&
-               gun.tick < reload_ - static_cast<std::int64_t>(definition.reloadSeconds * .06 / av::sim::tick_seconds)) {
-        mixer.stop(av::audio::VoiceGroup::action);
+    if (swapped || shots_ < shots) {
+        if (reload_ && !swapped) mixer.stop(av::audio::VoiceGroup::action);
+        reload_ = 0;
+        missing_reload_tick_ = -1;
     }
-    reload_ = reload;
+    const auto reload = gun.reloadEndTick;
+    if (reload) {
+        if (!reload_) emit(Cue::reload, weapon);
+        reload_ = reload;
+        missing_reload_tick_ = -1;
+    } else if (reload_) {
+        // Reconciliation can clear the deadline for one tick. Keep pending layers alive.
+        if (missing_reload_tick_ < 0) missing_reload_tick_ = gun.tick;
+        if (gun.tick >= reload_) {
+            reload_ = 0;
+        } else if (gun.tick > missing_reload_tick_) {
+            if (gun.tick < reload_ - static_cast<std::int64_t>(definition.reloadSeconds * .06 / av::sim::tick_seconds))
+                mixer.stop(av::audio::VoiceGroup::action);
+            reload_ = 0;
+        }
+    }
     if (first_equip || swapped) {
         melee_tick_ = -1;
     }
