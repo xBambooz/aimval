@@ -337,6 +337,22 @@ Inputs Sources::agent(const std::string& id) const
                     clips[name.substr(0, name.size() - suffix.size()) + ":" + hold] = std::move(copy);
                 }
             }
+            if (data.contains("reload") && data.at("reload").is_object()) {
+                auto& tracks = rig.at("tracks");
+                for (const auto& [hold, entry] : data.at("reload").items()) {
+                    const std::string key = "reload:" + hold;
+                    bases[key] = entry.at("base");
+                    tracks[key] = {{"moving", entry.at("moving")},
+                                   {"t", entry.at("t")},
+                                   {"q", entry.at("q")}};
+                    clips[key] = {{"frames", entry.at("frames")},
+                                  {"duration", entry.at("duration")},
+                                  {"ground", entry.value("ground", -0.02)},
+                                  {"base", key},
+                                  {"track", key},
+                                  {"once", true}};
+                }
+            }
             inputs.dependencies.push_back(std::move(*holds));
         }
         inputs.files.push_back({require(models), "models.bin"});

@@ -566,3 +566,18 @@ float4 ps_gaia_projector(Pixel i) : SV_Target {
     float alpha = emissive.w * field * field * .22;
     return float4(srgb(emissive.rgb * .65 * alpha), alpha);
 }
+
+// Primordium (Hellfire) fiery reflex sight reticle on the Lens bone: emissive is sourceHue and visibility.
+float4 ps_primordium_sight(Pixel i) : SV_Target {
+    float clock = viewTime.x;
+    float2 drift = ormMap.Sample(materialSampler, i.uv * .5 + float2(0., clock * .045)).rg * 2. - 1.;
+    float noise = normalMap.Sample(materialSampler, i.uv * float2(.7, 2.) + float2(0., -clock * .4)).r;
+    float field = colorMap.Sample(clampedSampler, i.uv + drift * .004).r;
+    field *= .78 + .22 * noise;
+    float alpha = smoothstep(.015, .34, field) * i.t.w;
+    float peak = max(max(emissive.r, emissive.g), emissive.b);
+    float3 hue = emissive.rgb / max(peak, .001);
+    float3 hot = emissive.r > emissive.b ? float3(1., .48, .018) : float3(.08, .65, 1.);
+    float3 radiance = lerp(hue * 1.7, hot * 2., smoothstep(.16, .7, field) * .72);
+    return float4(srgb(radiance), clamp(alpha * emissive.w, 0., .98));
+}

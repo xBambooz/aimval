@@ -981,11 +981,16 @@ struct SightData {
     Mesh glow;
     Mesh reticle;
     Mesh ring;
-    // Gaia crystal reticle (Lens) and wing projectors (R_Wing, L_Wing), bone local geometry.
+    // Gaia crystal reticle (Lens) and wing projectors (R_Wing, L_Wing), bone local geometry,
+    // plus Primordium fiery Lens reticle.
     struct Effect {
         Mesh mesh;
         int bone{-1};
         bool projector{};
+        bool primordium{};
+        float delay{};
+        float lifetime{};
+        int loops{};
     };
     std::vector<Effect> effects;
 };
@@ -1182,6 +1187,47 @@ Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rota
     return mesh;
 }
 
+Mesh primordium_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat4& transform,
+                            int bone, const Material& material)
+{
+    const auto position = spec.at("position").get<std::vector<float>>();
+    const auto uv = spec.at("uv").get<std::vector<float>>();
+    const auto index = spec.at("index").get<std::vector<std::uint16_t>>();
+    const auto count = position.size() / 3;
+    if (!count || uv.size() != count * 2 || index.empty() || index.size() % 3 != 0 ||
+        std::ranges::any_of(index, [count](auto i) { return i >= count; })) {
+        throw std::runtime_error("Invalid Primordium sight effect mesh");
+    }
+    std::vector<float> color;
+    if (spec.contains("color") && spec.at("color").is_array()) {
+        color = spec.at("color").get<std::vector<float>>();
+    }
+    float peak = 1.f;
+    for (const float c : color) {
+        peak = std::max(peak, c);
+    }
+    const float color_scale = peak > 1.f ? 1.f / 255.f : 1.f;
+    std::vector<Vertex> vertices;
+    vertices.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const glm::vec3 p = glm::vec3(transform * glm::vec4{
+            position[i * 3], position[i * 3 + 1], position[i * 3 + 2], 1.f});
+        const float alpha = (i * 4 + 3 < color.size()) ? color[i * 4 + 3] * color_scale : 1.f;
+        vertices.emplace_back(p, glm::vec3{0.f, 0.f, 1.f},
+            glm::vec2{uv[i * 2], uv[i * 2 + 1]},
+            std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(std::max(bone, 0)), 0, 0, 0},
+            std::array<std::uint8_t, 4>{255, 0, 0, 0},
+            glm::vec4{1.f, 0.f, 0.f, alpha});
+    }
+    Mesh mesh;
+    mesh.vertices = buffer(gpu, static_cast<unsigned>(vertices.size() * sizeof(Vertex)),
+                           D3D11_BIND_VERTEX_BUFFER, vertices.data());
+    mesh.indices = buffer(gpu, static_cast<unsigned>(index.size() * sizeof(std::uint16_t)),
+                          D3D11_BIND_INDEX_BUFFER, index.data());
+    mesh.groups.push_back({0, static_cast<unsigned>(index.size()), material});
+    return mesh;
+}
+
 // Loads a routed sight device from its packed device files (content/sights/<id>.pack).
 std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
                                     const assets::Pack* sight_pack, av::sight::Route route)
@@ -1353,13 +1399,22 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     case av::sight::Device::evori: roughness = 1.f; metalness = .25f; break;
     case av::sight::Device::oni: roughness = .8f; metalness = .3f; break;
     case av::sight::Device::kuronami:
+    case av::sight::Device::primordium:
     case av::sight::Device::mystbloom: roughness = 1.f; metalness = 1.f; break;
     default: break;
     }
     Material body;
     body.values = {1.f, 1.f, roughness, metalness};
     body.surface = {1.f, 0.f, 0.f, 0.f};
-    bind_views(body, color_view, normal_view, orm_view, white);
+    if (sight.route.device == av::sight::Device::primordium &&
+        variant.contains(sight.route.variant) &&
+        variant.at(sight.route.variant).contains("emission")) {
+        const auto e = variant.at(sight.route.variant).at("emission").get<std::array<float, 3>>();
+        body.emissive = {e[0], e[1], e[2], 0.f};
+        bind_views(body, color_view, normal_view, orm_view, emissive_view);
+    } else {
+        bind_views(body, color_view, normal_view, orm_view, white);
+    }
     Material glass = body;
     glass.transparent = true;
     glass.tint = {0.f, 0.f, 0.f, .35f};
@@ -1398,7 +1453,70 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     if (!glow_groups.empty()) {
         sight.glow = sight_mesh(gpu, device, bin_bytes, glow_groups);
     }
-    if (!sight.route.reticle_texture.empty() && data.contains("reticle")) {
+    if (sight.route.device == av::sight::Device::primordium &&
+        !sight.route.reticle_texture.empty() && !sight.route.fire_texture.empty() &&
+        !sight.route.smoke_texture.empty() && !sight.route.flow_texture.empty() &&
+        data.contains("effects") && variant.contains(sight.route.variant)) {
+        // port: app/site/aim-ads/reflex/primordium-runtime.mjs createPrimordiumReflex
+        const auto& effects = data.at("effects");
+        const auto& entry = variant.at(sight.route.variant);
+        const ViewTexture mask = sight_view(gpu, sight_pack, sight.route.reticle_texture, false);
+        const ViewTexture smoke = sight_view(gpu, sight_pack, sight.route.smoke_texture, true);
+        const ViewTexture flow = sight_view(gpu, sight_pack, sight.route.flow_texture, true);
+        const ViewTexture fire = sight_view(gpu, sight_pack, sight.route.fire_texture, true);
+        sight.views.push_back(mask);
+        sight.views.push_back(smoke);
+        sight.views.push_back(flow);
+        sight.views.push_back(fire);
+        const std::array<const ViewTexture*, 6> bound{
+            &sight.views[sight.views.size() - 4],
+            &sight.views[sight.views.size() - 3],
+            &sight.views[sight.views.size() - 2],
+            &sight.views[sight.views.size() - 1],
+            &white, &white};
+        for (const auto& attach : entry.at("attach")) {
+            const auto bone_name = attach.at("bone").get<std::string>();
+            if (bone_name != "Lens") {
+                continue;
+            }
+            const int bone = sight.rig.index(bone_name);
+            if (bone < 0) {
+                continue;
+            }
+            const auto& arot = attach.at("rotation");
+            const auto& aloc = attach.value("location", json::object());
+            glm::mat4 group_mat{fx_rotation(arot.value("Roll", 0.f), arot.value("Pitch", 0.f),
+                                            arot.value("Yaw", 0.f))};
+            group_mat[3] = {aloc.value("X", 0.f), -aloc.value("Y", 0.f), aloc.value("Z", 0.f), 1.f};
+            for (const auto& spec : attach.at("emitters")) {
+                const auto mesh_key = spec.at("mesh").get<std::string>();
+                if (!effects.contains(mesh_key)) {
+                    continue;
+                }
+                const auto size = spec.at("size").get<std::array<float, 3>>();
+                const auto loc = spec.at("location").get<std::array<float, 3>>();
+                const auto& origin = spec.value("origin", json::object());
+                const auto mrot = spec.at("meshRotation").get<std::array<float, 3>>();
+                const auto col = spec.at("color").get<std::array<float, 3>>();
+                glm::mat4 obj_rot{fx_rotation(mrot[0] * 360.f, mrot[1] * 360.f, mrot[2] * 360.f)};
+                glm::mat4 obj_mat = glm::translate(glm::mat4{1.f},
+                    {loc[0] + origin.value("X", 0.f), -loc[1] - origin.value("Y", 0.f),
+                     loc[2] + origin.value("Z", 0.f)}) *
+                    obj_rot * glm::scale(glm::mat4{1.f}, {size[0], size[1], size[2]});
+                Material material;
+                material.surface = {1.f, 0.f, 0.f, 0.f};
+                material.emissive = {col[0], col[1], col[2], 0.f};
+                for (std::size_t slot = 0; slot < bound.size(); ++slot) {
+                    material.textures[slot] = bound[slot]->legacy.Get();
+                    material.valorant_textures[slot] = bound[slot]->enhanced();
+                }
+                sight.effects.push_back({
+                    primordium_effect_mesh(gpu, effects.at(mesh_key), group_mat * obj_mat, bone, material),
+                    bone, false, true, spec.value("delay", 0.f), spec.value("lifetime", 0.f),
+                    spec.value("loops", 1)});
+            }
+        }
+    } else if (!sight.route.reticle_texture.empty() && data.contains("reticle")) {
         ViewTexture reticle = sight_view(gpu, sight_pack, sight.route.reticle_texture, true);
         sight.views.push_back(reticle);
         Material material = glow;
@@ -1617,6 +1735,7 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11PixelShader> ring_ps;
     ComPtr<ID3D11PixelShader> gaia_sight_ps;
     ComPtr<ID3D11PixelShader> gaia_projector_ps;
+    ComPtr<ID3D11PixelShader> primordium_sight_ps;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
@@ -1824,6 +1943,47 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                         section(native_src->manifest, native_src->bytes, family + ".anim"), arms);
                 }
             }
+        }
+    }
+    if (!clips.contains("armsInspect") && arms.names.size() == 104 &&
+        (id == "viewmodel" || id.find("vandal") != std::string::npos)) {
+        const auto layers = FileLayers::from_content(root);
+        auto inspect_src = animation_pack(pack, layers, "aim-viewmodel/champions-vandal-mvp");
+        if (!inspect_src) {
+            std::optional<std::filesystem::path> pack_path;
+            for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
+                std::error_code ec;
+                const auto direct = av::pack_root(dir) / "viewmodels/champions-vandal-mvp.pack";
+                if (std::filesystem::is_regular_file(direct, ec)) {
+                    pack_path = direct;
+                    break;
+                }
+                if (auto resolved = FileLayers::from_content(dir).resolve(
+                        "content/viewmodels/champions-vandal-mvp.pack")) {
+                    pack_path = *resolved;
+                    break;
+                }
+                if (dir == dir.root_path()) {
+                    break;
+                }
+            }
+            if (pack_path) {
+                const auto src_pack = assets::read_pack(*pack_path);
+                const std::string stem = "aim-viewmodel/champions-vandal-mvp";
+                const auto m = std::ranges::find(src_pack.blobs, stem + ".json",
+                                                 &assets::PackedBlob::name);
+                const auto b = std::ranges::find(src_pack.blobs, stem + ".bin",
+                                                 &assets::PackedBlob::name);
+                if (m != src_pack.blobs.end() && b != src_pack.blobs.end()) {
+                    inspect_src = AnimationPack{parse(*m), b->bytes};
+                }
+            }
+        }
+        if (inspect_src && inspect_src->manifest.contains("anims") &&
+            inspect_src->manifest.at("anims").contains("armsInspect")) {
+            const auto& spec = inspect_src->manifest.at("anims").at("armsInspect");
+            clips.emplace("armsInspect", read_clip(spec,
+                section(inspect_src->manifest, inspect_src->bytes, "armsInspect.anim"), arms));
         }
     }
     auto idle_arms = arms.bind;
@@ -2337,7 +2497,8 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             "Create viewmodel sight ring shader");
     const std::pair<const char*, ComPtr<ID3D11PixelShader>*> gaia_shaders[] = {
         {"ps_gaia_sight", std::addressof(gaia_sight_ps)},
-        {"ps_gaia_projector", std::addressof(gaia_projector_ps)}};
+        {"ps_gaia_projector", std::addressof(gaia_projector_ps)},
+        {"ps_primordium_sight", std::addressof(primordium_sight_ps)}};
     for (const auto& [entry, shader_out] : gaia_shaders) {
         const auto gaia_pixel = compile(entry, "ps_5_0");
         require(gpu->CreatePixelShader(gaia_pixel->GetBufferPointer(),
@@ -3177,7 +3338,8 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         };
         const auto draw_group = [&](const Group& group, bool emissive_pass,
                                     ID3D11PixelShader* shader = nullptr,
-                                    ID3D11BlendState* state = nullptr) {
+                                    ID3D11BlendState* state = nullptr,
+                                    float time_override = -1.f) {
             if (emissive_pass) {
                 context->PSSetShader(shader ? shader : emissive_ps.Get(), nullptr, 0);
                 context->OMSetBlendState(state ? state : blend.Get(), nullptr, UINT_MAX);
@@ -3196,7 +3358,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             cb.material = group.material.values;
             cb.glow_mask = {0.f, 0.f, 0.f, 0.f};
             cb.kuronami = {0.f, 0.f, 0.f, 0.f};
-            cb.view_time = {input.seconds, 0.f, 0.f, 0.f};
+            cb.view_time = {time_override >= 0.f ? time_override : input.seconds, 0.f, 0.f, 0.f};
             cb.surface = group.material.surface;
             cb.surface.z = 1.f;
             cb.iridescence = {0.f, 0.f, 0.f, 0.f};
@@ -3264,12 +3426,25 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 draw_group(faded, true, ring_ps.Get());
             }
         }
-        // Gaia crystal reticle and wing projectors fade in over .25 s after the aim opens.
+        // Gaia crystal reticle and wing projectors fade in over .25 s after the aim opens,
+        // and Primordium's fiery Lens reticle fades in over .08 s after its emitter delay.
         if (!sight->effects.empty() && pose.sight_open) {
-            const float fade = av::sight::gaia_fade(sight_open.open_at, input.seconds);
+            const float elapsed = sight_open.open_at >= 0.f
+                ? std::max(0.f, input.seconds - sight_open.open_at) : 0.f;
+            const float gaia = av::sight::gaia_fade(sight_open.open_at, input.seconds);
             for (const auto& effect : sight->effects) {
                 const auto bone = static_cast<std::size_t>(effect.bone);
-                if (bone >= pose.sw.size() || bone >= cb.palette.size() || fade <= 0.f) {
+                if (bone >= pose.sw.size() || bone >= cb.palette.size()) {
+                    continue;
+                }
+                float fade = gaia;
+                if (effect.primordium) {
+                    const float local = elapsed - effect.delay;
+                    const bool ended = effect.loops == 1 && effect.lifetime > 0.f &&
+                        local >= effect.lifetime;
+                    fade = !ended ? std::clamp(local / .08f, 0.f, 1.f) : 0.f;
+                }
+                if (fade <= 0.f) {
                     continue;
                 }
                 const auto saved = cb.palette[bone];
@@ -3278,9 +3453,13 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 for (const auto& group : effect.mesh.groups) {
                     auto faded = group;
                     faded.material.emissive.w = fade;
-                    draw_group(faded, true,
-                               effect.projector ? gaia_projector_ps.Get() : gaia_sight_ps.Get(),
-                               effect.projector ? additive_blend.Get() : premultiplied_blend.Get());
+                    if (effect.primordium) {
+                        draw_group(faded, true, primordium_sight_ps.Get(), blend.Get(), elapsed);
+                    } else {
+                        draw_group(faded, true,
+                                   effect.projector ? gaia_projector_ps.Get() : gaia_sight_ps.Get(),
+                                   effect.projector ? additive_blend.Get() : premultiplied_blend.Get());
+                    }
                 }
                 cb.palette[bone] = saved;
             }

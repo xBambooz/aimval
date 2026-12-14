@@ -240,7 +240,8 @@
         { "entry": "ps_emissive", "profile": "ps_5_0" },
         { "entry": "ps_ads_ring", "profile": "ps_5_0" },
         { "entry": "ps_gaia_sight", "profile": "ps_5_0" },
-        { "entry": "ps_gaia_projector", "profile": "ps_5_0" }
+        { "entry": "ps_gaia_projector", "profile": "ps_5_0" },
+        { "entry": "ps_primordium_sight", "profile": "ps_5_0" }
       ]
     }
   ]

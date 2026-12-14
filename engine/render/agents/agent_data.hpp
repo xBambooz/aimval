@@ -64,7 +64,9 @@ public:
     // such as vandal, pistol or melee.
     [[nodiscard]] std::string clip_for_hold(std::string_view motion, std::string_view hold, bool ads) const;
     [[nodiscard]] bool has_hold(std::string_view hold) const;
+    [[nodiscard]] bool has_clip(std::string_view name) const;
     [[nodiscard]] Pose pose(std::string_view clip, double seconds, float crouch) const;
+    [[nodiscard]] Pose overlay_upper(Pose base, std::string_view clip, double seconds) const;
     [[nodiscard]] Pose blend(const Pose& from, Pose to, float amount) const;
     void matrices(const Pose& pose, std::span<glm::mat4> out) const;
     void apply_pitch(std::span<glm::mat4> joints, float pitch) const;
@@ -93,6 +95,7 @@ private:
 
     std::vector<int> parents_;
     std::vector<unsigned> animated_;
+    std::vector<unsigned> upper_body_;
     Pose bind_;
     std::vector<glm::mat4> inverse_bind_;
     std::map<std::string, std::vector<Joint>, std::less<>> bases_;
