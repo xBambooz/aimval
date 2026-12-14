@@ -103,6 +103,11 @@ struct ViewmodelLighting {
     ID3D11SamplerState* shadow_sampler{};
     std::array<ViewmodelLocalLight, 4> locals{};
     unsigned local_count{};
+    // Baked map lightmap probe at the camera eye, so interior 1P lighting matches the room.
+    bool ambient_valid{};
+    std::array<float, 3> ambient_irradiance{};
+    std::array<float, 3> ambient_sh{};
+    float ambient_l0{1.0f};
 };
 
 // StaticMap leaves map sun shadow constants (PS b3), textures (t10/t11) and sampler (s7)

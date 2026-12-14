@@ -159,10 +159,12 @@ struct Constants {
     glm::vec4 skin_params2{0};
     glm::vec4 skin_color{0};
     glm::vec4 skin_color2{0};
+    glm::vec4 ambient_irradiance{0};
+    glm::vec4 ambient_sh{0, 0, 0, 1};
 };
 
 static_assert(offsetof(Constants, skin_mode) == 257 * 64 + 41 * 16);
-static_assert(sizeof(Constants) == 257 * 64 + 46 * 16);
+static_assert(sizeof(Constants) == 257 * 64 + 48 * 16);
 
 void require(HRESULT status, const char* action)
 {
@@ -668,6 +670,15 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
         Material& mat = result.emplace_back();
         mat.name = optional_string(settings, "name");
         mat.transparent = optional_string(settings, "alphaMode") == "BLEND";
+        // Upstream unlitColor: a flat MeshBasicMaterial (toneMapped false) that ignores lighting.
+        if (const auto unlit_it = settings.find("unlitColor");
+            unlit_it != settings.end() && unlit_it->is_array()) {
+            const auto unlit = unlit_it->get<std::array<float, 3>>();
+            mat.tint = {unlit[0], unlit[1], unlit[2], 1.f};
+            mat.skin_mode.z = 1.f;
+            mat.transparent = false;
+            continue;
+        }
         const auto emit = [&]() -> std::array<float, 3> {
             if (const auto it = settings.find("emissiveFactor");
                 it != settings.end() && it->is_array()) {
@@ -3116,6 +3127,9 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         cb.view_to_world = ml.view_to_world;
         cb.shadow_matrix = ml.shadow_matrix;
         cb.shadow_params = {ml.shadow_params[0], ml.shadow_params[1], ml.shadow_params[2], 0.f};
+        cb.ambient_irradiance = {ml.ambient_irradiance[0], ml.ambient_irradiance[1],
+                                 ml.ambient_irradiance[2], ml.ambient_valid ? 1.f : 0.f};
+        cb.ambient_sh = {ml.ambient_sh[0], ml.ambient_sh[1], ml.ambient_sh[2], ml.ambient_l0};
         for (unsigned i = 0; i < ml.local_count && i < cb.locals.size(); ++i) {
             const auto& src = ml.locals[i];
             cb.locals[i].position_radius = {src.position[0], src.position[1], src.position[2],
