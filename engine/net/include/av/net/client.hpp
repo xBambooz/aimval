@@ -16,7 +16,17 @@ namespace av::net {
 inline constexpr Tick remoteBufferTicks = 1;
 inline constexpr std::size_t remoteRingSize = 32;
 inline constexpr double maxExtrapolationSeconds = 0.050;
-inline constexpr int correctionBlendTicks = 8;
+inline constexpr double remoteExtrapolationDampingSeconds = 0.100;
+inline constexpr double remoteSmoothingSeconds = 0.085;
+inline constexpr double remoteSnapDistance = 8.0;
+inline constexpr double remoteMaxCorrectionSpeed = 15.0;
+inline constexpr double correctionBaseSmoothingSeconds = 0.070;
+inline constexpr double correctionMaxSmoothingSeconds = 0.140;
+inline constexpr double correctionSnapDistance = 12.0;
+inline constexpr double correctionMaxSpeed = 24.0;
+inline constexpr double correctionSettleEpsilon = 1e-4;
+inline constexpr Tick maxAdaptiveBufferTicks = 8;
+inline constexpr Tick adaptiveBufferDecayTicks = tickRate / 2;
 // A reserved seat can refuse a reconnect until its previous peer times out. Keep
 // trying for the room's reconnect window before giving up.
 inline constexpr Tick rejoinTimeout = emptyRoomTimeout + peerTimeout;
@@ -98,6 +108,27 @@ public:
     [[nodiscard]] Tick remote_buffer_ticks() const { return bufferTicks_; }
     void set_correction_mode(CorrectionMode mode) { correctionMode_ = mode; }
     [[nodiscard]] CorrectionMode correction_mode() const { return correctionMode_; }
+    // Enables damped opponent extrapolation, playback clock smoothing and
+    // exponential correction of snapshot discontinuities. Off by default so
+    // callers that need exact raw snapshot positions keep that behavior.
+    void set_remote_smoothing(bool enabled)
+    {
+        remoteSmoothing_ = enabled;
+        if (!enabled) reset_remote_smoothing();
+    }
+    [[nodiscard]] bool remote_smoothing() const { return remoteSmoothing_; }
+    // Adds ticks to the configured remote buffer during loss or delivery bursts
+    // and slowly releases them after the link is contiguous again.
+    void set_adaptive_remote_buffer(bool enabled)
+    {
+        adaptiveBuffer_ = enabled;
+        if (!enabled) {
+            adaptiveBufferExtra_ = 0;
+            stableSnapshotTicks_ = 0;
+        }
+    }
+    [[nodiscard]] bool adaptive_remote_buffer() const { return adaptiveBuffer_; }
+    [[nodiscard]] Tick adaptive_buffer_ticks() const { return adaptiveBufferExtra_; }
 
     [[nodiscard]] Status status() const { return status_; }
     [[nodiscard]] std::uint64_t id() const { return session_; }
@@ -115,6 +146,9 @@ private:
     void reconcile(const Snapshot& snapshot);
     void record_snapshot(const Header& header, Clock::time_point now);
     void update_network_stats(Clock::time_point now);
+    void decay_correction();
+    void reset_remote_smoothing();
+    void update_adaptive_buffer(Tick tickGap, std::uint64_t sequenceGap);
 
     struct PredictedMove {
         sim::PlayerInput input;
@@ -202,9 +236,21 @@ private:
     std::deque<PredictedMove> pending_;
     PlayerState predicted_;
     sim::Vec3 correction_{};
-    int blendTicks_ = 0;
+    double correctionTau_ = correctionBaseSmoothingSeconds;
     bool spawned_ = false;
     std::uint64_t corrections_ = 0;
+    bool remoteSmoothing_ = false;
+    bool adaptiveBuffer_ = false;
+    Tick adaptiveBufferExtra_ = 0;
+    Tick stableSnapshotTicks_ = 0;
+    mutable bool remoteClockValid_ = false;
+    mutable double remoteClock_ = 0.0;
+    mutable double remoteClockLastNow_ = 0.0;
+    mutable bool remoteSmoothValid_ = false;
+    mutable std::uint64_t remoteSmoothId_ = 0;
+    mutable sim::Vec3 remoteSmoothPosition_{};
+    mutable double remoteSmoothCrouch_ = 0.0;
+    mutable double remoteSmoothLastNow_ = 0.0;
 };
 
 } // namespace av::net
