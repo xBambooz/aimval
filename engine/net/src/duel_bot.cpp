@@ -97,7 +97,17 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
     profile.predictionSeconds = read_knob_or(r, "predictionSeconds", 0.025, 0.1);
     profile.trackingTurnDegreesPerSecond = read_knob_or(r, "trackingTurnDegreesPerSecond", 240, 1440);
     if (profile.trackingTurnDegreesPerSecond <= 0) throw std::runtime_error("Invalid bot tracking turn rate");
+    profile.verificationSeconds = read_knob_or(r, "verificationSeconds", 0.035, 0.25);
+    profile.verificationToleranceDegrees = read_knob_or(r, "verificationToleranceDegrees", 0.8, 15);
     return profile;
+}
+
+bool BotProfile::verified_shot(double angularErrorDegrees, double elapsedSeconds, double distance) const
+{
+    // A farther target subtends a smaller angle. Allow a short correction window
+    // rather than waiting for perfect alignment or inspecting an actual hit result.
+    const double tolerance = verificationToleranceDegrees * std::clamp(15.0 / std::max(1.0, distance), 0.5, 2.0);
+    return angularErrorDegrees <= tolerance || elapsedSeconds >= verificationSeconds;
 }
 
 int BotProfile::firing_group(double distance, double choice, double length) const
@@ -314,9 +324,14 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 const bool settled = speed < 1.2
                     || (movingShot_ && speed < 4.5)
                     || (now >= ready_ && now - ready_ > ticks(0.8) && speed < 2.0);
+                const double aimErrorDegrees = std::hypot(std::remainder(wanted.yaw - aim_.yaw, 2 * pi),
+                                                           wanted.pitch - aim_.pitch) / radians;
+                const Tick earliest = std::max(ready_, nextBurst_);
+                const bool verified = spray_ != 0 || profile_.verified_shot(aimErrorDegrees,
+                    now >= earliest ? double(now - earliest) / tickRate : 0.0, distance);
                 if (recovering) {
                     input.moveAxes[1] = static_cast<std::int8_t>(strafeDirection_ * 127);
-                } else if (now >= ready_ && now >= nextBurst_ && settled) {
+                } else if (now >= ready_ && now >= nextBurst_ && settled && verified) {
                     const double error = profile_.tracking * radians * (uniform() * 2 - 1);
                     aim_.yaw += error + (spray_ == 0 ? miss_ : 0);
                     aim_.pitch += profile_.tracking * radians * (uniform() * 2 - 1);
