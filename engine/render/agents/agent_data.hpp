@@ -66,7 +66,10 @@ public:
     [[nodiscard]] bool has_hold(std::string_view hold) const;
     [[nodiscard]] bool has_clip(std::string_view name) const;
     [[nodiscard]] Pose pose(std::string_view clip, double seconds, float crouch) const;
-    [[nodiscard]] Pose overlay_upper(Pose base, std::string_view clip, double seconds) const;
+    [[nodiscard]] double clip_duration(std::string_view name) const;
+    // Blends the clip's upper-body bones onto base; weight 0 keeps base and 1 replaces the bones.
+    [[nodiscard]] Pose overlay_upper(Pose base, std::string_view clip, double seconds,
+                                     float weight = 1.f) const;
     [[nodiscard]] Pose blend(const Pose& from, Pose to, float amount) const;
     void matrices(const Pose& pose, std::span<glm::mat4> out) const;
     void apply_pitch(std::span<glm::mat4> joints, float pitch) const;
@@ -134,6 +137,17 @@ struct GaitState {
 // Hold set for a weapon pack id. A class without clips logs once and uses the Vandal rifle hold
 // (the knife uses the unarmed pose).
 [[nodiscard]] std::string_view resolve_hold(const Rig& rig, std::string_view weapon);
+// Canonical 3P action clip class for a weapon pack id, matching the game's asset classes
+// (ak, carbine, basepistol, revolver and so on).
+[[nodiscard]] std::string_view weapon_action_class(std::string_view weapon);
+// Picks reload:<class> or equip:<class> / equipfast:<class> from the rig, falling back to the
+// rifle clips when the weapon class has no clip.
+[[nodiscard]] std::string select_reload_clip(const Rig& rig, std::string_view weapon);
+[[nodiscard]] std::string select_equip_clip(const Rig& rig, std::string_view weapon, bool fast);
+// Weight of a once action overlay at elapsed seconds: fades in, holds through the clip and fades
+// out over fade_out seconds after its last frame like the game montage blend out.
+[[nodiscard]] float action_overlay_weight(double elapsed, double duration,
+                                          double fade_in = .08, double fade_out = .18);
 [[nodiscard]] std::string advance_gait(GaitState& state, glm::vec3 position,
     glm::vec3 velocity, bool has_velocity, bool grounded, float yaw, float crouch,
     std::string_view base_motion, std::string_view weapon, bool ads,

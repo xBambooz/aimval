@@ -34,6 +34,8 @@ struct Instance {
     bool reloading{false};
     float reload_seconds{-1.f};
     bool equipping{false};
+    // Seconds since the equip started; negative keeps the renderer's own start clock.
+    float equip_seconds{-1.f};
     bool hit{false};
     bool dead{false};
     bool face_vfx{true};
