@@ -146,7 +146,10 @@ void Client::reconcile(const Snapshot& snapshot)
     if (!pending_.empty() && pending_.front().input.tick == snapshot.tick) {
         const bool matches = pending_.front().state.same_movement(*authoritative);
         pending_.pop_front();
-        if (spawned_ && matches && !rebaseWeapon_) {
+        // pending_ is strictly ordered and unique within [snapshot.tick + 1, nextMove_),
+        // so its size equals the span length iff every tick is present with no gaps.
+        const Tick pendingCount = nextMove_ > snapshot.tick + 1 ? nextMove_ - (snapshot.tick + 1) : 0;
+        if (spawned_ && matches && !rebaseWeapon_ && pending_.size() == pendingCount) {
             predicted_.weapon = authoritative->weapon;
             return;
         }
@@ -161,22 +164,27 @@ void Client::reconcile(const Snapshot& snapshot)
                            snapshot.duel->phase == DuelPhase::death ||
                            snapshot.duel->phase == DuelPhase::result));
     nextMove_ = std::max(nextMove_, snapshot.tick + 1);
-    // Welcome budgets network lead before the first command. The server steps
-    // idle movement during those ticks, including vertical motion and timers.
-    const auto firstInput = pending_.empty() ? nextMove_ : pending_.front().input.tick;
-    for (auto tick = snapshot.tick + 1; tick < firstInput; ++tick) {
-        sim::PlayerInput idle;
-        idle.tick = tick;
-        if (simulate) {
-            corrected = predict_(corrected, idle);
+    // Welcome and lead adjustments can leave idle gaps before, within, or after
+    // pending moves; step idle across every missing tick up to nextMove_.
+    const auto stepIdle = [&](Tick from, Tick to) {
+        for (auto tick = from; tick < to; ++tick) {
+            sim::PlayerInput idle;
+            idle.tick = tick;
+            if (simulate) {
+                corrected = predict_(corrected, idle);
+            }
         }
-    }
+    };
+    auto cursor = snapshot.tick + 1;
     for (auto& move : pending_) {
+        stepIdle(cursor, move.input.tick);
         if (simulate) {
             corrected = predict_(corrected, move.input);
         }
         move.state = corrected;
+        cursor = move.input.tick + 1;
     }
+    stepIdle(cursor, nextMove_);
     if (!spawned_) {
         predicted_ = corrected;
         spawned_ = true;
