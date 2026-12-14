@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "status": "proposed",
+  "sourceEngineCommit": "650d91888dee16956256b48133a6a630c4666f7e",
+  "backend": "D3D11",
+  "capabilities": {
+    "softParticleDepthFade": {
+      "runtime": false,
+      "implementation": "adapter_only",
+      "depthSpace": "same_view_perspective_zo",
+      "unit": "metres",
+      "samples": [
+        1
+      ]
+    },
+    "sceneColorRefraction": {
+      "runtime": false,
+      "implementation": "shader_helper_only",
+      "offsetUnit": "render_target_pixels_per_axis",
+      "sceneColor": "immutable_linear",
+      "transparentOrdering": "not_supported"
+    },
+    "effectHdr": {
+      "runtime": true,
+      "verification": "source_inspected",
+      "format": "R16G16B16A16_FLOAT"
+    },
+    "effectBloom": {
+      "runtime": true,
+      "verification": "source_inspected",
+      "levels": 5
+    },
+    "unrealPostprocessParity": {
+      "runtime": false,
+      "verification": "not_run"
+    }
+  },
+  "materialRequestProposal": {
+    "depthFadeMetres": "finite_nonnegative_float",
+    "refractionMaxPixels": "finite_nonnegative_float",
+    "required": "boolean"
+  },
+  "strictPolicy": "Reject required unsupported capabilities. Do not treat proposed fields as a canonical material-ir schema."
+}
