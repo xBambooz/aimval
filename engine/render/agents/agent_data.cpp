@@ -530,15 +530,30 @@ bool Rig::has_clip(std::string_view name) const
     return clips_.contains(name);
 }
 
-Pose Rig::overlay_upper(Pose base, std::string_view clip_name, double seconds) const
+double Rig::clip_duration(std::string_view name) const
+{
+    const auto found = clips_.find(name);
+    return found == clips_.end() ? 0.0 : found->second.duration;
+}
+
+Pose Rig::overlay_upper(Pose base, std::string_view clip_name, double seconds, float weight) const
 {
     const auto found = clips_.find(clip_name);
-    if (found == clips_.end()) {
+    if (found == clips_.end() || weight <= 0.f) {
         return base;
     }
     const auto upper = sample(found->second, seconds);
+    if (weight >= 1.f) {
+        for (const auto bone : upper_body_) {
+            base.joints[bone] = upper.joints[bone];
+        }
+        return base;
+    }
     for (const auto bone : upper_body_) {
-        base.joints[bone] = upper.joints[bone];
+        const auto& from = base.joints[bone];
+        const auto& to = upper.joints[bone];
+        base.joints[bone] = {glm::mix(from.translation, to.translation, weight),
+                             nlerp(from.rotation, to.rotation, weight)};
     }
     return base;
 }
@@ -750,6 +765,79 @@ std::string_view resolve_hold(const Rig& rig, std::string_view weapon)
             (fallback.empty() ? std::string("the unarmed pose") : std::string(fallback) + " rifle hold"));
     }
     return fallback;
+}
+
+std::string_view weapon_action_class(std::string_view weapon)
+{
+    if (weapon.empty()) {
+        return {};
+    }
+    constexpr std::pair<std::string_view, std::string_view> classes[] = {
+        {"vandal", "ak"}, {"phantom", "carbine"}, {"bulldog", "burst"},
+        {"guardian", "dmr"}, {"warden", "battlerifle"}, {"classic", "basepistol"},
+        {"frenzy", "autopistol"}, {"ghost", "luger"}, {"sheriff", "revolver"},
+        {"shorty", "slim"}, {"bandit", "compact"}, {"spectre", "mp5"},
+        {"stinger", "vector"}, {"ares", "lmg"}, {"odin", "hmg"},
+        {"operator", "boltsniper"}, {"marshal", "leversniper"}, {"outlaw", "doublesniper"},
+        {"bucky", "pumpshotgun"}, {"judge", "autoshotgun"}, {"melee", "melee"},
+        {"knife", "melee"}
+    };
+    for (const auto& [needle, cls] : classes) {
+        if (weapon.find(needle) != weapon.npos) {
+            return cls;
+        }
+    }
+    return {};
+}
+
+std::string select_reload_clip(const Rig& rig, std::string_view weapon)
+{
+    const auto cls = weapon_action_class(weapon);
+    if (cls == "melee") {
+        return {};
+    }
+    if (!cls.empty() && rig.has_clip("reload:" + std::string(cls))) {
+        return "reload:" + std::string(cls);
+    }
+    if (rig.has_clip("reload:ak")) {
+        return "reload:ak";
+    }
+    return rig.has_clip("reload:vandal") ? std::string("reload:vandal") : std::string{};
+}
+
+std::string select_equip_clip(const Rig& rig, std::string_view weapon, bool fast)
+{
+    const auto cls = weapon_action_class(weapon);
+    if (fast && !cls.empty()) {
+        if (rig.has_clip("equipfast:" + std::string(cls))) {
+            return "equipfast:" + std::string(cls);
+        }
+    }
+    if (!cls.empty() && rig.has_clip("equip:" + std::string(cls))) {
+        return "equip:" + std::string(cls);
+    }
+    if (rig.has_clip("equip:ak")) {
+        return "equip:ak";
+    }
+    return {};
+}
+
+float action_overlay_weight(double elapsed, double duration, double fade_in, double fade_out)
+{
+    if (duration <= 0 || elapsed < 0 || fade_in < 0 || fade_out < 0) {
+        return 0.f;
+    }
+    const auto smooth = [](float t) { return t * t * (3 - 2 * t); };
+    if (elapsed < fade_in && fade_in > 0) {
+        return smooth(float(elapsed / fade_in));
+    }
+    if (elapsed <= duration) {
+        return 1.f;
+    }
+    if (fade_out <= 0 || elapsed >= duration + fade_out) {
+        return 0.f;
+    }
+    return smooth(float(1 - (elapsed - duration) / fade_out));
 }
 
 std::string advance_gait(GaitState& state, glm::vec3 position, glm::vec3 velocity,

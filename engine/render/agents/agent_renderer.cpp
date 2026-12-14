@@ -68,11 +68,18 @@ struct Model {
 struct Animation {
     GaitState gait;
     FaceRuntime face;
-    double last_draw{-1}, fade_start{-1}, reload_start{-1};
+    double last_draw{-1}, fade_start{-1}, reload_start{-1}, equip_start{-1};
     std::uint64_t born{};
-    bool was_reloading{};
+    bool was_reloading{}, was_equipping{};
     std::string clip;
+    std::string weapon;
     Pose current, previous;
+};
+
+struct ActionOverlay {
+    std::string clip;
+    double seconds{};
+    float weight{};
 };
 
 void require(HRESULT status, const char* action)
@@ -131,18 +138,9 @@ std::string advance(Animation& state, const Instance& actor, double seconds, con
 
 // port: app/site/next/js/CnrSARj_.js (beautified 5630-5703, 5745-5780) @f74986c
 const Pose& animate(Animation& state, const Instance& actor, std::string clip,
-                    std::string_view reload_clip, double reload_time,
-                    const Rig& rig, double seconds)
+                    const ActionOverlay& action, const Rig& rig, double seconds)
 {
-    if (state.born != actor.born) {
-        state.born = actor.born;
-        state.last_draw = -1;
-        state.fade_start = -1;
-        state.reload_start = -1;
-        state.was_reloading = false;
-        state.clip.clear();
-    }
-    const std::string key = !reload_clip.empty() ? clip + "+" + std::string(reload_clip) : clip;
+    const std::string key = !action.clip.empty() ? clip + "+" + action.clip : clip;
     if (state.last_draw < 0 || seconds - state.last_draw >= .25) {
         state.fade_start = -1;
     } else if (key != state.clip) {
@@ -150,8 +148,9 @@ const Pose& animate(Animation& state, const Instance& actor, std::string clip,
         state.fade_start = seconds;
     }
     state.current = rig.pose(clip, state.gait.clock, actor.crouch);
-    if (!reload_clip.empty()) {
-        state.current = rig.overlay_upper(std::move(state.current), reload_clip, reload_time);
+    if (!action.clip.empty() && action.weight > 0) {
+        state.current = rig.overlay_upper(std::move(state.current), action.clip,
+                                          action.seconds, action.weight);
     }
     if (state.fade_start >= 0) {
         const auto t = float((seconds - state.fade_start) / .15);
@@ -683,29 +682,62 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                                    ActorConstants& out_actor,
                                    std::array<glm::mat4, max_bones>& out_joints,
                                    std::string& out_death_clip) -> bool {
+        if (animation.born != bot.born) {
+            animation.born = bot.born;
+            animation.last_draw = -1;
+            animation.fade_start = -1;
+            animation.reload_start = -1;
+            animation.equip_start = -1;
+            animation.was_reloading = false;
+            animation.was_equipping = false;
+            animation.clip.clear();
+            animation.weapon.clear();
+        }
         const auto weapon_pack = resolve_weapon_pack(d.weapons, bot.weapon, bot.stock_weapon);
+        const bool switched = !animation.weapon.empty() && animation.weapon != weapon_pack;
         auto clip = advance(animation, bot, seconds, d.rig, weapon_pack);
-        std::string reload_clip;
-        double reload_time = 0;
-        if (bot.reloading && !bot.dead) {
-            if (!animation.was_reloading || animation.last_draw < 0 || animation.born != bot.born) {
+        ActionOverlay action;
+        const auto pick_action = [&](const std::string& action_clip, double elapsed) {
+            if (action_clip.empty()) {
+                return;
+            }
+            const double duration = d.rig.clip_duration(action_clip);
+            const float weight = action_overlay_weight(elapsed, duration);
+            if (weight > 0.f) {
+                action.clip = action_clip;
+                action.seconds = std::min(elapsed, duration);
+                action.weight = weight;
+            }
+        };
+        if (!bot.dead && bot.reloading) {
+            if (!animation.was_reloading || animation.last_draw < 0 || switched) {
                 animation.reload_start = seconds;
             }
             animation.was_reloading = true;
-            reload_time = bot.reload_seconds >= 0.f
+            animation.was_equipping = false;
+            animation.equip_start = -1;
+            const double elapsed = bot.reload_seconds >= 0.f
                 ? static_cast<double>(bot.reload_seconds)
                 : std::max(0.0, seconds - animation.reload_start);
-            const auto hold = resolve_hold(d.rig, weapon_pack);
-            const std::string candidate = !hold.empty() ? "reload:" + std::string(hold) : std::string{};
-            if (!candidate.empty() && d.rig.has_clip(candidate)) {
-                reload_clip = candidate;
-            } else if (hold != "melee" && d.rig.has_clip("reload:vandal")) {
-                reload_clip = "reload:vandal";
+            pick_action(select_reload_clip(d.rig, weapon_pack), elapsed);
+        } else if (!bot.dead && bot.equipping) {
+            if (!animation.was_equipping || animation.last_draw < 0 || switched) {
+                animation.equip_start = seconds;
             }
+            animation.was_equipping = true;
+            animation.was_reloading = false;
+            animation.reload_start = -1;
+            const double elapsed = bot.equip_seconds >= 0.f
+                ? static_cast<double>(bot.equip_seconds)
+                : std::max(0.0, seconds - animation.equip_start);
+            pick_action(select_equip_clip(d.rig, weapon_pack, switched), elapsed);
         } else {
             animation.was_reloading = false;
             animation.reload_start = -1;
+            animation.was_equipping = false;
+            animation.equip_start = -1;
         }
+        animation.weapon = std::string(weapon_pack);
         // port: app/site/next/js/CnrSARj_.js (beautified 6388-6389, 6722-6744) @f74986c
         const BoundingSphere bounds{{bot.position.x, bot.position.y + bot.scale, bot.position.z},
                                     2 * bot.scale};
@@ -716,7 +748,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         const bool use_death_clip = bot.dead && d.rig.has_death_clip(out_death_clip);
         const auto pose = use_death_clip
             ? d.rig.pose("death:" + out_death_clip, bot.death_age, 0)
-            : animate(animation, bot, std::move(clip), reload_clip, reload_time, d.rig, seconds);
+            : animate(animation, bot, std::move(clip), action, d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
         out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground,
