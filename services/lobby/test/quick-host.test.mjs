@@ -134,6 +134,16 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
         offer: makeSdp(hostFp).replace('m=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'm=audio 9 UDP/TLS/RTP/SAVPF 111')
     });
     assert.equal(badMedia, 400);
+    for (const offer of [
+        makeSdp(hostFp).replace('webrtc-datachannel', 'other'),
+        makeSdp(hostFp) + '\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+        makeSdp(hostFp) + '\rm=audio 9 UDP/TLS/RTP/SAVPF 111'
+    ]) {
+        const [status] = await call('/quick', {
+            op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer
+        });
+        assert.equal(status, 400);
+    }
 
     const [, hosted] = await call('/quick', {
         op: 'host',
@@ -158,6 +168,12 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
         answer: makeSdp(hostFp)
     });
     assert.equal(wrongAnswer, 400);
+    // A rejected candidate batch must leave the single answer slot available.
+    const [invalidBatch] = await call('/quick', {
+        op: 'signal', invite: hosted.invite, ticket: joined.guestTicket,
+        answer: makeSdp(guestFp), candidates: ['invalid']
+    });
+    assert.equal(invalidBatch, 400);
 
     // Valid answer + candidate succeeds.
     const [okSignal] = await call('/quick', {
