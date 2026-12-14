@@ -63,11 +63,14 @@ void Client::reconnect(RoomToken token)
     pending_.clear();
     predicted_ = {};
     correction_ = {};
-    blendTicks_ = 0;
+    correctionTau_ = correctionBaseSmoothingSeconds;
     spawned_ = false;
     corrections_ = 0;
     currentLocalTick_ = 0;
     lastSnapshotLocalTick_ = 0;
+    reset_remote_smoothing();
+    adaptiveBufferExtra_ = 0;
+    stableSnapshotTicks_ = 0;
     // A new connection measures its own round trip and loss from welcome.
     inputSendTimes_ = {};
     newestMeasuredAck_ = 0;
@@ -187,6 +190,7 @@ void Client::reconcile(const Snapshot& snapshot)
     stepIdle(cursor, nextMove_);
     if (!spawned_) {
         predicted_ = corrected;
+        correction_ = {};
         spawned_ = true;
     } else if (!corrected.same_movement(predicted_)) {
         ++corrections_;
@@ -195,21 +199,96 @@ void Client::reconcile(const Snapshot& snapshot)
             ++positionCorrections_;
         predicted_ = corrected;
         if (correctionMode_ == CorrectionMode::blend) {
-            correction_ = sim::Vec3(before.x, before.y, before.z) - corrected.movement.position;
-            blendTicks_ = correctionBlendTicks;
+            // Keep the displayed pose continuous on the correction tick, then
+            // decay the residual exponentially. Small corrections settle fast;
+            // large ones ease back over more time. Real teleports snap.
+            const auto offset = sim::Vec3(before.x, before.y, before.z) - corrected.movement.position;
+            const double distance = std::hypot(offset.x, std::hypot(offset.y, offset.z));
+            if (!std::isfinite(distance) || distance > correctionSnapDistance) {
+                correction_ = {};
+                correctionTau_ = correctionBaseSmoothingSeconds;
+            } else {
+                correction_ = offset;
+                const double severity = std::clamp(
+                    distance / correctionSnapDistance, 0.0, 1.0);
+                correctionTau_ = correctionBaseSmoothingSeconds
+                    + (correctionMaxSmoothingSeconds - correctionBaseSmoothingSeconds) * severity;
+            }
         } else {
             correction_ = {};
-            blendTicks_ = 0;
+            correctionTau_ = correctionBaseSmoothingSeconds;
         }
     } else {
         predicted_.weapon = corrected.weapon;
     }
 }
 
+void Client::decay_correction()
+{
+    if (correctionMode_ != CorrectionMode::blend) {
+        correction_ = {};
+        return;
+    }
+    const double distance = std::hypot(correction_.x, std::hypot(correction_.y, correction_.z));
+    if (!(distance > correctionSettleEpsilon)) {
+        correction_ = {};
+        return;
+    }
+    const double dt = 1.0 / static_cast<double>(tickRate);
+    const double decay = 1.0 - std::exp(-dt / std::max(1e-3, correctionTau_));
+    double step = distance * decay;
+    const double maxStep = correctionMaxSpeed * dt;
+    if (step > maxStep) step = maxStep;
+    if (step >= distance - correctionSettleEpsilon) {
+        correction_ = {};
+        return;
+    }
+    const double scale = (distance - step) / distance;
+    correction_ = correction_ * scale;
+}
+
+void Client::reset_remote_smoothing()
+{
+    remoteClockValid_ = false;
+    remoteClock_ = 0.0;
+    remoteClockLastNow_ = 0.0;
+    remoteSmoothValid_ = false;
+    remoteSmoothId_ = 0;
+    remoteSmoothPosition_ = {};
+    remoteSmoothCrouch_ = 0.0;
+    remoteSmoothLastNow_ = 0.0;
+}
+
+void Client::update_adaptive_buffer(Tick tickGap, std::uint64_t sequenceGap)
+{
+    if (!adaptiveBuffer_) return;
+    const Tick sequenceMissing = static_cast<Tick>(
+        std::min<std::uint64_t>(sequenceGap, maxAdaptiveBufferTicks));
+    const Tick missing = std::max(tickGap, sequenceMissing);
+    // Single lost snapshots are covered by interpolation and redundancy; grow
+    // the buffer only for real gaps or delayed bursts.
+    if (missing >= 2) {
+        adaptiveBufferExtra_ = std::min<Tick>(
+            maxAdaptiveBufferTicks, adaptiveBufferExtra_ + std::min(missing, maxAdaptiveBufferTicks));
+        stableSnapshotTicks_ = 0;
+        return;
+    }
+    if (missing == 1) {
+        stableSnapshotTicks_ = 0;
+        return;
+    }
+    if (stableSnapshotTicks_ < adaptiveBufferDecayTicks) {
+        ++stableSnapshotTicks_;
+    }
+    if (stableSnapshotTicks_ >= adaptiveBufferDecayTicks && adaptiveBufferExtra_ > 0) {
+        --adaptiveBufferExtra_;
+        stableSnapshotTicks_ = 0;
+    }
+}
+
 PlayerPose Client::local_pose() const
 {
-    const double weight = static_cast<double>(blendTicks_) / correctionBlendTicks;
-    const auto position = predicted_.movement.position + correction_ * weight;
+    const auto position = predicted_.movement.position + correction_;
     return {predicted_.id, position.x, position.y, position.z};
 }
 
@@ -226,100 +305,181 @@ std::optional<RemoteView> Client::remote_view(std::uint16_t fraction) const
     if (remote == latest_.players.end() || ring_.empty()) {
         return std::nullopt;
     }
+    const double fracTicks = std::ldexp(static_cast<double>(fraction), -16);
     const double elapsedTicks = currentLocalTick_ > lastSnapshotLocalTick_
         ? static_cast<double>(currentLocalTick_ - lastSnapshotLocalTick_)
         : 0.0;
-    const double targetTime = static_cast<double>(latest_.tick)
-        - static_cast<double>(bufferTicks_) + elapsedTicks + std::ldexp(double(fraction), -16);
-    if (targetTime > static_cast<double>(latest_.tick)) {
-        const double extrapTicks = std::min(targetTime - static_cast<double>(latest_.tick),
-                                            maxExtrapolationSeconds * tickRate);
-        const double dt = extrapTicks / static_cast<double>(tickRate);
-        const auto& b = remote->movement.position;
-        const auto& v = remote->movement.velocity;
-        return RemoteView{{latest_.tick, 0, snapshotAck_, snapshotAck_},
-                          {remote->id, b.x + v.x * dt, b.y + v.y * dt, b.z + v.z * dt},
-                          remote->movement.crouchAmount,
-                          v,
-                          remote->movement.view.yaw,
-                          remote->movement.view.pitch,
-                          remote->movement.grounded,
-                          remote->weapon};
+    const Tick extraBuffer = adaptiveBuffer_ ? adaptiveBufferExtra_ : 0;
+    const Tick effectiveBuffer = std::min<Tick>(
+        static_cast<Tick>(remoteRingSize - 2), bufferTicks_ + extraBuffer);
+    const double desiredTime = static_cast<double>(latest_.tick)
+        - static_cast<double>(effectiveBuffer) + elapsedTicks + fracTicks;
+    const bool enhanced = remoteSmoothing_ || adaptiveBuffer_;
+    double targetTime = desiredTime;
+    if (enhanced) {
+        const double localNow = static_cast<double>(currentLocalTick_) + fracTicks;
+        if (!remoteClockValid_) {
+            remoteClock_ = desiredTime;
+            remoteClockLastNow_ = localNow;
+            remoteClockValid_ = true;
+        } else {
+            const double dtTicks = localNow - remoteClockLastNow_;
+            remoteClockLastNow_ = localNow;
+            if (dtTicks > 0) {
+                const double dt = std::min(dtTicks, static_cast<double>(tickRate) / 4.0);
+                const double tauTicks = static_cast<double>(tickRate) * 0.060;
+                remoteClock_ += dt;
+                const double correction = (desiredTime - remoteClock_)
+                    * (1.0 - std::exp(-dt / tauTicks));
+                remoteClock_ += std::clamp(correction, -0.75 * dt, 0.75 * dt);
+            }
+        }
+        // Keep the playback clock aligned with what extrapolation can display so
+        // a returning snapshot does not jump past the extrapolated pose.
+        const double maxTarget = static_cast<double>(latest_.tick)
+            + maxExtrapolationSeconds * static_cast<double>(tickRate);
+        remoteClock_ = std::min(remoteClock_, maxTarget);
+        targetTime = remoteClock_;
     }
-    if (targetTime <= static_cast<double>(ring_.front().snapshot.tick)) {
-        const auto& front = ring_.front();
-        const auto p = std::ranges::find(front.snapshot.players, remote->id, &PlayerState::id);
-        const auto& chosen = p != front.snapshot.players.end() ? *p : *remote;
-        const auto chosenTick = p != front.snapshot.players.end() ? front.snapshot.tick : latest_.tick;
-        const auto chosenSeq = p != front.snapshot.players.end() ? front.sequence : snapshotAck_;
-        const auto& pos = chosen.movement.position;
-        return RemoteView{{chosenTick, 0, chosenSeq, chosenSeq},
-                          {chosen.id, pos.x, pos.y, pos.z},
-                          chosen.movement.crouchAmount,
-                          chosen.movement.velocity,
-                          chosen.movement.view.yaw,
-                          chosen.movement.view.pitch,
-                          chosen.movement.grounded,
-                          chosen.weapon};
+    const auto sample = [&](double time) -> RemoteView {
+        if (time > static_cast<double>(latest_.tick)) {
+            const double extrapTicks = std::min(time - static_cast<double>(latest_.tick),
+                                                maxExtrapolationSeconds * tickRate);
+            const double dt = extrapTicks / static_cast<double>(tickRate);
+            // At the extrapolation limit, damp the velocity instead of stopping
+            // abruptly, so late snapshots resume motion smoothly.
+            const double travel = enhanced
+                ? remoteExtrapolationDampingSeconds
+                    * (1.0 - std::exp(-dt / remoteExtrapolationDampingSeconds))
+                : dt;
+            const auto& b = remote->movement.position;
+            const auto& v = remote->movement.velocity;
+            return RemoteView{{latest_.tick, 0, snapshotAck_, snapshotAck_},
+                              {remote->id, b.x + v.x * travel, b.y + v.y * travel,
+                               b.z + v.z * travel},
+                              remote->movement.crouchAmount,
+                              v,
+                              remote->movement.view.yaw,
+                              remote->movement.view.pitch,
+                              remote->movement.grounded,
+                              remote->weapon};
+        }
+        if (time <= static_cast<double>(ring_.front().snapshot.tick)) {
+            const auto& front = ring_.front();
+            const auto p = std::ranges::find(front.snapshot.players, remote->id, &PlayerState::id);
+            const auto& chosen = p != front.snapshot.players.end() ? *p : *remote;
+            const auto chosenTick = p != front.snapshot.players.end() ? front.snapshot.tick : latest_.tick;
+            const auto chosenSeq = p != front.snapshot.players.end() ? front.sequence : snapshotAck_;
+            const auto& pos = chosen.movement.position;
+            return RemoteView{{chosenTick, 0, chosenSeq, chosenSeq},
+                              {chosen.id, pos.x, pos.y, pos.z},
+                              chosen.movement.crouchAmount,
+                              chosen.movement.velocity,
+                              chosen.movement.view.yaw,
+                              chosen.movement.view.pitch,
+                              chosen.movement.grounded,
+                              chosen.weapon};
+        }
+        auto newerIt = std::ranges::find_if(ring_, [&](const RingEntry& entry) {
+            return static_cast<double>(entry.snapshot.tick) >= time;
+        });
+        if (newerIt == ring_.end() || newerIt == ring_.begin()) {
+            const auto& b = remote->movement.position;
+            return RemoteView{{latest_.tick, 0, snapshotAck_, snapshotAck_},
+                              {remote->id, b.x, b.y, b.z},
+                              remote->movement.crouchAmount,
+                              remote->movement.velocity,
+                              remote->movement.view.yaw,
+                              remote->movement.view.pitch,
+                              remote->movement.grounded,
+                              remote->weapon};
+        }
+        const auto olderIt = std::prev(newerIt);
+        const auto older = std::ranges::find(olderIt->snapshot.players, remote->id, &PlayerState::id);
+        const auto newer = std::ranges::find(newerIt->snapshot.players, remote->id, &PlayerState::id);
+        if (newer == newerIt->snapshot.players.end() || older == olderIt->snapshot.players.end()
+            || olderIt->snapshot.tick >= newerIt->snapshot.tick) {
+            const auto& target = newer != newerIt->snapshot.players.end() ? *newer : *remote;
+            const auto targetTick = newer != newerIt->snapshot.players.end() ? newerIt->snapshot.tick : latest_.tick;
+            const auto targetSeq = newer != newerIt->snapshot.players.end() ? newerIt->sequence : snapshotAck_;
+            const auto& b = target.movement.position;
+            return RemoteView{{targetTick, 0, targetSeq, targetSeq},
+                              {target.id, b.x, b.y, b.z},
+                              target.movement.crouchAmount,
+                              target.movement.velocity,
+                              target.movement.view.yaw,
+                              target.movement.view.pitch,
+                              target.movement.grounded,
+                              target.weapon};
+        }
+        const auto gap = static_cast<double>(newerIt->snapshot.tick - olderIt->snapshot.tick);
+        const double alpha = (time - static_cast<double>(olderIt->snapshot.tick)) / gap;
+        const auto wholeTick = static_cast<Tick>(std::floor(time));
+        const auto subFraction = static_cast<std::uint16_t>(std::clamp(
+            std::lround((time - static_cast<double>(wholeTick)) * 65536.0), 0L, 65535L));
+        const auto& a = older->movement.position;
+        const auto& b = newer->movement.position;
+        const auto& av = older->movement.velocity;
+        const auto& bv = newer->movement.velocity;
+        const double yaw = older->movement.view.yaw
+            + std::remainder(newer->movement.view.yaw - older->movement.view.yaw, 2 * std::numbers::pi)
+                * alpha;
+        auto weapon = alpha < 0.5 ? older->weapon : newer->weapon;
+        weapon.ads = static_cast<std::uint16_t>(std::clamp(
+            std::lround(std::lerp(double(older->weapon.ads), double(newer->weapon.ads), alpha)),
+            0L, 65535L));
+        return RemoteView{{wholeTick, subFraction, newerIt->sequence, olderIt->sequence},
+                          {newer->id, std::lerp(a.x, b.x, alpha), std::lerp(a.y, b.y, alpha),
+                           std::lerp(a.z, b.z, alpha)},
+                          std::lerp(older->movement.crouchAmount, newer->movement.crouchAmount, alpha),
+                          {std::lerp(av.x, bv.x, alpha), std::lerp(av.y, bv.y, alpha),
+                           std::lerp(av.z, bv.z, alpha)},
+                          yaw,
+                          std::lerp(older->movement.view.pitch, newer->movement.view.pitch, alpha),
+                          alpha < 0.5 ? older->movement.grounded : newer->movement.grounded,
+                          weapon};
+    };
+    auto result = sample(targetTime);
+    if (remoteSmoothing_) {
+        const double now = static_cast<double>(currentLocalTick_) + fracTicks;
+        if (!remoteSmoothValid_ || remoteSmoothId_ != result.player.id) {
+            remoteSmoothValid_ = true;
+            remoteSmoothId_ = result.player.id;
+            remoteSmoothPosition_ = {result.player.x, result.player.y, result.player.z};
+            remoteSmoothCrouch_ = result.crouch;
+            remoteSmoothLastNow_ = now;
+        } else {
+            const double dtTicks = now - remoteSmoothLastNow_;
+            if (dtTicks > 0) {
+                const double dt = std::min(dtTicks, static_cast<double>(tickRate) / 4.0)
+                    / static_cast<double>(tickRate);
+                remoteSmoothLastNow_ = now;
+                const sim::Vec3 target{result.player.x, result.player.y, result.player.z};
+                const sim::Vec3 offset = target - remoteSmoothPosition_;
+                const double error = std::hypot(offset.x, std::hypot(offset.y, offset.z));
+                const double response = 1.0 - std::exp(-dt / remoteSmoothingSeconds);
+                if (!std::isfinite(error) || error > remoteSnapDistance) {
+                    remoteSmoothPosition_ = target;
+                } else if (error > 1e-9) {
+                    double step = error * response;
+                    const double maxStep = remoteMaxCorrectionSpeed * dt;
+                    if (step > maxStep) step = maxStep;
+                    if (step >= error - 1e-9) remoteSmoothPosition_ = target;
+                    else remoteSmoothPosition_ = remoteSmoothPosition_ + offset * (step / error);
+                } else {
+                    remoteSmoothPosition_ = target;
+                }
+                const double crouchDelta = result.crouch - remoteSmoothCrouch_;
+                if (std::abs(crouchDelta) <= 1.0) remoteSmoothCrouch_ += crouchDelta * response;
+                else remoteSmoothCrouch_ = result.crouch;
+            }
+        }
+        result.player.x = remoteSmoothPosition_.x;
+        result.player.y = remoteSmoothPosition_.y;
+        result.player.z = remoteSmoothPosition_.z;
+        result.crouch = remoteSmoothCrouch_;
     }
-    auto newerIt = std::ranges::find_if(ring_, [&](const RingEntry& entry) {
-        return static_cast<double>(entry.snapshot.tick) >= targetTime;
-    });
-    if (newerIt == ring_.end() || newerIt == ring_.begin()) {
-        const auto& b = remote->movement.position;
-        return RemoteView{{latest_.tick, 0, snapshotAck_, snapshotAck_},
-                          {remote->id, b.x, b.y, b.z},
-                          remote->movement.crouchAmount,
-                          remote->movement.velocity,
-                          remote->movement.view.yaw,
-                          remote->movement.view.pitch,
-                          remote->movement.grounded,
-                          remote->weapon};
-    }
-    const auto olderIt = std::prev(newerIt);
-    const auto older = std::ranges::find(olderIt->snapshot.players, remote->id, &PlayerState::id);
-    const auto newer = std::ranges::find(newerIt->snapshot.players, remote->id, &PlayerState::id);
-    if (newer == newerIt->snapshot.players.end() || older == olderIt->snapshot.players.end()
-        || olderIt->snapshot.tick >= newerIt->snapshot.tick) {
-        const auto& target = newer != newerIt->snapshot.players.end() ? *newer : *remote;
-        const auto targetTick = newer != newerIt->snapshot.players.end() ? newerIt->snapshot.tick : latest_.tick;
-        const auto targetSeq = newer != newerIt->snapshot.players.end() ? newerIt->sequence : snapshotAck_;
-        const auto& b = target.movement.position;
-        return RemoteView{{targetTick, 0, targetSeq, targetSeq},
-                          {target.id, b.x, b.y, b.z},
-                          target.movement.crouchAmount,
-                          target.movement.velocity,
-                          target.movement.view.yaw,
-                          target.movement.view.pitch,
-                          target.movement.grounded,
-                          target.weapon};
-    }
-    const auto gap = static_cast<double>(newerIt->snapshot.tick - olderIt->snapshot.tick);
-    const double alpha = (targetTime - static_cast<double>(olderIt->snapshot.tick)) / gap;
-    const auto wholeTick = static_cast<Tick>(std::floor(targetTime));
-    const auto subFraction = static_cast<std::uint16_t>(std::clamp(
-        std::lround((targetTime - static_cast<double>(wholeTick)) * 65536.0), 0L, 65535L));
-    const auto& a = older->movement.position;
-    const auto& b = newer->movement.position;
-    const auto& av = older->movement.velocity;
-    const auto& bv = newer->movement.velocity;
-    const double yaw = older->movement.view.yaw
-        + std::remainder(newer->movement.view.yaw - older->movement.view.yaw, 2 * std::numbers::pi)
-            * alpha;
-    auto weapon = alpha < 0.5 ? older->weapon : newer->weapon;
-    weapon.ads = static_cast<std::uint16_t>(std::clamp(
-        std::lround(std::lerp(double(older->weapon.ads), double(newer->weapon.ads), alpha)),
-        0L, 65535L));
-    return RemoteView{{wholeTick, subFraction, newerIt->sequence, olderIt->sequence},
-                      {newer->id, std::lerp(a.x, b.x, alpha), std::lerp(a.y, b.y, alpha),
-                       std::lerp(a.z, b.z, alpha)},
-                      std::lerp(older->movement.crouchAmount, newer->movement.crouchAmount, alpha),
-                      {std::lerp(av.x, bv.x, alpha), std::lerp(av.y, bv.y, alpha),
-                       std::lerp(av.z, bv.z, alpha)},
-                      yaw,
-                      std::lerp(older->movement.view.pitch, newer->movement.view.pitch, alpha),
-                      alpha < 0.5 ? older->movement.grounded : newer->movement.grounded,
-                      weapon};
+    return result;
 }
 
 void Client::duel_control(DuelControl command)
@@ -419,9 +579,7 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
         pending_.pop_front();
     }
     pending_.push_back({input, predicted_});
-    if (blendTicks_ > 0) {
-        --blendTicks_;
-    }
+    decay_correction();
     std::shift_right(batch_.moves.begin(), batch_.moves.end(), 1);
     std::shift_right(batch_.views.begin(), batch_.views.end(), 1);
     auto& views = batch_.views.front();
@@ -634,6 +792,11 @@ void Client::receive(std::string_view packet, Tick localTick)
         }
         if (kind == Kind::arenaView && (!target || !snapshot->arenaWaiting || !snapshot->duel
             || std::ranges::find(snapshot->players, target, &PlayerState::id) == snapshot->players.end())) return;
+        const Tick tickGap = snapshots_ != 0 && snapshot->tick > latest_.tick
+            ? snapshot->tick - latest_.tick - 1 : 0;
+        const std::uint64_t sequenceGap = snapshotAck_ != 0 && header.sequence > snapshotAck_ + 1
+            ? header.sequence - snapshotAck_ - 1 : 0;
+        update_adaptive_buffer(tickGap, sequenceGap);
         history_.save(header.sequence, *snapshot);
         previousSequence_ = snapshotAck_;
         snapshotAck_ = header.sequence;
@@ -665,6 +828,7 @@ void Client::receive(std::string_view packet, Tick localTick)
         if (watching_ != target) {
             observedCrosshair_.clear();
             roomSkins_ = {};
+            reset_remote_smoothing();
         }
         watching_ = target;
         // Use the local camera path only in the presentation copy. The signed baseline stays intact.
@@ -695,8 +859,9 @@ void Client::receive(std::string_view packet, Tick localTick)
             batch_ = {};
             spawned_ = false;
             correction_ = {};
-            blendTicks_ = 0;
+            correctionTau_ = correctionBaseSmoothingSeconds;
             ring_.clear();
+            reset_remote_smoothing();
         }
         if (ring_.size() == remoteRingSize) {
             ring_.pop_front();
