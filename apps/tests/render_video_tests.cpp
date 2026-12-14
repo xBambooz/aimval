@@ -434,8 +434,63 @@ TEST_CASE("Sky background leaves map lighting inputs unchanged")
     CHECK(original.sky_color == autumn.sky_color);
     CHECK(original.sun_direction == autumn.sun_direction);
     CHECK(original.local_count == autumn.local_count);
+    CHECK_FALSE(original.ambient_valid);
+    CHECK_FALSE(autumn.ambient_valid);
     CHECK_NOTHROW(av::StaticMap(device.Get(), path,
                                 path.parent_path() / "missing-sky.jpg"));
+}
+
+TEST_CASE("viewmodel lighting carries a baked indoor probe even when the sun and sky are off")
+{
+    const auto srgb_to_linear = [](float value) {
+        return value <= .04045f ? value / 12.92f
+                                : std::pow((value + .055f) / 1.055f, 2.4f);
+    };
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "indoor-probe.pack";
+    std::filesystem::create_directories(path.parent_path());
+    auto pack = map_fixture("indoor-probe");
+    pack.scene.nodes.front().name = "panel#1";
+    for (auto& blob : pack.blobs) {
+        if (blob.name == "aim-maps/indoor-probe.lightmaps.json") {
+            const std::string data = R"({
+                "inst":{"1":{"a":0,"cs":[1,1],"cb":[0,0]}},
+                "atlases":{"0":{"irr":"irr.png","sh":"sh.png"}},
+                "K":2,"shRange":1,"shL0":1
+            })";
+            blob.bytes.assign(reinterpret_cast<const std::byte*>(data.data()),
+                              reinterpret_cast<const std::byte*>(data.data() + data.size()));
+        }
+    }
+    pack.images.push_back({"aim-maps/irr.png", {}});
+    pack.images.back().texture.mips.push_back({1, 1, {90, 100, 110, 255}});
+    pack.images.push_back({"aim-maps/sh.png", {}});
+    pack.images.back().texture.mips.push_back({1, 1, {127, 127, 127, 255}});
+    assets::write_pack(path, pack);
+
+    ComPtr<ID3D11Device> device;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, nullptr)));
+    av::StaticMap map(device.Get(), path);
+    av::MapVideo video;
+    av::MapEnvironment dark;
+    dark.key = 0;
+    dark.ambient = 0;
+    const av::MapCamera camera{{0, 0, -1}, 0, 0};
+    const auto lighting = map.viewmodel_lighting(camera, dark, video);
+    CHECK(lighting.valid);
+    CHECK(lighting.sun_color == std::array<float, 3>{0, 0, 0});
+    CHECK(lighting.sky_color == std::array<float, 3>{0, 0, 0});
+    CHECK(lighting.ambient_valid);
+    CHECK(lighting.ambient_irradiance[0] ==
+          doctest::Approx(srgb_to_linear(90 / 255.f) * 2.f));
+    CHECK(lighting.ambient_irradiance[1] ==
+          doctest::Approx(srgb_to_linear(100 / 255.f) * 2.f));
+    CHECK(lighting.ambient_irradiance[2] ==
+          doctest::Approx(srgb_to_linear(110 / 255.f) * 2.f));
+    CHECK(lighting.ambient_l0 == doctest::Approx(1.f));
+    for (const float channel : lighting.ambient_sh) {
+        CHECK(channel == doctest::Approx(127 / 255.f * 2.f - 1.f));
+    }
 }
 
 TEST_CASE("Map VFX cards fade against scene depth and switch off at either sample count")
