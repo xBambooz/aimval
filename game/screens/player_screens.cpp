@@ -1034,6 +1034,9 @@ void PlayerScreens::initialize_duel_panel()
     auto& bots = select("panel-bot-rank");
     for (const auto rank : rank_ids) bots.Add(title_case(rank), std::string(rank));
     bots.SetValue(std::string(rank_ids.at(menus_.settings_.duel_bot_rank)));
+    for (const auto* id : {"panel-quick-field", "panel-quick-host", "panel-quick-warn", "panel-quick-join-warn"}) {
+        document_->GetElementById(id)->SetClass("hidden", !menus_.quick_host_enabled());
+    }
     auto& quick_relay = select("panel-quick-relay");
     quick_relay.Add("Direct (P2P)", "direct");
     quick_relay.Add("Relay only", "relay");
@@ -1186,7 +1189,7 @@ void PlayerScreens::update_duel_panel()
     update(3, "panel-account", std::move(who));
     if (auto* warn_el = document_->GetElementById("panel-quick-warn")) {
         warn_el->SetInnerRML(menus_.duel_quick_relay_only_
-            ? "Relay only hides your IP address."
+            ? "Relay only requires sign in."
             : "Direct connections reveal your IP address.");
     }
     if (auto* join_warn_el = document_->GetElementById("panel-quick-join-warn")) {
