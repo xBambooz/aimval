@@ -393,7 +393,6 @@ Bank::Bank(const std::filesystem::path& root)
             line.event = event;
             line.source = entry.value("event", std::string{});
             line.clip = "media/lobby/" + event + ".wav";
-            line.volume = std::clamp(entry.value("volume", 1.f), 0.f, 1.f);
             ui_lines_.push_back(std::move(line));
         }
     }
@@ -975,7 +974,7 @@ bool Bank::play_ui(Mixer& mixer, std::string_view event, float volume)
     if (!line) return false;
     const auto path = resolve(line->clip);
     if (!path) return false;
-    return mixer.play(*path, ui_gain_ * line->volume * std::clamp(volume, 0.f, 1.f), 1, {},
+    return mixer.play(*path, ui_gain_ * std::clamp(volume, 0.f, 1.f), 1, {},
                       VoiceGroup::feedback);
 }
 
