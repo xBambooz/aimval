@@ -1,7 +1,9 @@
 #include "map_offscreen.hpp"
+#include "frame_profile.hpp"
 #include "av/render/scene_target.hpp"
 
 #include "client.hpp"
+#include "alloc_probe.hpp"
 #include "agents/agent_renderer.hpp"
 #include "agents/ground_shadows.hpp"
 #include "map_session.hpp"
@@ -268,7 +270,9 @@ json pass_table(const std::vector<av::MapPassSample>& samples)
 }
 
 json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<MapPose>& poses,
-               const av::MapVideo& video, bool pvs, bool hold_poses)
+               const av::MapVideo& video, bool pvs, bool hold_poses,
+               av::AllocDelta* out_warmup_alloc = nullptr,
+               std::vector<av::AllocDelta>* out_run_allocs = nullptr)
 {
     using Milliseconds = std::chrono::duration<double, std::milli>;
     constexpr unsigned frames = 240;
@@ -285,6 +289,7 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
         return map.draw(context, output.target.Get(), default_width, default_height, pose.camera,
                         pose.environment, video, pvs, -1, {}, nullptr, &profiler);
     };
+    const auto alloc_warmup_before = av::take_alloc_snapshot();
     for (unsigned i = 0; i < warmup; ++i) {
         (void)draw(i);
     }
@@ -293,6 +298,10 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
     context->Flush();
     (void)get_query<BOOL>(context, ready.Get());
     profiler.reset(context);
+    const auto alloc_warmup_after = av::take_alloc_snapshot();
+    if (out_warmup_alloc) {
+        *out_warmup_alloc = av::diff_alloc_snapshot(alloc_warmup_before, alloc_warmup_after);
+    }
 
     json runs = json::array();
     std::vector<double> fps;
@@ -301,6 +310,7 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
     for (unsigned run = 0; run < 3; ++run) {
         std::vector<double> cpu_frames;
         cpu_frames.reserve(frames);
+        const auto alloc_before = av::take_alloc_snapshot();
         av::MapDrawStats counts;
         const auto first_sample = profiler.samples().size();
         const auto start = Clock::now();
@@ -318,18 +328,33 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
         profiler.collect(context, true);
         const double elapsed = Milliseconds(Clock::now() - start).count();
         std::vector<double> gpu_frames;
+        const auto alloc_after = av::take_alloc_snapshot();
+        if (out_run_allocs) {
+            out_run_allocs->push_back(av::diff_alloc_snapshot(alloc_before, alloc_after));
+        }
         gpu_frames.reserve(frames);
         for (std::size_t i = first_sample; i < profiler.samples().size(); ++i) {
             gpu_frames.push_back(profiler.samples()[i].span_ms);
         }
-        if (gpu_frames.empty()) {
-            throw std::runtime_error("GPU pass profiler produced no samples");
-        }
-        fps.push_back(frames * 1000 / elapsed);
-        gpu.push_back(median(gpu_frames));
-        cpu.push_back(median(cpu_frames));
+        const auto run_summary =
+            av::summarize_benchmark_run(frames, elapsed, cpu_frames, gpu_frames);
+        // fps measures wall-clock throughput (including Flush/collect); cpu_1pct_low_fps and
+        // gpu_1pct_low_fps measure StaticMap::draw CPU submit and MapGpuProfiler span_ms tails.
+        fps.push_back(run_summary.fps);
+        gpu.push_back(run_summary.gpu.p50_ms);
+        cpu.push_back(run_summary.cpu.p50_ms);
         runs.push_back({{"fps", fps.back()}, {"gpu_frame_ms", gpu.back()},
                         {"cpu_frame_ms", cpu.back()}, {"total_ms", elapsed},
+                        {"cpu_p50_ms", run_summary.cpu.p50_ms},
+                        {"cpu_p95_ms", run_summary.cpu.p95_ms},
+                        {"cpu_p99_ms", run_summary.cpu.p99_ms},
+                        {"cpu_worst_ms", run_summary.cpu.worst_ms},
+                        {"cpu_1pct_low_fps", run_summary.cpu.one_percent_low_fps},
+                        {"gpu_p50_ms", run_summary.gpu.p50_ms},
+                        {"gpu_p95_ms", run_summary.gpu.p95_ms},
+                        {"gpu_p99_ms", run_summary.gpu.p99_ms},
+                        {"gpu_worst_ms", run_summary.gpu.worst_ms},
+                        {"gpu_1pct_low_fps", run_summary.gpu.one_percent_low_fps},
                         {"pass_samples", profiler.samples().size() - first_sample},
                         {"batches_per_frame", double(counts.drawn) / frames},
                         {"pvs_hidden_per_frame", double(counts.pvs_hidden) / frames},
@@ -545,9 +570,20 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
     av::StaticMap map(output.device.Get(), path, map_sky(root, options.map));
     const auto label = path.stem().string();
     if (options.map_mode == MapMode::bench) {
+        av::AllocDelta warmup_alloc{};
+        std::vector<av::AllocDelta> run_allocs;
         auto report = benchmark(output, map, poses, options.map_video, options.pvs,
-                                options.hold_bench_poses);
+                                options.hold_bench_poses,
+                                av::alloc_probe_enabled() ? &warmup_alloc : nullptr,
+                                av::alloc_probe_enabled() ? &run_allocs : nullptr);
         report["map"] = label;
+        if (av::alloc_probe_enabled()) {
+            auto& runs = report.at("runs");
+            for (std::size_t i = 0; i < runs.size() && i < run_allocs.size(); ++i) {
+                av::append_run_alloc_fields(runs[i], run_allocs[i]);
+            }
+            av::tag_bench_alloc_report(report, warmup_alloc);
+        }
         output.check_debug();
         write_json(options.output.value_or(fs::path(label + "-bench.json")), report);
     } else if (options.map_mode == MapMode::verify_pvs) {

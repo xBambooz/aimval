@@ -1487,6 +1487,9 @@ struct DrillRound::State {
         fire.blocked = abilityStep.blockFire;
         fire.crouchHeld = move.crouch;
         const auto killsBefore = result.kills;
+        // A click that landed mid-frame aims where the camera pointed at that input event.
+        const auto frameView = player.view;
+        if (input.fire && input.shotView) player.view = *input.shotView;
         const auto shot = step_weapon(gun, *weapon, fire, player, eye, random);
         if ((tracking && input.fire) || shot) {
             make_targets();
@@ -1513,6 +1516,7 @@ struct DrillRound::State {
             hunterState.playerShotTick = tick;
             player_shot(*shot);
         }
+        player.view = frameView;
         if (abilityWeaponActive) {
             save_ability_ammo();
         }

@@ -239,7 +239,7 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
              PlayerSettings settings, Screen initial, int initial_tab, bool use_rml,
              std::optional<std::string> movement_ruleset)
     : update_watcher(av::executable_folder()), window_(window), path_(std::move(file)), settings_(std::move(settings)),
-      default_settings_(settings_), startup_settings_(settings_),
+      default_settings_(settings_),
       session_movement_ruleset_(std::move(movement_ruleset)),
       ui_prefs_path_(ui_preferences_path(path_)),
       ui_prefs_(load_ui_preferences(ui_prefs_path_)), screen_(initial),
@@ -1109,6 +1109,10 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
                          {"color", settings_.duel_color}};
         if (!room_request.weapon.empty()) party_command["weapon"] = room_request.weapon;
     } else if (action == "join") {
+        if (valid_quick_invite(value)) {
+            start_quick_join(value);
+            return;
+        }
         auto code = value;
         for (auto& c : code) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         if (!directory::valid_code(code)) {
@@ -1315,6 +1319,94 @@ MenuAction Menus::launch_panel_duel(bool solo)
     if (solo) return MenuAction::connect;
     duel_lobby_action("host");
     return MenuAction::none;
+}
+
+bool Menus::quick_host_enabled()
+{
+    const auto flag = _wgetenv(L"AIMVAL_QUICK_HOST");
+    return flag && std::wstring_view(flag) == L"1";
+}
+
+void Menus::start_quick_host()
+{
+    if (!quick_host_enabled()) return;
+    if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
+    std::mt19937 random(std::random_device{}());
+    auto map = settings_.duel_map;
+    auto weapon = settings_.duel_weapon;
+    if (map == "random") {
+        const auto maps = av::net::duel_map_ids();
+        map = maps[std::uniform_int_distribution<std::size_t>(0, maps.size() - 1)(random)];
+    }
+    for (const auto& [tier, weapons] : duel_weapon_tiers_) {
+        if (weapon == "random-" + tier && !weapons.empty()) {
+            weapon = weapons[std::uniform_int_distribution<std::size_t>(0, weapons.size() - 1)(random)];
+            break;
+        }
+    }
+    if (weapon == "any") weapon = "vandal";
+    error({});
+    quick_host = std::make_unique<QuickHostSession>();
+    quick_host->start_host(av::executable_folder(),
+                           RoomRequest{{}, std::move(map), "duels", {}, std::move(weapon)},
+                           duel_name, settings_.duel_color, duel_lobby_override,
+                           duel_quick_relay_only_);
+    if (quick_host->state() == QuickHostSession::State::failed) {
+        error(quick_host->error());
+        quick_host.reset();
+    }
+    if (player_screens_) player_screens_->invalidate_duel_panel();
+}
+
+void Menus::start_quick_join(const std::string& invite)
+{
+    if (!quick_host_enabled()) {
+        error("Quick Host is unavailable");
+        return;
+    }
+    if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
+    error({});
+    quick_host = std::make_unique<QuickHostSession>();
+    quick_host->start_join(av::executable_folder(), invite, duel_name, settings_.duel_color,
+                           duel_lobby_override, duel_quick_relay_only_);
+    if (quick_host->state() == QuickHostSession::State::failed) {
+        error(quick_host->error());
+        quick_host.reset();
+    }
+    if (player_screens_) player_screens_->invalidate_duel_panel();
+}
+
+void Menus::cancel_quick_host()
+{
+    if (!quick_host) return;
+    quick_host->cancel();
+    quick_host.reset();
+    if (player_screens_) player_screens_->invalidate_duel_panel();
+}
+
+void Menus::copy_quick_invite()
+{
+    if (quick_host && !quick_host->invite().empty()) {
+        ImGui::SetClipboardText(quick_host->invite_link().c_str());
+    }
+}
+
+bool Menus::quick_host_active() const
+{
+    if (!quick_host) return false;
+    const auto st = quick_host->state();
+    return st != QuickHostSession::State::idle && st != QuickHostSession::State::closed;
+}
+
+std::string Menus::quick_host_status() const
+{
+    return quick_host ? quick_host->status_text() : std::string{};
+}
+
+bool Menus::quick_host_has_invite() const
+{
+    return quick_host && quick_host->role() == QuickHostSession::Role::host &&
+           !quick_host->invite().empty();
 }
 
 void Menus::account_request(nlohmann::json body, std::string revoke)
@@ -1965,7 +2057,7 @@ void Menus::draw_load_screen(av::D3D11Renderer& renderer, Screen screen)
                 player_screens_->invalidate();
             }
             player_screens_->draw(renderer, screen, false, 103.0, false);
-            (void)renderer.present(false);
+            (void)renderer.present(settings_.vsync);
             return;
         } catch (const std::exception& failure) {
             use_rml_ = false;
@@ -2014,6 +2106,6 @@ void Menus::draw_load_fallback(av::D3D11Renderer& renderer)
     auto* target = renderer.target();
     renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    (void)renderer.present(false);
+    (void)renderer.present(settings_.vsync);
 }
 }

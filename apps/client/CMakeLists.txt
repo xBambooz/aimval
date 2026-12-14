@@ -1,4 +1,4 @@
-add_executable(aimval WIN32 main.cpp frame_loop.cpp)
+add_executable(aimval WIN32 main.cpp frame_loop.cpp frame_report.cpp)
 target_sources(aimval PRIVATE ../common/aimval.rc)
 target_sources(aimval PRIVATE map_session.cpp map_offscreen.cpp drill_session.cpp impact_emitters.cpp death_camera.cpp)
 target_link_libraries(aimval PRIVATE av_core av_platform av_input av_latency av_render av_sim av_assets shell32)
@@ -8,9 +8,21 @@ target_sources(aimval PRIVATE ingame_hud.cpp ability_screen_fx.cpp)
 target_link_libraries(aimval PRIVATE av_assets)
 target_sources(aimval PRIVATE drill_audio.cpp)
 target_link_libraries(aimval PRIVATE av_audio)
-target_sources(aimval PRIVATE online_session.cpp duel_announcer.cpp)
-target_link_libraries(aimval PRIVATE av_net winhttp)
+target_sources(aimval PRIVATE online_session.cpp quick_host_process.cpp quick_host_session.cpp duel_announcer.cpp)
+target_link_libraries(aimval PRIVATE av_net winhttp wintrust crypt32 advapi32)
+target_compile_definitions(aimval PRIVATE AV_QUICK_HOST_VERSION="${AV_QUICK_HOST_VERSION}")
 target_link_libraries(aimval PRIVATE windowscodecs ole32 d3dcompiler)
+
+set(AIMVAL_NGX_SDK "$ENV{AIMVAL_NGX_SDK}" CACHE PATH "NGX SDK for the experimental Frame Warp build")
+if(AIMVAL_NGX_SDK)
+    target_sources(aimval PRIVATE frame_warp.cpp)
+    target_compile_definitions(aimval PRIVATE AIMVAL_FRAME_WARP)
+    target_include_directories(aimval PRIVATE "${AIMVAL_NGX_SDK}/include")
+    target_link_libraries(aimval PRIVATE
+        debug "${AIMVAL_NGX_SDK}/lib/Windows_x86_64/nvsdk_ngx_d_dbg.lib"
+        optimized "${AIMVAL_NGX_SDK}/lib/Windows_x86_64/nvsdk_ngx_d.lib"
+        advapi32 version)
+endif()
 
 find_package(imgui CONFIG REQUIRED)
 target_sources(aimval PRIVATE overlay.cpp)
@@ -50,6 +62,14 @@ if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(aimval PRIVATE AIMVAL_DISTRIBUTION_TEST)
 endif()
 target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32)
+if(AIMVAL_TRACY)
+    target_link_libraries(aimval PRIVATE Tracy::TracyClient)
+    target_compile_definitions(aimval PRIVATE AIMVAL_TRACY)
+endif()
+if(AIMVAL_ALLOC_PROBE)
+    target_sources(aimval PRIVATE alloc_probe.cpp)
+    target_compile_definitions(aimval PRIVATE AIMVAL_ALLOC_PROBE)
+endif()
 
 add_custom_target(aimval_data
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data"
@@ -61,4 +81,12 @@ add_custom_command(TARGET aimval_data POST_BUILD
         "$<TARGET_FILE_DIR:aimval>/data/ui/screens"
     VERBATIM
 )
-add_dependencies(aimval aimval_data)
+add_custom_target(aimval_copy_quick_host
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "$<TARGET_FILE_DIR:aimval_quick_host>"
+        "$<TARGET_FILE_DIR:aimval>"
+    DEPENDS aimval_quick_host
+    VERBATIM
+)
+target_include_directories(aimval PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
+add_dependencies(aimval quick_host_digest aimval_data aimval_copy_quick_host)

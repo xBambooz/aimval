@@ -19,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <optional>
 #include <string>
@@ -340,6 +341,8 @@ public:
     [[nodiscard]] av::MapCamera camera(double fov, double alpha) const;
     // The local pawn at the same interpolated state the camera uses (feet, eye, crouch).
     [[nodiscard]] av::sim::MovementPose render_pose(double alpha) const;
+    // The camera as the last input left it, before recoil or spring offsets.
+    [[nodiscard]] const av::ViewAngles& view() const noexcept { return view_; }
     [[nodiscard]] av::ViewmodelInput weapon_view() const;
     [[nodiscard]] av::ViewmodelInput weapon_view(double alpha) const;
     [[nodiscard]] av::CrosshairInput crosshair(unsigned height) const;
@@ -397,6 +400,10 @@ public:
         return render_blocks_;
     }
     [[nodiscard]] const av::sim::ProjectileWorld* camera_world() const { return &projectiles_; }
+    [[nodiscard]] bool flash_blocked(av::sim::Vec3 from, av::sim::Vec3 to) const {
+        std::scoped_lock lock(sight_mutex_);
+        return !projectiles_.sight_clear(from, to);
+    }
     [[nodiscard]] std::array<float, 3> local_feet() const
     {
         const auto& pos = round_.player().position;
@@ -459,12 +466,15 @@ private:
     // Kill Contract: the covers drop mid round, so their bullet blocks go away.
     bool covers_dropped_{};
     av::sim::CollisionWorld collision_;
+    mutable std::mutex sight_mutex_;
     av::sim::ProjectileWorld projectiles_, ground_;
     AngleAidSettings active_angle_aids(const PlayerSettings&) const;
     bool advance_route_session(bool running);
     AngleAidSettings angle_aids_;
     bool used_unranked_aids_{};
     std::optional<av::sim::RouteSession> route_session_;
+    av::sim::DrillBodies::Scratch body_scratch_;
+    std::vector<av::sim::RouteBotSnapshot> angle_aid_snapshots_;
     bool route_session_attempted_{};
     std::shared_ptr<const std::vector<HeadWallLine>> head_wall_lines_;
     std::array<double, 3> wall_lines_view_{};
@@ -500,6 +510,8 @@ private:
     av::vm::LandingCameraShake land_shake_;
     av::vm::HitRollShake hit_roll_;
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
+    // Camera at the fire press that set click_, before motion that came after it in the frame.
+    std::optional<av::sim::ViewAngles> click_view_;
     std::array<int, 2> auto_move_{};
     bool auto_fire_{};
     bool jump_{}, reload_{}, alternate_{}, inspect_{}, click_{}, release_fire_{}, ads_held_{}, zoom2_held_{};

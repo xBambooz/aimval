@@ -131,7 +131,7 @@ void Latency::mark(std::uint64_t frame, LatencyMarker marker) noexcept
     }
 }
 
-LatencyStats Latency::stats() const noexcept
+LatencyStats Latency::stats(std::span<const double> camera_offsets_ms) const noexcept
 {
     LatencyStats result{};
     result.report_status = mode_status_;
@@ -158,6 +158,13 @@ LatencyStats Latency::stats() const noexcept
         }
         ++result.frames;
         result.pc_ms += pc_ms;
+        if (report.frameID < camera_offsets_ms.size()) {
+            const double offset = camera_offsets_ms[report.frameID];
+            if (offset > 0 && offset < pc_ms) {
+                ++result.camera_frames;
+                result.camera_to_gpu_ms += pc_ms - offset;
+            }
+        }
         result.simulation_ms += duration_ms(report.simStartTime, report.simEndTime);
         result.render_submit_ms +=
             duration_ms(report.renderSubmitStartTime, report.renderSubmitEndTime);
@@ -171,6 +178,7 @@ LatencyStats Latency::stats() const noexcept
         result.present_ms /= result.frames;
         result.gpu_ms /= result.frames;
     }
+    if (result.camera_frames) result.camera_to_gpu_ms /= result.camera_frames;
     return result;
 }
 

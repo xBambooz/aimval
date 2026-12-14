@@ -157,13 +157,6 @@ void Menus::settings_page(double fov, bool reflex_available)
             if (ImGui::Checkbox("RmlUi menus", &use_rml_)) {
                 save_menu_backend();
             }
-            if (video_restart_pending(startup_settings_, settings_)) {
-                ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f),
-                                   "Restart required to apply these video changes.");
-            } else {
-                ImGui::TextDisabled(
-                    "Display mode, Monitor, FPS cap, Reflex, Pipeline, Anti-aliasing, Map lamps, and Sun shadows changes require restart.");
-            }
             const auto active_preset = effective_graphics_preset(settings_);
             int preset_idx = active_preset == GraphicsPreset::compat ? 0
                 : active_preset == GraphicsPreset::performance ? 1
@@ -233,7 +226,10 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Map culling", &settings_.map_culling);
             changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
-            changed |= ImGui::Checkbox("Smooth aim", &settings_.smooth_aim);
+            changed |= ImGui::Checkbox("Smooth aim (adds delay)", &settings_.smooth_aim);
+#ifdef AIMVAL_FRAME_WARP
+            changed |= ImGui::Checkbox("NVIDIA Reflex Frame Warp", &settings_.frame_warp);
+#endif
             changed |= ImGui::Checkbox("Minimap rotate", &settings_.minimap_rotates);
             changed |= slider("Minimap zoom", settings_.minimap_zoom, .5f, 2.f, "%.2f");
             changed |= ImGui::Checkbox("Minimap centered", &settings_.minimap_centered);
@@ -290,6 +286,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
                 ImGui::EndCombo();
             }
+            changed |= ImGui::Checkbox("VSync", &settings_.vsync);
             changed |= slider("FPS cap (0 for unlimited)", settings_.cap, 0, 10000, "%d");
             changed |= ImGui::Checkbox("Limit FPS in background", &settings_.limit_fps_background);
             changed |= slider("Max FPS in background", settings_.max_fps_background, 1, 10000, "%d");
@@ -322,6 +319,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                 settings_.announcer_volume = percent / 100;
                 changed = true;
             }
+            changed |= ImGui::Checkbox("Headphone HRTF", &settings_.hrtf);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Import", nullptr, tab(4))) {
@@ -370,9 +368,6 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
                 for (const auto& warning : preview->warnings) {
                     ImGui::TextWrapped("%s", warning.c_str());
-                }
-                if (preview->next.vsync != startup_settings_.vsync) {
-                    ImGui::TextUnformatted("VSync applies after you restart AimVal.");
                 }
                 if (preview->changed && button("Apply import", 244, true)) {
                     try {

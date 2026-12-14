@@ -2,8 +2,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <random>
 
 using namespace av::net;
 
@@ -188,4 +193,222 @@ TEST_CASE("Event payloads round trip with separate IDs, generation and expiry")
     const auto invalidPacket = encode_snapshot(snapshot, 0, SnapshotHistory{}, 2, invalid);
     reader = Reader(invalidPacket);
     CHECK_FALSE(decode_snapshot(reader, SnapshotHistory{}, &batch));
+}
+
+namespace {
+
+std::uint64_t read_env_u64(const char* name, std::uint64_t fallback)
+{
+    const char* raw = std::getenv(name);
+    if (!raw || !*raw) {
+        return fallback;
+    }
+    char* end = nullptr;
+    const unsigned long long parsed = std::strtoull(raw, &end, 10);
+    return (end != raw && *end == '\0') ? static_cast<std::uint64_t>(parsed) : fallback;
+}
+
+double random_finite(std::mt19937_64& rng, double lo, double hi)
+{
+    std::uniform_real_distribution<double> dist(lo, hi);
+    return dist(rng);
+}
+
+bool random_bool(std::mt19937_64& rng)
+{
+    return (rng() & 1u) != 0;
+}
+
+PlayerState random_player_state(std::mt19937_64& rng, std::uint64_t id)
+{
+    PlayerState player;
+    player.id = id;
+    auto& m = player.movement;
+    m.position = {random_finite(rng, -500.0, 500.0), random_finite(rng, -500.0, 500.0),
+                  random_finite(rng, -500.0, 500.0)};
+    m.velocity = {random_finite(rng, -100.0, 100.0), random_finite(rng, -100.0, 100.0),
+                  random_finite(rng, -100.0, 100.0)};
+    m.view = {random_finite(rng, -180.0, 180.0), random_finite(rng, -89.0, 89.0)};
+    m.crouchAmount = random_finite(rng, 0.0, 1.0);
+    m.grounded = random_bool(rng);
+    m.stationaryTicks = std::uniform_int_distribution<std::uint64_t>(0, 100000)(rng);
+    m.jumpStartY = random_finite(rng, -500.0, 500.0);
+    m.jumpHighY = random_finite(rng, -500.0, 500.0);
+    m.landSlowElapsed = random_finite(rng, 0.0, 5.0);
+    m.landSlowIntensity = random_finite(rng, 0.0, 1.0);
+    m.hitTagType = static_cast<std::int8_t>(std::uniform_int_distribution<int>(-1, 2)(rng));
+    m.hitTagElapsed = random_finite(rng, 0.0, 5.0);
+    m.inKillVolume = random_bool(rng);
+    m.ropeIndex = std::uniform_int_distribution<int>(-1, 32)(rng);
+    m.ropeT = random_finite(rng, 0.0, 100.0);
+    m.ropeSpeed = random_finite(rng, -20.0, 20.0);
+    m.ropeOffsetX = random_finite(rng, -10.0, 10.0);
+    m.ropeOffsetY = random_finite(rng, -10.0, 10.0);
+    m.ropeOffsetZ = random_finite(rng, -10.0, 10.0);
+    m.ropePull = random_finite(rng, -10.0, 10.0);
+    m.ropeTicks = std::uniform_int_distribution<int>(0, 1 << 24)(rng);
+
+    auto& w = player.weapon;
+    w.stance = static_cast<std::uint8_t>(std::uniform_int_distribution<int>(0, 3)(rng));
+    w.slot = static_cast<std::uint8_t>(std::uniform_int_distribution<int>(0, 3)(rng));
+    w.zoom = static_cast<std::uint8_t>(std::uniform_int_distribution<int>(0, 2)(rng));
+    w.burst = static_cast<std::uint8_t>(std::uniform_int_distribution<int>(0, 3)(rng));
+    w.magazine = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 100)(rng));
+    w.ads = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 2000)(rng));
+    w.reload = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 2000)(rng));
+    w.equip = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 2000)(rng));
+    w.zoomLock = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 2000)(rng));
+    w.health = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 15000)(rng));
+    w.armor = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 5000)(rng));
+    w.magazines = static_cast<std::uint32_t>(rng());
+    w.fireAge = static_cast<std::uint16_t>(std::uniform_int_distribution<int>(0, 1024)(rng));
+    return player;
+}
+
+} // namespace
+
+TEST_CASE("Movement snapshot property round trips")
+{
+    const std::uint64_t seed = read_env_u64("AIMVAL_SNAPSHOT_SEED", 0x5EED2026ULL);
+    const std::size_t iterations = static_cast<std::size_t>(
+        std::clamp<std::uint64_t>(read_env_u64("AIMVAL_SNAPSHOT_ITERS", 128), 1, 4096));
+    std::mt19937_64 rng(seed);
+    SnapshotHistory history;
+
+    Snapshot previous{};
+    std::uint64_t tick = 1;
+    std::uint32_t generation = 1;
+
+    for (std::size_t iter = 0; iter < iterations; ++iter) {
+        CAPTURE(seed);
+        CAPTURE(iter);
+
+        tick += std::uniform_int_distribution<std::uint64_t>(1, 8)(rng);
+        if (std::uniform_int_distribution<int>(0, 15)(rng) == 0) {
+            ++generation;
+        }
+
+        Snapshot snap{tick};
+        snap.generation = generation;
+        snap.arenaWaiting = random_bool(rng);
+
+        const int mode = std::uniform_int_distribution<int>(0, 3)(rng);
+        if (mode == 0 && iter > 0) {
+            // Small perturbation from previous snapshot (including 1-ULP position step).
+            snap.players = previous.players;
+            for (std::size_t i = 0; i < roomCapacity; ++i) {
+                if (snap.players[i].id != 0) {
+                    snap.players[i].movement.position.x =
+                        std::nextafter(snap.players[i].movement.position.x, 0.0);
+                    snap.players[i].movement.grounded = !snap.players[i].movement.grounded;
+                }
+            }
+        } else {
+            for (std::size_t i = 0; i < roomCapacity; ++i) {
+                const bool active = std::uniform_int_distribution<int>(0, 4)(rng) != 0;
+                snap.players[i] = active ? random_player_state(rng, 10 + i + iter) : PlayerState{};
+            }
+        }
+
+        const auto full = encode_snapshot(snap, 0, history);
+        Reader fullReader(full);
+        const auto decodedFull = decode_snapshot(fullReader, history);
+        REQUIRE(decodedFull.has_value());
+        CHECK(*decodedFull == snap);
+        CHECK(fullReader.rest.empty());
+
+        const std::uint64_t seq = iter + 1;
+        std::uint64_t baseline = 0;
+        if (iter > 0) {
+            const std::uint64_t maxBack = std::min<std::uint64_t>(iter, snapshotHistory - 1);
+            const std::uint64_t back = std::uniform_int_distribution<std::uint64_t>(0, maxBack)(rng);
+            baseline = seq - 1 - back;
+        }
+        const auto delta = encode_snapshot(snap, baseline, history);
+        Reader deltaReader(delta);
+        const auto decodedDelta = decode_snapshot(deltaReader, history);
+        REQUIRE(decodedDelta.has_value());
+        CHECK(*decodedDelta == snap);
+        CHECK(deltaReader.rest.empty());
+
+        history.save(seq, snap);
+        previous = snap;
+    }
+}
+
+TEST_CASE("decode_snapshot rejects truncated headers, invalid enums and out-of-range fields")
+{
+    Snapshot base{120};
+    base.generation = 2;
+    base.players[0] = {11, av::sim::PlayerState{{1.0, 2.0, 3.0}, {0.0, 0.0, 0.0}, {0.5, 0.25}, 0.0, true}};
+    base.duel = DuelState{DuelPhase::fight, 3, 250, 0, true};
+    base.duel->map = "abyss";
+    base.duel->weapon = "vandal";
+    const SnapshotHistory history;
+    const auto encoded = encode_snapshot(base, 0, history);
+
+    // Positive control: intact snapshot decodes cleanly and consumes all bytes.
+    {
+        Reader intact(encoded);
+        const auto decoded = decode_snapshot(intact, history);
+        REQUIRE(decoded.has_value());
+        CHECK(*decoded == base);
+        CHECK(intact.rest.empty());
+    }
+
+    constexpr std::size_t flagsOffset = 20;
+    constexpr std::size_t maskHighMsbOffset = 21 + 8 + 1 + 15;
+    REQUIRE(encoded.size() > maskHighMsbOffset);
+
+    // Every prefix shorter than the 21-byte header must fail cleanly.
+    for (std::size_t len = 0; len < 21; ++len) {
+        Reader r(std::string_view(encoded).substr(0, len));
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+
+    // Non-zero flags > 1 at offset 20.
+    {
+        auto bad = encoded;
+        bad[flagsOffset] = 2;
+        Reader r(bad);
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+
+    // Unused high bits in the 128-bit player field mask (offsets 30..45 when 0 events).
+    {
+        auto bad = encoded;
+        bad[maskHighMsbOffset] |= static_cast<char>(0x80);
+        Reader r(bad);
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+
+    // Unknown event kind (kind >= 9) inside a complete EventBatch snapshot.
+    {
+        const std::array<RoomEvent, 1> events{{
+            {1, 120, 0, 2, PhaseEvent{DuelPhase::fight}},
+        }};
+        const auto withEvent = encode_snapshot(base, 0, history, 0, events);
+        constexpr std::size_t eventKindOffset = 21 + 8 + 1 + 8 + 4 + 1;
+        REQUIRE(withEvent.size() > eventKindOffset);
+        REQUIRE(static_cast<std::uint8_t>(withEvent[eventKindOffset]) == 3);
+
+        EventBatch batch;
+        Reader intact(withEvent);
+        const auto decoded = decode_snapshot(intact, history, &batch);
+        REQUIRE(decoded.has_value());
+        CHECK(*decoded == base);
+        REQUIRE(batch.events.size() == 1);
+        CHECK(intact.rest.empty());
+
+        auto badEvent = withEvent;
+        badEvent[eventKindOffset] = 9;
+        Reader r(badEvent);
+        CHECK_FALSE(decode_snapshot(r, history, &batch));
+    }
+
+    // Truncated duel state (cut 1 byte before end of encoded snapshot with duel).
+    {
+        Reader r(std::string_view(encoded).substr(0, encoded.size() - 1));
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
 }
