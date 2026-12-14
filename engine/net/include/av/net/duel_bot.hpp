@@ -29,6 +29,8 @@ struct BotProfile {
     double movingShotChance = 0;
     double visualLagSeconds = 0.10, predictionSeconds = 0.025;
     double trackingTurnDegreesPerSecond = 240;
+    double verificationSeconds = 0.035, verificationToleranceDegrees = 0.8;
+    [[nodiscard]] bool verified_shot(double angularErrorDegrees, double elapsedSeconds, double distance) const;
     // Shares describe bullets, not trigger pulls; convert to per-group weights.
     [[nodiscard]] int firing_group(double distance, double choice, double length) const;
 
