@@ -40,7 +40,10 @@
       "tapBulletShare": 0.053,
       "burstBulletShare": 0.329,
       "deadzoneChance": 0,
-      "movingShotChance": 0.6
+      "movingShotChance": 0.6,
+      "visualLagSeconds": 0.165,
+      "predictionSeconds": 0.01,
+      "trackingTurnDegreesPerSecond": 125
     },
     "bronze": {
       "name": "Bronze",
@@ -81,7 +84,10 @@
       "tapBulletShare": 0.036,
       "burstBulletShare": 0.331,
       "deadzoneChance": 0.01,
-      "movingShotChance": 0.48
+      "movingShotChance": 0.48,
+      "visualLagSeconds": 0.15,
+      "predictionSeconds": 0.012,
+      "trackingTurnDegreesPerSecond": 145
     },
     "silver": {
       "name": "Silver",
@@ -122,7 +128,10 @@
       "tapBulletShare": 0.042,
       "burstBulletShare": 0.359,
       "deadzoneChance": 0.03,
-      "movingShotChance": 0.33
+      "movingShotChance": 0.33,
+      "visualLagSeconds": 0.135,
+      "predictionSeconds": 0.014,
+      "trackingTurnDegreesPerSecond": 170
     },
     "gold": {
       "name": "Gold",
@@ -163,7 +172,10 @@
       "tapBulletShare": 0.048,
       "burstBulletShare": 0.407,
       "deadzoneChance": 0.06,
-      "movingShotChance": 0.23
+      "movingShotChance": 0.23,
+      "visualLagSeconds": 0.12,
+      "predictionSeconds": 0.018,
+      "trackingTurnDegreesPerSecond": 195
     },
     "platinum": {
       "name": "Platinum",
@@ -204,7 +216,10 @@
       "tapBulletShare": 0.049,
       "burstBulletShare": 0.417,
       "deadzoneChance": 0.1,
-      "movingShotChance": 0.13
+      "movingShotChance": 0.13,
+      "visualLagSeconds": 0.105,
+      "predictionSeconds": 0.022,
+      "trackingTurnDegreesPerSecond": 225
     },
     "diamond": {
       "name": "Diamond",
@@ -245,7 +260,10 @@
       "tapBulletShare": 0.06,
       "burstBulletShare": 0.448,
       "deadzoneChance": 0.18,
-      "movingShotChance": 0.07
+      "movingShotChance": 0.07,
+      "visualLagSeconds": 0.09,
+      "predictionSeconds": 0.026,
+      "trackingTurnDegreesPerSecond": 265
     },
     "ascendant": {
       "name": "Ascendant",
@@ -286,7 +304,10 @@
       "tapBulletShare": 0.068,
       "burstBulletShare": 0.461,
       "deadzoneChance": 0.26,
-      "movingShotChance": 0.035
+      "movingShotChance": 0.035,
+      "visualLagSeconds": 0.08,
+      "predictionSeconds": 0.03,
+      "trackingTurnDegreesPerSecond": 305
     },
     "immortal": {
       "name": "Immortal",
@@ -327,7 +348,10 @@
       "tapBulletShare": 0.071,
       "burstBulletShare": 0.47,
       "deadzoneChance": 0.34,
-      "movingShotChance": 0.015
+      "movingShotChance": 0.015,
+      "visualLagSeconds": 0.065,
+      "predictionSeconds": 0.035,
+      "trackingTurnDegreesPerSecond": 355
     },
     "radiant": {
       "name": "Radiant",
@@ -368,7 +392,10 @@
       "tapBulletShare": 0.074,
       "burstBulletShare": 0.486,
       "deadzoneChance": 0.45,
-      "movingShotChance": 0.005
+      "movingShotChance": 0.005,
+      "visualLagSeconds": 0.055,
+      "predictionSeconds": 0.04,
+      "trackingTurnDegreesPerSecond": 420
     }
   }
 }
