@@ -4,6 +4,7 @@
 #include "drill_session.hpp"
 #include "duel_announcer.hpp"
 #include "killfeed.hpp"
+#include "duel_scoreboard.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/duels.hpp"
@@ -113,6 +114,8 @@ public:
     [[nodiscard]] std::string_view remote_slot_weapon(int slot) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
     void set_own_name(std::string name) { own_name_ = std::move(name); }
+    [[nodiscard]] std::string own_label() const { return own_name_.empty() ? "Player" : own_name_; }
+    [[nodiscard]] auto duel_scoreboard() const { return duel_scoreboard_stats(scoreboard_results_); }
     struct ReplicatedAbilityState {
         av::sim::AbilityState state{};
         av::sim::AbilityView view{};
@@ -328,6 +331,7 @@ private:
     std::future<std::vector<std::uint32_t>> history_write_;
     std::chrono::steady_clock::time_point next_history_write_{};
     std::map<std::uint32_t, av::sim::DuelSceneRecord> scene_results_;
+    std::map<std::uint32_t, av::net::DuelResult> scoreboard_results_;
     std::set<std::uint32_t> pending_history_;
     std::string session_;
     std::optional<av::sim::DuelSessionSummary> summary_;
