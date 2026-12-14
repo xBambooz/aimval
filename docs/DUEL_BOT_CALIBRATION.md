@@ -38,3 +38,18 @@ Supplementary source: jam: scenarios/lotus-a-main-attack-easy.json (20 centres).
 Supplementary source: triad: scenarios/creator-haven-c-holding-immortal-op.json (1 centres).
 
 At runtime the controller considers authored points in a rank-dependent view sector, rejects statically occluded points, preserves defender hold with a smaller sweep, and adjusts both pitch and yaw. Existing noisy spawn hint is retained as a sector anchor, not a live hidden target. No native accuracy claims.
+
+## Rank-specific human calibration (December 2026)
+
+Peak ranks supplied by the players: Ascendant 3 and Immortal. These are anonymous two-player anchors, not population-wide rank estimates. The game currently offers one profile per rank, so the Ascendant 3 anchor is used for Ascendant and the Immortal peak for Immortal. All 1,938 archived rounds are included; missing reaction sentinels 65535 and 4294967295 excluded; first-shot hit denominator is fired=true; landed head denominator is all recorded zone hits. 128 Hz conversion.
+
+| Anchor | Valid reaction n | p10 / p25 / p50 / p75 / p90 (ms) | First shots hit/fired | Landed head/all |
+| --- | ---: | --- | ---: | ---: |
+| Ascendant | 1488 | 195.3125 / 242.1875 / 296.875 / 375 / 510.15625 | 405/1721 | 749/1648 |
+| Immortal | 1432 | 132.8125 / 218.75 / 289.0625 / 359.375 / 467.96875 | 499/1809 | 1020/2200 |
+
+The two largest sessions (908 and 966 rounds) have the same individual medians and reproduce the direction of the p10 advantage; the small sessions are too sparse for reliable split estimates. The data are not a held-out native bot test. Only 121/1721 and 127/1809 first shots had the counterStrafe flag; this flag is not a deadzone or stopping success measure, so movement/firing-group priors are retained.
+
+Runtime: inverse piecewise-linear quantile sampling; finite extrapolated tails; remove the reference 0.25 rad flick budget before the existing actual flick, with visual lag floor. Existing aim speed, braking, perception delay, visibility and shot verification remain in force. Not a deadline that bypasses aiming. Lower ranks scale the Ascendant distribution by their previous reaction-mean ratios; Radiant scales Immortal by its old ratio. First-hit and landed-head **duel outcome targets** scale using old first-accuracy and ranked headshot ratios respectively; these are distinct from the ranked benchmark and internal intent knobs. Head intent is adjusted conservatively (.43/.44 at anchors; lower ranks scaled by existing ranked HS ratios; Radiant .46). Immortal and Radiant opening aim-correction chances are .82/.86, not forced hit rates. NRG profiles untouched. No trajectory or weapon-level behavioral data is inferred.
+
+Native validation: compare distributions by weapon, map, side and engagement geometry in matched human-v-bot tests; record sample counts, censor no-shot rounds separately, and compare first-shot and landed-zone outcomes against the corresponding targets. Compare held-out sessions and report bias rather than overfitting. No claim that the new outcome targets are achieved until actual native runs. No private IDs or raw archive committed.
