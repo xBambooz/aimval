@@ -103,10 +103,6 @@ function parseUrls(value, fallback) {
     return fallback;
 }
 
-function validIceUrl(url) {
-    return typeof url === 'string' && /^(?:stun|turns?):[^\s]+$/i.test(url);
-}
-
 export function quickHostService({
     now = Date.now,
     maxRooms = 128,
@@ -119,8 +115,10 @@ export function quickHostService({
     accounts
 } = {}) {
     const rooms = new Map();
-    const stunList = iceServers.filter(validIceUrl);
-    const turnList = turnUrls.filter(validIceUrl);
+    const stunList = iceServers.filter(url => typeof url === 'string' && /^stun:[^\s@]+$/.test(url));
+    // The Windows libjuice backend ignores TCP and TLS TURN servers.
+    const turnList = turnUrls.filter(url => typeof url === 'string' &&
+        /^turn:[^\s@/?#]+(?:\?transport=udp)?$/.test(url));
     const boundedTurnTtl = Number.isFinite(turnTtlSeconds)
         ? Math.min(900, Math.max(30, Math.floor(turnTtlSeconds)))
         : 300;

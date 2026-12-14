@@ -32,7 +32,7 @@ async function quickFixture(t, options = {}) {
         now: () => time,
         quickHost: {
             iceServers: ['stun:stun.example.test:3478'],
-            turnUrls: ['turns:turn.example.test:5349?transport=tcp'],
+            turnUrls: ['turn:turn.example.test:3478?transport=udp'],
             turnSecret: 'ephemeral-turn-test-secret-key',
             turnTtlSeconds: 180,
             inviteTtlMs: 30_000,
@@ -71,7 +71,7 @@ test('anonymous peers get STUN only and cannot reserve more than two rooms', asy
 
 test('failed relay requests leave the invite available for a retry', async t => {
     for (const [accounts, expected] of [[undefined, 401], [{ identity: () => ({ id: 'guest' }) }, 503]]) {
-        const { call } = await quickFixture(t, { quickHost: { accounts, turnUrls: [] } });
+        const { call } = await quickFixture(t, { quickHost: { accounts, turnUrls: ['turns:relay.test:5349', 'turn:relay.test:3478?transport=tcp'] } });
         const [status, host] = await call('/quick', {
             op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp)
         });
@@ -106,7 +106,7 @@ test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays
     assert.equal(relay.iceServers.length, 1);
     assert.deepEqual(relay.iceServers[0].urls, turn.urls);
     assert.notEqual(relay.iceServers[0].username, turn.username);
-    assert.deepEqual(turn.urls, ['turns:turn.example.test:5349?transport=tcp']);
+    assert.deepEqual(turn.urls, ['turn:turn.example.test:3478?transport=udp']);
     assert.equal(turn.ttl, 180);
     const expectedCred = createHmac('sha1', 'ephemeral-turn-test-secret-key')
         .update(turn.username).digest('base64');
