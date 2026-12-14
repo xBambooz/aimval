@@ -21,6 +21,7 @@
 namespace aimval {
 
 struct LocalDuel;
+class QuickPeer;
 
 struct RoomConnection {
     std::string code, map, mode, weapon;
@@ -31,7 +32,77 @@ struct RoomConnection {
     std::string ticket;
     bool bot{};
     std::wstring lobby;
+    std::shared_ptr<QuickPeer> quick_peer;
 };
+
+class QuickPeer {
+public:
+    QuickPeer();
+    ~QuickPeer();
+    QuickPeer(const QuickPeer&) = delete;
+    QuickPeer& operator=(const QuickPeer&) = delete;
+
+    static constexpr std::size_t maxPacketBytes = 2048;
+    static constexpr std::size_t maxQueueDepth = 256;
+    static constexpr std::size_t maxPacketsPerSecond = 512;
+
+    [[nodiscard]] bool send_packet(std::string_view bytes);
+    [[nodiscard]] bool send_token(const av::net::RoomToken& token);
+    void drain_packets(std::vector<std::string>& out);
+    [[nodiscard]] std::optional<av::net::RoomToken> take_guest_token();
+    [[nodiscard]] bool is_open() const;
+    [[nodiscard]] bool is_closed() const;
+    [[nodiscard]] std::size_t dropped_packets() const;
+    void close();
+
+    struct Impl;
+private:
+    friend class QuickHostSession;
+    std::unique_ptr<Impl> impl_;
+};
+
+class QuickHostSession {
+public:
+    enum class Role { host, guest };
+    enum class State { idle, hosting, joining, connecting, connected, failed, closed };
+
+    QuickHostSession();
+    ~QuickHostSession();
+    QuickHostSession(const QuickHostSession&) = delete;
+    QuickHostSession& operator=(const QuickHostSession&) = delete;
+
+    void start_host(const std::filesystem::path& root, RoomRequest request,
+                    std::string name, int color, std::wstring_view lobby_override);
+    void start_join(const std::filesystem::path& root, std::string invite,
+                    std::string name, int color, std::wstring_view lobby_override);
+    void poll();
+    void cancel();
+
+    [[nodiscard]] State state() const;
+    [[nodiscard]] Role role() const;
+    [[nodiscard]] const std::string& invite() const;
+    [[nodiscard]] std::string invite_link() const;
+    [[nodiscard]] const std::string& status_text() const;
+    [[nodiscard]] const std::string& error() const;
+    [[nodiscard]] const std::string& map() const;
+    [[nodiscard]] const std::string& weapon() const;
+    [[nodiscard]] const std::string& opponent_name() const;
+    [[nodiscard]] int opponent_color() const;
+    [[nodiscard]] bool ready_to_connect() const;
+    [[nodiscard]] RoomConnection take_connection();
+
+    struct Impl;
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+[[nodiscard]] bool valid_quick_invite(std::string_view value);
+[[nodiscard]] std::string parse_quick_invite(std::string_view value);
+[[nodiscard]] RoomConnection connect_quick_local_duel(
+    const std::filesystem::path& root, std::string map, std::string weapon,
+    std::shared_ptr<QuickPeer> peer, av::net::RoomToken& guest_token_out,
+    std::shared_ptr<av::net::MovementMap> terrain = {},
+    std::optional<std::uint32_t> seed = std::nullopt);
 
 [[nodiscard]] nlohmann::json duel_lobby_request(const std::filesystem::path& root,
                                                 const nlohmann::json& command,
@@ -142,7 +213,7 @@ public:
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
     [[nodiscard]] int reserve() const { return loadout_.weapon().reserveAmmo; }
-    [[nodiscard]] bool preview() const { return bool(connection_.local); }
+    [[nodiscard]] bool preview() const { return bool(connection_.local) && !connection_.quick_peer; }
     [[nodiscard]] bool minimap_enemy_visible() const { return enemy_visible_on_minimap_; }
     [[nodiscard]] std::optional<av::sim::DuelSessionSummary> take_summary()
     {
