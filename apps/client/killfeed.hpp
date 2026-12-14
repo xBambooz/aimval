@@ -84,6 +84,12 @@ namespace killfeed {
         "Gold Bot", "Platinum Bot", "Diamond Bot", "Ascendant Bot", "Immortal Bot", "Radiant Bot"};
     for (std::size_t i = 0; i < ids.size(); ++i)
         if (rank == ids[i]) return std::string(names[i]);
+    constexpr std::array<std::string_view, 5> pro_ids{
+        "nrg-ethan", "nrg-mada", "nrg-skuba", "nrg-eeiu", "nrg-zekken"};
+    constexpr std::array<std::string_view, 5> pro_names{
+        "NRG Ethan Bot", "NRG mada Bot", "NRG skuba Bot", "NRG eeiu Bot", "NRG zekken Bot"};
+    for (std::size_t i = 0; i < pro_ids.size(); ++i)
+        if (rank == pro_ids[i]) return std::string(pro_names[i]);
     return "Bot";
 }
 
