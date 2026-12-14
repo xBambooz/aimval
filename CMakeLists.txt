@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 option(AIMVAL_TRACY "Enable Tracy CPU profiling" OFF)
+option(AIMVAL_ALLOC_PROBE "Enable opt-in benchmark allocation probe" OFF)
 if("tracy" IN_LIST VCPKG_MANIFEST_FEATURES)
     set(AIMVAL_TRACY ON)
 endif()
