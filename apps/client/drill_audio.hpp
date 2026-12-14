@@ -33,6 +33,8 @@ public:
     void preload(std::string_view weapon, std::string skin);
     void set_volume(float master, float effects);
     void set_announcer_volume(float volume);
+    void set_hrtf(bool enabled);
+    [[nodiscard]] bool hrtf() const noexcept { return hrtf_; }
     bool announcer(std::string_view event);
     // Out-of-game UI sound (join, leave, chat, match_found); silent when the clip is missing.
     bool ui_sound(std::string_view event);
@@ -124,9 +126,9 @@ private:
     };
     std::map<std::uint32_t, ActorFoley> actor_foley_;
     std::uint64_t shots_{}, kills_{};
-    std::int64_t reload_{};
+    std::int64_t reload_{}, reload_cooldown_tick_{-1};
     std::int64_t melee_tick_{-1};
-    bool equipped_{}, gun_inspecting_{};
+    bool equipped_{}, gun_inspecting_{}, hrtf_{};
     std::uint32_t equip_count_{};
     bool airborne_{};
     double airborne_height_{}, step_time_{};

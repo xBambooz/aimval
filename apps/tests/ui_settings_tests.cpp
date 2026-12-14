@@ -142,6 +142,7 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.scroll_cycle = true;
     settings.volume = 0;
     settings.announcer_volume = .35f;
+    settings.hrtf = true;
     settings.rank = 8;
     settings.duel_map = "random";
     settings.duel_weapon = "random-Mid";
@@ -176,6 +177,7 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.scroll_cycle);
     CHECK(loaded.volume == 0);
     CHECK(loaded.announcer_volume == doctest::Approx(.35f));
+    CHECK(loaded.hrtf);
     CHECK(loaded.rank == 8);
     CHECK(loaded.duel_map == "random");
     CHECK(loaded.duel_weapon == "random-Mid");

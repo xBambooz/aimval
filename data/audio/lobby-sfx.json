@@ -17,6 +17,7 @@
     },
     "match_found": {
       "event": "WwiseAudio/Events/SFX/UI/Events_UI_OutofGame/PlayScreen/Play_UI_MatchFound_Sweetener",
+      "volume": 0.3,
       "note": "match found sweetener when the Duel starts"
     }
   }
