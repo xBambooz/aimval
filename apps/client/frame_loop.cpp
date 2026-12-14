@@ -110,8 +110,6 @@ struct Frame {
     float fade{};
     std::optional<float> damage_angle;
     IngameHudData ingame_hud;
-    std::shared_ptr<const std::vector<HeadWallLine>> head_wall_lines;
-    double player_floor{};
     double drill_seconds{};
     // Render time on the session clock, for agent animation (drill_seconds steps per tick).
     double agent_seconds{-1};
@@ -929,9 +927,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.flash_rules ? *frame.flash_rules : empty_flash, frame.blind,
                              frame.bursts, video.anisotropy, video.ssao, map != nullptr,
                              frame.blood_impacts, frame.effects_epoch,
-                             frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
-                                                   : std::span<const HeadWallLine>{},
-                             frame.player_floor, frame.clouds, frame.iso_orbs,
+                             {}, 0, frame.clouds, frame.iso_orbs,
                              frame.agent_seconds, frame.ropes);
             // Reyna, Iso and Raze ability effects and the Counter Raze rocket, from the openVaim port.
             if (drill && agent_world_fx) {
@@ -2995,8 +2991,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
             }
             drill->apply_angle_aids(presentation->hud, frame.map_camera,
                                     float(renderer.width()) / float(renderer.height()));
-            frame.head_wall_lines = drill->head_wall_lines();
-            frame.player_floor = drill->local_feet()[1];
             frame.weapon = drill->weapon_view(alpha);
 
             frame.script_target = drill->script_seeing_target();
