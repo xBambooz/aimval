@@ -97,6 +97,8 @@ if(NOT AIMVAL_HEADLESS)
         ../client/raze_vfx.cpp raze_vfx_tests.cpp
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
+    find_package(LibJuice CONFIG REQUIRED)
+    target_link_libraries(aimval_tests PRIVATE LibJuice::LibJuice)
     target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp quick_host_tests.cpp
         ../client/online_session.cpp ../client/quick_host_process.cpp ../client/quick_host_session.cpp
         ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
@@ -110,7 +112,8 @@ if(NOT AIMVAL_HEADLESS)
         DEPENDS aimval_quick_host
         VERBATIM
     )
-    add_dependencies(aimval_tests aimval_tests_copy_quick_host)
+    target_include_directories(aimval_tests PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
+    add_dependencies(aimval_tests quick_host_digest aimval_tests_copy_quick_host)
     if(AIMVAL_ALLOC_PROBE)
         target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
         target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)

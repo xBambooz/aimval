@@ -48,8 +48,7 @@ std::vector<std::string> parse_ice_urls(const nlohmann::json& list)
         for (const auto& u : raw) {
             if (!user.empty() && !pass.empty() &&
                 (u.starts_with("turn:") || u.starts_with("turns:"))) {
-                const auto colon = u.find(':');
-                urls.push_back(u.substr(0, colon + 1) + user + ":" + pass + "@" + u.substr(colon + 1));
+                urls.push_back(turn_url(u, user, pass));
             } else {
                 urls.push_back(u);
             }
@@ -326,6 +325,27 @@ struct QuickHostSession::Impl {
     std::chrono::steady_clock::time_point next_poll{};
     std::chrono::steady_clock::time_point deadline{};
     std::optional<RoomConnection> ready_connection;
+
+    void close_invite()
+    {
+        if (!rpc.valid() && (invite.empty() || ticket.empty())) return;
+        // A canceled create or join may still return a ticket. Release it off the UI thread.
+        std::thread([pending = std::move(rpc), root = root, lobby = lobby_override,
+                     code = invite, key = ticket]() mutable {
+            if (pending.valid()) {
+                try {
+                    const auto response = pending.get();
+                    if (code.empty()) code = response.value("invite", std::string{});
+                    if (key.empty()) key = response.value("hostTicket",
+                        response.value("guestTicket", std::string{}));
+                } catch (const std::exception&) {}
+            }
+            if (code.empty() || key.empty()) return;
+            try {
+                (void)quick_lobby_request(root, {{"op", "close"}, {"invite", code}, {"ticket", key}}, lobby);
+            } catch (const std::exception&) {}
+        }).detach();
+    }
 
     void launch_child(const std::vector<std::string>& ice_urls)
     {
@@ -626,15 +646,7 @@ void QuickHostSession::poll()
                         {}, {}, false, s.lobby_override, s.peer};
                     s.state = State::connected;
                     s.status_text = "Connected";
-                    if (!s.invite.empty() && !s.ticket.empty()) {
-                        std::thread([root = s.root, invite = s.invite, ticket = s.ticket,
-                                     lobby = s.lobby_override] {
-                            try {
-                                (void)quick_lobby_request(
-                                    root, {{"op", "close"}, {"invite", invite}, {"ticket", ticket}}, lobby);
-                            } catch (const std::exception&) {}
-                        }).detach();
-                    }
+                    s.close_invite();
                 } catch (const std::exception& failure) {
                     s.state = State::failed;
                     s.error = failure.what();
@@ -713,17 +725,11 @@ void QuickHostSession::cancel()
 {
     if (!impl_) return;
     auto& s = *impl_;
-    if (s.rpc.valid()) {
-        try { (void)s.rpc.get(); } catch (const std::exception&) {}
+    if (s.state == State::closed) return;
+    if (s.state != State::connected) {
+        if (s.peer) s.peer->close();
+        s.close_invite();
     }
-    if (s.state != State::connected && !s.invite.empty() && !s.ticket.empty()) {
-        try {
-            (void)quick_lobby_request(
-                s.root, {{"op", "close"}, {"invite", s.invite}, {"ticket", s.ticket}},
-                s.lobby_override);
-        } catch (const std::exception&) {}
-    }
-    if (s.peer && s.state != State::connected) s.peer->close();
     s.state = State::closed;
 }
 

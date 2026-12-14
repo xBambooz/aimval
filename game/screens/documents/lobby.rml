@@ -141,16 +141,16 @@
                     <label for="panel-bot-rank">Bot rank</label>
                     <select id="panel-bot-rank" class="es-control"></select>
                 </div>
-                <div class="dh-field">
+                <div id="panel-quick-field" class="dh-field hidden">
                     <label for="panel-quick-relay">Quick Host</label>
                     <select id="panel-quick-relay" class="es-control"></select>
                 </div>
                 <div class="dh-actions">
                     <button action="panel-host" class="es-primary">Host a lobby</button>
-                    <button action="panel-quick-host" class="es-control">Quick Host</button>
+                    <button id="panel-quick-host" action="panel-quick-host" class="es-control hidden">Quick Host</button>
                     <button action="panel-solo" class="es-control">Play vs bot</button>
                 </div>
-                <div id="panel-quick-warn" class="dh-note es-muted">Direct connections reveal your IP address.</div>
+                <div id="panel-quick-warn" class="dh-note es-muted hidden">Direct connections reveal your IP address.</div>
                 <div id="panel-quick-status" class="dh-quick-status hidden"></div>
             </section>
             <section class="dh-section es-line">
@@ -166,7 +166,7 @@
                     <input id="panel-code" type="text" class="es-input" maxlength="96"/>
                     <button action="panel-join" class="es-control">Join</button>
                 </div>
-                <div id="panel-quick-join-warn" class="dh-note es-muted">Quick Host join reveals your IP address.</div>
+                <div id="panel-quick-join-warn" class="dh-note es-muted hidden">Quick Host join reveals your IP address.</div>
                 <div id="panel-lobbies" class="dh-list"></div>
             </section>
             <section class="dh-section es-line">

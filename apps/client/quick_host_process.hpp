@@ -12,6 +12,29 @@
 
 namespace aimval {
 
+// The lobby uses expiry:identity usernames and base64 passwords. Escape both
+// before libdatachannel splits the user info at the first colon.
+inline std::string turn_url(std::string_view url, std::string_view user, std::string_view password)
+{
+    const auto escape = [](std::string_view value) {
+        constexpr char hex[] = "0123456789ABCDEF";
+        std::string out;
+        for (unsigned char ch : value) {
+            if (std::isalnum(ch) || ch == '-' || ch == '.' || ch == '_' || ch == '~') {
+                out += static_cast<char>(ch);
+            } else {
+                out += '%';
+                out += hex[ch >> 4];
+                out += hex[ch & 15];
+            }
+        }
+        return out;
+    };
+    const auto start = url.find(':') + 1;
+    return std::string(url.substr(0, start)) + escape(user) + ":" + escape(password) + "@" +
+           std::string(url.substr(start));
+}
+
 void verify_quick_host_binary(const std::filesystem::path& child_exe);
 
 class QuickHostChildProcess {

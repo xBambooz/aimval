@@ -1321,8 +1321,15 @@ MenuAction Menus::launch_panel_duel(bool solo)
     return MenuAction::none;
 }
 
+bool Menus::quick_host_enabled()
+{
+    const auto flag = _wgetenv(L"AIMVAL_QUICK_HOST");
+    return flag && std::wstring_view(flag) == L"1";
+}
+
 void Menus::start_quick_host()
 {
+    if (!quick_host_enabled()) return;
     if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
     std::mt19937 random(std::random_device{}());
     auto map = settings_.duel_map;
@@ -1353,6 +1360,10 @@ void Menus::start_quick_host()
 
 void Menus::start_quick_join(const std::string& invite)
 {
+    if (!quick_host_enabled()) {
+        error("Quick Host is unavailable");
+        return;
+    }
     if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
     error({});
     quick_host = std::make_unique<QuickHostSession>();

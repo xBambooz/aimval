@@ -348,6 +348,11 @@ struct ChildState {
     {
         {
             std::lock_guard lock(dc_mutex);
+            if (dc != 0) {
+                rtcClose(channel);
+                rtcDeleteDataChannel(channel);
+                return;
+            }
             dc = channel;
         }
         rtcSetUserPointer(channel, this);
@@ -365,6 +370,11 @@ struct ChildState {
     {
         {
             std::lock_guard lock(dc_mutex);
+            if (ctrl_dc != 0) {
+                rtcClose(channel);
+                rtcDeleteDataChannel(channel);
+                return;
+            }
             ctrl_dc = channel;
         }
         rtcSetUserPointer(channel, this);

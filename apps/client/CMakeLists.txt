@@ -88,4 +88,5 @@ add_custom_target(aimval_copy_quick_host
     DEPENDS aimval_quick_host
     VERBATIM
 )
-add_dependencies(aimval aimval_data aimval_copy_quick_host)
+target_include_directories(aimval PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
+add_dependencies(aimval quick_host_digest aimval_data aimval_copy_quick_host)

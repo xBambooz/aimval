@@ -1,4 +1,6 @@
 #include "quick_host_process.hpp"
+#include "quick_host_digest.hpp"
+#include "player_data.hpp"
 
 #include <wintrust.h>
 #include <softpub.h>
@@ -179,7 +181,8 @@ void verify_quick_host_binary(const std::filesystem::path& child_exe)
     }
 
     if (self_trust == static_cast<LONG>(TRUST_E_NOSIGNATURE)) {
-        if (child_trust != static_cast<LONG>(TRUST_E_NOSIGNATURE)) {
+        if (child_trust != static_cast<LONG>(TRUST_E_NOSIGNATURE) ||
+            sha256_file(child_exe) != AV_QUICK_HOST_SHA256) {
             throw std::runtime_error("Quick Host helper has untrusted or invalid signature");
         }
         return;
@@ -201,19 +204,13 @@ struct QuickHostChildProcess::Impl {
 
     void close()
     {
-        if (closed.exchange(true)) return;
+        closed.store(true);
         {
             std::lock_guard lock(write_mutex);
             if (pipe_write && pipe_write != INVALID_HANDLE_VALUE) {
-                (void)quick_host::write_ipc_frame(pipe_write, quick_host::MsgType::shutdown);
                 CloseHandle(pipe_write);
                 pipe_write = nullptr;
             }
-        }
-        if (pipe_read && pipe_read != INVALID_HANDLE_VALUE) {
-            CancelIoEx(pipe_read, nullptr);
-            CloseHandle(pipe_read);
-            pipe_read = nullptr;
         }
         if (process) {
             if (WaitForSingleObject(process, 250) == WAIT_TIMEOUT && job) {
@@ -232,6 +229,10 @@ struct QuickHostChildProcess::Impl {
         if (reader.joinable() && std::this_thread::get_id() != reader.get_id()) {
             reader.join();
         }
+        if (pipe_read && pipe_read != INVALID_HANDLE_VALUE) {
+            CloseHandle(pipe_read);
+            pipe_read = nullptr;
+        }
     }
 
     ~Impl() { close(); }
@@ -247,6 +248,9 @@ void QuickHostChildProcess::launch(const std::filesystem::path& child_exe,
                                    CloseHandler on_close)
 {
     close();
+    HandleGuard image(CreateFileW(child_exe.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (image.handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open Quick Host helper");
     verify_quick_host_binary(child_exe);
 
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};

@@ -1,5 +1,6 @@
 #include "../client/online_session.hpp"
 #include "../client/quick_host_process.hpp"
+#include <juice/juice.h>
 
 #include "av/core/json.hpp"
 #include "av/net/lobby_protocol.hpp"
@@ -276,6 +277,11 @@ TEST_CASE("Quick Host isolates child process with Low integrity, job teardown, a
     CHECK_THROWS_AS(aimval::verify_quick_host_binary(root.path / "missing_quick_host.exe"),
                     std::runtime_error);
 
+    const auto changed = root.path / "changed.exe";
+    std::filesystem::copy_file(child_exe, changed);
+    std::ofstream(changed, std::ios::binary | std::ios::app).put('x');
+    CHECK_THROWS_AS(aimval::verify_quick_host_binary(changed), std::runtime_error);
+
     // Bounded IPC rejects oversized frames without sending.
     aimval::QuickHostChildProcess child;
     std::mutex mutex;
@@ -458,13 +464,26 @@ TEST_CASE("Quick Host relay-only rejects anonymous signaling, missing TURN, and 
         child.close();
     }
 
-    // With relayOnly=true and a TURN URL, helper enforces relay policy and emits zero host/srflx candidates.
-    aimval::QuickHostChildProcess relay_child;
+    // Require an authenticated relay allocation, not just an empty list of candidates.
+    juice_server_credentials_t credentials{"1777777777:guest", "abc+123/xy=", 2};
+    juice_server_config_t config{};
+    config.bind_address = config.external_address = "127.0.0.1";
+    config.credentials = &credentials;
+    config.credentials_count = 1;
+    config.max_allocations = 2;
+    config.max_peers = 4;
+    config.realm = "localhost";
+    std::unique_ptr<juice_server_t, decltype(&juice_server_destroy)> server(
+        juice_server_create(&config), juice_server_destroy);
+    REQUIRE(server);
+    const auto url = aimval::turn_url("turn:127.0.0.1:" + std::to_string(juice_server_get_port(server.get())),
+                                     credentials.username, credentials.password);
     std::mutex relay_mutex;
     std::condition_variable relay_cv;
     std::optional<aimval::quick_host::IpcFrame> relay_ack;
     std::string local_sdp;
     std::vector<std::string> local_candidates;
+    aimval::QuickHostChildProcess relay_child;
     relay_child.launch(
         child_exe,
         root.path,
@@ -488,17 +507,16 @@ TEST_CASE("Quick Host relay-only rejects anonymous signaling, missing TURN, and 
         {"map", "ascent"},
         {"weapon", "vandal"},
         {"relayOnly", true},
-        {"iceServers", nlohmann::json::array({"turn:user:pass@127.0.0.1:3478"})},
+        {"iceServers", nlohmann::json::array({url})},
     };
     REQUIRE(relay_child.send(aimval::quick_host::MsgType::hello, relay_hello.dump()));
     {
         std::unique_lock lock(relay_mutex);
         REQUIRE(relay_cv.wait_for(lock, std::chrono::seconds(5),
-                                  [&] { return relay_ack.has_value() && !local_sdp.empty(); }));
+                                  [&] { return relay_ack.has_value() && !local_sdp.empty() && !local_candidates.empty(); }));
         const auto doc = nlohmann::json::parse(relay_ack->payload);
         REQUIRE(doc.value("ok", false));
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::lock_guard lock(relay_mutex);
         const auto sdp_doc = nlohmann::json::parse(local_sdp);

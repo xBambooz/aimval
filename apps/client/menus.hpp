@@ -225,6 +225,7 @@ public:
     void refresh_duel_panel();
     void copy_match_code(bool invite = false);
     std::unique_ptr<QuickHostSession> quick_host;
+    static bool quick_host_enabled();
     void start_quick_host();
     void start_quick_join(const std::string& invite);
     void cancel_quick_host();
@@ -321,7 +322,7 @@ private:
     std::vector<std::pair<std::string, std::vector<std::string>>> duel_weapon_tiers_;
     bool duel_list_failed_{}, duel_refresh_pending_{}, duel_return_to_drills_{};
     std::string duel_panel_code_;
-    bool duel_quick_relay_only_{};
+    bool duel_quick_relay_only_{true};
     std::string error_;
     DrillResult result_;
     CombatReport combat_report_;
