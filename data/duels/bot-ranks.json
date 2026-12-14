@@ -463,7 +463,17 @@
           "act": "V26 Act VI",
           "status": "public leaderboard handle match; identity not independently confirmed"
         },
-        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target"
+        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target",
+        "reportedSettings": {
+          "source": "https://prosettings.net/players/ethan/",
+          "accessed": "2026-12-14",
+          "dpi": 400,
+          "sensitivity": 0.58,
+          "edpi": 232,
+          "pollingHz": 1000,
+          "crouchKey": "Space Bar",
+          "usage": "descriptive only; does not establish actual aim velocity or crouch frequency"
+        }
       },
       "verificationSeconds": 0.045,
       "verificationToleranceDegrees": 0.68
@@ -528,7 +538,17 @@
         "firstDeathPerRound": 0.18404907975460122,
         "headshotRate": 0.22,
         "rankedEvidence": null,
-        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target"
+        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target",
+        "reportedSettings": {
+          "source": "https://prosettings.net/players/mada/",
+          "accessed": "2026-12-14",
+          "dpi": 800,
+          "sensitivity": 0.37,
+          "edpi": 296,
+          "pollingHz": 1000,
+          "crouchKey": "Left Ctrl",
+          "usage": "descriptive only; does not establish actual aim velocity or crouch frequency"
+        }
       },
       "verificationSeconds": 0.025,
       "verificationToleranceDegrees": 0.95
@@ -593,7 +613,17 @@
         "firstDeathPerRound": 0.08588957055214724,
         "headshotRate": 0.23,
         "rankedEvidence": null,
-        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target"
+        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target",
+        "reportedSettings": {
+          "source": "https://prosettings.net/players/skuba/",
+          "accessed": "2026-12-14",
+          "dpi": 800,
+          "sensitivity": 0.25,
+          "edpi": 200,
+          "pollingHz": null,
+          "crouchKey": null,
+          "usage": "descriptive only; does not establish actual aim velocity or crouch frequency"
+        }
       },
       "verificationSeconds": 0.055,
       "verificationToleranceDegrees": 0.55
@@ -664,7 +694,17 @@
           "act": "V26 Act VI",
           "status": "public leaderboard handle match; identity not independently confirmed"
         },
-        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target"
+        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target",
+        "reportedSettings": {
+          "source": "https://prosettings.net/players/eeiu/",
+          "accessed": "2026-12-14",
+          "dpi": null,
+          "sensitivity": null,
+          "edpi": null,
+          "pollingHz": 2000,
+          "crouchKey": "Left Ctrl",
+          "usage": "descriptive only; does not establish actual aim velocity or crouch frequency"
+        }
       },
       "verificationSeconds": 0.05,
       "verificationToleranceDegrees": 0.6
@@ -735,7 +775,17 @@
           "act": "V25 Act VI",
           "status": "historical public leaderboard handle match; identity not independently confirmed"
         },
-        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target"
+        "behavior": "authored hypotheses informed by role and opening engagement frequency; not observed aim telemetry; VCT HS% is not a rifle-only target",
+        "reportedSettings": {
+          "source": "https://prosettings.net/players/zekken/",
+          "accessed": "2026-12-14",
+          "dpi": 1600,
+          "sensitivity": 0.175,
+          "edpi": 280,
+          "pollingHz": 1000,
+          "crouchKey": "Left Ctrl",
+          "usage": "descriptive only; does not establish actual aim velocity or crouch frequency"
+        }
       },
       "verificationSeconds": 0.022,
       "verificationToleranceDegrees": 1.05
