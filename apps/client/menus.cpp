@@ -1264,12 +1264,12 @@ void Menus::draw_duel_lobby_settings()
         ImGui::EndCombo();
     }
     if (solo_available && ImGui::BeginCombo("Solo bot rank",
-        bot.is_null() ? "Off" : bot.get_ref<const std::string&>().c_str())) {
+        bot.is_null() ? "Off" : duel_bot_label(bot.get_ref<const std::string&>()).data())) {
         if (ImGui::Selectable("Off", bot.is_null())) duel_lobby_settings({{"bot", nullptr}});
-        for (std::size_t i = 0; i < rank_ids.size(); ++i) {
-            if (ImGui::Selectable(ranks[i], !bot.is_null() &&
-                bot.get_ref<const std::string&>() == rank_ids[i]))
-                duel_lobby_settings({{"bot", rank_ids[i]}});
+        for (std::size_t i = 0; i < duel_bot_ids.size(); ++i) {
+            if (ImGui::Selectable(duel_bot_labels[i].data(), !bot.is_null() &&
+                bot.get_ref<const std::string&>() == duel_bot_ids[i]))
+                duel_lobby_settings({{"bot", duel_bot_ids[i]}});
         }
         ImGui::EndCombo();
     }
@@ -1310,7 +1310,7 @@ MenuAction Menus::launch_panel_duel(bool solo)
         }
     }
     room_request = {{}, std::move(map), "duels",
-                    solo ? std::string(rank_ids.at(settings_.duel_bot_rank)) : std::string{},
+                    solo ? std::string(duel_bot_ids.at(settings_.duel_bot_rank)) : std::string{},
                     std::move(weapon)};
     if (solo) return MenuAction::connect;
     duel_lobby_action("host");
@@ -1693,14 +1693,14 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
             room_request = {{}, selected_map, "duels", {}};
             duel_lobby_action("host");
         }
-        if (ImGui::BeginCombo("Solo bot rank", rank_ids[room_rank_].data())) {
-            for (int i = 0; i < int(rank_ids.size()); ++i) {
-                if (ImGui::Selectable(rank_ids[i].data(), i == room_rank_)) room_rank_ = i;
+        if (ImGui::BeginCombo("Solo bot rank", duel_bot_labels[room_rank_].data())) {
+            for (int i = 0; i < int(duel_bot_ids.size()); ++i) {
+                if (ImGui::Selectable(duel_bot_labels[i].data(), i == room_rank_)) room_rank_ = i;
             }
             ImGui::EndCombo();
         }
         if (button("Solo Duels")) {
-            room_request = {{}, selected_map, "duels", std::string(rank_ids[room_rank_])};
+            room_request = {{}, selected_map, "duels", std::string(duel_bot_ids[room_rank_])};
             action = MenuAction::connect;
         }
         ImGui::InputText("Room code", room_code_.data(), room_code_.size());
