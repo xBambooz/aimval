@@ -1,4 +1,5 @@
 #include "../client/killfeed.hpp"
+#include "../client/duel_scoreboard.hpp"
 
 #include <doctest/doctest.h>
 
@@ -116,4 +117,32 @@ TEST_CASE("Duel killfeed formats all bot rank labels without trusting unknown ra
     CHECK(killfeed::row_at(e, .1).victim_name == "Immortal Bot");
     std::swap(e.killer_name, e.victim_name);
     CHECK(killfeed::row_at(e, .1).killer_name == "Immortal Bot");
+}
+
+TEST_CASE("Duel scoreboard uses server result kills and all landed hit zones")
+{
+    using namespace av::net;
+    std::map<std::uint32_t, DuelResult> results;
+    DuelResult r;
+    r.round = 1; r.reason = DuelEnd::elimination; r.winner = 1;
+    r.shots[0].zoneHits = {1, 2, 1};
+    results.emplace(1, r);
+    results.emplace(1, r); // duplicate delivery
+    r.round = 2; r.winner = 0; r.shots = {};
+    results.emplace(2, r);
+    r.round = 3; r.reason = DuelEnd::timeout; r.shots[1].zoneHits = {2, 1, 0};
+    results.emplace(3, r);
+    r.round = 4; r.reason = DuelEnd::skipped;
+    results.emplace(4, r);
+    const auto stats = duel_scoreboard_stats(results);
+    CHECK(stats[0].kills == 2);
+    CHECK(stats[0].deaths == 1);
+    CHECK(stats[0].hits == 4);
+    CHECK(stats[0].headshots == 1);
+    CHECK(stats[0].streak == 0);
+    CHECK(stats[1].kills == 1);
+    CHECK(stats[1].deaths == 2);
+    CHECK(stats[1].hits == 3);
+    CHECK(stats[1].headshots == 2);
+    CHECK(killfeed::duel_bot_name("nrg-zekken") == "NRG zekken Bot");
 }
