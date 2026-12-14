@@ -451,7 +451,8 @@ void PlayerScreens::update_online()
                                 markup(menus_.map_name(map)));
         }
     }
-    for (const auto rank : duel_bot_ids) {
+    for (const auto index : duel_bot_display_order) {
+        const auto rank = duel_bot_ids[index];
         ranks += std::format("<option value='{}'>{}</option>", rank, duel_bot_label(rank));
     }
     set_text(document_, "room-map", maps);
@@ -638,11 +639,12 @@ void PlayerScreens::update_duel_lobby()
                 select("party-scenes", "Scenes", std::move(counts));
             if (players.size() == 1) {
                 auto ranks = option("", "Off", bot.is_null());
-                for (const auto id : duel_bot_ids) {
+                for (const auto index : duel_bot_display_order) {
+                    const auto id = duel_bot_ids[index];
                     ranks += option(id, std::string(duel_bot_label(id)),
                         !bot.is_null() && bot.get_ref<const std::string&>() == id);
                 }
-                controls += select("party-bot", "Solo bot rank", std::move(ranks));
+                controls += select("party-bot", "Solo opponent", std::move(ranks));
             }
             controls += timing("party-freeze", "Freeze (s)", "freezeSeconds") +
                         timing("party-limit", "Time limit (s)", "timeLimitSeconds");
@@ -1032,7 +1034,10 @@ void PlayerScreens::initialize_duel_panel()
     }
     weapons.SetValue(menus_.settings_.duel_weapon);
     auto& bots = select("panel-bot-rank");
-    for (const auto rank : duel_bot_ids) bots.Add(std::string(duel_bot_label(rank)), std::string(rank));
+    for (const auto index : duel_bot_display_order) {
+        const auto rank = duel_bot_ids[index];
+        bots.Add(std::string(duel_bot_label(rank)), std::string(rank));
+    }
     bots.SetValue(std::string(duel_bot_ids.at(menus_.settings_.duel_bot_rank)));
     for (const auto* id : {"panel-quick-field", "panel-quick-host", "panel-quick-warn", "panel-quick-join-warn"}) {
         document_->GetElementById(id)->SetClass("hidden", !menus_.quick_host_enabled());

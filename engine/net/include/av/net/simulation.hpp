@@ -56,6 +56,7 @@ public:
     [[nodiscard]] virtual std::size_t duel_storage_bytes() const { return 0; }
     [[nodiscard]] virtual std::string_view setup_id() const { return {}; }
     [[nodiscard]] virtual const sim::ProjectileWorld* projectile_world() const { return nullptr; }
+    [[nodiscard]] virtual const sim::CollisionWorld* collision_world() const { return nullptr; }
 };
 
 using SimulationFactory = std::function<std::unique_ptr<RoomSimulation>(

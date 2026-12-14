@@ -625,6 +625,10 @@ public:
     {
         return &map_.movement->projectiles;
     }
+    const sim::CollisionWorld* collision_world() const override
+    {
+        return &map_.movement->collision;
+    }
 
 private:
     bool survivor_active() const
