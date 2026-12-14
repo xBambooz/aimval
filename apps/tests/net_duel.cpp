@@ -925,6 +925,17 @@ struct RecoveryRunResult {
     double maxLocalPoseOffset = 0;
     double maxRemoteStep = 0;
     Tick maxActivePendingDepth = 0;
+    double maxKnownGapPredError = 0;
+    double maxSameTickAuthError = 0;
+    std::uint64_t emptyPendingGaps = 0;
+    std::uint64_t leadingGaps = 0;
+    std::uint64_t interiorGaps = 0;
+    std::uint64_t trailingGaps = 0;
+    std::uint64_t sameTickMatched = 0;
+    std::uint64_t sameTickMismatches = 0;
+    std::uint64_t knownGapAuthSnapshots = 0;
+    std::uint64_t unobservedAuthSnapshots = 0;
+    std::uint64_t knownGapPredSamples = 0;
     sim::Vec3 spawnPos{};
     sim::Vec3 pauseAuthPos{};
     sim::Vec3 pausePredictedPos{};
@@ -965,6 +976,45 @@ struct RecoveryScenario {
     bool useWeaponRebase = false;
     Tick totalFightTicks = 440;
 };
+
+struct ObservedGaps {
+    bool emptyPending = false;
+    bool leading = false;
+    bool interior = false;
+    bool trailing = false;
+    bool any() const { return emptyPending || leading || interior || trailing; }
+};
+
+ObservedGaps classify_pending_gaps(Tick snapTick, Tick nextMove,
+                                   const std::map<Tick, sim::PlayerInput>& sentInputs)
+{
+    ObservedGaps gaps;
+    if (nextMove <= snapTick + 1) {
+        return gaps;
+    }
+    bool anyPresent = false;
+    bool firstPresent = false;
+    bool lastPresent = false;
+    bool sawPresentThenMissing = false;
+    for (Tick t = snapTick + 1; t < nextMove; ++t) {
+        const bool present = sentInputs.contains(t);
+        if (t == snapTick + 1) firstPresent = present;
+        if (t + 1 == nextMove) lastPresent = present;
+        if (present) {
+            if (sawPresentThenMissing) gaps.interior = true;
+            anyPresent = true;
+        } else if (anyPresent) {
+            sawPresentThenMissing = true;
+        }
+    }
+    if (!anyPresent) {
+        gaps.emptyPending = true;
+    } else {
+        gaps.leading = !firstPresent;
+        gaps.trailing = !lastPresent;
+    }
+    return gaps;
+}
 
 RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
 {
@@ -1021,6 +1071,8 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
     std::array<Tick, 2> localTicks{};
     std::vector<std::string> pausedInbound;
     std::map<Tick, sim::PlayerInput> sentInputs;
+    std::map<Tick, PlayerState> initialPreds;
+    std::vector<std::pair<Tick, Tick>> skippedTickRanges;
     constexpr Tick firstJumpTick = 10;
     constexpr Tick secondJumpTick = 115;
     constexpr Tick phase1End = 120;
@@ -1032,6 +1084,29 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
     constexpr Tick settleCheckTick = 400;
     const Tick totalFightTicks = cfg.totalFightTicks;
 
+    const auto record_skipped_range = [&](Tick from, Tick to) {
+        if (to > from) {
+            skippedTickRanges.emplace_back(from, to);
+        }
+    };
+    const auto is_known_skipped_tick = [&](Tick tick) {
+        return std::ranges::any_of(skippedTickRanges, [tick](const auto& range) {
+            return tick >= range.first && tick < range.second;
+        });
+    };
+    const auto predict_to_next_move = [&](const PlayerState& authSelf, Tick snapTick, Tick nextMove) {
+        PlayerState expected = authSelf;
+        for (Tick t = snapTick + 1; t < nextMove; ++t) {
+            sim::PlayerInput in;
+            if (const auto it = sentInputs.find(t); it != sentInputs.end()) {
+                in = it->second;
+            }
+            in.tick = t;
+            expected = predict_for_seat(0, std::move(expected), in);
+        }
+        return expected;
+    };
+
     std::uint64_t preFightCorrections = 0;
     std::optional<Tick> firstJumpServerTick;
     std::optional<Tick> secondJumpServerTick;
@@ -1040,6 +1115,7 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
     std::optional<Tick> crouchEndServerTick;
     std::optional<Tick> phase2EndServerTick;
     std::optional<Tick> settleStartServerTick;
+    std::optional<Tick> firstFightPredTick;
     bool phase1AuthCaptured = false;
     bool phase2AuthCaptured = false;
     bool phase3AuthCaptured = false;
@@ -1062,11 +1138,57 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
         const SendPacket serverSend = [&](UdpEndpoint to, std::string_view bytes) {
             link.send(now, to.port - endpoints.front().port, false, bytes);
         };
+        const auto receive_client0 = [&](std::string_view pkt) {
+            const auto beforeSnaps = clients[0]->snapshot_count();
+            const Tick preRecvNext = clients[0]->next_move_tick();
+            clients[0]->receive(pkt, localTicks[0]);
+            const Tick postRecvNext = clients[0]->next_move_tick();
+            record_skipped_range(preRecvNext, postRecvNext);
+            if (clients[0]->snapshot_count() <= beforeSnaps || !fightStart || !firstFightPredTick) {
+                return;
+            }
+            if ((now - *fightStart) >= settleStart) {
+                return;
+            }
+            const auto& latest = clients[0]->latest();
+            if (!latest.duel || latest.duel->phase != DuelPhase::fight || latest.tick < *firstFightPredTick) {
+                return;
+            }
+            const Tick nextMove = clients[0]->next_move_tick();
+            const auto gaps = classify_pending_gaps(latest.tick, nextMove, sentInputs);
+            if (gaps.emptyPending) ++out.emptyPendingGaps;
+            if (gaps.leading) ++out.leadingGaps;
+            if (gaps.interior) ++out.interiorGaps;
+            if (gaps.trailing) ++out.trailingGaps;
+            if (const auto* self = find_self(*clients[0])) {
+                if (const auto it = initialPreds.find(latest.tick); it != initialPreds.end()) {
+                    ++out.sameTickMatched;
+                    const double posErr = glm::length(it->second.movement.position - self->movement.position);
+                    out.maxSameTickAuthError = std::max(out.maxSameTickAuthError, posErr);
+                    if (!it->second.same_movement(*self)) {
+                        ++out.sameTickMismatches;
+                    }
+                } else if (is_known_skipped_tick(latest.tick)) {
+                    ++out.knownGapAuthSnapshots;
+                } else {
+                    ++out.unobservedAuthSnapshots;
+                }
+                if (gaps.any()) {
+                    const PlayerState expected = predict_to_next_move(*self, latest.tick, nextMove);
+                    const double err = glm::length(
+                        clients[0]->predicted().movement.position - expected.movement.position);
+                    out.maxKnownGapPredError = std::max(out.maxKnownGapPredError, err);
+                    ++out.knownGapPredSamples;
+                }
+            }
+        };
         const auto receive = [&](const netbot::Delivery& delivery) {
             if (delivery.toServer) {
                 rooms.receive(endpoints[delivery.player], delivery.packet, now, 1000, serverSend);
             } else if (delivery.player == 0 && client0Paused) {
                 pausedInbound.emplace_back(delivery.packet);
+            } else if (delivery.player == 0) {
+                receive_client0(delivery.packet);
             } else {
                 clients[delivery.player]->receive(delivery.packet, localTicks[delivery.player]);
             }
@@ -1076,7 +1198,7 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
             const auto beforeCount = clients[0]->snapshot_count();
             const Tick beforeTick = clients[0]->latest().tick;
             for (const auto& pkt : pausedInbound) {
-                clients[0]->receive(pkt, localTicks[0]);
+                receive_client0(pkt);
             }
             pausedInbound.clear();
             out.backlogAcceptedCount += clients[0]->snapshot_count() - beforeCount;
@@ -1156,7 +1278,9 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
             const auto pkt = clients[i]->step(localTicks[i], input);
             if (i == 0 && clients[0]->next_move_tick() == preStepNext + 1) {
                 sentInputs[preStepNext] = input;
+                initialPreds[preStepNext] = clients[0]->predicted();
                 if (fightStart) {
+                    if (!firstFightPredTick) firstFightPredTick = preStepNext;
                     const Tick elapsed = now - *fightStart;
                     if (elapsed == firstJumpTick && !firstJumpServerTick) firstJumpServerTick = preStepNext;
                     if (elapsed == secondJumpTick && !secondJumpServerTick) secondJumpServerTick = preStepNext;
@@ -1287,17 +1411,14 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
                     if (nextMove > snapTick + 1) {
                         out.maxActivePendingDepth = std::max(
                             out.maxActivePendingDepth, nextMove - snapTick - 1);
-                        PlayerState expected = *self;
-                        for (Tick t = snapTick + 1; t < nextMove; ++t) {
-                            sim::PlayerInput in;
-                            if (const auto it = sentInputs.find(t); it != sentInputs.end()) {
-                                in = it->second;
-                            }
-                            in.tick = t;
-                            expected = predict_for_seat(0, std::move(expected), in);
-                        }
+                        const PlayerState expected = predict_to_next_move(*self, snapTick, nextMove);
                         const double err = glm::length(predMove.position - expected.movement.position);
                         out.maxActivePredError = std::max(out.maxActivePredError, err);
+                        if (firstFightPredTick && snapTick >= *firstFightPredTick
+                            && classify_pending_gaps(snapTick, nextMove, sentInputs).any()) {
+                            out.maxKnownGapPredError = std::max(out.maxKnownGapPredError, err);
+                            ++out.knownGapPredSamples;
+                        }
                     }
                 }
                 if (elapsed == settleCheckTick) {
@@ -1363,6 +1484,9 @@ void check_recovery_run(const RecoveryRunResult& r, bool expectZeroCorrections)
     CHECK(r.nextMoveTick > r.latestTick);
     CHECK(r.maxActivePendingDepth >= 2);
     CHECK(r.maxActivePredError <= 1e-4);
+    CHECK(r.maxKnownGapPredError <= 1e-4);
+    CHECK(r.unobservedAuthSnapshots == 0);
+    CHECK(r.sameTickMatched > 0);
     CHECK(r.predPreJumpObserved);
     CHECK(r.authPreJumpObserved);
     CHECK(r.predGroundedBetweenJumps);
@@ -1385,6 +1509,14 @@ void check_recovery_run(const RecoveryRunResult& r, bool expectZeroCorrections)
     CHECK(r.finalError <= 1e-4);
     if (expectZeroCorrections) {
         CHECK(r.corrections == 0);
+        CHECK(r.emptyPendingGaps == 0);
+        CHECK(r.leadingGaps == 0);
+        CHECK(r.interiorGaps == 0);
+        CHECK(r.trailingGaps == 0);
+        CHECK(r.knownGapAuthSnapshots == 0);
+        CHECK(r.knownGapPredSamples == 0);
+        CHECK(r.sameTickMismatches == 0);
+        CHECK(r.maxSameTickAuthError <= 1e-4);
     } else {
         CHECK(r.corrections > 0);
         CHECK(r.corrections <= 128);
@@ -1409,6 +1541,8 @@ TEST_CASE("Duel movement prediction and reconciliation converge when delay chang
             .useWeaponRebase = useWeaponRebase,
         });
         check_recovery_run(shifted, false);
+        CHECK(shifted.knownGapPredSamples > 0);
+        CHECK((shifted.interiorGaps > 0 || shifted.trailingGaps > 0));
         CHECK(shifted.maxLocalPoseOffset > 0.0);
         CHECK((useWeaponRebase ? shifted.rebaseCalls > 0 : shifted.rebaseCalls == 0));
     }
@@ -1470,6 +1604,9 @@ TEST_CASE("Duel movement prediction recovers input edges and tick progression af
         CHECK(paused.resumeNextMoveTick > paused.pauseNextMoveTick);
         CHECK(paused.latestTick > paused.resumeLatestTick);
         CHECK((useWeaponRebase ? paused.rebaseCalls > 0 : paused.rebaseCalls == 0));
+        CHECK(paused.emptyPendingGaps > 0);
+        CHECK(paused.knownGapAuthSnapshots > 0);
+        CHECK(paused.knownGapPredSamples > 0);
     }
 }
 
@@ -1490,6 +1627,12 @@ TEST_CASE("Duel reconciliation fills empty, interior, and trailing lead gaps acr
         CHECK(spike.fought);
         CHECK(spike.monotonicTicks);
         CHECK(spike.maxActivePredError <= 1e-4);
+        CHECK(spike.maxKnownGapPredError <= 1e-4);
+        CHECK(spike.knownGapPredSamples > 0);
+        CHECK(spike.interiorGaps > 0);
+        CHECK(spike.trailingGaps > 0);
+        CHECK(spike.sameTickMatched > 0);
+        CHECK(spike.unobservedAuthSnapshots == 0);
         CHECK(spike.corrections > 0);
         CHECK((useWeaponRebase ? spike.rebaseCalls > 0 : spike.rebaseCalls == 0));
 
@@ -1505,6 +1648,12 @@ TEST_CASE("Duel reconciliation fills empty, interior, and trailing lead gaps acr
         CHECK(emptyPending.fought);
         CHECK(emptyPending.monotonicTicks);
         CHECK(emptyPending.maxActivePredError <= 1e-4);
+        CHECK(emptyPending.maxKnownGapPredError <= 1e-4);
+        CHECK(emptyPending.knownGapPredSamples > 0);
+        CHECK(emptyPending.emptyPendingGaps > 0);
+        CHECK(emptyPending.knownGapAuthSnapshots > 0);
+        CHECK(emptyPending.sameTickMatched > 0);
+        CHECK(emptyPending.unobservedAuthSnapshots == 0);
         CHECK(emptyPending.backlogAcceptedCount > 1);
         CHECK(emptyPending.backlogAdvancedTick);
         CHECK((useWeaponRebase ? emptyPending.rebaseCalls > 0 : emptyPending.rebaseCalls == 0));
