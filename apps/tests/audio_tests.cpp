@@ -1356,6 +1356,7 @@ TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the ef
     std::ofstream(root / "data/audio/lobby-sfx.json") << manifest.dump(2) << '\n';
     const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 4, .25f);
     REQUIRE(av::audio::write_wave(root / "assets-local/media/lobby/join.wav", tone));
+    REQUIRE(av::audio::write_wave(root / "assets-local/media/lobby/match_found.wav", tone));
 
     AssetsOverride override_assets(root / "assets-local");
     aimval::DrillAudio audio(root, false);
@@ -1368,7 +1369,12 @@ TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the ef
     REQUIRE(audio.ui_sound("join"));
     std::array<float, 4096> samples{};
     REQUIRE(audio.mixer.render(samples));
-    CHECK(*std::ranges::max_element(samples) > .1f);
+    const float join_peak = *std::ranges::max_element(samples);
+    REQUIRE(join_peak > .1f);
+    audio.mixer.stop();
+    REQUIRE(audio.ui_sound("match_found"));
+    REQUIRE(audio.mixer.render(samples));
+    CHECK(*std::ranges::max_element(samples) == doctest::Approx(join_peak * .5f).epsilon(.001));
     audio.mixer.stop();
     audio.set_volume(1, 0);
     REQUIRE(audio.ui_sound("join"));
