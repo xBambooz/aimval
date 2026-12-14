@@ -1,5 +1,6 @@
 #include "player_screens.hpp"
 #include "duel_preview.hpp"
+#include "equipment_icons.hpp"
 #include "loading_motion.hpp"
 
 #include "av/core/clock.hpp"
@@ -2162,10 +2163,10 @@ bool PlayerScreens::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 
 std::string PlayerScreens::buy_icon(std::string_view id) const
 {
-    auto icon = std::format("/local/equipment-icons/{}.png",
-                            id == "tourdeforce" ? "tour-de-force" : id);
-    if (!has_asset(icon)) icon = std::format("/ui/hud/weapons/{}.png", id);
-    return has_asset(icon) ? icon : std::string{};
+    const auto icon = resolve_equipment_icon(id, [&](std::string_view path) {
+        return has_asset(path);
+    });
+    return icon.empty() ? std::string{} : "/" + icon;
 }
 
 namespace {

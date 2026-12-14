@@ -1,5 +1,6 @@
 #include "../client/killfeed.hpp"
 #include "../client/duel_scoreboard.hpp"
+#include "../client/scoreboard.hpp"
 
 #include <doctest/doctest.h>
 
@@ -118,6 +119,76 @@ TEST_CASE("Duel killfeed formats all bot rank labels without trusting unknown ra
     CHECK(killfeed::row_at(e, .1).victim_name == "Immortal Bot");
     std::swap(e.killer_name, e.victim_name);
     CHECK(killfeed::row_at(e, .1).killer_name == "Immortal Bot");
+}
+
+TEST_CASE("Scoreboard access covers player-hosted duels, solo duels, drills and arena")
+{
+    CHECK(scoreboard_mode_for(false, true, false, false, true) == ScoreboardMode::pvp);
+    CHECK(scoreboard_mode_for(false, true, false, true, false) == ScoreboardMode::duel);
+    CHECK(scoreboard_mode_for(true, false, false, false, false) == ScoreboardMode::drill);
+    CHECK(scoreboard_mode_for(false, true, true, false, false) == ScoreboardMode::arena);
+    CHECK(scoreboard_mode_for(false, false, false, false, false) == ScoreboardMode::hidden);
+    for (const auto mode : {ScoreboardMode::pvp, ScoreboardMode::duel, ScoreboardMode::drill,
+                            ScoreboardMode::arena}) {
+        CHECK(scoreboard_visible(mode, true, true, false, false, false));
+        CHECK_FALSE(scoreboard_visible(mode, true, false, false, false, false));
+        CHECK_FALSE(scoreboard_visible(mode, false, true, false, false, false));
+        CHECK_FALSE(scoreboard_visible(mode, true, true, false, true, false));
+        CHECK_FALSE(scoreboard_visible(mode, true, true, false, false, true));
+        CHECK(scoreboard_visible(mode, false, false, true, false, false));
+    }
+    CHECK_FALSE(scoreboard_visible(ScoreboardMode::hidden, true, true, true, false, false));
+}
+
+TEST_CASE("Drill scoreboard shows player stats, bots and session info")
+{
+    DrillScoreboardInput in;
+    in.player_name = "Bambooz";
+    in.agent = "jett";
+    in.weapon = "Vandal";
+    in.drill_name = "Arena targets";
+    in.rank = "Gold";
+    in.map = "ascent";
+    in.stats = {7, 1, 0, 12, 4};
+    in.score = 1250;
+    in.time = 12.5;
+    in.targets = 7;
+    in.targets_total = 10;
+    in.expired = 1;
+    in.shots = 20;
+    in.bots = {{"Left", true}, {"Center", false}, {"Right", true}};
+    const auto board = make_drill_scoreboard(in);
+    CHECK(board.mode == ScoreboardMode::drill);
+    CHECK(board.stat_label == "Score");
+    REQUIRE(board.teams.size() == 2);
+    REQUIRE(board.teams[0].rows.size() == 1);
+    const auto& player = board.teams[0].rows[0];
+    CHECK(player.name == "Bambooz");
+    CHECK(player.agent == "jett");
+    CHECK(player.kills == 7);
+    CHECK(player.deaths == 1);
+    CHECK(player.assists == 0);
+    CHECK(player.stat == "1250");
+    CHECK(player.loadout == "Vandal");
+    CHECK(player.ping == "Local");
+    CHECK(player.self);
+    CHECK(board.teams[1].name == "Bots");
+    REQUIRE(board.teams[1].rows.size() == 3);
+    CHECK(board.teams[1].rows[0].loadout == "Alive");
+    CHECK_FALSE(board.teams[1].rows[1].alive);
+    CHECK(board.teams[1].rows[1].loadout == "Down");
+    const auto info = [&](std::string_view label) {
+        for (const auto& entry : board.info)
+            if (entry.label == label) return entry.value;
+        return std::string{};
+    };
+    CHECK(info("Drill") == "Arena targets");
+    CHECK(info("Rank") == "Gold");
+    CHECK(info("Targets").find("7 / 10") != std::string::npos);
+    CHECK(info("Targets").find("1 expired") != std::string::npos);
+    CHECK(info("Accuracy").find("60%") != std::string::npos);
+    CHECK(info("Accuracy").find("4 headshots") != std::string::npos);
+    CHECK(info("Bots") == "2 alive / 3");
 }
 
 TEST_CASE("Duel scoreboard uses server result kills and all landed hit zones")
