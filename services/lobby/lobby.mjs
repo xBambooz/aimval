@@ -132,11 +132,14 @@ export function createLobby({
     const community = directory({ now, nextCode, secret, arena, accounts, approvedHashes });
     const quick = quickHostService({ now, maxRooms: maxCodes, accounts, ...quickHost });
 
-    function rateAllowed(request, route) {
+    function clientAddress(request) {
         const peer = request.socket.remoteAddress;
         const real = request.headers['x-real-ip'];
-        const address = peer === loopback && typeof real === 'string' && isIP(real) ? real : peer;
-        const ip = `${route}:${address}`;
+        return peer === loopback && typeof real === 'string' && isIP(real) ? real : peer;
+    }
+
+    function rateAllowed(request, route) {
+        const ip = `${route}:${clientAddress(request)}`;
         const time = now();
         let limit = addresses.get(ip);
         if (!limit || limit.until <= time) {
@@ -793,7 +796,7 @@ export function createLobby({
             } else if (accountRoute) {
                 reply(response, 200, accounts.account(body, request));
             } else if (quickRoute) {
-                reply(response, 200, quick.handle(body, request));
+                reply(response, 200, quick.handle(body, request, clientAddress(request)));
             } else if (partyRoute) {
                 reply(response, 200, await party(body));
             } else if (createRoute) {
