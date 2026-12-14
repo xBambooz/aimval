@@ -1,5 +1,7 @@
 #pragma once
 
+#include "equipment_icons.hpp"
+
 #include "av/sim/weapons.hpp"
 
 #include <algorithm>
@@ -121,17 +123,12 @@ struct CombatReport {
     if (weapon_id == "vandal") {
         return "/ui/hud/combat_report/weapon_vandal.png";
     }
-    if (weapon_id == "phantom") {
-        return "/ui/hud/combat_report/weapon_phantom.png";
-    }
     constexpr std::array weapons{"ares", "bandit", "bladestorm", "bucky", "bulldog", "classic",
         "frenzy", "ghost", "guardian", "headhunter", "judge", "marshal", "melee", "odin",
-        "operator", "outlaw", "sheriff", "shorty", "spectre", "stinger", "tourdeforce", "warden"};
+        "operator", "outlaw", "phantom", "sheriff", "shorty", "spectre", "stinger", "tourdeforce",
+        "warden"};
     if (std::ranges::find(weapons, weapon_id) == weapons.end()) return {};
-    if (weapon_id == "bladestorm") return "/ui/hud/abilities/jett_x.png";
-    if (weapon_id == "headhunter") return "/ui/hud/abilities/chamber_q.png";
-    if (weapon_id == "tourdeforce") return "/ui/hud/abilities/chamber_x.png";
-    return "/ui/hud/weapons/" + std::string(weapon_id) + ".png";
+    return "/" + equipment_icon_asset(weapon_id);
 }
 
 [[nodiscard]] inline CombatReport combat_report_fixture()

@@ -5,6 +5,7 @@
 #include "shot_error_graph.hpp"
 #include "angle_aids.hpp"
 #include "killfeed.hpp"
+#include "scoreboard.hpp"
 
 #include "av/core/file_layers.hpp"
 #include "av/sim/abilities.hpp"
@@ -133,12 +134,7 @@ struct AbilityBarLayout {
 }
 
 struct IngameHudData {
-    struct RosterRow {
-        std::array<std::string, 8> cells;
-        bool selected{}, self{}, opponent{};
-    };
-    std::vector<RosterRow> roster;
-    std::string rosterRange, rosterKit;
+    ScoreboardHud scoreboard;
     bool active{};
     bool minimap_rotates{false};
     bool minimap_centered{true};

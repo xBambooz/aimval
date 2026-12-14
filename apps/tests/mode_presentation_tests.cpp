@@ -611,6 +611,107 @@ TEST_CASE("D8 PvP report keeps the current life and resets the opponent")
     CHECK(swapped.combat_report->opponents.front().damage_taken == 0);
 }
 
+TEST_CASE("Scoreboard opens in player-hosted PvP duels and tracks both players")
+{
+    using namespace av::net;
+    SnapshotFeed feed("pvp");
+    feed.session->set_own_name("Bambooz");
+    feed.session->set_opponent_name("Rival");
+    feed.send(feed.pvp(1, 2, false));
+    auto hit = feed.event(HitEvent{1, 0, 1, static_cast<std::uint8_t>(HitZone::head),
+                                   10000, 0, {0, 0, 0}, {0, 0, 0}}, 2, 1);
+    auto kill = feed.event(KillEvent{0, 1, 0, 0, true, "vandal", {}}, 2, 1);
+    feed.send(feed.pvp(2, 2, false), {hit, kill});
+    CHECK(feed.session->pvp_mode());
+    const auto mode = scoreboard_mode_for(false, true, feed.session->client().in_arena(),
+        feed.session->duel_state().has_value(), feed.session->pvp_mode());
+    CHECK(mode == ScoreboardMode::pvp);
+    CHECK(scoreboard_visible(mode, true, true, false, false, false));
+    const auto stats = feed.session->pvp_scoreboard();
+    CHECK(stats[0].kills == 1);
+    CHECK(stats[0].deaths == 0);
+    CHECK(stats[0].hits == 1);
+    CHECK(stats[0].headshots == 1);
+    CHECK(stats[1].kills == 0);
+    CHECK(stats[1].deaths == 1);
+    const auto board = feed.session->scoreboard_hud(-1, -1);
+    CHECK(board.mode == ScoreboardMode::pvp);
+    REQUIRE(board.teams.size() == 2);
+    CHECK(board.teams[0].name == "Allies");
+    CHECK(board.teams[1].name == "Enemies");
+    REQUIRE(board.teams[0].rows.size() == 1);
+    REQUIRE(board.teams[1].rows.size() == 1);
+    CHECK(board.teams[0].rows[0].name == "Bambooz");
+    CHECK(board.teams[0].rows[0].kills == 1);
+    CHECK(board.teams[0].rows[0].deaths == 0);
+    CHECK(board.teams[0].rows[0].assists == 0);
+    CHECK(board.teams[0].rows[0].stat == "100%");
+    CHECK(board.teams[0].rows[0].self);
+    CHECK(board.teams[1].rows[0].name == "Rival");
+    CHECK(board.teams[1].rows[0].deaths == 1);
+}
+
+TEST_CASE("Scoreboard opens in solo duels with completed scene stats and match score")
+{
+    using namespace av::net;
+    SnapshotFeed feed("duels");
+    feed.session->set_own_name("Bambooz");
+    feed.session->set_opponent_name("Iron Bot");
+    auto fight = feed.duel(1, DuelPhase::fight, false);
+    fight.duel->score = {2, 1};
+    feed.send(fight);
+    auto result = feed.duel(2, DuelPhase::result, false);
+    result.duel->score = {2, 1};
+    result.duel->result.round = 1;
+    result.duel->result.reason = DuelEnd::elimination;
+    result.duel->result.winner = 1;
+    result.duel->result.shots[0].zoneHits = {1, 1, 0};
+    result.duel->result.shots[1].zoneHits = {0, 1, 0};
+    feed.send(result);
+    const auto mode = scoreboard_mode_for(false, true, feed.session->client().in_arena(),
+        feed.session->duel_state().has_value(), feed.session->pvp_mode());
+    CHECK(mode == ScoreboardMode::duel);
+    CHECK(scoreboard_visible(mode, true, true, false, false, false));
+    const auto board = feed.session->scoreboard_hud(-1, -1);
+    CHECK(board.mode == ScoreboardMode::duel);
+    REQUIRE(board.teams.size() == 2);
+    CHECK(board.teams[0].score == 2);
+    CHECK(board.teams[1].score == 1);
+    REQUIRE(board.teams[0].rows.size() == 1);
+    REQUIRE(board.teams[1].rows.size() == 1);
+    CHECK(board.teams[0].rows[0].name == "Bambooz");
+    CHECK(board.teams[0].rows[0].kills == 1);
+    CHECK(board.teams[0].rows[0].stat == "50%");
+    CHECK(board.teams[1].rows[0].name == "Iron Bot");
+    CHECK(board.teams[1].rows[0].deaths == 1);
+    CHECK(board.teams[1].rows[0].stat == "0%");
+}
+
+TEST_CASE("Scoreboard opens in drills and reports bots and session info")
+{
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    DrillSession drill(root, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+    const auto mode = scoreboard_mode_for(true, false, false, false, false);
+    CHECK(mode == ScoreboardMode::drill);
+    CHECK(scoreboard_visible(mode, true, true, false, false, false));
+    const auto board = drill.scoreboard_hud("Bambooz", 0);
+    CHECK(board.mode == ScoreboardMode::drill);
+    REQUIRE(board.teams.size() == 2);
+    REQUIRE(board.teams[0].rows.size() == 1);
+    CHECK(board.teams[0].name == "Practice");
+    CHECK(board.teams[0].rows[0].name == "Bambooz");
+    CHECK(board.teams[0].rows[0].ping == "Local");
+    CHECK(board.teams[0].rows[0].self);
+    CHECK(board.teams[1].name == "Bots");
+    CHECK_FALSE(board.teams[1].rows.empty());
+    REQUIRE_FALSE(board.info.empty());
+    CHECK(board.info.front().label == "Drill");
+    CHECK_FALSE(board.info.front().value.empty());
+    bool has_bots = false;
+    for (const auto& info : board.info) has_bots |= info.label == "Bots";
+    CHECK(has_bots);
+}
+
 TEST_CASE("D8 skipped result fades into the next freeze")
 {
     using namespace av::net;
