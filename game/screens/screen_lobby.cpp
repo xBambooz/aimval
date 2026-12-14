@@ -1,4 +1,5 @@
 #include "player_screens.hpp"
+#include "equipment_icons.hpp"
 #include "player_settings.hpp"
 
 #include "av/core/file_layers.hpp"
@@ -226,14 +227,6 @@ std::string html_escape(std::string_view text)
         }
     }
     return out;
-}
-
-std::string weapon_icon_name(std::string_view weapon)
-{
-    if (weapon == "tourdeforce") {
-        return "tour-de-force";
-    }
-    return std::string(weapon);
 }
 
 std::string format_count_word(int n, std::string_view singular, std::string_view plural)
@@ -1603,10 +1596,12 @@ void PlayerScreens::update_lobby()
             const auto pick = l_it != lobby_loadouts_.end() ? l_it->second : av::sim::DrillLoadoutPick{};
             const auto guns = av::sim::resolve_start_guns(entry.weapon, pick);
             const std::string held = entry.buyMenu ? guns.first : entry.weapon;
-            const std::string ico_rel = "local/equipment-icons/" + weapon_icon_name(held) + ".png";
-            const std::string ico_tag = ui_.has_asset(ico_rel)
-                ? std::format("<img src='/{}' class='ml-gun-ic'/>", ico_rel)
-                : std::string{};
+            const std::string ico_rel = resolve_equipment_icon(held, [&](std::string_view path) {
+                return ui_.has_asset(path);
+            });
+            const std::string ico_tag = ico_rel.empty()
+                ? std::string{}
+                : std::format("<img src='/{}' class='ml-gun-ic'/>", ico_rel);
             const std::string sec_cap = (entry.buyMenu && guns.main && guns.side != guns.ownSide)
                 ? std::format("Start + {}", av::sim::lobby_weapon_name(guns.side))
                 : std::string("Start weapon");
@@ -1645,10 +1640,12 @@ void PlayerScreens::update_lobby()
                     for (const auto w : grp.weapons) {
                         const bool is_on = (w == held || w == secondary);
                         const bool is_side = (w == secondary && guns.main && *guns.main != secondary);
-                        const std::string ico = "local/equipment-icons/" + weapon_icon_name(w) + ".png";
-                        const std::string img = ui_.has_asset(ico)
-                            ? std::format("<img src='/{}' class='ml-gun-opt-ic'/>", ico)
-                            : std::string{};
+                        const std::string ico = resolve_equipment_icon(w, [&](std::string_view path) {
+                            return ui_.has_asset(path);
+                        });
+                        const std::string img = ico.empty()
+                            ? std::string{}
+                            : std::format("<img src='/{}' class='ml-gun-opt-ic'/>", ico);
                         cols_rml += std::format(
                             "<button action='ml-gun' value='{}' class='ml-gun-opt es-control {}'>"
                             "<span>{}</span>{}{}</button>",

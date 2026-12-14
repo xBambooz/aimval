@@ -869,7 +869,7 @@ nlohmann::json run(Options options, const Settings& settings,
         // the arena reports no opponent and paired.png once a Duel fight with one is running.
         if (arena_shot_dir && frame.room_ready && frame.fade == 0) {
             const bool waiting = frame.arenaWaiting && !frame.observing;
-            const bool roster = !frame.ingame_hud.roster.empty();
+            const bool roster = !frame.ingame_hud.scoreboard.empty();
             const bool fighting = !waiting && frame.arenaFighting;
             auto& taken = roster ? arena_roster_shot : frame.observing ? arena_observer_shot :
                 waiting ? arena_waiting_shot : arena_paired_shot;
@@ -1015,7 +1015,6 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto update_audio_volume = [&] {
         if (audio) {
             audio->set_volume(player_settings().volume, menus ? menus->ui_prefs().sfx_volume : 1.0f);
-            audio->set_hrtf(player_settings().hrtf);
         }
     };
     audio.emplace(root, playback);
@@ -2465,15 +2464,20 @@ nlohmann::json run(Options options, const Settings& settings,
         if (warp_benchmark) frame.benchmark_sample_ns = av::monotonic_ns();
 #endif
         const bool suppress_escape = awaiting_escape_release;
-        const bool tabHeld = online && window.focused() && (GetAsyncKeyState(VK_TAB) & 0x8000);
+        const bool tabHeld = window.focused() && (GetAsyncKeyState(VK_TAB) & 0x8000);
         if (!tabHeld) dismissedRoster = false;
         const bool testRoster = online && arena_shot_dir && !arena_roster_shot &&
             (arena_waiting_shot || arena_paired_shot);
+        static const bool testScoreboard = std::getenv("AIMVAL_TEST_SCOREBOARD") != nullptr;
         const bool showArenaRoster = online && !online->client().roster().empty();
-        const bool showDuelBoard = online && !online->client().in_arena() && online->duel_state().has_value();
-        const bool showRoster = online && menus && (tabHeld || testRoster) && !dismissedRoster
-            && (showArenaRoster || showDuelBoard)
-            && !menus->match_overlay_open() && !menus->buy_menu_open();
+        const ScoreboardMode scoreboardMode = scoreboard_mode_for(
+            drill.has_value(), online.has_value(),
+            online && online->client().in_arena(),
+            online && online->duel_state().has_value(),
+            online && online->pvp_mode());
+        const bool uiOverlayOpen = menus && (menus->match_overlay_open() || menus->buy_menu_open());
+        const bool showRoster = scoreboard_visible(scoreboardMode, window.focused(), tabHeld,
+            testRoster || testScoreboard, uiOverlayOpen, dismissedRoster);
         if (online && capture_watch && arena_roster_shot && online->client().latest().arenaWaiting &&
             !online->client().watching() && online->seconds() - watchAttempt > .5) {
             for (const auto& row : online->client().roster()) {
@@ -2485,7 +2489,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         constexpr int visibleRows = 16;
         if (!showRoster) rosterSession = 0;
-        if (showRoster && showArenaRoster) {
+        if (showRoster && scoreboardMode == ScoreboardMode::arena && showArenaRoster) {
             const auto& roster = online->client().roster();
             const auto self = online->client().id();
             const auto current = std::ranges::find(roster, rosterSession ? rosterSession : self,
@@ -3348,67 +3352,139 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                 }
             }
-            if (showRoster && showDuelBoard && online->client().latest().duel) {
-                const auto& snapshot = online->client().latest();
+            if (showRoster) {
                 auto& hud = frame.ingame_hud;
-                const auto stats = online->duel_scoreboard();
-                const auto seat = snapshot.duel->slot;
-                const auto opponent = online->opponent_label();
-                const std::array<std::string, 2> names{online->own_label(),
-                    opponent.empty() ? "Opponent" : opponent};
-                if (seat < stats.size()) {
-                    hud.rosterRange = "Duel scoreboard     Completed scenes only     Hold TAB";
-                    hud.rosterKit = std::format("Score   {} - {}", snapshot.duel->score[seat], snapshot.duel->score[1 - seat]);
-                    for (std::size_t i = 0; i < 2; ++i) {
-                        const auto& row = stats[i == 0 ? seat : 1 - seat];
-                        const auto ping = i == 0 ? online->client().network_stats().rttMs : std::nullopt;
-                        hud.roster.push_back({{names[i], "Duel", names[1 - i],
-                            std::to_string(row.kills), std::to_string(row.deaths),
-                            row.hits ? std::format("{:.0f}%", 100.0 * row.headshots / row.hits) : "-",
-                            std::to_string(row.streak), ping ? std::format("{:.0f} ms", *ping) : "-"},
-                            false, i == 0, i == 1});
+                if (scoreboardMode == ScoreboardMode::drill && drill) {
+                    const int own_color = menus ? menus->settings().duel_color : -1;
+                    hud.scoreboard = drill->scoreboard_hud(
+                        menus ? std::string_view(menus->duel_name) : std::string_view{}, own_color,
+                        menus ? std::string_view(menus->selected().name) : std::string_view{});
+                } else if ((scoreboardMode == ScoreboardMode::duel || scoreboardMode == ScoreboardMode::pvp)
+                           && online) {
+                    const bool bot_duel = menus && !menus->room_request.bot.empty();
+                    const int own_color = options.online.kayo_color ? *options.online.kayo_color
+                        : bot_duel ? menus->settings().duel_color
+                        : menus ? menus->duel_own_color : -1;
+                    const int enemy_color = options.online.kayo_color ? *options.online.kayo_color
+                        : bot_duel ? (menus->settings().duel_color + 1) % 8
+                        : menus ? menus->duel_opponent_color : -1;
+                    hud.scoreboard = online->scoreboard_hud(own_color, enemy_color);
+                } else if (scoreboardMode == ScoreboardMode::arena && online) {
+                    const auto& rows = online->client().roster();
+                    const auto& snapshot = online->client().latest();
+                    const auto self = online->client().id();
+                    const auto self_it = std::ranges::find(snapshot.players, self, &av::net::PlayerState::id);
+                    const std::size_t seat = self_it != snapshot.players.end()
+                        ? static_cast<std::size_t>(self_it - snapshot.players.begin())
+                        : static_cast<std::size_t>(online->client().seat() % 2);
+                    const auto display_weapon = [](std::string_view id) {
+                        return id.empty() ? std::string("-") : combat_display_name(id);
+                    };
+                    const auto own_weapon = [&] {
+                        const auto id = online->slot_weapon(online->active_slot());
+                        return display_weapon(id.empty() ? std::string_view(online->weapon()) : id);
+                    };
+                    const auto remote_weapon = [&] {
+                        const auto& remote = snapshot.players[1 - seat];
+                        const auto id = remote.weapon.slot && remote.weapon.slot <= 3
+                            ? online->remote_slot_weapon(static_cast<int>(remote.weapon.slot) - 1)
+                            : online->remote_start_weapon();
+                        return display_weapon(id);
+                    };
+                    const int own_color = options.online.kayo_color ? *options.online.kayo_color
+                        : menus ? menus->duel_own_color : -1;
+                    const int enemy_color = options.online.kayo_color ? *options.online.kayo_color
+                        : menus ? menus->duel_opponent_color : -1;
+                    const auto name_of = [&](std::uint64_t session) -> std::string {
+                        if (!session) return "-";
+                        const auto it = std::ranges::find(rows, session, &av::net::ArenaRow::session);
+                        if (it != rows.end() && !it->name.empty()) return it->name;
+                        if (session == self) return online->own_label();
+                        return std::format("Player {:04X}", session & 0xffff);
+                    };
+                    const auto agent_for = [&](std::uint64_t session, int& color) {
+                        if (session == self) {
+                            color = own_color;
+                            return scoreboard_agent_name(online->agent(), duel_agent_id);
+                        }
+                        if (session == snapshot.players[1 - seat].id) {
+                            color = enemy_color;
+                            return scoreboard_agent_name(online->agent(true), duel_agent_id);
+                        }
+                        color = -1;
+                        return std::string(duel_agent_id);
+                    };
+                    ScoreboardHud board;
+                    board.mode = ScoreboardMode::arena;
+                    board.stat_label = "Wins";
+                    ScoreboardTeam team;
+                    team.name = "Arena";
+                    team.tone = ScoreboardTeamTone::neutral;
+                    if (rows.empty()) {
+                        ScoreboardRow row;
+                        row.name = online->own_label();
+                        int color = -1;
+                        row.agent = agent_for(self, color);
+                        row.agent_color = color;
+                        row.status = snapshot.duel ? "Practice" : snapshot.arenaWaiting ? "Waiting" : "";
+                        row.loadout = own_weapon();
+                        row.ping = scoreboard_ping_text(online->client().network_stats().rttMs);
+                        row.kills = 0;
+                        row.deaths = 0;
+                        row.assists = 0;
+                        row.stat = "-";
+                        row.self = true;
+                        row.selected = true;
+                        team.rows.push_back(std::move(row));
+                    } else {
+                        const auto count = static_cast<int>(rows.size());
+                        rosterStart = std::clamp(rosterStart, 0, std::max(0, count - visibleRows));
+                        const auto end = std::min(count, rosterStart + visibleRows);
+                        for (int i = rosterStart; i < end; ++i) {
+                            const auto& source = rows[i];
+                            ScoreboardRow row;
+                            row.name = name_of(source.session);
+                            row.status = source.opponent ? "Playing" : source.watching ? "Watching" :
+                                source.session == self && snapshot.duel ? "Practice" : "Waiting";
+                            row.agent = agent_for(source.session, row.agent_color);
+                            row.loadout = source.session == self ? own_weapon()
+                                : source.opponent == self ? remote_weapon() : std::string("-");
+                            row.ping = source.ping ? std::format("{} ms", source.ping) : "-";
+                            row.kills = static_cast<int>(source.kills);
+                            row.deaths = static_cast<int>(source.deaths);
+                            row.assists = 0;
+                            row.stat = std::to_string(source.wins);
+                            row.self = source.session == self;
+                            row.selected = i == rosterSelection;
+                            team.rows.push_back(std::move(row));
+                        }
                     }
-                }
-            } else if (showRoster && showArenaRoster) {
-                const auto& rows = online->client().roster();
-                const auto count = static_cast<int>(rows.size());
-                rosterStart = std::clamp(rosterStart, 0, std::max(0, count - visibleRows));
-                const auto end = std::min(count, rosterStart + visibleRows);
-                auto& hud = frame.ingame_hud;
-                const auto self = online->client().id();
-                hud.rosterRange = std::format("{} to {} of {}     Up / Down  Select", rosterStart + 1, end, count);
-                if (std::ranges::any_of(rows, [self](const auto& row) {
-                    return row.opponent && row.session != self && row.opponent != self;
-                })) hud.rosterRange += "     Enter  Watch";
-                if (online->client().latest().arenaWaiting)
-                    hud.rosterRange += "     P  Bot practice     F  Free roam";
-                hud.rosterRange += std::format("     H  Crosshair: {}     K  Skins: {}",
-                    followCrosshair ? "Player" : "Mine", followSkins ? "Player" : "Mine");
-                if (online->abilities_enabled()) {
-                    hud.rosterKit = "Next scene";
-                    for (unsigned id = 1; id <= 6; ++id) {
-                        if (!(online->allowed_agents() & (1u << id))) continue;
-                        const auto agent = static_cast<av::sim::AgentId>(id);
-                        hud.rosterKit += std::format("     {}  {}{}", id, combat_display_name(av::sim::agent_name(agent)),
-                            agent == online->selected_agent() ? " (selected)" : "");
+                    board.teams.push_back(std::move(team));
+                    if (online->abilities_enabled()) {
+                        std::string next;
+                        for (unsigned id = 1; id <= 6; ++id) {
+                            if (!(online->allowed_agents() & (1u << id))) continue;
+                            const auto agent = static_cast<av::sim::AgentId>(id);
+                            if (!next.empty()) next += "    ";
+                            next += std::format("{}  {}{}", id,
+                                combat_display_name(av::sim::agent_name(agent)),
+                                agent == online->selected_agent() ? " (selected)" : "");
+                        }
+                        board.info.push_back({"Next scene", std::move(next)});
+                    } else {
+                        board.info.push_back({"Abilities", "Off"});
+                        board.info.push_back({"Models", online->force_default_model()
+                            ? "Default locked" : "Player models allowed"});
                     }
-                } else hud.rosterKit = online->force_default_model() ?
-                    "Abilities off     Default model locked" : "Abilities off     Player models allowed";
-                const auto name = [&](std::uint64_t session) {
-                    const auto it = std::ranges::find(rows, session, &av::net::ArenaRow::session);
-                    return it == rows.end() || it->name.empty() ? std::format("Player {:04X}", session & 0xffff) : it->name;
-                };
-                for (int i = rosterStart; i < end; ++i) {
-                    const auto& row = rows[i];
-                    hud.roster.push_back({{
-                        name(row.session),
-                        row.opponent ? "Playing" : row.watching ? "Watching" :
-                            row.session == self && online->client().latest().duel ? "Practice" : "Waiting",
-                        row.opponent ? name(row.opponent) : row.watching ? name(row.watching) : "-",
-                        std::to_string(row.kills), std::to_string(row.deaths),
-                        row.hits ? std::format("{:.0f}%", 100.0 * row.headshots / row.hits) : "-",
-                        std::to_string(row.streak), row.ping ? std::format("{} ms", row.ping) : "-"},
-                        i == rosterSelection, row.session == self, row.opponent == self});
+                    std::string footer = "Up / Down  Select";
+                    if (std::ranges::any_of(rows, [self](const auto& row) {
+                        return row.opponent && row.session != self && row.opponent != self;
+                    })) footer += "    Enter  Watch";
+                    if (snapshot.arenaWaiting) footer += "    P  Bot practice    F  Free roam";
+                    footer += std::format("    H  Crosshair: {}    K  Skins: {}",
+                        followCrosshair ? "Player" : "Mine", followSkins ? "Player" : "Mine");
+                    board.footer = std::move(footer);
+                    hud.scoreboard = std::move(board);
                 }
             }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))

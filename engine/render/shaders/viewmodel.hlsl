@@ -33,6 +33,8 @@ cbuffer Model : register(b0) {
     float4 skinParams2; // mode-specific vector parameters
     float4 skinColor;   // mode-specific primary color
     float4 skinColor2;  // mode-specific secondary color
+    float4 ambientIrradiance; // rgb baked map probe irradiance, a = 1 when present
+    float4 ambientSh;         // rgb baked map SH vector, a = SH L0 scale
 };
 Texture2D colorMap : register(t0);
 Texture2D normalMap : register(t1);
@@ -246,6 +248,11 @@ float3 kuronami_water(float3 base, float3 aem, float2 uv) {
 
 // Skin body pass.
 float4 ps_main(Pixel i) : SV_Target {
+    if (skinMode.z > 0.5) {
+        // Three.js MeshBasicMaterial with toneMapped false and no map: the authored color
+        // is shown directly and ignores scene lighting, shadows, and environment probes.
+        return float4(srgb(saturate(tint.rgb)), 1);
+    }
     float4 color = colorMap.Sample(materialSampler, i.uv) * tint;
     clip(color.a - emissive.w);
     if (albedo.x > 0) {
@@ -378,7 +385,16 @@ float4 ps_main(Pixel i) : SV_Target {
         float3 diffuseSky = skyLight.rgb * max(1.0, 1.25 / skyLum);
         float worldY = dot(n, skyUp.xyz);
         float3 hemiSky = lerp(diffuseSky * .72, diffuseSky * 1.15, worldY * .5 + .5);
-        float3 rgb = diffuseColor * (hemiSky * orm.r / pi);
+        float3 bakedAmbient = float3(0, 0, 0);
+        if (ambientIrradiance.w > .5) {
+            // Same baked diffuse decode as map_shader.inc, sampled at the eye's map probe.
+            float l0 = max(ambientSh.w, 1e-4);
+            float directional = max(0.0, dot(ambientSh.xyz,
+                float3(worldNormal.x, worldNormal.y, -worldNormal.z)) + l0) / l0;
+            bakedAmbient = ambientIrradiance.rgb * directional;
+        }
+        float3 ambientLight = ambientIrradiance.w > .5 ? bakedAmbient : hemiSky;
+        float3 rgb = diffuseColor * (ambientLight * orm.r / pi);
         rgb += ggx_light(n, v, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
                sunColor.rgb * shadow;
         [loop] for (uint idx = 0; idx < (uint)lightingFlags.y; ++idx) {
@@ -403,8 +419,13 @@ float4 ps_main(Pixel i) : SV_Target {
         float sunRefl = pow(saturate(dot(reflection, sunDirection.xyz)), lerp(16, 2, roughness));
         float3 specSky = skyLight.rgb * max(1.0, .65 / skyLum);
         float3 envLight = specSky * (reflY >= 0 ? sky : ground) +
-                          sunColor.rgb * (.10 * sunRefl);
-        float bounce = clamp(dot(hemiSky / pi + sunColor.rgb * (shadow * .15), luminance),
+                          sunColor.rgb * (.10 * sunRefl * shadow);
+        if (ambientIrradiance.w > .5) {
+            // Indoor probes replace the unoccluded sky so metals do not go dark inside rooms.
+            envLight = (bakedAmbient / pi) * (reflY >= 0 ? 1.0 : .55) +
+                       sunColor.rgb * (.10 * sunRefl * shadow);
+        }
+        float bounce = clamp(dot(ambientLight / pi + sunColor.rgb * (shadow * .15), luminance),
                              .22, 1);
         rgb += envLight * bounce * orm.r * env_brdf_approx(f0, roughness, ndv);
         if (surface.z < .5) {

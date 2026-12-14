@@ -1,8 +1,10 @@
 #include "av/core/json.hpp"
+#include "av/sim/buy_menu.hpp"
 #include "av/ui/rml_context.hpp"
 #include "collection_catalog.hpp"
 #include "combat_report.hpp"
 #include "crosshair.hpp"
+#include "equipment_icons.hpp"
 #include "duel_preview.hpp"
 #include "i18n.hpp"
 #include "sens_tools.hpp"
@@ -527,6 +529,70 @@ TEST_CASE("combat_report_fixture")
     CHECK(aimval::combat_report_agent_texture("unknown").empty());
     CHECK(aimval::combat_report_weapon_texture("vandal") == "/ui/hud/combat_report/weapon_vandal.png");
     CHECK(aimval::combat_report_weapon_texture("unknown").empty());
+}
+
+TEST_CASE("combat report maps phantom and warden to distinct weapon art")
+{
+    CHECK(aimval::combat_report_weapon_texture("phantom") == "/ui/hud/weapons/phantom.png");
+    CHECK(aimval::combat_report_weapon_texture("warden") == "/ui/hud/weapons/warden.png");
+    CHECK(aimval::combat_report_weapon_texture("phantom") !=
+          aimval::combat_report_weapon_texture("warden"));
+    CHECK(aimval::combat_report_weapon_texture("phantom").find("combat_report/weapon_phantom") ==
+          std::string::npos);
+}
+
+TEST_CASE("buy menu chamber weapons resolve to ability icons")
+{
+    const auto shared_exists = [](std::string_view path) { return path.starts_with("ui/"); };
+    CHECK(aimval::equipment_icon_asset("headhunter") == "ui/hud/abilities/chamber_q.png");
+    CHECK(aimval::equipment_icon_asset("tourdeforce") == "ui/hud/abilities/chamber_x.png");
+    CHECK(aimval::resolve_equipment_icon("headhunter", shared_exists) ==
+          "ui/hud/abilities/chamber_q.png");
+    CHECK(aimval::resolve_equipment_icon("tourdeforce", shared_exists) ==
+          "ui/hud/abilities/chamber_x.png");
+    const auto* assets = std::getenv("AIMVAL_ASSETS");
+    if (assets && *assets) {
+        CHECK(fs::is_regular_file(fs::path(assets) / "ui/hud/abilities/chamber_q.png"));
+        CHECK(fs::is_regular_file(fs::path(assets) / "ui/hud/abilities/chamber_x.png"));
+    }
+}
+
+TEST_CASE("buy menu shields resolve to the HUD shield icon")
+{
+    const auto shared_exists = [](std::string_view path) { return path.starts_with("ui/"); };
+    for (const std::string_view id : {"light", "regen", "heavy"}) {
+        CAPTURE(id);
+        CHECK(aimval::equipment_icon_asset(id) == "ui/hud/frames/armor_icon.png");
+        CHECK(aimval::resolve_equipment_icon(id, shared_exists) ==
+              "ui/hud/frames/armor_icon.png");
+    }
+    const auto* assets = std::getenv("AIMVAL_ASSETS");
+    if (assets && *assets) {
+        CHECK(fs::is_regular_file(fs::path(assets) / "ui/hud/frames/armor_icon.png"));
+    }
+}
+
+TEST_CASE("buy menu items and agent weapon silhouettes have assets")
+{
+    const auto* assets = std::getenv("AIMVAL_ASSETS");
+    const auto has_asset = [&](std::string_view path) {
+        return path.starts_with("ui/");
+    };
+    for (const auto& group : av::sim::buy_groups()) {
+        for (const auto item : group.items) {
+            const std::string id(item);
+            const auto icon = aimval::resolve_equipment_icon(id, has_asset);
+            CAPTURE(id);
+            CHECK_FALSE(icon.empty());
+            if (assets && *assets && !icon.empty()) {
+                CHECK(fs::is_regular_file(fs::path(assets) / icon));
+            }
+        }
+    }
+    CHECK(aimval::weapon_silhouette_id("headhunter") == "sheriff");
+    CHECK(aimval::weapon_silhouette_id("tourdeforce") == "operator");
+    CHECK(aimval::weapon_silhouette_id("bladestorm") == "melee");
+    CHECK(aimval::weapon_silhouette_id("vandal") == "vandal");
 }
 
 TEST_CASE("combat report maps every weapon in the catalog to an available icon")

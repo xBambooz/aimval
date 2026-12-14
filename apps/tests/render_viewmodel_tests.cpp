@@ -2262,6 +2262,207 @@ TEST_CASE("viewmodel ADS during the draw clip reaches the ADS placement")
     }
 }
 
+namespace {
+std::vector<std::byte> viewmodel_test_quad(float half_size, float z_cm)
+{
+    std::vector<std::byte> bytes(4 * 40 + 12);
+    const std::array<glm::vec3, 4> pos{
+        glm::vec3{-half_size, -half_size, z_cm}, glm::vec3{half_size, -half_size, z_cm},
+        glm::vec3{half_size, half_size, z_cm}, glm::vec3{-half_size, half_size, z_cm}};
+    const std::array<glm::vec3, 4> norm{
+        glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}};
+    const std::array<glm::vec2, 4> uvs{
+        glm::vec2{0, 0}, glm::vec2{1, 0}, glm::vec2{1, 1}, glm::vec2{0, 1}};
+    std::memcpy(bytes.data(), pos.data(), sizeof(pos));
+    std::memcpy(bytes.data() + 4 * 12, norm.data(), sizeof(norm));
+    std::memcpy(bytes.data() + 4 * 24, uvs.data(), sizeof(uvs));
+    for (std::size_t i = 0; i < 4; ++i) {
+        bytes[4 * 36 + i * 4] = std::byte{255};
+    }
+    const std::array<std::uint16_t, 6> idx{0, 1, 2, 0, 2, 3};
+    std::memcpy(bytes.data() + 4 * 40, idx.data(), sizeof(idx));
+    return bytes;
+}
+
+std::filesystem::path write_viewmodel_test_pack(
+    const std::filesystem::path& dir, std::string_view id, const nlohmann::json& skin_materials)
+{
+    const auto gun = viewmodel_test_quad(50.f, -50.f);
+    const auto arms = viewmodel_test_quad(50.f, -100.f);
+    const nlohmann::json manifest = {
+        {"toViewQuat", {0.0, 0.0, 0.0, 1.0}},
+        {"camera", {0.0, 0.0, 0.0}},
+        {"attach", {{"bone", "R_WeaponPoint"}, {"q", {0.0, 0.0, 0.0, 1.0}}}},
+        {"gun", {
+            {"verts", 4}, {"tris", 2},
+            {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
+                          {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+        }},
+        {"arms", {
+            {"verts", 4}, {"tris", 2},
+            {"skeleton", {{"names", {"R_WeaponPoint"}}, {"parents", {-1}},
+                          {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+        }},
+        {"anims", nlohmann::json::object()},
+        {"offsets", {{"gun.mesh", {0, gun.size()}},
+                     {"arms.mesh", {gun.size(), arms.size()}}}},
+        {"skinMaterials", skin_materials}
+    };
+    const auto text = manifest.dump();
+    av::assets::Pack pack;
+    pack.blobs.push_back({"aim-viewmodel/" + std::string(id) + ".json",
+        {reinterpret_cast<const std::byte*>(text.data()),
+         reinterpret_cast<const std::byte*>(text.data() + text.size())}});
+    std::vector<std::byte> bin;
+    bin.insert(bin.end(), gun.begin(), gun.end());
+    bin.insert(bin.end(), arms.begin(), arms.end());
+    pack.blobs.push_back({"aim-viewmodel/" + std::string(id) + ".bin", std::move(bin)});
+    const auto path = dir / (std::string(id) + ".pack");
+    av::assets::write_pack(path, pack);
+    return path;
+}
+
+std::array<std::uint8_t, 4> draw_viewmodel_center(ID3D11Device* gpu,
+                                                   ID3D11DeviceContext* context,
+                                                   av::Viewmodel& model, const av::ViewmodelInput& input)
+{
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(texture.Get(), nullptr, &rtv)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &staging)));
+    const float clear[4]{0, 0, 0, 1};
+    context->ClearRenderTargetView(rtv.Get(), clear);
+    model.draw(context, rtv.Get(), size, size, input);
+    context->CopyResource(staging.Get(), texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + (size / 2) * mapped.RowPitch;
+    const std::array<std::uint8_t, 4> px{row[size / 2 * 4], row[size / 2 * 4 + 1],
+                                         row[size / 2 * 4 + 2], row[size / 2 * 4 + 3]};
+    context->Unmap(staging.Get(), 0);
+    return px;
+}
+}
+
+TEST_CASE("viewmodel indoor lighting uses the map probe instead of collapsing to black")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("indoor-lighting-test-" + std::to_string(suffix));
+    std::filesystem::create_directories(dir);
+    const nlohmann::json materials = nlohmann::json::array({
+        {{"name", "matte"}, {"baseColorTexture", false}, {"normalTexture", false},
+         {"ormTexture", false}, {"baseColorFactor", {1, 1, 1, 1}},
+         {"roughness", 1}, {"metalness", 0}}
+    });
+    const auto path = write_viewmodel_test_pack(dir, "indoor-lighting", materials);
+    av::Viewmodel model(gpu.Get(), path, source, "indoor-lighting");
+
+    av::ViewmodelInput input;
+    input.valorant_lighting = true;
+    input.map_lighting.valid = true;
+    input.map_lighting.sun_color = {0, 0, 0};
+    input.map_lighting.sky_color = {0, 0, 0};
+    input.map_lighting.sun_direction = {0, 0, 1};
+    input.map_lighting.shadow_params = {0, 0, 0};
+
+    // Occluded from sun and sky with no room probe: the old path renders black.
+    const auto black = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+    CHECK(black[0] == 0);
+    CHECK(black[1] == 0);
+    CHECK(black[2] == 0);
+
+    // With a baked room probe, the same occluded case stays lit with the room color.
+    input.map_lighting.ambient_valid = true;
+    input.map_lighting.ambient_irradiance = {2.f, 1.f, .5f};
+    input.map_lighting.ambient_sh = {0, 0, 0};
+    input.map_lighting.ambient_l0 = 1.f;
+    const auto warm = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+    CHECK(warm[0] > 40);
+    CHECK(warm[1] > 40);
+    CHECK(warm[2] > 40);
+    CHECK(warm[0] > warm[1]);
+    CHECK(warm[1] > warm[2]);
+
+    // A metal surface inside the room also stays visible instead of reflecting a dark sky.
+    const nlohmann::json metal_materials = nlohmann::json::array({
+        {{"name", "metal"}, {"baseColorFactor", {1, 1, 1, 1}},
+         {"roughness", .3f}, {"metalness", 1.f}}
+    });
+    const auto metal_path = write_viewmodel_test_pack(dir, "indoor-metal", metal_materials);
+    av::Viewmodel metal(gpu.Get(), metal_path, source, "indoor-metal");
+    const auto metal_px = draw_viewmodel_center(gpu.Get(), context.Get(), metal, input);
+    CHECK(metal_px[0] > 20);
+    CHECK(metal_px[1] > 20);
+    CHECK(metal_px[2] > 20);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+TEST_CASE("viewmodel unlitColor skin materials ignore scene lighting like upstream")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("unlit-material-test-" + std::to_string(suffix));
+    std::filesystem::create_directories(dir);
+    const nlohmann::json materials = nlohmann::json::array({
+        {{"name", "Prime solid cyan"}, {"unlitColor", {.08f, .35f, .42f}},
+         {"doubleSided", false}}
+    });
+    const auto path = write_viewmodel_test_pack(dir, "unlit-skin", materials);
+    av::Viewmodel model(gpu.Get(), path, source, "unlit-skin");
+    const auto srgb = [](float value) {
+        return value <= .0031308f ? value * 12.92f
+                                  : 1.055f * std::pow(value, 1.f / 2.4f) - .055f;
+    };
+    const std::array<int, 3> expected{
+        static_cast<int>(std::lround(srgb(.08f) * 255.f)),
+        static_cast<int>(std::lround(srgb(.35f) * 255.f)),
+        static_cast<int>(std::lround(srgb(.42f) * 255.f))};
+
+    av::ViewmodelInput dark;
+    dark.valorant_lighting = true;
+    dark.map_lighting.valid = true;
+    dark.map_lighting.sun_color = {0, 0, 0};
+    dark.map_lighting.sky_color = {0, 0, 0};
+    const auto dark_px = draw_viewmodel_center(gpu.Get(), context.Get(), model, dark);
+    for (int c = 0; c < 3; ++c) {
+        CHECK(std::abs(static_cast<int>(dark_px[c]) - expected[c]) <= 2);
+    }
+
+    av::ViewmodelInput bright = dark;
+    bright.map_lighting.sun_color = {4.f, 4.f, 4.f};
+    bright.map_lighting.sky_color = {2.f, 2.f, 2.f};
+    bright.map_lighting.ambient_valid = true;
+    bright.map_lighting.ambient_irradiance = {3.f, 3.f, 3.f};
+    bright.map_lighting.ambient_l0 = 1.f;
+    const auto bright_px = draw_viewmodel_center(gpu.Get(), context.Get(), model, bright);
+    CHECK(bright_px == dark_px);
+    dark.valorant_lighting = false;
+    const auto legacy_px = draw_viewmodel_center(gpu.Get(), context.Get(), model, dark);
+    CHECK(legacy_px == dark_px);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
 TEST_CASE("Parity viewmodel packs load and render without error")
 {
     const std::filesystem::path source = AV_TEST_SOURCE_ROOT;

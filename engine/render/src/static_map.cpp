@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <thread>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace av {
@@ -730,6 +731,77 @@ void viewport(ID3D11DeviceContext* context, UINT w, UINT h)
     context->RSSetViewports(1, &view);
 }
 
+// Baked lightmap data kept on the CPU for the viewmodel probe. The atlases are small enough
+// relative to the map pack and only the top mip is needed for an ambient probe.
+struct ProbeAtlas {
+    unsigned width{};
+    unsigned height{};
+    float k{};
+    float range{};
+    float l0{1.0f};
+    bool packed{};
+    std::vector<unsigned char> irradiance;
+    std::vector<unsigned char> sh;
+};
+
+struct ProbeVertex {
+    Float3 position{};
+    std::array<float, 2> uv{};
+    int atlas{-1};
+};
+
+struct ProbeCell {
+    int x{};
+    int y{};
+    int z{};
+    bool operator==(const ProbeCell&) const = default;
+};
+
+struct ProbeCellHash {
+    std::size_t operator()(const ProbeCell& cell) const noexcept
+    {
+        const auto mix = [](int v) {
+            return static_cast<std::size_t>(static_cast<std::uint32_t>(v)) * 0x9e3779b1u;
+        };
+        return mix(cell.x) ^ (mix(cell.y) << 1) ^ (mix(cell.z) << 2);
+    }
+};
+
+float probe_srgb_to_linear(float value)
+{
+    return value <= .04045f ? value / 12.92f : std::pow((value + .055f) / 1.055f, 2.4f);
+}
+
+std::array<float, 4> sample_probe_atlas(const ProbeAtlas& atlas,
+                                        const std::vector<unsigned char>& bytes, float u, float v,
+                                        bool srgb)
+{
+    if (atlas.width == 0 || atlas.height == 0 || bytes.size() <
+        static_cast<std::size_t>(atlas.width) * atlas.height * 4) {
+        return {0, 0, 0, 0};
+    }
+    const float x = std::clamp(u, 0.0f, 1.0f) * atlas.width - .5f;
+    const float y = std::clamp(v, 0.0f, 1.0f) * atlas.height - .5f;
+    const int x0 = static_cast<int>(std::floor(x));
+    const int y0 = static_cast<int>(std::floor(y));
+    const float fx = x - x0;
+    const float fy = y - y0;
+    const auto texel = [&](int tx, int ty, int channel) {
+        tx = std::clamp(tx, 0, static_cast<int>(atlas.width) - 1);
+        ty = std::clamp(ty, 0, static_cast<int>(atlas.height) - 1);
+        const auto offset = (static_cast<std::size_t>(ty) * atlas.width + tx) * 4 + channel;
+        const float value = bytes[offset] / 255.0f;
+        return srgb && channel < 3 ? probe_srgb_to_linear(value) : value;
+    };
+    std::array<float, 4> result{};
+    for (int c = 0; c < 4; ++c) {
+        const float a = texel(x0, y0, c) * (1 - fx) + texel(x0 + 1, y0, c) * fx;
+        const float b = texel(x0, y0 + 1, c) * (1 - fx) + texel(x0 + 1, y0 + 1, c) * fx;
+        result[c] = a * (1 - fy) + b * fy;
+    }
+    return result;
+}
+
 }
 
 struct StaticMap::Impl {
@@ -748,6 +820,8 @@ struct StaticMap::Impl {
                        const BoundingBox* casters = nullptr);
     void bind_depth_stream(ID3D11DeviceContext* context) const;
     void bind_full_stream(ID3D11DeviceContext* context) const;
+    void build_probe(const Geometry& geometry, const assets::Scene& scene);
+    bool sample_probe(const Float3& eye, ViewmodelLighting& out) const;
     void fullscreen(ID3D11DeviceContext* context, ID3D11PixelShader* ps,
                     ID3D11ShaderResourceView* image) const;
     [[nodiscard]] AttributionResult attribute_opaque_depth(ID3D11DeviceContext* context,
@@ -813,6 +887,9 @@ struct StaticMap::Impl {
     std::vector<MaterialTexture> textures;
     std::vector<assets::TextureFormat> texture_formats;
     std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 2>> baked_textures;
+    std::vector<ProbeAtlas> probe_atlases;
+    std::vector<ProbeVertex> probe_vertices;
+    std::unordered_map<ProbeCell, std::vector<unsigned>, ProbeCellHash> probe_grid;
     std::array<MaterialTexture, 2> layers;
     ComPtr<ID3D11ShaderResourceView> sky_texture;
     MapSky sky;
@@ -905,7 +982,35 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     for (const auto& atlas : atlases) {
         baked_textures.push_back({upload(dev, *atlas.irradiance, true),
                                   upload(dev, *atlas.sh, false)});
+        ProbeAtlas probe;
+        probe.k = atlas.k;
+        probe.range = atlas.range;
+        probe.l0 = atlas.l0;
+        probe.packed = atlas.packed;
+        const auto copy = [&](const assets::Texture& texture, std::vector<unsigned char>& out) {
+            if (texture.format != assets::TextureFormat::rgba8 || texture.mips.empty()) {
+                return false;
+            }
+            const auto& mip = texture.mips.front();
+            if (mip.bytes.size() != static_cast<std::size_t>(mip.width) * mip.height * 4) {
+                return false;
+            }
+            out.assign(mip.bytes.begin(), mip.bytes.end());
+            return true;
+        };
+        if (copy(*atlas.irradiance, probe.irradiance) && copy(*atlas.sh, probe.sh)) {
+            probe.width = atlas.irradiance->mips.front().width;
+            probe.height = atlas.irradiance->mips.front().height;
+            if (atlas.sh->mips.front().width != probe.width ||
+                atlas.sh->mips.front().height != probe.height) {
+                probe.irradiance.clear();
+                probe.sh.clear();
+                probe.width = probe.height = 0;
+            }
+        }
+        probe_atlases.push_back(std::move(probe));
     }
+    build_probe(geometry, pack.scene);
     const auto grass = find_image(pack, id + ".layer-grass.png");
     const auto grass_normal = find_image(pack, id + ".layer-cnormal.png");
     if (grass && grass_normal) {
@@ -969,6 +1074,140 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             batches[i].pvs_bits.clear();
         }
     }
+}
+
+void StaticMap::Impl::build_probe(const Geometry& geometry, const assets::Scene& scene)
+{
+    probe_vertices.clear();
+    probe_grid.clear();
+    if (probe_atlases.empty()) {
+        return;
+    }
+    std::vector<int> vertex_atlas(geometry.vertices.size(), -1);
+    for (const auto& batch : geometry.batches) {
+        if (batch.atlas < 0 || static_cast<std::size_t>(batch.atlas) >= probe_atlases.size()) {
+            continue;
+        }
+        const auto& probe = probe_atlases[static_cast<std::size_t>(batch.atlas)];
+        if (probe.irradiance.empty() || probe.sh.empty()) {
+            continue;
+        }
+        if (batch.material < scene.materials.size() &&
+            scene.materials[batch.material].alpha_mode == assets::AlphaMode::blend) {
+            continue;
+        }
+        for (unsigned i = 0; i < batch.count; ++i) {
+            const auto index = geometry.indices[batch.start + i];
+            if (index < vertex_atlas.size()) {
+                vertex_atlas[index] = batch.atlas;
+            }
+        }
+    }
+    constexpr float cell_size = 3.0f;
+    const auto cell = [](float value) {
+        return static_cast<int>(std::floor(value / cell_size));
+    };
+    probe_vertices.reserve(geometry.vertices.size() / 2);
+    for (std::size_t i = 0; i < geometry.vertices.size(); ++i) {
+        const int atlas = vertex_atlas[i];
+        if (atlas < 0) {
+            continue;
+        }
+        const auto& vertex = geometry.vertices[i];
+        const auto& ratio = vertex.light_uv;
+        if (!std::isfinite(ratio[0]) || !std::isfinite(ratio[1])) {
+            continue;
+        }
+        const auto index = static_cast<unsigned>(probe_vertices.size());
+        probe_vertices.push_back({vertex.surface.position, ratio, atlas});
+        const auto& p = vertex.surface.position;
+        probe_grid[{cell(p[0]), cell(p[1]), cell(p[2])}].push_back(index);
+    }
+}
+
+bool StaticMap::Impl::sample_probe(const Float3& eye, ViewmodelLighting& out) const
+{
+    if (probe_vertices.empty() || probe_atlases.empty()) {
+        return false;
+    }
+    constexpr float cell_size = 3.0f;
+    const ProbeCell origin{static_cast<int>(std::floor(eye[0] / cell_size)),
+                           static_cast<int>(std::floor(eye[1] / cell_size)),
+                           static_cast<int>(std::floor(eye[2] / cell_size))};
+    std::array<std::pair<float, unsigned>, 8> nearest{};
+    unsigned found = 0;
+    const int max_radius = 3;
+    for (int radius = 0; radius <= max_radius; ++radius) {
+        for (int dx = -radius; dx <= radius; ++dx) {
+            for (int dy = -radius; dy <= radius; ++dy) {
+                for (int dz = -radius; dz <= radius; ++dz) {
+                    if (std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) != radius) {
+                        continue;
+                    }
+                    const auto it = probe_grid.find({origin.x + dx, origin.y + dy, origin.z + dz});
+                    if (it == probe_grid.end()) {
+                        continue;
+                    }
+                    for (const auto index : it->second) {
+                        const auto& p = probe_vertices[index].position;
+                        const float ix = p[0] - eye[0];
+                        const float iy = p[1] - eye[1];
+                        const float iz = p[2] - eye[2];
+                        const float d2 = ix * ix + iy * iy + iz * iz;
+                        if (found < nearest.size()) {
+                            nearest[found++] = {d2, index};
+                            std::push_heap(nearest.begin(), nearest.begin() + found);
+                        } else if (d2 < nearest.front().first) {
+                            std::pop_heap(nearest.begin(), nearest.begin() + found);
+                            nearest[found - 1] = {d2, index};
+                            std::push_heap(nearest.begin(), nearest.begin() + found);
+                        }
+                    }
+                }
+            }
+        }
+        // Enough close surfaces already; no need to search the outer rings.
+        if (found >= 4 && nearest.front().first < 4.0f * 4.0f) {
+            break;
+        }
+    }
+    if (found == 0) {
+        return false;
+    }
+    std::sort_heap(nearest.begin(), nearest.begin() + found);
+    std::array<float, 3> irradiance{};
+    std::array<float, 3> sh{};
+    float l0 = 0;
+    float total = 0;
+    const auto count = std::min<unsigned>(found, 4);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto& vertex = probe_vertices[nearest[i].second];
+        const auto& atlas = probe_atlases[static_cast<std::size_t>(vertex.atlas)];
+        const auto irr = sample_probe_atlas(atlas, atlas.irradiance, vertex.uv[0], vertex.uv[1],
+                                            true);
+        const auto sh_sample = sample_probe_atlas(atlas, atlas.sh, vertex.uv[0], vertex.uv[1],
+                                                  false);
+        const float exponent = atlas.packed
+            ? std::floor(irr[3] * 255.0f + .5f) - 255.0f : 0.0f;
+        const float scale = atlas.k * std::exp2(exponent);
+        const float weight = 1.0f / (nearest[i].first + .25f);
+        for (int c = 0; c < 3; ++c) {
+            irradiance[c] += irr[c] * scale * weight;
+            sh[c] += (sh_sample[c] * 2.0f * atlas.range - atlas.range) * weight;
+        }
+        l0 += atlas.l0 * weight;
+        total += weight;
+    }
+    if (!(total > 0)) {
+        return false;
+    }
+    out.ambient_valid = true;
+    for (int c = 0; c < 3; ++c) {
+        out.ambient_irradiance[c] = irradiance[c] / total;
+        out.ambient_sh[c] = sh[c] / total;
+    }
+    out.ambient_l0 = l0 / total;
+    return true;
 }
 
 MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas* atlas,
@@ -2413,6 +2652,7 @@ ViewmodelLighting StaticMap::viewmodel_lighting(const MapCamera& camera,
         dst.direction = to_view_vec(light->direction, false);
         dst.inner_cos = light->inner;
     }
+    m.sample_probe(camera.eye, result);
     return result;
 }
 
