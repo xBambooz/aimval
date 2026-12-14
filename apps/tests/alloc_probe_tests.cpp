@@ -116,7 +116,7 @@ TEST_CASE("alloc probe reports opt-in state and snapshot deltas")
         av::tag_bench_alloc_report(report, {10, 8192, 5});
         CHECK(report.at("alloc_probe").get<bool>() == true);
         CHECK(report.at("alloc_probe_timing_valid").get<bool>() == false);
-        CHECK(report.at("reflex").get<std::string>() == "off (alloc_probe)");
+        CHECK(report.at("reflex").get<std::string>() == "off");
         CHECK(report.at("warmup_alloc_count").get<std::uint64_t>() == 10);
         CHECK(report.at("warmup_alloc_bytes").get<std::uint64_t>() == 8192);
         CHECK(report.at("warmup_free_count").get<std::uint64_t>() == 5);

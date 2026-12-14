@@ -75,10 +75,7 @@ inline void tag_bench_alloc_report(nlohmann::json& report, const AllocDelta& war
     report["warmup_alloc_count"] = warmup_delta.alloc_count;
     report["warmup_alloc_bytes"] = warmup_delta.alloc_bytes;
     report["warmup_free_count"] = warmup_delta.free_count;
-    // Mark a compatibility key so timing comparison gates (check-bench.py) reject instrumented runs.
-    if (report.contains("reflex") && report["reflex"].is_string()) {
-        report["reflex"] = report["reflex"].get<std::string>() + " (alloc_probe)";
-    }
+    // Keep reflex accurate; timing comparison gates reject alloc_probe / alloc_probe_timing_valid directly.
 }
 
 }  // namespace av
