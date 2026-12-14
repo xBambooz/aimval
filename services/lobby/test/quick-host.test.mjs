@@ -60,12 +60,26 @@ test('anonymous peers get STUN only and cannot reserve more than two rooms', asy
     const { call, advance } = await quickFixture(t);
     const [, ice] = await call('/quick', { op: 'ice' });
     assert.deepEqual(ice.iceServers, [{ urls: ['stun:stun.example.test:3478'] }]);
+    assert.equal((await call('/quick', { op: 'ice', relayOnly: true }))[0], 401);
     const create = () => call('/quick', {
         op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp)
     });
     for (const code of [200, 200, 429]) assert.equal((await create())[0], code);
     advance(31_000);
     assert.equal((await create())[0], 200);
+});
+
+test('failed relay requests leave the invite available for a retry', async t => {
+    for (const [accounts, expected] of [[undefined, 401], [{ identity: () => ({ id: 'guest' }) }, 503]]) {
+        const { call } = await quickFixture(t, { quickHost: { accounts, turnUrls: [] } });
+        const [status, host] = await call('/quick', {
+            op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp)
+        });
+        assert.equal(status, 200);
+        const join = { op: 'join', invite: host.invite, name: 'Guest', fingerprint: guestFp };
+        assert.equal((await call('/quick', { ...join, relayOnly: true }))[0], expected);
+        assert.equal((await call('/quick', join))[0], 200);
+    }
 });
 
 test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays unlisted', async t => {
@@ -88,6 +102,10 @@ test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays
     assert.equal(ice.iceServers.length, 2);
     assert.deepEqual(ice.iceServers[0], { urls: ['stun:stun.example.test:3478'] });
     const turn = ice.iceServers[1];
+    const [, relay] = await call('/quick', { op: 'ice', relayOnly: true });
+    assert.equal(relay.iceServers.length, 1);
+    assert.deepEqual(relay.iceServers[0].urls, turn.urls);
+    assert.notEqual(relay.iceServers[0].username, turn.username);
     assert.deepEqual(turn.urls, ['turns:turn.example.test:5349?transport=tcp']);
     assert.equal(turn.ttl, 180);
     const expectedCred = createHmac('sha1', 'ephemeral-turn-test-secret-key')

@@ -125,8 +125,9 @@ export function quickHostService({
         ? Math.min(900, Math.max(30, Math.floor(turnTtlSeconds)))
         : 300;
 
-    function buildIceServers(account) {
-        const list = stunList.map(url => ({ urls: [url] }));
+    function buildIceServers(account, relayOnly) {
+        const list = relayOnly ? [] : stunList.map(url => ({ urls: [url] }));
+        if (relayOnly && !account) throw new RequestError(401, 'Sign in to use relay only');
         if (account && turnList.length > 0 && typeof turnSecret === 'string' && turnSecret.length >= 16) {
             const expiry = Math.floor(now() / 1000) + boundedTurnTtl;
             const peer = createHmac('sha256', turnSecret).update(String(account)).digest('hex').slice(0, 16);
@@ -139,6 +140,7 @@ export function quickHostService({
                 ttl: boundedTurnTtl
             });
         }
+        if (relayOnly && !list.length) throw new RequestError(503, 'Quick Host relay unavailable');
         return list;
     }
 
@@ -160,7 +162,7 @@ export function quickHostService({
         sweep();
         const { op } = body;
         if (op === 'ice') {
-            return { iceServers: buildIceServers(accounts?.identity(request)?.id) };
+            return { iceServers: buildIceServers(accounts?.identity(request)?.id, body.relayOnly) };
         }
         if (op === 'host') {
             requireValue(rooms.size < maxRooms, 'Quick host capacity reached', 503);
@@ -228,6 +230,7 @@ export function quickHostService({
             if (entry.claimed) {
                 throw new RequestError(409, 'Quick invite already used');
             }
+            const servers = buildIceServers(guestAccount, body.relayOnly);
             entry.claimed = true;
             entry.expiresAt = now() + signalTtlMs;
             entry.guestTicket = randomBytes(24).toString('hex');
@@ -245,7 +248,7 @@ export function quickHostService({
                 hostFingerprint: entry.hostFingerprint,
                 offer: entry.offer,
                 candidates: entry.hostCandidates,
-                iceServers: buildIceServers(guestAccount)
+                iceServers: servers
             };
         }
 
