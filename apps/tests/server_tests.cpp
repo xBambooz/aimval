@@ -51,6 +51,53 @@ TEST_CASE("server ticks retain their absolute deadlines after overruns")
     CHECK(schedule.take_health().ticks == 0);
 }
 
+TEST_CASE("server ticks distinguish late starts from work stalls and recover on absolute deadlines")
+{
+    const auto epoch = FakeClock::time_point(123ms);
+    constexpr auto period = av::server::TickScheduler<FakeClock>::period;
+    REQUIRE(period == 7'812'500ns);
+
+    const auto runScenario = [&](std::chrono::nanoseconds firstStartOffset,
+                                 std::chrono::nanoseconds firstWork) {
+        av::server::TickScheduler<FakeClock> schedule(epoch);
+        auto cursor = epoch + firstStartOffset;
+        for (int i = 0; i < 5; ++i) {
+            const auto deadline = epoch + period * i;
+            REQUIRE(schedule.deadline() == deadline);
+            const auto started = cursor > deadline ? cursor : deadline;
+            const auto work = i == 0 ? firstWork : 500us;
+            cursor = started + work;
+            schedule.finish(started, cursor);
+        }
+        CHECK(schedule.tick() == 5);
+        CHECK(schedule.deadline() == epoch + period * 5);
+        const auto health = schedule.take_health();
+
+        const auto boundaryStart = schedule.deadline();
+        schedule.finish(boundaryStart, epoch + period * 6);
+        CHECK(schedule.tick() == 6);
+        CHECK(schedule.deadline() == epoch + period * 6);
+        const auto boundaryHealth = schedule.take_health();
+        CHECK(boundaryHealth.ticks == 1);
+        CHECK(boundaryHealth.late == 0);
+        CHECK(boundaryHealth.total == period);
+        CHECK(boundaryHealth.maximum == period);
+        return health;
+    };
+
+    const auto lateStart = runScenario(25ms, 500us);
+    CHECK(lateStart.ticks == 5);
+    CHECK(lateStart.late == 3);
+    CHECK(lateStart.total == 2500us);
+    CHECK(lateStart.maximum == 500us);
+
+    const auto workStall = runScenario(0ms, 25ms);
+    CHECK(workStall.ticks == 5);
+    CHECK(workStall.late == 3);
+    CHECK(workStall.total == 27ms);
+    CHECK(workStall.maximum == 25ms);
+}
+
 TEST_CASE("server status JSON exposes the version, tick and room counts")
 {
     const auto status = av::server::status_json({"AimVal \"test\"", 42}, "0.1.0", "abc123",
