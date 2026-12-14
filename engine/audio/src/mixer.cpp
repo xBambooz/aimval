@@ -39,13 +39,13 @@ struct Biquad {
         const float sin_w0 = std::sin(w0);
         const float alpha = sin_w0 * .70710678f; // Q = 1/sqrt(2)
         const float two_sqrt_a_alpha = 2.f * std::sqrt(a) * alpha;
-        const float a0 = (a + 1.f) + (a - 1.f) * cos_w0 + two_sqrt_a_alpha;
+        const float a0 = (a + 1.f) - (a - 1.f) * cos_w0 + two_sqrt_a_alpha;
         const float inv_a0 = 1.f / a0;
-        b0 = a * ((a + 1.f) - (a - 1.f) * cos_w0 + two_sqrt_a_alpha) * inv_a0;
-        b1 = 2.f * a * ((a - 1.f) - (a + 1.f) * cos_w0) * inv_a0;
-        b2 = a * ((a + 1.f) - (a - 1.f) * cos_w0 - two_sqrt_a_alpha) * inv_a0;
-        a1 = -2.f * ((a - 1.f) + (a + 1.f) * cos_w0) * inv_a0;
-        a2 = ((a + 1.f) + (a - 1.f) * cos_w0 - two_sqrt_a_alpha) * inv_a0;
+        b0 = a * ((a + 1.f) + (a - 1.f) * cos_w0 + two_sqrt_a_alpha) * inv_a0;
+        b1 = -2.f * a * ((a - 1.f) + (a + 1.f) * cos_w0) * inv_a0;
+        b2 = a * ((a + 1.f) + (a - 1.f) * cos_w0 - two_sqrt_a_alpha) * inv_a0;
+        a1 = 2.f * ((a - 1.f) - (a + 1.f) * cos_w0) * inv_a0;
+        a2 = ((a + 1.f) - (a - 1.f) * cos_w0 - two_sqrt_a_alpha) * inv_a0;
     }
 
     float process(float x) noexcept
@@ -81,7 +81,6 @@ struct AudioPoint {
 struct HrtfShared {
     AudioPoint listener_pos;
     AudioPoint listener_dir{0.f, 0.f, -1.f};
-    std::atomic<bool> hrtf_enabled{};
 };
 
 struct HrtfNode {
@@ -228,8 +227,11 @@ void hrtf_process(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCou
         static_cast<float>(Mixer::sample_rate);
     const float target_delay_l = x > 0 ? itd_samples : 0.f;
     const float target_delay_r = x < 0 ? itd_samples : 0.f;
-    const float target_gain_l = dist_gain * (.62f + .38f * (.5f - .5f * x));
-    const float target_gain_r = dist_gain * (.62f + .38f * (.5f + .5f * x));
+    // Keep the near ear at full level and let only the far ear drop. A constant floor
+    // (previously .62 at every angle) made front gunfire 1.8 dB quieter than 1P.
+    constexpr float far_ear_gain = .6f;
+    const float target_gain_l = dist_gain * (1.f - (1.f - far_ear_gain) * (std::max)(0.f, x));
+    const float target_gain_r = dist_gain * (1.f - (1.f - far_ear_gain) * (std::max)(0.f, -x));
 
     if (!node.has_last) {
         node.cur_delay_l = target_delay_l;
@@ -243,17 +245,19 @@ void hrtf_process(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCou
         node.last_y = y;
         node.last_z = z;
         node.has_last = true;
-        // Contralateral head-shadow high-shelf (Brown & Duda spherical head cue).
-        const float shadow_db_l = -5.5f * (std::max)(0.f, x);
-        const float shadow_db_r = -5.5f * (std::max)(0.f, -x);
-        node.shadow_l.set_high_shelf(1800.f, shadow_db_l, static_cast<float>(Mixer::sample_rate));
-        node.shadow_r.set_high_shelf(1800.f, shadow_db_r, static_cast<float>(Mixer::sample_rate));
-        // Pinna front/back & elevation spectral cue.
-        const float fb_db = z >= 0.f ? 1.5f * z : -3.8f * (-z);
-        const float el_db = y >= 0.f ? 2.5f * y : -3.0f * (-y);
+        // Contralateral head shadow above 3.5 kHz only. A 1.8 kHz corner and -5.5 dB cut
+        // removed the body and crack of remote gunfire and made 3P shots sound muffled.
+        const float shadow_db_l = -4.5f * (std::max)(0.f, x);
+        const float shadow_db_r = -4.5f * (std::max)(0.f, -x);
+        node.shadow_l.set_high_shelf(3500.f, shadow_db_l, static_cast<float>(Mixer::sample_rate));
+        node.shadow_r.set_high_shelf(3500.f, shadow_db_r, static_cast<float>(Mixer::sample_rate));
+        // Pinna front/back & elevation spectral cue. Keep the tilt subtle so rear and below
+        // sources stay open rather than losing up to 6.8 dB above 5 kHz on both ears.
+        const float fb_db = z >= 0.f ? 1.0f * z : -2.0f * (-z);
+        const float el_db = y >= 0.f ? 1.2f * y : -1.5f * (-y);
         const float pinna_db = fb_db + el_db;
-        node.pinna_l.set_high_shelf(5200.f, pinna_db, static_cast<float>(Mixer::sample_rate));
-        node.pinna_r.set_high_shelf(5200.f, pinna_db, static_cast<float>(Mixer::sample_rate));
+        node.pinna_l.set_high_shelf(6000.f, pinna_db, static_cast<float>(Mixer::sample_rate));
+        node.pinna_r.set_high_shelf(6000.f, pinna_db, static_cast<float>(Mixer::sample_rate));
     }
 
     constexpr float slew = .02f;
@@ -360,16 +364,6 @@ void Mixer::channel_gains(float effects, float announcer)
     apply(state_->ambience);
 }
 
-void Mixer::hrtf(bool enabled)
-{
-    state_->spatial.hrtf_enabled = enabled;
-}
-
-bool Mixer::hrtf() const noexcept
-{
-    return state_->spatial.hrtf_enabled;
-}
-
 void Mixer::listener(glm::vec3 position, glm::vec3 direction)
 {
     state_->spatial.listener_pos.store(position);
@@ -431,10 +425,11 @@ bool Mixer::play(const std::filesystem::path& path, float gain, float pitch,
     voice.reset();
     auto* engine = &state_->engine;
     auto* sound = &voice.sound;
-    bool use_hrtf = position && hrtf();
-    const auto flags = MA_SOUND_FLAG_DECODE |
-                       (position && !use_hrtf ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION);
-    if (ma_sound_init_from_file_w(engine, path.c_str(), flags, nullptr, nullptr, sound)
+    // Positioned voices always use the HRTF node; the miniaudio spatializer is only a fallback
+    // if the custom node cannot be attached.
+    bool use_hrtf = position.has_value();
+    if (ma_sound_init_from_file_w(engine, path.c_str(),
+        MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_NO_SPATIALIZATION, nullptr, nullptr, sound)
         != MA_SUCCESS) {
         return false;
     }

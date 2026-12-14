@@ -10,6 +10,7 @@
     "occluded_gain": 0.55,
     "enemy_equip_enabled": false,
     "enemy_fire_linear_falloff": false,
+    "enemy_fire_gain": 0.5,
     "reference_falloff": false,
     "directional_gunfire": false,
     "enemy_fire_spatial": true,
