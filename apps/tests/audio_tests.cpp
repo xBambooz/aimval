@@ -1584,6 +1584,78 @@ TEST_CASE("The shipped impact manifest names known surfaces, layers every clip p
     CHECK(far_mix.gain == 0);
 }
 
+TEST_CASE("Primordium Vandal first person fire and inspect play across variants")
+{
+    using av::audio::Bank;
+    using av::audio::Cue;
+
+    const Bank probe(test::root);
+    const auto fire_path = probe.resolve("media/primordium-vandal/fire.wav");
+    const auto timelines_path = probe.resolve("aim-audio/primordium-vandal/timelines.json");
+    if (!fire_path || !timelines_path) {
+        MESSAGE("Primordium local audio check requires content/audio or upstream media");
+        return;
+    }
+
+    const auto references = probe.references();
+    CHECK(std::ranges::find(references, "media/primordium-vandal/fire.wav") != references.end());
+    REQUIRE(av::audio::decodes(*fire_path));
+    const auto timelines = av::read_json(*timelines_path);
+    REQUIRE(timelines.contains("inspect"));
+    REQUIRE(timelines.at("inspect").is_array());
+    REQUIRE_FALSE(timelines.at("inspect").empty());
+    for (const auto& row : timelines.at("inspect")) {
+        for (const auto& file : row.at("files")) {
+            const auto path = "aim-audio/primordium-vandal/" + file.get<std::string>();
+            CHECK(std::ranges::find(references, path) != references.end());
+            const auto clip = probe.resolve(path);
+            REQUIRE(clip);
+            CHECK(av::audio::decodes(*clip));
+        }
+    }
+
+    const auto render_peak = [](Mixer& mixer, std::size_t ms) {
+        float result = 0;
+        std::vector<float> chunk(Mixer::sample_rate * Mixer::channels / 100);
+        for (std::size_t t = 0; t < ms; t += 10) {
+            REQUIRE(mixer.render(chunk));
+            for (const float sample : chunk) result = (std::max)(result, std::abs(sample));
+        }
+        return result;
+    };
+
+    WeaponDefinition vandal_def;
+    vandal_def.id = "vandal";
+    for (const auto* variant : {"primordium-vandal", "primordium-vandal-cobalt"}) {
+        CAPTURE(variant);
+        Bank bank(test::root);
+        Mixer mixer(false);
+        REQUIRE(bank.play(mixer, Cue::fire, "vandal", variant));
+        CHECK(bank.last_clip().path == "media/primordium-vandal/fire.wav");
+        CHECK(render_peak(mixer, 100) > 0.f);
+        mixer.stop();
+
+        REQUIRE(bank.play(mixer, Cue::inspect, "vandal", variant));
+        CHECK(bank.last_clip().path.starts_with("aim-audio/primordium-vandal/"));
+        CHECK(render_peak(mixer, 2000) > 0.f);
+
+        aimval::DrillAudio drill_audio(test::root, false);
+        drill_audio.preload("vandal", variant);
+        drill_audio.gun_inspect("vandal");
+        CHECK(drill_audio.played[static_cast<unsigned>(Cue::inspect)] == 1);
+        CHECK(render_peak(drill_audio.mixer, 2000) > 0.f);
+
+        av::sim::PlayerState player{};
+        player.grounded = true;
+        av::sim::MovementPose pose{};
+        av::sim::WeaponState gun{};
+        drill_audio.step(player, pose, vandal_def, gun, 1, false, 0, false, false, true);
+        CHECK(drill_audio.played[static_cast<unsigned>(Cue::fire)] == 1);
+        CHECK(drill_audio.bank().last_clip().path == "media/primordium-vandal/fire.wav");
+        CHECK(render_peak(drill_audio.mixer, 100) > 0.f);
+    }
+}
+
 TEST_CASE("Audio bus limiter passes quiet mixes and keeps loud mixes under full scale")
 {
     const auto path = test::root / "build/validation/limiter-tone.wav";
