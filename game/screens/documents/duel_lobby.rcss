@@ -93,7 +93,7 @@
 #duels .dh-account { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 #duels .dh-account-name { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #duels .dh-field { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-#duels .dh-field label { display: block; flex: 0 0 58px; margin: 0; }
+#duels .dh-field label { display: block; flex: 0 0 70px; margin: 0; white-space: nowrap; }
 #duels .dh-field select { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: 30px; padding: 4px 8px; }
 #duels .dh-field input { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: 34px; padding: 0 9px; }
 #duels .dh-field button, #duels .dh-actions button { box-sizing: border-box; height: 34px; line-height: 32px; white-space: nowrap; }

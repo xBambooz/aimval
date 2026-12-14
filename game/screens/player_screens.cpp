@@ -1034,6 +1034,10 @@ void PlayerScreens::initialize_duel_panel()
     auto& bots = select("panel-bot-rank");
     for (const auto rank : rank_ids) bots.Add(title_case(rank), std::string(rank));
     bots.SetValue(std::string(rank_ids.at(menus_.settings_.duel_bot_rank)));
+    auto& quick_relay = select("panel-quick-relay");
+    quick_relay.Add("Direct (P2P)", "direct");
+    quick_relay.Add("Relay only", "relay");
+    quick_relay.SetValue(menus_.duel_quick_relay_only_ ? "relay" : "direct");
     static_cast<Rml::ElementFormControl*>(document_->GetElementById("panel-code"))
         ->SetValue(menus_.duel_panel_code_);
     duel_panel_markup_ = {};
@@ -1058,6 +1062,11 @@ void PlayerScreens::change_duel_panel_control(Rml::Element& target)
         return;
     }
     if (value.empty()) return;
+    if (target.GetId() == "panel-quick-relay") {
+        menus_.duel_quick_relay_only_ = (value == "relay");
+        update_duel_panel_ = true;
+        return;
+    }
     auto& settings = menus_.settings_;
     if (target.GetId() == "panel-map") settings.duel_map = value;
     if (target.GetId() == "panel-weapon") settings.duel_weapon = value;
@@ -1175,6 +1184,16 @@ void PlayerScreens::update_duel_panel()
     update(1, "panel-stats", std::move(stats));
     update(2, "panel-history", std::move(history));
     update(3, "panel-account", std::move(who));
+    if (auto* warn_el = document_->GetElementById("panel-quick-warn")) {
+        warn_el->SetInnerRML(menus_.duel_quick_relay_only_
+            ? "Relay only hides your IP address."
+            : "Direct connections reveal your IP address.");
+    }
+    if (auto* join_warn_el = document_->GetElementById("panel-quick-join-warn")) {
+        join_warn_el->SetInnerRML(menus_.duel_quick_relay_only_
+            ? "Quick Host join uses relay only."
+            : "Quick Host join reveals your IP address.");
+    }
     if (auto* quick_el = document_->GetElementById("panel-quick-status")) {
         const bool active = menus_.quick_host_active();
         quick_el->SetClass("hidden", !active);

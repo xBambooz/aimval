@@ -1342,7 +1342,8 @@ void Menus::start_quick_host()
     quick_host = std::make_unique<QuickHostSession>();
     quick_host->start_host(av::executable_folder(),
                            RoomRequest{{}, std::move(map), "duels", {}, std::move(weapon)},
-                           duel_name, settings_.duel_color, duel_lobby_override);
+                           duel_name, settings_.duel_color, duel_lobby_override,
+                           duel_quick_relay_only_);
     if (quick_host->state() == QuickHostSession::State::failed) {
         error(quick_host->error());
         quick_host.reset();
@@ -1356,7 +1357,7 @@ void Menus::start_quick_join(const std::string& invite)
     error({});
     quick_host = std::make_unique<QuickHostSession>();
     quick_host->start_join(av::executable_folder(), invite, duel_name, settings_.duel_color,
-                           duel_lobby_override);
+                           duel_lobby_override, duel_quick_relay_only_);
     if (quick_host->state() == QuickHostSession::State::failed) {
         error(quick_host->error());
         quick_host.reset();
