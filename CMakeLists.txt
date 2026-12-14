@@ -11,6 +11,47 @@ endif()
 
 project(AimVal LANGUAGES CXX)
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" av_product_manifest)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
+string(JSON AV_PRODUCT_VERSION GET "${av_product_manifest}" version-string)
+string(REPLACE "." ";" av_version_parts "${AV_PRODUCT_VERSION}")
+list(LENGTH av_version_parts av_version_count)
+if(av_version_count LESS 2 OR av_version_count GREATER 4)
+    message(FATAL_ERROR "vcpkg.json version-string must have 2 to 4 numeric components")
+endif()
+set(AV_PRODUCT_VERSION_QUAD "${av_version_parts}")
+while(av_version_count LESS 4)
+    list(APPEND AV_PRODUCT_VERSION_QUAD 0)
+    math(EXPR av_version_count "${av_version_count} + 1")
+endwhile()
+list(GET AV_PRODUCT_VERSION_QUAD 0 av_version_major)
+list(GET AV_PRODUCT_VERSION_QUAD 1 av_version_minor)
+list(GET AV_PRODUCT_VERSION_QUAD 2 av_version_patch)
+list(GET AV_PRODUCT_VERSION_QUAD 3 av_version_build)
+foreach(part IN ITEMS av_version_major av_version_minor av_version_patch av_version_build)
+    if(NOT "${${part}}" MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "vcpkg.json version-string components must be numeric")
+    endif()
+endforeach()
+set(AV_PRODUCT_VERSION_QUAD "${av_version_major}.${av_version_minor}.${av_version_patch}.${av_version_build}")
+set(AV_PRODUCT_VERSION_CSV "${av_version_major},${av_version_minor},${av_version_patch},${av_version_build}")
+
+function(aimval_windows_resources target description internal_name original_filename manifest_name)
+    set(AV_MANIFEST_NAME "${manifest_name}")
+    configure_file("${PROJECT_SOURCE_DIR}/apps/common/aimval.manifest.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/${target}.manifest" @ONLY)
+    target_sources(${target} PRIVATE
+        "${PROJECT_SOURCE_DIR}/apps/common/aimval.rc"
+        "${CMAKE_CURRENT_BINARY_DIR}/${target}.manifest")
+    target_compile_definitions(${target} PRIVATE
+        "AIMVAL_RC_DESCRIPTION=\"${description}\""
+        "AIMVAL_RC_INTERNAL_NAME=\"${internal_name}\""
+        "AIMVAL_RC_ORIGINAL_FILENAME=\"${original_filename}\""
+        "AIMVAL_RC_VERSION_CSV=${AV_PRODUCT_VERSION_CSV}"
+        "AIMVAL_RC_VERSION_STRING=\"${AV_PRODUCT_VERSION}\"")
+endfunction()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

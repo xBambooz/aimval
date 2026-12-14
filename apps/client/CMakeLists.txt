@@ -1,5 +1,5 @@
 add_executable(aimval WIN32 main.cpp frame_loop.cpp frame_report.cpp)
-target_sources(aimval PRIVATE ../common/aimval.rc)
+aimval_windows_resources(aimval "AimVal" "aimval" "aimval.exe" "AimVal.Client")
 target_sources(aimval PRIVATE map_session.cpp map_offscreen.cpp drill_session.cpp impact_emitters.cpp death_camera.cpp)
 target_link_libraries(aimval PRIVATE av_core av_platform av_input av_latency av_render av_sim av_assets shell32)
 target_sources(aimval PRIVATE drill_draw.cpp smoke_draw.cpp smoke_capture.cpp contrail_vfx.cpp bladestorm_vfx.cpp agent_world_fx.cpp flash_fx.cpp raze_vfx.cpp)
