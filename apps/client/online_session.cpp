@@ -137,8 +137,11 @@ RoomConnection connect_local_duel(const std::filesystem::path& root, RoomRequest
         reply_nonce != nonce || !reader.get(id) || id == Tag{}) {
         throw std::runtime_error("Could not start Duel preview");
     }
-    return {{}, std::move(request.map), "duels", weapon, issue_token(secret, id, local_time + 30),
-            {}, std::move(terrain), std::move(local)};
+    RoomConnection result{{}, std::move(request.map), "duels", weapon,
+        issue_token(secret, id, local_time + 30), {}, std::move(terrain), std::move(local)};
+    result.bot = true;
+    result.bot_rank = std::move(request.bot);
+    return result;
 }
 
 std::shared_ptr<av::net::MovementMap> load_online_terrain(const std::filesystem::path& root,
@@ -201,6 +204,10 @@ RoomConnection connect_room(const std::filesystem::path& root, RoomRequest reque
     RoomConnection result{std::move(request.code), map, mode, weapon, {}, {}, std::move(terrain),
                           {}, std::move(request.ticket),
                           join.contains("bot") || !request.bot.empty()};
+    if (const auto it = join.find("bot"); it != join.end() && it->is_string())
+        result.bot_rank = it->get<std::string>();
+    else
+        result.bot_rank = std::move(request.bot);
     result.lobby = std::wstring(lobby_override);
     return result;
 }
@@ -310,7 +317,8 @@ void OnlineSession::record_result(const av::net::DuelResult& result, std::size_t
     row.scene = result.round;
     row.sceneId = result.scene;
     row.map = result.map.empty() ? connection_.map : result.map;
-    row.opponent = !opponent_name_.empty() ? opponent_name_ : connection_.bot ? "Bot" : "Opponent";
+    const auto label = opponent_label();
+    row.opponent = label.empty() ? "Opponent" : label;
     row.bot = connection_.bot;
     row.won = result.winner == seat + 1;
     row.skipped = result.reason == DuelEnd::skipped;
@@ -1506,8 +1514,8 @@ void OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t seat)
             if (client_.watching()) return std::format("Player {:04X}", id & 0xffff);
         }
         if (who == seat) return own_name_.empty() ? "Player" : own_name_;
-        if (!opponent_name_.empty()) return opponent_name_;
-        return connection_.bot || connection_.local ? "Bot" : "Opponent";
+        const auto label = opponent_label();
+        return label.empty() ? std::string("Opponent") : label;
     };
     KillFeedEntry entry;
     entry.killer_name = name(kill.killer);
@@ -1662,8 +1670,8 @@ SessionPresentation OnlineSession::presentation(
             auto& report = out.combat_report.emplace();
             report.active = true;
             auto row = combat_participant_;
-            row.player_name = !opponent_name_.empty() ? opponent_name_ :
-                connection_.bot || connection_.local ? "Bot" : "Opponent";
+            const auto label = opponent_label();
+            row.player_name = label.empty() ? "Opponent" : label;
             if (snapshot.duel) {
                 row.agent_id = agent(true) == av::sim::AgentId::none ?
                     duel_agent_id : av::sim::agent_name(agent(true));
