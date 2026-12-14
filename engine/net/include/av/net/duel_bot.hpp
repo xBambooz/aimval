@@ -57,13 +57,23 @@ private:
 [[nodiscard]] sim::ViewAngles bot_track_toward(sim::ViewAngles current,
     sim::ViewAngles desired, double maxRadians);
 
+// Probe ground-supported capsule travel without mutating the live player.
+[[nodiscard]] std::optional<sim::Vec3> bot_recovery_step(
+    const sim::CollisionWorld& collision, const sim::Capsule& capsule,
+    sim::Vec3 feet, sim::Vec3 preferred, std::span<const sim::Vec3> recent);
+
+// Select an open edge near a planned angle; never uses opponent state.
+[[nodiscard]] double bot_clear_yaw(const sim::CollisionWorld* collision, sim::Vec3 eye,
+    double anchor, double sweep);
+
 class DuelBot {
 public:
     DuelBot(BotProfile profile, std::uint32_t seed);
     void set_skins(SlotSkins skins) { skins_ = std::move(skins); }
     [[nodiscard]] const SlotSkins& skins() const { return skins_; }
     [[nodiscard]] sim::PlayerInput input(const Client& client, Tick now,
-                                         const sim::ProjectileWorld* world = nullptr);
+                                         const sim::ProjectileWorld* world = nullptr,
+                                         const sim::CollisionWorld* collision = nullptr);
 
 private:
     [[nodiscard]] double uniform();
@@ -74,14 +84,19 @@ private:
     BotVisualTrack visualTrack_;
     std::mt19937 random_;
     SlotSkins skins_{};
-    std::uint32_t round_ = 0;
+    std::uint32_t round_ = 0, mapGeneration_ = 0;
     sim::Vec3 spawn_{}, peekGoal_{}, lastSeen_{};
     sim::ViewAngles aim_{}, flickFrom_{};
     Tick fightStart_ = 0, seen_ = 0, reaction_ = 0, brake_ = 0, ready_ = 0, nextBurst_ = 0;
     Tick crouchUntil_ = 0, strafeUntil_ = 0;
     int spray_ = 0, groupLength_ = 0, strafeDirection_ = 0;
     bool headAim_ = true, deadzone_ = false, movingShot_ = false;
-    sim::Vec3 searchAnchor_{}, progressPosition_{};
+    sim::Vec3 searchAnchor_{}, progressPosition_{}, recoveryGoal_{};
+    std::array<sim::Vec3, 6> recentRecovery_{};
+    std::size_t recentCount_ = 0, recentCursor_ = 0;
+    double spawnYaw_ = 0, clearYaw_ = 0, clearPitch_ = 0;
+    Tick nextClear_ = 0;
+    bool recoveryValid_ = false;
     Tick progressTick_ = 0, searchUntil_ = 0;
     int searchDirection_ = 0;
     bool searching_ = false;
