@@ -345,6 +345,7 @@ void OnlineSession::record_result(const av::net::DuelResult& result, std::size_t
         row.firstShotHit = shots.hit;
         row.counterStrafe = shots.counterStrafe;
     }
+    scoreboard_results_.emplace(result.round, result);
     scene_results_.emplace(result.round, std::move(row));
     pending_history_.insert(result.round);
     while (scene_results_.contains(result_cursor_ + 1)) ++result_cursor_;
