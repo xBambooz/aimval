@@ -451,8 +451,8 @@ void PlayerScreens::update_online()
                                 markup(menus_.map_name(map)));
         }
     }
-    for (const auto rank : rank_ids) {
-        ranks += std::format("<option value='{}'>{}</option>", rank, title_case(rank));
+    for (const auto rank : duel_bot_ids) {
+        ranks += std::format("<option value='{}'>{}</option>", rank, duel_bot_label(rank));
     }
     set_text(document_, "room-map", maps);
     set_text(document_, "room-rank", ranks);
@@ -638,8 +638,8 @@ void PlayerScreens::update_duel_lobby()
                 select("party-scenes", "Scenes", std::move(counts));
             if (players.size() == 1) {
                 auto ranks = option("", "Off", bot.is_null());
-                for (const auto id : rank_ids) {
-                    ranks += option(id, title_case(id),
+                for (const auto id : duel_bot_ids) {
+                    ranks += option(id, std::string(duel_bot_label(id)),
                         !bot.is_null() && bot.get_ref<const std::string&>() == id);
                 }
                 controls += select("party-bot", "Solo bot rank", std::move(ranks));
@@ -691,7 +691,7 @@ void PlayerScreens::update_duel_lobby()
     }
     if (!bot.is_null()) {
         roster += std::format("<div class='duel-seat es-raised'>{} bot</div>",
-            markup(title_case(bot.get<std::string>())));
+            markup(std::string(duel_bot_label(bot.get<std::string>()))));
     } else if (players.size() == 1) {
         roster += "<div class='duel-seat es-stage es-muted'>Open slot</div>";
     }
@@ -1032,8 +1032,8 @@ void PlayerScreens::initialize_duel_panel()
     }
     weapons.SetValue(menus_.settings_.duel_weapon);
     auto& bots = select("panel-bot-rank");
-    for (const auto rank : rank_ids) bots.Add(title_case(rank), std::string(rank));
-    bots.SetValue(std::string(rank_ids.at(menus_.settings_.duel_bot_rank)));
+    for (const auto rank : duel_bot_ids) bots.Add(std::string(duel_bot_label(rank)), std::string(rank));
+    bots.SetValue(std::string(duel_bot_ids.at(menus_.settings_.duel_bot_rank)));
     for (const auto* id : {"panel-quick-field", "panel-quick-host", "panel-quick-warn", "panel-quick-join-warn"}) {
         document_->GetElementById(id)->SetClass("hidden", !menus_.quick_host_enabled());
     }
@@ -1074,9 +1074,9 @@ void PlayerScreens::change_duel_panel_control(Rml::Element& target)
     if (target.GetId() == "panel-map") settings.duel_map = value;
     if (target.GetId() == "panel-weapon") settings.duel_weapon = value;
     if (target.GetId() == "panel-bot-rank") {
-        const auto rank = std::ranges::find(rank_ids, value);
-        if (rank == rank_ids.end()) return;
-        settings.duel_bot_rank = static_cast<int>(rank - rank_ids.begin());
+        const auto rank = std::ranges::find(duel_bot_ids, value);
+        if (rank == duel_bot_ids.end()) return;
+        settings.duel_bot_rank = static_cast<int>(rank - duel_bot_ids.begin());
     }
     menus_.save();
 }

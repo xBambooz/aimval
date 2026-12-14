@@ -66,14 +66,15 @@ void read_angle_aids(const json& doc, AngleAidSettings& aids)
 {
     read(doc, "killOrder", aids.kill_order);
     read(doc, "aimLine", aids.height_tick);
-    read(doc, "headLines", aids.wall_lines);
+    // Retired world-space head-height guide: ignore legacy opt-ins.
+    aids.wall_lines = false;
     read(doc, "nextBotXray", aids.next_bot_xray);
 }
 
 json write_angle_aids(const AngleAidSettings& aids)
 {
     return {{"killOrder", aids.kill_order}, {"aimLine", aids.height_tick},
-            {"headLines", aids.wall_lines}, {"nextBotXray", aids.next_bot_xray}};
+            {"headLines", false}, {"nextBotXray", aids.next_bot_xray}};
 }
 
 json write_tracer_look(const TracerLook& look, bool shooter)
@@ -125,7 +126,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read_range(doc, "rank", value.rank, 0, 8);
     read(doc, "duelMap", value.duel_map);
     read(doc, "duelWeapon", value.duel_weapon);
-    read_range(doc, "duelBotRank", value.duel_bot_rank, 0, 8);
+    read_range(doc, "duelBotRank", value.duel_bot_rank, 0, 13);
     read_range(doc, "duelColor", value.duel_color, 0, 7);
     std::string duel_name;
     read(doc, "duelName", duel_name);

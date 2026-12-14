@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aimval {
@@ -73,6 +74,24 @@ struct KillFeedRow : KillFeedEntry {
 };
 
 namespace killfeed {
+
+// Only recognized bot ranks are displayed; preserve human names verbatim.
+[[nodiscard]] inline std::string duel_bot_name(std::string_view rank)
+{
+    constexpr std::array<std::string_view, 9> ids{"iron", "bronze", "silver", "gold",
+        "platinum", "diamond", "ascendant", "immortal", "radiant"};
+    constexpr std::array<std::string_view, 9> names{"Iron Bot", "Bronze Bot", "Silver Bot",
+        "Gold Bot", "Platinum Bot", "Diamond Bot", "Ascendant Bot", "Immortal Bot", "Radiant Bot"};
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        if (rank == ids[i]) return std::string(names[i]);
+    constexpr std::array<std::string_view, 5> pro_ids{
+        "nrg-ethan", "nrg-mada", "nrg-skuba", "nrg-eeiu", "nrg-zekken"};
+    constexpr std::array<std::string_view, 5> pro_names{
+        "NRG Ethan Bot", "NRG mada Bot", "NRG skuba Bot", "NRG eeiu Bot", "NRG zekken Bot"};
+    for (std::size_t i = 0; i < pro_ids.size(); ++i)
+        if (rank == pro_ids[i]) return std::string(pro_names[i]);
+    return "Bot";
+}
 
 // KillFeedRow InAnim: the AnimateIn overlay holds at 1 until tick 3028 and reaches 0 at 4591
 // (60000 ticks per second). OutAnim: opacity 1 to 0 and a 10 px rise over 5874 ticks, then the

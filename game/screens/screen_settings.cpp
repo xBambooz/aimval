@@ -1022,7 +1022,6 @@ void PlayerScreens::update_settings()
             body += toggle_row("aid-order", group, "Kill order", aids.kill_order);
             body += toggle_row("aid-height", group, "Crosshair guide line", aids.height_tick);
             body += toggle_row("aid-xray", group, "Next bot through walls", aids.next_bot_xray);
-            body += toggle_row("aid-walls", group, "Head-height wall lines", aids.wall_lines);
             body += "</div>";
         }
         body += "</div>";
@@ -1099,12 +1098,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
-    if (action == "aid-order" || action == "aid-height" || action == "aid-xray" || action == "aid-walls") {
+    if (action == "aid-order" || action == "aid-height" || action == "aid-xray") {
         auto& aids = field == "easy" ? s.easy_angle_aids : s.angle_aids;
         auto& value = action == "aid-order"  ? aids.kill_order
                     : action == "aid-height" ? aids.height_tick
-                    : action == "aid-xray"   ? aids.next_bot_xray
-                                             : aids.wall_lines;
+                    : aids.next_bot_xray;
         value = !value;
         menus_.save();
         return true;

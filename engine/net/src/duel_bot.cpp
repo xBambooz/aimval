@@ -52,9 +52,9 @@ sim::ViewAngles look(sim::Vec3 delta)
 
 bool duel_bot_rank(std::string_view rank)
 {
-    constexpr std::array<std::string_view, 9> ranks{
+    constexpr std::array<std::string_view, 14> ranks{
         "iron", "bronze", "silver", "gold", "platinum", "diamond", "ascendant", "immortal",
-        "radiant"};
+        "radiant", "nrg-ethan", "nrg-mada", "nrg-skuba", "nrg-eeiu", "nrg-zekken"};
     return std::ranges::find(ranks, rank) != ranks.end();
 }
 
@@ -85,7 +85,88 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
             read_knob(tuning, "shotIntervalSeconds", 10),
             read_knob(tuning, "burstRecoverySeconds", 10)};
     profile.smokes = SmokeTable::load(path.parent_path().parent_path() / "rulesets/smokes.json");
+    profile.defenderHold = read_knob_or(r, "defenderHoldSeconds", profile.defenderHold, 10);
+    profile.headshotBenchmark = read_knob(r, "headshotBenchmark", 1);
+    profile.headAimChance = read_knob(r, "headAimChance", 1);
+    profile.tapShare = read_knob(r, "tapBulletShare", 1);
+    profile.burstShare = read_knob(r, "burstBulletShare", 1);
+    if (profile.tapShare + profile.burstShare > 1) throw std::runtime_error("Invalid firing shares");
+    profile.deadzoneChance = read_knob(r, "deadzoneChance", 1);
+    profile.movingShotChance = read_knob(r, "movingShotChance", 1);
+    profile.visualLagSeconds = read_knob_or(r, "visualLagSeconds", 0.10, 0.5);
+    profile.predictionSeconds = read_knob_or(r, "predictionSeconds", 0.025, 0.1);
+    profile.trackingTurnDegreesPerSecond = read_knob_or(r, "trackingTurnDegreesPerSecond", 240, 1440);
+    if (profile.trackingTurnDegreesPerSecond <= 0) throw std::runtime_error("Invalid bot tracking turn rate");
+    profile.verificationSeconds = read_knob_or(r, "verificationSeconds", 0.035, 0.25);
+    profile.verificationToleranceDegrees = read_knob_or(r, "verificationToleranceDegrees", 0.8, 15);
     return profile;
+}
+
+bool BotProfile::verified_shot(double angularErrorDegrees, double elapsedSeconds, double distance) const
+{
+    // A farther target subtends a smaller angle. Allow a short correction window
+    // rather than waiting for perfect alignment or inspecting an actual hit result.
+    const double tolerance = verificationToleranceDegrees * std::clamp(15.0 / std::max(1.0, distance), 0.5, 2.0);
+    return angularErrorDegrees <= tolerance || elapsedSeconds >= verificationSeconds;
+}
+
+int BotProfile::firing_group(double distance, double choice, double length) const
+{
+    // One spray contributes more bullets than a tap. Convert observed bullet shares
+    // into trigger-group odds, then favor taps at range and sprays in close fights.
+    const int maxSpray = std::max(5, spray);
+    const double averageSpray = (5.0 + maxSpray) / 2;
+    const double tap = tapShare * (distance > 22 ? 1.7 : distance < 8 ? 0.65 : 1.0);
+    const double burst = burstShare / 3;
+    const double sprayWeight = (1 - tapShare - burstShare) / averageSpray
+        * (distance > 22 ? 0.4 : distance < 8 ? 1.8 : 1.0);
+    const double pick = choice * (tap + burst + sprayWeight);
+    if (pick < tap) return 1;
+    if (pick < tap + burst) return 2 + std::min(2, static_cast<int>(length * 3));
+    return 5 + std::min(maxSpray - 5, static_cast<int>(length * (maxSpray - 4)));
+}
+
+void BotVisualTrack::observe(BotObservation sample)
+{
+    if (!history_.empty() && sample.tick < history_.back().tick) history_.clear();
+    if (!history_.empty() && sample.tick == history_.back().tick) history_.back() = sample;
+    else history_.push_back(sample);
+    // Delay is capped to 0.5 s; keep a full second for interpolation.
+    while (history_.size() > 1 && sample.tick - history_.front().tick > tickRate)
+        history_.pop_front();
+}
+
+BotObservation BotVisualTrack::perceived(Tick now, Tick delay, double predictionSeconds) const
+{
+    if (history_.empty()) return {};
+    const Tick desired = now > delay ? now - delay : 0;
+    auto sample = history_.front();
+    for (const auto& observation : history_) {
+        if (observation.tick > desired) break;
+        sample = observation;
+    }
+    // A small linear prediction of the old visible velocity, not the live pose.
+    // Never predict all the way to the current tick; direction changes must remain
+    // able to beat the bot. Limit extrapolation to a plausible running speed.
+    const double age = now > sample.tick ? double(now - sample.tick) / tickRate : 0;
+    const double horizon = std::clamp(predictionSeconds, 0.0, age * 0.6);
+    const double speed = std::hypot(sample.velocity.x, sample.velocity.z);
+    const double scale = speed > 8 ? 8 / speed : 1;
+    const sim::Vec3 shift(sample.velocity.x * scale * horizon, 0,
+                          sample.velocity.z * scale * horizon);
+    sample.feet += shift;
+    sample.eye += shift;
+    return sample;
+}
+
+sim::ViewAngles bot_track_toward(sim::ViewAngles current, sim::ViewAngles desired,
+                                 double maxRadians)
+{
+    const double yaw = std::remainder(desired.yaw - current.yaw, 2 * pi);
+    const double pitch = desired.pitch - current.pitch;
+    const double distance = std::hypot(yaw, pitch);
+    const double fraction = distance > maxRadians && distance > 0 ? maxRadians / distance : 1;
+    return {current.yaw + yaw * fraction, current.pitch + pitch * fraction};
 }
 
 DuelBot::DuelBot(BotProfile profile, std::uint32_t seed)
@@ -138,16 +219,31 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             : spawn_;
         peekDistance_ = std::hypot(peekGoal_.x - spawn_.x, peekGoal_.z - spawn_.z);
         tracking_ = fighting_ = sawEnemy_ = false;
-        spray_ = 0;
+        visualTrack_.clear();
+        spray_ = groupLength_ = 0;
         nextBurst_ = 0;
+        searching_ = false;
+        searchAnchor_ = progressPosition_ = spawn_;
+        progressTick_ = searchUntil_ = now;
+        searchDirection_ = static_cast<int>(uniform() * 4);
+        deadzone_ = movingShot_ = false;
         crouchUntil_ = strafeUntil_ = 0;
         strafeDirection_ = 0;
         jiggle_ = uniform() < profile_.jiggle;
+    }
+    if (duel.phase != DuelPhase::fight) {
+        visualTrack_.clear();
+        tracking_ = false;
+        spray_ = groupLength_ = 0;
+        crouchUntil_ = strafeUntil_ = 0;
+        strafeDirection_ = 0;
     }
     if (duel.phase == DuelPhase::fight) {
         if (!fighting_) {
             fighting_ = true;
             fightStart_ = now;
+            progressTick_ = now;
+            progressPosition_ = self.position;
         }
         static const auto rules = network_movement_rules();
         const auto view = client.remote_view();
@@ -163,13 +259,36 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         const double speed = std::hypot(self.velocity.x, self.velocity.z);
         if (canSee) {
             sawEnemy_ = true;
-            lastSeen_ = opponent.position;
-            auto target = rules.interpolate(opponent, opponent, 1).eye;
-            target.y -= profile_.headBelowEye;
-            const auto wanted = look(target - eye);
+            const auto opponentEye = rules.interpolate(opponent, opponent, 1).eye;
+            visualTrack_.observe({now, opponent.position, opponentEye, view->velocity});
+            const auto perceived = visualTrack_.perceived(now, ticks(profile_.visualLagSeconds),
+                                                          profile_.predictionSeconds);
+            lastSeen_ = perceived.feet;
+            const double distance = std::hypot(perceived.feet.x - self.position.x,
+                                               perceived.feet.z - self.position.z);
+            const auto target_view = [&] {
+                auto target = perceived.eye;
+                target.y -= headAim_ ? profile_.headBelowEye
+                    : (perceived.eye.y - perceived.feet.y) * 0.29;
+                return look(target - eye);
+            };
+            const auto plan_group = [&] {
+                const double choice = uniform(), length = uniform();
+                groupLength_ = profile_.firing_group(distance, choice, length);
+                headAim_ = uniform() < profile_.headAimChance;
+                movingShot_ = uniform() < profile_.movingShotChance;
+                deadzone_ = groupLength_ <= 2 && uniform() < profile_.deadzoneChance;
+            };
+            searching_ = false;
+            progressTick_ = now;
+            progressPosition_ = self.position;
             if (!tracking_) {
                 tracking_ = true;
+                plan_group();
+                const auto wanted = target_view();
                 seen_ = now;
+                strafeUntil_ = 0;
+                strafeDirection_ = 0;
                 reaction_ = ticks(sample(profile_.reaction));
                 brake_ = ticks(sample(profile_.brake));
                 flickFrom_ = aim_;
@@ -182,59 +301,77 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 miss_ = uniform() < profile_.firstAccuracy ? 0 : profile_.tracking * radians;
                 miss_ *= uniform() < 0.5 ? -1 : 1;
             }
+            if (now < seen_ + reaction_ && duel.attacker)
+                move_toward(input, peekGoal_ - self.position, aim_.yaw);
             if (now >= seen_ + reaction_) {
+                const auto wanted = target_view();
                 const double fraction = now >= ready_ ? 1
                     : double(now - seen_ - reaction_) / double(ready_ - seen_ - reaction_);
                 const auto angle = std::remainder(wanted.yaw - flickFrom_.yaw, 2 * pi);
-                aim_.yaw = flickFrom_.yaw + angle * fraction + std::sin(fraction * pi) * overshoot_;
-                aim_.pitch = std::lerp(flickFrom_.pitch, wanted.pitch, fraction);
-                // Do not fire while a strafe is still sliding; the server applies movement
-                // inaccuracy. A short fallback keeps a ramp slide from stalling the bot.
-                const bool settled = speed < 1.5
-                    || (now >= ready_ && now - ready_ > ticks(0.6));
-                if (now >= ready_ && now >= nextBurst_ && settled) {
+                const sim::ViewAngles desired{
+                    flickFrom_.yaw + angle * fraction + std::sin(fraction * pi) * overshoot_,
+                    std::lerp(flickFrom_.pitch, wanted.pitch, fraction)};
+                // Never snap to the true opponent after the opening flick. A wide swing,
+                // close strafe or reversal can outpace the finite angular correction.
+                aim_ = bot_track_toward(aim_, desired,
+                    profile_.trackingTurnDegreesPerSecond * radians / tickRate);
+                // Recover using actual lateral velocity, not a stale direction. A
+                // deadzone shot reverses input only once velocity is inside the
+                // accuracy window; normal bursts release movement before firing.
+                const double lateral = self.velocity.x * std::cos(aim_.yaw)
+                    - self.velocity.z * std::sin(aim_.yaw);
+                const bool recovering = now < strafeUntil_ && now < nextBurst_;
+                const bool settled = speed < 1.2
+                    || (movingShot_ && speed < 4.5)
+                    || (now >= ready_ && now - ready_ > ticks(0.8) && speed < 2.0);
+                const double aimErrorDegrees = std::hypot(std::remainder(wanted.yaw - aim_.yaw, 2 * pi),
+                                                           wanted.pitch - aim_.pitch) / radians;
+                const Tick earliest = std::max(ready_, nextBurst_);
+                const bool verified = spray_ != 0 || profile_.verified_shot(aimErrorDegrees,
+                    now >= earliest ? double(now - earliest) / tickRate : 0.0, distance);
+                if (recovering) {
+                    input.moveAxes[1] = static_cast<std::int8_t>(strafeDirection_ * 127);
+                } else if (now >= ready_ && now >= nextBurst_ && settled && verified) {
                     const double error = profile_.tracking * radians * (uniform() * 2 - 1);
                     aim_.yaw += error + (spray_ == 0 ? miss_ : 0);
                     aim_.pitch += profile_.tracking * radians * (uniform() * 2 - 1);
-                    if (spray_ == 0 && uniform() < profile_.crouch) {
+                    if (spray_ == 0 && uniform() < profile_.crouch)
                         crouchUntil_ = now + ticks(sample(profile_.crouchHold));
-                    }
+                    if (deadzone_ && strafeDirection_ != 0 && now >= crouchUntil_)
+                        input.moveAxes[1] = static_cast<std::int8_t>(-strafeDirection_ * 127);
                     input.shotCount = 1;
-                    // Rifle cadence is enforced by the server. Leave room for its 128 Hz rounding.
                     nextBurst_ = now + ticks(profile_.shotInterval);
-                    if (++spray_ >= profile_.spray) {
+                    if (++spray_ >= groupLength_) {
                         spray_ = 0;
-                        nextBurst_ = now + ticks(profile_.burstRecovery);
-                        // Plan the recovery: higher ranks strafe between bursts, and the
-                        // outward side keeps them off the cover edge most of the time.
+                        miss_ = 0;
+                        const int previousDirection = strafeDirection_;
+                        plan_group();
                         strafeUntil_ = 0;
                         strafeDirection_ = 0;
-                        if (uniform() < profile_.strafe) {
-                            strafeUntil_ = now + ticks(sample(profile_.strafeTime));
-                            int direction = uniform() < 0.5 ? -1 : 1;
-                            if (peekDistance_ > profile_.waypointTolerance) {
-                                const double dx = (peekGoal_.x - spawn_.x) / peekDistance_;
-                                const double dz = (peekGoal_.z - spawn_.z) / peekDistance_;
-                                const double outward =
-                                    dx * std::cos(aim_.yaw) - dz * std::sin(aim_.yaw);
-                                direction = outward >= 0 ? 1 : -1;
-                                if (uniform() >= 0.75) direction = -direction;
+                        if (uniform() < profile_.strafe || deadzone_) {
+                            // Do not combine a recovery strafe with a held low-rank crouch.
+                            if (now >= crouchUntil_) {
+                                strafeDirection_ = previousDirection != 0 ? -previousDirection
+                                    : (uniform() < 0.5 ? -1 : 1);
+                                strafeUntil_ = now + ticks(sample(profile_.strafeTime));
                             }
-                            strafeDirection_ = direction;
                         }
+                        nextBurst_ = std::max(now + ticks(profile_.burstRecovery),
+                            strafeUntil_ + ticks(sample(profile_.brake)));
                     }
-                } else if (now >= ready_ && now < strafeUntil_
-                           && nextBurst_ > now + ticks(profile_.shotInterval)) {
-                    input.moveAxes[1] = static_cast<std::int8_t>(strafeDirection_ * 127);
-                } else if (now >= ready_ && speed >= 1.5 && strafeDirection_ != 0) {
-                    // Counter-strafe the last direction so the next burst starts accurate.
-                    input.moveAxes[1] = static_cast<std::int8_t>(-strafeDirection_ * 127);
+                } else if (now >= ready_ && now >= nextBurst_ && std::abs(lateral) > 1.2
+                           && strafeDirection_ != 0) {
+                    input.moveAxes[1] = static_cast<std::int8_t>(lateral > 0 ? -127 : 127);
                 }
             }
         } else {
+            // Do not retain or sample hidden target positions. Re-peeks require a
+            // fresh visual acquisition and reaction, including short micro-peeks.
+            visualTrack_.clear();
             tracking_ = false;
-            spray_ = 0;
-            crouchUntil_ = 0;
+            spray_ = groupLength_ = 0;
+            crouchUntil_ = strafeUntil_ = 0;
+            strafeDirection_ = 0;
             // Pre-aim the angle while walking the peek. Until the enemy has been seen this
             // round, use the enemy spawn pulse, then the last seen spot. The sampled pre-aim
             // error stays in the target so rank placement still differs at first contact.
@@ -260,6 +397,10 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             // Attackers swing first. Defenders hold the spawn angle, then clear the corner.
             const auto elapsed = now - fightStart_;
             const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
+            if (elapsed < hold) {
+                progressTick_ = now;
+                progressPosition_ = self.position;
+            }
             if (elapsed >= hold) {
                 sim::Vec3 goal = peekGoal_;
                 // A jiggle only makes sense when the out step can clear the corner in its
@@ -270,6 +411,32 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                     const auto offset = elapsed < hold + ticks(profile_.jiggleOut)
                         ? profile_.jiggleOutFraction : profile_.jiggleBackFraction;
                     goal = spawn_ + (goal - spawn_) * offset;
+                }
+                // A zero, reached, or blocked peek is not a reason to stay idle.
+                // Search a bounded area around the last safe position; use normal
+                // movement/collision, never teleport or fire at an unseen enemy.
+                const auto planar = [](sim::Vec3 a, sim::Vec3 b) {
+                    return std::hypot(a.x - b.x, a.z - b.z);
+                };
+                if (planar(self.position, progressPosition_) > 0.18) {
+                    progressPosition_ = self.position;
+                    progressTick_ = now;
+                }
+                if (!jigglePhase && !searching_ && (planar(goal, self.position) <= profile_.waypointTolerance
+                    || now - progressTick_ > ticks(0.7))) {
+                    searching_ = true;
+                    searchAnchor_ = self.position;
+                    searchUntil_ = now;
+                }
+                if (searching_) {
+                    if (now >= searchUntil_) {
+                        searchDirection_ = (searchDirection_ + 1) % 4;
+                        searchUntil_ = now + ticks(0.65);
+                    }
+                    const double heading = preAimYaw_ + searchDirection_ * pi / 2;
+                    goal = searchAnchor_ + sim::Vec3(std::cos(heading) * 1.6, 0,
+                                                   std::sin(heading) * 1.6);
+                    if (planar(goal, self.position) <= profile_.waypointTolerance) searchUntil_ = now;
                 }
                 move_toward(input, goal - self.position, aim_.yaw);
             }

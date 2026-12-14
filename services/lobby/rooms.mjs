@@ -8,7 +8,8 @@ const prefix = kind => Buffer.from(adminProtocolVersion + String.fromCharCode(ki
 const tag = (secret, message) => createHmac('sha256', secret).update(message).digest().subarray(0, 16);
 const emptyId = Buffer.alloc(16);
 const ranks = new Set([
-    'iron', 'bronze', 'silver', 'gold', 'platinum', 'diamond', 'ascendant', 'immortal', 'radiant'
+    'iron', 'bronze', 'silver', 'gold', 'platinum', 'diamond', 'ascendant', 'immortal', 'radiant',
+    'nrg-ethan', 'nrg-mada', 'nrg-skuba', 'nrg-eeiu', 'nrg-zekken'
 ]);
 
 export function validRoomBot(mode, bot) {
