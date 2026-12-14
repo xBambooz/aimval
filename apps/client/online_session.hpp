@@ -73,14 +73,17 @@ public:
     QuickHostSession& operator=(const QuickHostSession&) = delete;
 
     void start_host(const std::filesystem::path& root, RoomRequest request,
-                    std::string name, int color, std::wstring_view lobby_override);
+                    std::string name, int color, std::wstring_view lobby_override,
+                    bool relay_only = false);
     void start_join(const std::filesystem::path& root, std::string invite,
-                    std::string name, int color, std::wstring_view lobby_override);
+                    std::string name, int color, std::wstring_view lobby_override,
+                    bool relay_only = false);
     void poll();
     void cancel();
 
     [[nodiscard]] State state() const;
     [[nodiscard]] Role role() const;
+    [[nodiscard]] bool relay_only() const;
     [[nodiscard]] const std::string& invite() const;
     [[nodiscard]] std::string invite_link() const;
     [[nodiscard]] const std::string& status_text() const;

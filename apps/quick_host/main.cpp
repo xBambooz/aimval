@@ -43,6 +43,34 @@ bool valid_room_loadout(std::string_view weapon)
          weapon.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == weapon.npos);
 }
 
+bool is_relay_candidate(std::string_view candidate)
+{
+    return candidate.find(" typ relay") != std::string_view::npos;
+}
+
+std::string filter_sdp_candidates(std::string_view sdp, bool relay_only)
+{
+    if (!relay_only) return std::string(sdp);
+    std::string out;
+    out.reserve(sdp.size());
+    std::size_t pos = 0;
+    while (pos < sdp.size()) {
+        const auto nl = sdp.find('\n', pos);
+        const auto end = nl == std::string_view::npos ? sdp.size() : nl + 1;
+        auto line = sdp.substr(pos, end - pos);
+        pos = end;
+        auto trimmed = line;
+        if (!trimmed.empty() && trimmed.back() == '\n') trimmed.remove_suffix(1);
+        if (!trimmed.empty() && trimmed.back() == '\r') trimmed.remove_suffix(1);
+        if ((trimmed.starts_with("a=candidate:") || trimmed.starts_with("candidate:")) &&
+            !is_relay_candidate(trimmed)) {
+            continue;
+        }
+        out.append(line);
+    }
+    return out;
+}
+
 std::filesystem::path resolve_map_collision_path(const std::filesystem::path& root, std::string_view map)
 {
     const auto name = std::filesystem::path("aim-maps") / (std::string(map) + ".collision.json");
@@ -59,6 +87,7 @@ struct ChildState {
     HANDLE wake_event{nullptr};
 
     bool is_host{};
+    bool relay_only{};
     std::string map;
     std::string weapon;
     std::filesystem::path root;
@@ -211,8 +240,9 @@ struct ChildState {
         auto* self = static_cast<ChildState*>(ptr);
         if (!self || !sdp || self->stopping.load()) return;
         try {
-            const auto fp = extract_sdp_fingerprint(sdp);
-            const nlohmann::json body{{"sdp", sdp}, {"fingerprint", fp}};
+            const auto filtered = filter_sdp_candidates(sdp, self->relay_only);
+            const auto fp = extract_sdp_fingerprint(filtered);
+            const nlohmann::json body{{"sdp", filtered}, {"fingerprint", fp}};
             (void)self->send_ipc(MsgType::localSdp, body.dump());
         } catch (const std::exception& failure) {
             self->fail_and_stop(failure.what());
@@ -223,6 +253,7 @@ struct ChildState {
     {
         auto* self = static_cast<ChildState*>(ptr);
         if (!self || !cand || self->stopping.load()) return;
+        if (self->relay_only && !is_relay_candidate(cand)) return;
         (void)self->send_ipc(MsgType::localCandidate, cand);
     }
 
@@ -468,10 +499,19 @@ int main(int argc, char** argv)
         if (!av::net::map_assets(state.map) || !valid_room_loadout(state.weapon)) {
             throw std::runtime_error("Unsupported Quick Host map or weapon");
         }
+        state.relay_only = doc.value("relayOnly", false);
         if (doc.contains("iceServers") && doc["iceServers"].is_array()) {
             for (const auto& entry : doc["iceServers"]) {
-                if (entry.is_string()) ice_urls.push_back(entry.get<std::string>());
+                if (entry.is_string()) {
+                    auto url = entry.get<std::string>();
+                    if (!state.relay_only || url.starts_with("turn:") || url.starts_with("turns:")) {
+                        ice_urls.push_back(std::move(url));
+                    }
+                }
             }
+        }
+        if (state.relay_only && ice_urls.empty()) {
+            throw std::runtime_error("Quick Host relay unavailable");
         }
         if (state.is_host) {
             const auto data = state.root / "data";
@@ -517,6 +557,7 @@ int main(int argc, char** argv)
         rtcConfiguration config{};
         config.iceServers = ptrs.empty() ? nullptr : ptrs.data();
         config.iceServersCount = static_cast<int>(ptrs.size());
+        config.iceTransportPolicy = state.relay_only ? RTC_TRANSPORT_POLICY_RELAY : RTC_TRANSPORT_POLICY_ALL;
         config.maxMessageSize = static_cast<int>(maxGamePacketBytes + 16);
 
         const int pc = rtcCreatePeerConnection(&config);
@@ -571,7 +612,7 @@ int main(int argc, char** argv)
                 try {
                     const auto doc = nlohmann::json::parse(frame->payload);
                     const auto type = doc.at("type").get<std::string>();
-                    const auto sdp = doc.at("sdp").get<std::string>();
+                    const auto sdp = filter_sdp_candidates(doc.at("sdp").get<std::string>(), state.relay_only);
                     const auto expected_fp = normalize_fingerprint_text(
                         doc.at("expectedFingerprint").get<std::string>());
                     if (extract_sdp_fingerprint(sdp) != expected_fp) {
@@ -586,7 +627,7 @@ int main(int argc, char** argv)
                 break;
             }
             case MsgType::remoteCandidate: {
-                if (state.pc > 0) {
+                if (state.pc > 0 && (!state.relay_only || is_relay_candidate(frame->payload))) {
                     (void)rtcAddRemoteCandidate(state.pc, frame->payload.c_str(), nullptr);
                 }
                 break;

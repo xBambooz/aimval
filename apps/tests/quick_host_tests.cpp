@@ -363,3 +363,151 @@ TEST_CASE("Quick Host isolates child process with Low integrity, job teardown, a
     CHECK(WaitForSingleObject(dup_proc, 2000) == WAIT_OBJECT_0);
     CloseHandle(dup_proc);
 }
+
+TEST_CASE("Quick Host relay-only rejects anonymous signaling, missing TURN, and emits no local candidates")
+{
+    TempRoot root("quick-host-relay-only");
+    const auto draft = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/ascent.draft.json";
+    std::filesystem::copy_file(draft, root.path / "data/duels/ascent.json",
+                               std::filesystem::copy_options::overwrite_existing);
+
+    LobbyFixtureProcess lobby(root.path);
+    const std::wstring lobby_w(lobby.url.begin(), lobby.url.end());
+
+    // Anonymous host with relayOnly=true is rejected by lobby (401).
+    aimval::QuickHostSession anon_host;
+    anon_host.start_host(root.path, {{}, "ascent", "duels", {}, "vandal"},
+                         "HostPeer", 1, lobby_w, true);
+    CHECK(anon_host.relay_only());
+    const auto host_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (anon_host.state() != aimval::QuickHostSession::State::failed &&
+           std::chrono::steady_clock::now() < host_deadline) {
+        anon_host.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    REQUIRE(anon_host.state() == aimval::QuickHostSession::State::failed);
+    CHECK_FALSE(anon_host.error().empty());
+
+    // Create a direct invite, then verify anonymous join with relayOnly=true is rejected (401).
+    aimval::QuickHostSession direct_host;
+    direct_host.start_host(root.path, {{}, "ascent", "duels", {}, "vandal"},
+                           "HostPeer", 1, lobby_w, false);
+    const auto invite_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (direct_host.invite().empty() &&
+           direct_host.state() != aimval::QuickHostSession::State::failed &&
+           std::chrono::steady_clock::now() < invite_deadline) {
+        direct_host.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    REQUIRE(direct_host.state() != aimval::QuickHostSession::State::failed);
+    REQUIRE_FALSE(direct_host.invite().empty());
+
+    aimval::QuickHostSession anon_guest;
+    anon_guest.start_join(root.path, direct_host.invite_link(), "GuestPeer", 2, lobby_w, true);
+    CHECK(anon_guest.relay_only());
+    const auto guest_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (anon_guest.state() != aimval::QuickHostSession::State::failed &&
+           std::chrono::steady_clock::now() < guest_deadline) {
+        anon_guest.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    REQUIRE(anon_guest.state() == aimval::QuickHostSession::State::failed);
+    CHECK_FALSE(anon_guest.error().empty());
+    direct_host.cancel();
+
+    // Child helper fails closed when relayOnly=true has no TURN server (empty or STUN-only).
+    const auto child_exe = av::executable_folder() / L"aimval_quick_host.exe";
+    for (const auto& ice_list : {nlohmann::json::array(),
+                                 nlohmann::json::array({"stun:stun.l.google.com:19302"})}) {
+        aimval::QuickHostChildProcess child;
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::optional<aimval::quick_host::IpcFrame> ack;
+        bool closed = false;
+        child.launch(
+            child_exe,
+            root.path,
+            [&](aimval::quick_host::IpcFrame frame) {
+                std::lock_guard lock(mutex);
+                if (frame.type == aimval::quick_host::MsgType::helloAck) ack = std::move(frame);
+                cv.notify_all();
+            },
+            [&]() {
+                std::lock_guard lock(mutex);
+                closed = true;
+                cv.notify_all();
+            });
+        const nlohmann::json hello{
+            {"version", AV_QUICK_HOST_VERSION},
+            {"protocol", aimval::quick_host::quickHostProtocolVersion},
+            {"role", "guest"},
+            {"root", root.path.string()},
+            {"map", "ascent"},
+            {"weapon", "vandal"},
+            {"relayOnly", true},
+            {"iceServers", ice_list},
+        };
+        REQUIRE(child.send(aimval::quick_host::MsgType::hello, hello.dump()));
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return ack.has_value() || closed; }));
+        REQUIRE(ack.has_value());
+        const auto doc = nlohmann::json::parse(ack->payload);
+        CHECK_FALSE(doc.value("ok", true));
+        CHECK(doc.value("error", std::string{}).find("relay") != std::string::npos);
+        lock.unlock();
+        child.close();
+    }
+
+    // With relayOnly=true and a TURN URL, helper enforces relay policy and emits zero host/srflx candidates.
+    aimval::QuickHostChildProcess relay_child;
+    std::mutex relay_mutex;
+    std::condition_variable relay_cv;
+    std::optional<aimval::quick_host::IpcFrame> relay_ack;
+    std::string local_sdp;
+    std::vector<std::string> local_candidates;
+    relay_child.launch(
+        child_exe,
+        root.path,
+        [&](aimval::quick_host::IpcFrame frame) {
+            std::lock_guard lock(relay_mutex);
+            if (frame.type == aimval::quick_host::MsgType::helloAck) {
+                relay_ack = std::move(frame);
+            } else if (frame.type == aimval::quick_host::MsgType::localSdp) {
+                local_sdp = frame.payload;
+            } else if (frame.type == aimval::quick_host::MsgType::localCandidate) {
+                local_candidates.push_back(std::move(frame.payload));
+            }
+            relay_cv.notify_all();
+        },
+        []() {});
+    const nlohmann::json relay_hello{
+        {"version", AV_QUICK_HOST_VERSION},
+        {"protocol", aimval::quick_host::quickHostProtocolVersion},
+        {"role", "host"},
+        {"root", root.path.string()},
+        {"map", "ascent"},
+        {"weapon", "vandal"},
+        {"relayOnly", true},
+        {"iceServers", nlohmann::json::array({"turn:user:pass@127.0.0.1:3478"})},
+    };
+    REQUIRE(relay_child.send(aimval::quick_host::MsgType::hello, relay_hello.dump()));
+    {
+        std::unique_lock lock(relay_mutex);
+        REQUIRE(relay_cv.wait_for(lock, std::chrono::seconds(5),
+                                  [&] { return relay_ack.has_value() && !local_sdp.empty(); }));
+        const auto doc = nlohmann::json::parse(relay_ack->payload);
+        REQUIRE(doc.value("ok", false));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::lock_guard lock(relay_mutex);
+        const auto sdp_doc = nlohmann::json::parse(local_sdp);
+        const auto sdp_text = sdp_doc.at("sdp").get<std::string>();
+        CHECK(sdp_text.find(" typ host") == std::string::npos);
+        CHECK(sdp_text.find(" typ srflx") == std::string::npos);
+        for (const auto& cand : local_candidates) {
+            CHECK(cand.find(" typ relay") != std::string::npos);
+        }
+    }
+    relay_child.close();
+}
