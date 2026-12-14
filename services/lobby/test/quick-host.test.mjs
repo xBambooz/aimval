@@ -56,8 +56,20 @@ async function quickFixture(t, options = {}) {
     };
 }
 
+test('anonymous peers get STUN only and cannot reserve more than two rooms', async t => {
+    const { call, advance } = await quickFixture(t);
+    const [, ice] = await call('/quick', { op: 'ice' });
+    assert.deepEqual(ice.iceServers, [{ urls: ['stun:stun.example.test:3478'] }]);
+    const create = () => call('/quick', {
+        op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp)
+    });
+    for (const code of [200, 200, 429]) assert.equal((await create())[0], code);
+    advance(31_000);
+    assert.equal((await create())[0], 200);
+});
+
 test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays unlisted', async t => {
-    const { call } = await quickFixture(t);
+    const { call } = await quickFixture(t, { quickHost: { accounts: { identity: () => ({ id: 'test' }) } } });
     const [status, hosted] = await call('/quick', {
         op: 'host',
         name: 'HostPlayer',
@@ -71,9 +83,11 @@ test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays
     assert.equal(status, 200);
     assert.match(hosted.invite, /^[A-Za-z0-9_-]{24}$/);
     assert.match(hosted.hostTicket, /^[0-9a-f]{48}$/);
-    assert.equal(hosted.iceServers.length, 2);
-    assert.deepEqual(hosted.iceServers[0], { urls: ['stun:stun.example.test:3478'] });
-    const turn = hosted.iceServers[1];
+    assert.equal(hosted.iceServers, undefined);
+    const [, ice] = await call('/quick', { op: 'ice' });
+    assert.equal(ice.iceServers.length, 2);
+    assert.deepEqual(ice.iceServers[0], { urls: ['stun:stun.example.test:3478'] });
+    const turn = ice.iceServers[1];
     assert.deepEqual(turn.urls, ['turns:turn.example.test:5349?transport=tcp']);
     assert.equal(turn.ttl, 180);
     const expectedCred = createHmac('sha1', 'ephemeral-turn-test-secret-key')

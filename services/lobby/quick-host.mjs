@@ -125,11 +125,12 @@ export function quickHostService({
         ? Math.min(900, Math.max(30, Math.floor(turnTtlSeconds)))
         : 300;
 
-    function buildIceServers() {
+    function buildIceServers(account) {
         const list = stunList.map(url => ({ urls: [url] }));
-        if (turnList.length > 0 && typeof turnSecret === 'string' && turnSecret.length >= 16) {
+        if (account && turnList.length > 0 && typeof turnSecret === 'string' && turnSecret.length >= 16) {
             const expiry = Math.floor(now() / 1000) + boundedTurnTtl;
-            const username = `${expiry}:${randomBytes(8).toString('hex')}`;
+            const peer = createHmac('sha256', turnSecret).update(String(account)).digest('hex').slice(0, 16);
+            const username = `${expiry}:${peer}.${randomBytes(8).toString('hex')}`;
             const credential = createHmac('sha1', turnSecret).update(username).digest('base64');
             list.push({
                 urls: turnList,
@@ -155,11 +156,11 @@ export function quickHostService({
         return invite;
     }
 
-    function handle(body, request) {
+    function handle(body, request, address) {
         sweep();
         const { op } = body;
         if (op === 'ice') {
-            return { iceServers: buildIceServers() };
+            return { iceServers: buildIceServers(accounts?.identity(request)?.id) };
         }
         if (op === 'host') {
             requireValue(rooms.size < maxRooms, 'Quick host capacity reached', 503);
@@ -175,11 +176,17 @@ export function quickHostService({
             const offer = validateSdp(body.offer, 'offer', hostFingerprint);
             const hostCandidates = validateCandidates(body.candidates);
             const hostAccount = accounts?.identity(request)?.id ?? null;
+            let active = 0;
+            for (const room of rooms.values()) {
+                if (room.address === address || (hostAccount && room.hostAccount === hostAccount)) ++active;
+            }
+            requireValue(active < 2, 'Close an existing Quick Host room first', 429);
 
             const invite = nextInvite();
             const hostTicket = randomBytes(24).toString('hex');
             rooms.set(invite, {
                 invite,
+                address,
                 hostTicket,
                 hostName: name,
                 hostColor: color,
@@ -202,8 +209,7 @@ export function quickHostService({
             return {
                 invite,
                 hostTicket,
-                expiresInMs: inviteTtlMs,
-                iceServers: buildIceServers()
+                expiresInMs: inviteTtlMs
             };
         }
 
@@ -239,7 +245,7 @@ export function quickHostService({
                 hostFingerprint: entry.hostFingerprint,
                 offer: entry.offer,
                 candidates: entry.hostCandidates,
-                iceServers: buildIceServers()
+                iceServers: buildIceServers(guestAccount)
             };
         }
 
