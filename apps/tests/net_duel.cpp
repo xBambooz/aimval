@@ -1769,3 +1769,28 @@ TEST_CASE("Duel reconciliation fills empty, interior, and trailing lead gaps acr
         CHECK((useWeaponRebase ? emptyPending.rebaseCalls > 0 : emptyPending.rebaseCalls == 0));
     }
 }
+
+TEST_CASE("Bot capsule recovery rejects a blocked preferred direction")
+{
+    const auto rules = network_movement_rules();
+    const std::vector<sim::Triangle> geometry{
+        {{{-10, 0, -10}, {-10, 0, 10}, {10, 0, -10}}},
+        {{{-10, 0, 10}, {10, 0, 10}, {10, 0, -10}}},
+        {{{0, 0, -10}, {0, 4, -10}, {0, 0, 10}}},
+        {{{0, 4, -10}, {0, 4, 10}, {0, 0, 10}}},
+        {{{0, 0, -10}, {0, 0, 10}, {0, 4, -10}}},
+        {{{0, 4, -10}, {0, 0, 10}, {0, 4, 10}}},
+    };
+    const sim::CollisionWorld collision(geometry);
+    const sim::Vec3 feet{rules.capsule().radius + 0.05, 0, 0};
+    const auto goal = bot_recovery_step(collision, rules.capsule(), feet, {-1, 0, 0}, {});
+    REQUIRE(goal.has_value());
+    CHECK(goal->x >= rules.capsule().radius - 0.05);
+    CHECK(std::hypot(goal->x - feet.x, goal->z - feet.z) > 0.55);
+}
+
+TEST_CASE("Unseen angle clearing changes yaw without a target")
+{
+    CHECK(bot_clear_yaw(nullptr, {}, 0, 0.8) == doctest::Approx(0.8));
+    CHECK(bot_clear_yaw(nullptr, {}, 0, -0.8) == doctest::Approx(-0.8));
+}

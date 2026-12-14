@@ -169,6 +169,70 @@ sim::ViewAngles bot_track_toward(sim::ViewAngles current, sim::ViewAngles desire
     return {current.yaw + yaw * fraction, current.pitch + pitch * fraction};
 }
 
+std::optional<sim::Vec3> bot_recovery_step(
+    const sim::CollisionWorld& collision, const sim::Capsule& capsule,
+    sim::Vec3 feet, sim::Vec3 preferred, std::span<const sim::Vec3> recent)
+{
+    const sim::Vec3 lift(0, capsule.halfHeight, 0);
+    const double heading = std::atan2(preferred.z, preferred.x);
+    double best = -1e9;
+    std::optional<sim::Vec3> result;
+    // Try straight, both tangents, diagonals and retreat. Require real capsule
+    // progress and a supported endpoint rather than selecting a point in a wall.
+    for (int i = 0; i < 16; ++i) {
+        const double offset = i * pi / 8;
+        const sim::Vec3 delta(std::cos(heading + offset) * 1.25, 0,
+                             std::sin(heading + offset) * 1.25);
+        auto center = feet + lift;
+        bool supported = true;
+        for (int j = 0; j < 5; ++j) {
+            const auto moved = collision.move(center, delta / 5.0, capsule, true);
+            if (!moved.grounded || collision.in_kill_volume(moved.center - lift)) {
+                supported = false;
+                break;
+            }
+            center = moved.center;
+        }
+        if (!supported) continue;
+        const auto end = center - lift;
+        const auto actual = end - feet;
+        const double progress = std::hypot(actual.x, actual.z);
+        if (progress < 0.55) continue;
+        double score = progress + 0.8 * std::cos(offset);
+        for (const auto& old : recent) {
+            const double d = std::hypot(end.x - old.x, end.z - old.z);
+            score -= 1.3 * std::max(0.0, 1.0 - d / 1.5);
+        }
+        if (score > best) { best = score; result = end; }
+    }
+    return result;
+}
+
+double bot_clear_yaw(const sim::CollisionWorld* collision, sim::Vec3 eye,
+                     double anchor, double sweep)
+{
+    const double desired = anchor + sweep;
+    if (!collision) return desired;
+    constexpr double step = pi / 24;
+    constexpr double reach = 20.0;
+    const auto depth = [&](double yaw) {
+        return collision->ray_hit(eye, {-std::sin(yaw), 0, -std::cos(yaw)}, reach)
+            .value_or(reach);
+    };
+    // Prefer the open side of a nearby occluder, not its solid face. Limit
+    // the correction to the current sector so we still clear other angles.
+    double best = 0;
+    double selected = desired;
+    for (int i = -4; i <= 4; ++i) {
+        const double angle = desired + i * step;
+        const double open = depth(angle);
+        const double edge = open - std::min(depth(angle - step), depth(angle + step));
+        const double score = std::min(8.0, edge) - std::abs(i) * 0.8;
+        if (score > best && open > 2.0) { best = score; selected = angle; }
+    }
+    return selected;
+}
+
 DuelBot::DuelBot(BotProfile profile, std::uint32_t seed)
     : profile_(profile), random_(seed) {}
 
@@ -195,7 +259,7 @@ void DuelBot::move_toward(sim::PlayerInput& input, sim::Vec3 delta, double yaw) 
 }
 
 sim::PlayerInput DuelBot::input(const Client& client, Tick now,
-                                  const sim::ProjectileWorld* world)
+                                  const sim::ProjectileWorld* world, const sim::CollisionWorld* collision)
 {
     constexpr double radians = pi / 180;
     constexpr double units = 65536 / (2 * pi);
@@ -204,10 +268,15 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
     if (!snapshot.duel || snapshot.duel->round == 0 || client.predicted().id == 0) return input;
     const auto& duel = *snapshot.duel;
     const auto& self = client.predicted().movement;
-    if (round_ != duel.round) {
+    if (round_ != duel.round || mapGeneration_ != duel.mapGeneration) {
         round_ = duel.round;
+        mapGeneration_ = duel.mapGeneration;
         spawn_ = self.position;
         aim_ = self.view;
+        spawnYaw_ = clearYaw_ = aim_.yaw;
+        nextClear_ = now;
+        recoveryValid_ = false;
+        recentCount_ = recentCursor_ = 0;
         // Keep this error while pre-aiming so rank placement still differs at first contact.
         preAimYaw_ = (uniform() * 2 - 1) * profile_.preAim * radians;
         preAimPitch_ = (uniform() * 2 - 1) * profile_.preAim * 0.5 * radians;
@@ -233,6 +302,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
     }
     if (duel.phase != DuelPhase::fight) {
         visualTrack_.clear();
+        fighting_ = false;
         tracking_ = false;
         spray_ = groupLength_ = 0;
         crouchUntil_ = strafeUntil_ = 0;
@@ -280,6 +350,8 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 deadzone_ = groupLength_ <= 2 && uniform() < profile_.deadzoneChance;
             };
             searching_ = false;
+            recoveryValid_ = false;
+            nextClear_ = now;
             progressTick_ = now;
             progressPosition_ = self.position;
             if (!tracking_) {
@@ -372,28 +444,34 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             spray_ = groupLength_ = 0;
             crouchUntil_ = strafeUntil_ = 0;
             strafeDirection_ = 0;
-            // Pre-aim the angle while walking the peek. Until the enemy has been seen this
-            // round, use the enemy spawn pulse, then the last seen spot. The sampled pre-aim
-            // error stays in the target so rank placement still differs at first contact.
+            // Use the authored spawn direction and the existing noisy spawn hint
+            // as a sector, never the unseen opponent's actual position. Sweep that
+            // sector at head height and bias the crosshair toward open wall edges.
             const double eyeHeight = eye.y - self.position.y;
             const bool hasPulse = duel.enemyPulse[0] != 0 || duel.enemyPulse[1] != 0;
+            double anchor = spawnYaw_;
+            double pitch = preAimPitch_;
             if (sawEnemy_ || hasPulse) {
-                const sim::Vec3 feet = sawEnemy_
-                    ? lastSeen_
+                const sim::Vec3 feet = sawEnemy_ ? lastSeen_
                     : sim::Vec3(duel.enemyPulse[0] / 1000.0, self.position.y,
                                 duel.enemyPulse[1] / 1000.0);
-                auto wanted = look(sim::Vec3(feet.x,
-                                             feet.y + eyeHeight - profile_.headBelowEye, feet.z)
-                                   - eye);
-                wanted.yaw += preAimYaw_;
-                if (sawEnemy_) wanted.pitch += preAimPitch_;
-                const double turn =
-                    0.05 + 0.07 * (1 - std::clamp(profile_.preAim / 10.0, 0.0, 1.0));
-                aim_.yaw += std::clamp(std::remainder(wanted.yaw - aim_.yaw, 2 * pi), -turn, turn);
-                if (sawEnemy_) {
-                    aim_.pitch += std::clamp(wanted.pitch - aim_.pitch, -turn * 0.4, turn * 0.4);
-                }
+                const auto wanted = look(sim::Vec3(feet.x,
+                    feet.y + eyeHeight - profile_.headBelowEye, feet.z) - eye);
+                anchor = wanted.yaw;
+                pitch += wanted.pitch;
             }
+            // The rank's authored pre-aim error and tracking rate also determine
+            // how quickly and accurately it clears the sector. No hidden tracking.
+            const double quality = 1.0 - std::clamp(profile_.preAim / 12.0, 0.0, 1.0);
+            const double seconds = double(now - fightStart_) / tickRate;
+            const double sweep = std::sin(seconds * (1.3 + quality * 1.7)) *
+                                 (0.65 + quality * 0.65);
+            if (now >= nextClear_) {
+                clearYaw_ = bot_clear_yaw(collision, eye, anchor, sweep) + preAimYaw_;
+                nextClear_ = now + ticks(0.18 + (1.0 - quality) * 0.32);
+            }
+            aim_ = bot_track_toward(aim_, {clearYaw_, pitch},
+                profile_.trackingTurnDegreesPerSecond * radians / tickRate);
             // Attackers swing first. Defenders hold the spawn angle, then clear the corner.
             const auto elapsed = now - fightStart_;
             const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
@@ -427,8 +505,28 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                     searching_ = true;
                     searchAnchor_ = self.position;
                     searchUntil_ = now;
+                    recoveryValid_ = false;
                 }
-                if (searching_) {
+                if (searching_ && collision) {
+                    if (now >= searchUntil_ || (recoveryValid_ &&
+                        planar(recoveryGoal_, self.position) <= profile_.waypointTolerance)) {
+                        const auto desired = peekGoal_ - self.position;
+                        const auto preferred = std::hypot(desired.x, desired.z) > 0.2 ? desired
+                            : sim::Vec3(-std::sin(clearYaw_), 0, -std::cos(clearYaw_));
+                        const auto step = bot_recovery_step(*collision, rules.capsule(),
+                            self.position, preferred,
+                            std::span<const sim::Vec3>(recentRecovery_.data(), recentCount_));
+                        recoveryValid_ = step.has_value();
+                        if (step) {
+                            recoveryGoal_ = *step;
+                            recentRecovery_[recentCursor_] = self.position;
+                            recentCursor_ = (recentCursor_ + 1) % recentRecovery_.size();
+                            recentCount_ = std::min(recentCount_ + 1, recentRecovery_.size());
+                        }
+                        searchUntil_ = now + ticks(0.45);
+                    }
+                    goal = recoveryValid_ ? recoveryGoal_ : self.position;
+                } else if (searching_) {
                     if (now >= searchUntil_) {
                         searchDirection_ = (searchDirection_ + 1) % 4;
                         searchUntil_ = now + ticks(0.65);

@@ -1422,7 +1422,8 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 if (const auto& duel = client.latest().duel; duel && duel->phase == DuelPhase::loading)
                     client.map_ready(duel->loadId);
                 const auto packet = client.step(
-                    now, room.bot->input(client, now, room.simulation->projectile_world()));
+                    now, room.bot->input(client, now, room.simulation->projectile_world(),
+                                         room.simulation->collision_world()));
                 if (!packet.empty()) receive(soloEndpoint, packet, now, state.unixSeconds, sendPeer);
             }
         }
