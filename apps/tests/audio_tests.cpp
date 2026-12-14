@@ -1684,7 +1684,7 @@ TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and
     fs::remove(path);
 }
 
-TEST_CASE("Reload debounces reconciliation jitter and duel loading cue is lowered")
+TEST_CASE("Reload debounces reconciliation jitter")
 {
     aimval::DrillAudio audio(test::root, false);
     av::sim::PlayerState player{};
@@ -1713,13 +1713,4 @@ TEST_CASE("Reload debounces reconciliation jitter and duel loading cue is lowere
     gun.reloadEndTick = 420;
     audio.step(player, pose, def, gun, 0);
     CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 1);
-
-    // Duel loading cue (match_found) is lowered relative to join/leave/chat in lobby-sfx.json.
-    const auto* join_line = audio.bank().ui_line("join");
-    const auto* match_line = audio.bank().ui_line("match_found");
-    REQUIRE(join_line);
-    REQUIRE(match_line);
-    CHECK(join_line->volume == doctest::Approx(1.f));
-    CHECK(match_line->volume < .5f);
-    CHECK(match_line->volume > 0.f);
 }

@@ -15,7 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
-#include <mutex>
+#include <atomic>
 #include <numbers>
 #include <vector>
 
@@ -59,17 +59,35 @@ struct Biquad {
     void reset() noexcept { z1 = z2 = 0; }
 };
 
+// The render callback must never wait for a game thread updating a moving source.
+struct AudioPoint {
+    static_assert(std::atomic<float>::is_always_lock_free);
+    std::atomic<float> x{}, y{}, z{};
+
+    void store(glm::vec3 v) noexcept
+    {
+        x.store(v.x, std::memory_order_relaxed);
+        y.store(v.y, std::memory_order_relaxed);
+        z.store(v.z, std::memory_order_relaxed);
+    }
+
+    glm::vec3 load() const noexcept
+    {
+        return {x.load(std::memory_order_relaxed), y.load(std::memory_order_relaxed),
+                z.load(std::memory_order_relaxed)};
+    }
+};
+
 struct HrtfShared {
-    std::mutex mutex;
-    glm::vec3 listener_pos{0};
-    glm::vec3 listener_dir{0, 0, -1};
-    bool hrtf_enabled{};
+    AudioPoint listener_pos;
+    AudioPoint listener_dir{0.f, 0.f, -1.f};
+    std::atomic<bool> hrtf_enabled{};
 };
 
 struct HrtfNode {
     ma_node_base base{};
     HrtfShared* shared{};
-    std::optional<glm::vec3> source;
+    AudioPoint source;
     VoiceGroup group{};
     std::array<float, hrtf_delay_size> delay_l{};
     std::array<float, hrtf_delay_size> delay_r{};
@@ -178,21 +196,10 @@ void hrtf_process(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCou
         return;
     }
     *pFrameCountIn = count;
-    glm::vec3 l_pos{0}, l_dir{0, 0, -1};
-    std::optional<glm::vec3> s_pos;
-    {
-        std::scoped_lock lock(node.shared->mutex);
-        l_pos = node.shared->listener_pos;
-        l_dir = node.shared->listener_dir;
-        s_pos = node.source;
-    }
+    const auto l_dir = node.shared->listener_dir.load();
     const float* in = ppFramesIn[0];
     float* out = ppFramesOut[0];
-    if (!s_pos) {
-        std::copy_n(in, static_cast<std::size_t>(count) * Mixer::channels, out);
-        return;
-    }
-    const auto delta = *s_pos - l_pos;
+    const auto delta = node.source.load() - node.shared->listener_pos.load();
     const float dist = glm::length(delta);
     float dist_gain = 1.f;
     if (node.group == VoiceGroup::ambience) {
@@ -349,23 +356,18 @@ void Mixer::channel_gains(float effects, float announcer)
 
 void Mixer::hrtf(bool enabled)
 {
-    std::scoped_lock lock(state_->spatial.mutex);
     state_->spatial.hrtf_enabled = enabled;
 }
 
 bool Mixer::hrtf() const noexcept
 {
-    std::scoped_lock lock(state_->spatial.mutex);
     return state_->spatial.hrtf_enabled;
 }
 
 void Mixer::listener(glm::vec3 position, glm::vec3 direction)
 {
-    {
-        std::scoped_lock lock(state_->spatial.mutex);
-        state_->spatial.listener_pos = position;
-        state_->spatial.listener_dir = direction;
-    }
+    state_->spatial.listener_pos.store(position);
+    state_->spatial.listener_dir.store(direction);
     if (state_->ready) {
         auto* engine = &state_->engine;
         ma_engine_listener_set_position(engine, 0, position.x, position.y, position.z);
@@ -423,11 +425,7 @@ bool Mixer::play(const std::filesystem::path& path, float gain, float pitch,
     voice.reset();
     auto* engine = &state_->engine;
     auto* sound = &voice.sound;
-    bool use_hrtf = false;
-    if (position) {
-        std::scoped_lock lock(state_->spatial.mutex);
-        use_hrtf = state_->spatial.hrtf_enabled;
-    }
+    bool use_hrtf = position && hrtf();
     const auto flags = MA_SOUND_FLAG_DECODE |
                        (position && !use_hrtf ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION);
     if (ma_sound_init_from_file_w(engine, path.c_str(), flags, nullptr, nullptr, sound)
@@ -437,7 +435,7 @@ bool Mixer::play(const std::filesystem::path& path, float gain, float pitch,
     if (use_hrtf) {
         voice.hrtf.reset_dsp();
         voice.hrtf.shared = &state_->spatial;
-        voice.hrtf.source = position;
+        voice.hrtf.source.store(*position);
         voice.hrtf.group = group;
         ma_uint32 ch_in[1] = {channels};
         ma_uint32 ch_out[1] = {channels};
@@ -447,11 +445,12 @@ bool Mixer::play(const std::filesystem::path& path, float gain, float pitch,
         node_cfg.pOutputChannels = ch_out;
         if (ma_node_init(ma_engine_get_node_graph(engine), &node_cfg, nullptr, &voice.hrtf.base) == MA_SUCCESS) {
             voice.hrtf_init = true;
-            ma_node_attach_output_bus(&voice.hrtf.base, 0, ma_engine_get_endpoint(engine), 0);
-            ma_node_attach_output_bus(sound, 0, &voice.hrtf.base, 0);
+            use_hrtf = ma_node_attach_output_bus(&voice.hrtf.base, 0, ma_engine_get_endpoint(engine), 0) == MA_SUCCESS &&
+                       ma_node_attach_output_bus(sound, 0, &voice.hrtf.base, 0) == MA_SUCCESS;
         } else {
             use_hrtf = false;
         }
+        if (!use_hrtf) ma_sound_set_spatialization_enabled(sound, MA_TRUE);
     }
     voice.serial = ++state_->serial;
     voice.group = group;
@@ -524,8 +523,7 @@ void Mixer::move(VoiceGroup group, glm::vec3 position, float gain)
     for (auto& voice : state_->voices) {
         if (voice.serial && voice.group == group) {
             if (voice.hrtf_init) {
-                std::scoped_lock lock(state_->spatial.mutex);
-                voice.hrtf.source = position;
+                voice.hrtf.source.store(position);
             } else {
                 ma_sound_set_position(&voice.sound, position.x, position.y, position.z);
             }

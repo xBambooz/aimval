@@ -57,7 +57,6 @@ struct AnnouncerLine {
     std::string source;
     std::string media;
     std::string clip;
-    float volume = 1;
     [[nodiscard]] bool mapped() const noexcept { return !clip.empty(); }
 };
 
