@@ -31,3 +31,14 @@ A missing, reached or non-progressing peek transitions to a bounded local search
 - Compare rifle-only landed HS share to target bands; adjust aim intent and angular error independently of fire cadence. Validate monotonic aggregate difficulty and realistic time-to-damage, not perfect per-round outcomes.
 - Exercise every shipped duel scene on both sides including missing/reached peeks, corner blockage, ramps, smoke, visibility loss/reacquisition, and round/map transitions. Verify no blind shots, indefinite stationary stalls or off-map probes.
 - Review close spray, mid burst, long tap and reversal/crouch animation clips in-game at native tick rate. Test pistol/SMG/sniper loadouts separately: Vandal-derived groups are not weapon-specific calibration. No native build, live map sweep or statistical calibration was performed in the connector-only editing environment. Do not merge as validated until these checks pass.
+
+## Player movement counterplay
+The previous controller used the live remote pose every tick once the first flick completed. That made sustained tracking unnaturally perfect even with random shot error. The new controller keeps one second of visible observations, samples a rank-dependent delayed pose (165 ms Iron down to 55 ms Radiant, additional to network interpolation), predicts only a limited fraction of that delay from the old velocity, and limits total yaw/pitch correction per tick (125–420 degrees/s). All numbers are authored tuning hypotheses, not measured human tracking latency.
+
+- A wide swing produces angular tracking error, especially close to the bot.
+- A strafe reversal/deadzone can catch the bot still tracking the old direction; a brief prediction can overshoot.
+- Micro-peeks and full cover breaks clear visual history, and re-exposure requires another reaction/flick. No unseen pose is recorded and firing remains gated by current visibility.
+- Crouches and vertical changes affect the delayed eye position; stationary opponents remain easier to track.
+- No direct damage or hit probability multiplier is based on the player's inputs; actual movement, aim and the existing shot simulation decide outcomes.
+
+New deterministic tests exercise the observation delay, reversal, clear/reacquisition, rank ordering and bounded angular correction. Native verification still needs paired seeded scenarios (stationary, wide swing, short micro-peek, repeated A/D reversal, crouch transition), reporting hit rate, first damage time and survival by rank, distance and latency. Compare identical weapon/cover/seeds; do not promise movement always wins. Validate that higher ranks still punish predictable repetitions and that timing is not excessively exploitable. Rank labels now survive the lobby connection and local preview; all nine strings and both killfeed participant sides have formatting tests.
