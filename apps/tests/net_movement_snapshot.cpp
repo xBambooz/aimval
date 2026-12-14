@@ -335,3 +335,80 @@ TEST_CASE("Movement snapshot property round trips")
         previous = snap;
     }
 }
+
+TEST_CASE("decode_snapshot rejects truncated headers, invalid enums and out-of-range fields")
+{
+    Snapshot base{120};
+    base.generation = 2;
+    base.players[0] = {11, av::sim::PlayerState{{1.0, 2.0, 3.0}, {0.0, 0.0, 0.0}, {0.5, 0.25}, 0.0, true}};
+    base.duel = DuelState{DuelPhase::fight, 3, 250, 0, true};
+    base.duel->map = "abyss";
+    base.duel->weapon = "vandal";
+    const SnapshotHistory history;
+    const auto encoded = encode_snapshot(base, 0, history);
+
+    // Positive control: intact snapshot decodes cleanly and consumes all bytes.
+    {
+        Reader intact(encoded);
+        const auto decoded = decode_snapshot(intact, history);
+        REQUIRE(decoded.has_value());
+        CHECK(*decoded == base);
+        CHECK(intact.rest.empty());
+    }
+
+    constexpr std::size_t flagsOffset = 20;
+    constexpr std::size_t maskHighMsbOffset = 21 + 8 + 1 + 15;
+    REQUIRE(encoded.size() > maskHighMsbOffset);
+
+    // Every prefix shorter than the 21-byte header must fail cleanly.
+    for (std::size_t len = 0; len < 21; ++len) {
+        Reader r(std::string_view(encoded).substr(0, len));
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+
+    // Non-zero flags > 1 at offset 20.
+    {
+        auto bad = encoded;
+        bad[flagsOffset] = 2;
+        Reader r(bad);
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+
+    // Unused high bits in the 128-bit player field mask (offsets 30..45 when 0 events).
+    {
+        auto bad = encoded;
+        bad[maskHighMsbOffset] |= static_cast<char>(0x80);
+        Reader r(bad);
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+
+    // Unknown event kind (kind >= 9) inside a complete EventBatch snapshot.
+    {
+        const std::array<RoomEvent, 1> events{{
+            {1, 120, 0, 2, PhaseEvent{DuelPhase::fight}},
+        }};
+        const auto withEvent = encode_snapshot(base, 0, history, 0, events);
+        constexpr std::size_t eventKindOffset = 21 + 8 + 1 + 8 + 4 + 1;
+        REQUIRE(withEvent.size() > eventKindOffset);
+        REQUIRE(static_cast<std::uint8_t>(withEvent[eventKindOffset]) == 3);
+
+        EventBatch batch;
+        Reader intact(withEvent);
+        const auto decoded = decode_snapshot(intact, history, &batch);
+        REQUIRE(decoded.has_value());
+        CHECK(*decoded == base);
+        REQUIRE(batch.events.size() == 1);
+        CHECK(intact.rest.empty());
+
+        auto badEvent = withEvent;
+        badEvent[eventKindOffset] = 9;
+        Reader r(badEvent);
+        CHECK_FALSE(decode_snapshot(r, history, &batch));
+    }
+
+    // Truncated duel state (cut 1 byte before end of encoded snapshot with duel).
+    {
+        Reader r(std::string_view(encoded).substr(0, encoded.size() - 1));
+        CHECK_FALSE(decode_snapshot(r, history));
+    }
+}
