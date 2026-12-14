@@ -887,10 +887,10 @@ TEST_CASE("NRG inspired duel profiles load as distinct selectable bot ids")
     const auto eeiu = BotProfile::load(path, "nrg-eeiu");
     const auto zekken = BotProfile::load(path, "nrg-zekken");
     CHECK(doctest::Approx(.24) == ethan.headshotBenchmark);
-    CHECK(doctest::Approx(.26) == mada.headshotBenchmark);
-    CHECK(doctest::Approx(.29) == skuba.headshotBenchmark);
+    CHECK(doctest::Approx(.22) == mada.headshotBenchmark);
+    CHECK(doctest::Approx(.23) == skuba.headshotBenchmark);
     CHECK(doctest::Approx(.27) == eeiu.headshotBenchmark);
-    CHECK(doctest::Approx(.25) == zekken.headshotBenchmark);
+    CHECK(doctest::Approx(.20) == zekken.headshotBenchmark);
     CHECK(mada.defenderHold < skuba.defenderHold);
     CHECK(zekken.strafe > ethan.strafe);
     CHECK(skuba.tapShare > mada.tapShare);

@@ -33,8 +33,8 @@ struct RoomConnection {
     std::string ticket;
     bool bot{};
     std::wstring lobby;
-    std::string bot_rank;
     std::shared_ptr<QuickPeer> quick_peer;
+    std::string bot_rank;
 };
 
 class QuickPeer {
