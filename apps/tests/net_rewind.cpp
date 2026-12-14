@@ -260,6 +260,166 @@ TEST_CASE("Client correction mode defaults to snap and supports 8-tick blend A/B
     CHECK(check_mode(CorrectionMode::blend) == doctest::Approx(1.0));
 }
 
+TEST_CASE("Client blend reconciliation exponentially smooths corrections and snaps real teleports")
+{
+    const auto secret = random_secret();
+    const auto predict = [](PlayerState p, const av::sim::PlayerInput& in) {
+        p.movement.position.x += in.moveAxes[0] > 0 ? 1.0 : 0.0;
+        return p;
+    };
+    const auto send_snapshot = [](Client& client, SnapshotHistory& history, Tag key,
+                                  std::uint64_t seq, Tick tick, double x) {
+        Snapshot s{tick, {PlayerState{1, x, 0}}};
+        const auto body = encode_snapshot(s, 0, history);
+        history.save(seq, s);
+        client.receive(seal(Kind::snapshot, {1, seq, 0}, body, key), tick);
+    };
+
+    Tag key{};
+    auto [client, _] = connect_client(secret, random_tag(), 1, key, predict);
+    client.set_correction_mode(CorrectionMode::blend);
+    SnapshotHistory history;
+    send_snapshot(client, history, key, 2, 1, 0.0);
+    av::sim::PlayerInput move;
+    move.moveAxes[0] = 127;
+    static_cast<void>(client.step(2, move));
+    send_snapshot(client, history, key, 3, 2, 1.5);
+    CHECK(client.correction_count() == 1);
+    CHECK(client.local_pose().x == doctest::Approx(1.0));
+
+    double previous = client.local_pose().x;
+    double maxStep = 0.0;
+    double afterEight = 0.0;
+    bool monotonic = true;
+    for (Tick t = 3; t < 200; ++t) {
+        static_cast<void>(client.step(t, {}));
+        const double x = client.local_pose().x;
+        if (x < previous - 1e-12) monotonic = false;
+        maxStep = std::max(maxStep, x - previous);
+        previous = x;
+        if (t == 10) afterEight = x;
+    }
+    CHECK(monotonic);
+    CHECK(maxStep <= correctionMaxSpeed / tickRate + 1e-9);
+    CHECK(afterEight > 1.0);
+    // The old linear 8-tick blend reached the predicted target here; exponential smoothing keeps a tail.
+    CHECK(afterEight < 2.5 - 1e-3);
+    CHECK(client.local_pose().x == doctest::Approx(2.5).epsilon(1e-9));
+
+    Tag teleportKey{};
+    auto [teleport, __] = connect_client(secret, random_tag(), 1, teleportKey, predict);
+    teleport.set_correction_mode(CorrectionMode::blend);
+    SnapshotHistory teleportHistory;
+    send_snapshot(teleport, teleportHistory, teleportKey, 2, 1, 0.0);
+    static_cast<void>(teleport.step(2, move));
+    send_snapshot(teleport, teleportHistory, teleportKey, 3, 2, 20.0);
+    CHECK(teleport.local_pose().x == doctest::Approx(21.0));
+}
+
+TEST_CASE("Client remote smoothing damps extrapolation and eases snapshot bursts")
+{
+    const auto secret = random_secret();
+    constexpr double rate = 0.05;
+    constexpr double velocity = rate * tickRate;
+    Tag key{};
+    auto [client, _] = connect_client(secret, random_tag(), 1, key);
+    client.set_remote_smoothing(true);
+    client.set_adaptive_remote_buffer(true);
+    SnapshotHistory serverHistory;
+    std::uint64_t seq = 1;
+    auto push = [&](Tick serverTick, Tick localTick) {
+        PlayerState remote(2, {{rate * serverTick, 0, 0}, {velocity, 0, 0}, {0, 0}, 0, true});
+        Snapshot snap{serverTick, {PlayerState{1, 0, 0}, remote}};
+        snap.generation = 1;
+        const auto body = encode_snapshot(snap, 0, serverHistory);
+        serverHistory.save(++seq, snap);
+        client.receive(seal(Kind::snapshot, {1, seq, 0}, body, key), localTick);
+    };
+
+    Tick local = 0;
+    double previous = 0.0;
+    double maxStep = 0.0;
+    auto frame = [&](Tick serverTick) {
+        ++local;
+        if (serverTick != 0) push(serverTick, local);
+        static_cast<void>(client.step(local, {}));
+        const auto view = client.remote_view(16384);
+        REQUIRE(view);
+        const double x = view->player.x;
+        if (previous > 0.0) {
+            maxStep = std::max(maxStep, std::abs(x - previous));
+        }
+        previous = x;
+    };
+    for (Tick tick = 1; tick <= 20; ++tick) frame(tick);
+    CHECK(client.adaptive_buffer_ticks() == 0);
+    const double contiguousStep = maxStep;
+    // Drop ten snapshots, then resume with a single jump in server tick.
+    for (Tick tick = 21; tick <= 30; ++tick) frame(0);
+    frame(31);
+    const Tick peakExtra = client.adaptive_buffer_ticks();
+    CHECK(peakExtra > 0);
+    for (Tick tick = 32; tick <= 64; ++tick) frame(tick);
+    // Movement never teleports: the frame step stays far below the missing snapshot span.
+    CHECK(maxStep < 0.14);
+    CHECK(maxStep < 10.0 * contiguousStep);
+    // Adaptive ticks are released after a contiguous stretch.
+    const Tick decayFrames = peakExtra * adaptiveBufferDecayTicks + 4;
+    for (Tick i = 0; i < decayFrames; ++i) frame(65 + i);
+    CHECK(client.adaptive_buffer_ticks() == 0);
+
+    // Damped extrapolation: velocity slows progressively instead of freezing at the limit.
+    Tag dampingKey{};
+    auto [damped, __] = connect_client(secret, random_tag(), 1, dampingKey);
+    damped.set_adaptive_remote_buffer(true);
+    SnapshotHistory dampedHistory;
+    PlayerState remote(2, {{45.0, 0, 0}, {128.0, 0, 0}, {0, 0}, 0, true});
+    Snapshot snap{45, {PlayerState{1, 0, 0}, remote}};
+    snap.generation = 1;
+    const auto body = encode_snapshot(snap, 0, dampedHistory);
+    dampedHistory.save(2, snap);
+    damped.receive(seal(Kind::snapshot, {1, 2, 0}, body, dampingKey), 45);
+    double lastX = 0.0;
+    double lastIncrement = 1e9;
+    for (Tick localTick = 46; localTick <= 62; ++localTick) {
+        static_cast<void>(damped.step(localTick, {}));
+        const auto view = damped.remote_view(0);
+        REQUIRE(view);
+        const double increment = view->player.x - lastX;
+        if (lastX > 0.0) {
+            CHECK(increment >= -1e-9);
+            CHECK(increment <= lastIncrement + 1e-6);
+        }
+        lastIncrement = increment;
+        lastX = view->player.x;
+    }
+    const double dampedTravel = remoteExtrapolationDampingSeconds
+        * (1.0 - std::exp(-maxExtrapolationSeconds / remoteExtrapolationDampingSeconds));
+    CHECK(lastX == doctest::Approx(45.0 + 128.0 * dampedTravel));
+    CHECK(lastX < 45.0 + 128.0 * maxExtrapolationSeconds);
+
+    // A large positional teleport snaps the smoothed pose instead of sliding across the map.
+    Tag jumpKey{};
+    auto [jumping, ___] = connect_client(secret, random_tag(), 1, jumpKey);
+    jumping.set_remote_smoothing(true);
+    SnapshotHistory jumpHistory;
+    auto send_jump = [&](std::uint64_t s, Tick tick, double x) {
+        Snapshot s2{tick, {PlayerState{1, 0, 0}, PlayerState(2, x, 0)}};
+        s2.generation = 1;
+        const auto bytes = encode_snapshot(s2, 0, jumpHistory);
+        jumpHistory.save(s, s2);
+        jumping.receive(seal(Kind::snapshot, {1, s, 0}, bytes, jumpKey), tick);
+    };
+    send_jump(2, 10, 0.0);
+    static_cast<void>(jumping.step(10, {}));
+    REQUIRE(jumping.remote_view(49152));
+    send_jump(3, 11, 100.0);
+    static_cast<void>(jumping.step(11, {}));
+    const auto teleported = jumping.remote_view(49152);
+    REQUIRE(teleported);
+    CHECK(teleported->player.x > 50.0);
+}
+
 TEST_CASE("shot view survives redundant encoding and cannot repeat with held input")
 {
     MoveBatch batch;
