@@ -1,4 +1,5 @@
 #include "map_offscreen.hpp"
+#include "frame_profile.hpp"
 #include "av/render/scene_target.hpp"
 
 #include "client.hpp"
@@ -322,14 +323,25 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
         for (std::size_t i = first_sample; i < profiler.samples().size(); ++i) {
             gpu_frames.push_back(profiler.samples()[i].span_ms);
         }
-        if (gpu_frames.empty()) {
-            throw std::runtime_error("GPU pass profiler produced no samples");
-        }
-        fps.push_back(frames * 1000 / elapsed);
-        gpu.push_back(median(gpu_frames));
-        cpu.push_back(median(cpu_frames));
+        const auto run_summary =
+            av::summarize_benchmark_run(frames, elapsed, cpu_frames, gpu_frames);
+        // fps measures wall-clock throughput (including Flush/collect); cpu_1pct_low_fps and
+        // gpu_1pct_low_fps measure StaticMap::draw CPU submit and MapGpuProfiler span_ms tails.
+        fps.push_back(run_summary.fps);
+        gpu.push_back(run_summary.gpu.p50_ms);
+        cpu.push_back(run_summary.cpu.p50_ms);
         runs.push_back({{"fps", fps.back()}, {"gpu_frame_ms", gpu.back()},
                         {"cpu_frame_ms", cpu.back()}, {"total_ms", elapsed},
+                        {"cpu_p50_ms", run_summary.cpu.p50_ms},
+                        {"cpu_p95_ms", run_summary.cpu.p95_ms},
+                        {"cpu_p99_ms", run_summary.cpu.p99_ms},
+                        {"cpu_worst_ms", run_summary.cpu.worst_ms},
+                        {"cpu_1pct_low_fps", run_summary.cpu.one_percent_low_fps},
+                        {"gpu_p50_ms", run_summary.gpu.p50_ms},
+                        {"gpu_p95_ms", run_summary.gpu.p95_ms},
+                        {"gpu_p99_ms", run_summary.gpu.p99_ms},
+                        {"gpu_worst_ms", run_summary.gpu.worst_ms},
+                        {"gpu_1pct_low_fps", run_summary.gpu.one_percent_low_fps},
                         {"pass_samples", profiler.samples().size() - first_sample},
                         {"batches_per_frame", double(counts.drawn) / frames},
                         {"pvs_hidden_per_frame", double(counts.pvs_hidden) / frames},
