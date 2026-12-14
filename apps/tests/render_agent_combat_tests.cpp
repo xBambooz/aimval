@@ -137,10 +137,37 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
         return;
     }
     const av::agents::Rig rig(packs / "rig.pack");
-    REQUIRE(rig.has_clip("reload:vandal"));
+    REQUIRE(rig.has_clip("reload:ak"));
+    for (const auto* class_id : {"ak", "carbine", "burst", "dmr", "battlerifle",
+                                 "basepistol", "autopistol", "luger", "revolver", "slim",
+                                 "compact", "mp5", "vector", "lmg", "hmg", "boltsniper",
+                                 "leversniper", "doublesniper", "pumpshotgun", "autoshotgun"}) {
+        INFO("reload class ", class_id);
+        CHECK(rig.has_clip(std::string("reload:") + class_id));
+    }
+    CHECK(rig.has_clip("equip:ak"));
+    CHECK(rig.has_clip("equip:basepistol"));
+    CHECK(rig.has_clip("equipfast:basepistol"));
+    CHECK(rig.has_clip("equip:melee"));
+    CHECK(av::agents::weapon_action_class("prelude-chaos-vandal-blue") == "ak");
+    CHECK(av::agents::weapon_action_class("classic") == "basepistol");
+    CHECK(av::agents::weapon_action_class("phantom") == "carbine");
+    CHECK(av::agents::weapon_action_class("sheriff") == "revolver");
+    CHECK(av::agents::select_reload_clip(rig, "phantom") == "reload:carbine");
+    CHECK(av::agents::select_reload_clip(rig, "classic") == "reload:basepistol");
+    CHECK(av::agents::select_reload_clip(rig, "melee").empty());
+    CHECK(av::agents::select_equip_clip(rig, "classic", false) == "equip:basepistol");
+    CHECK(av::agents::select_equip_clip(rig, "classic", true) == "equipfast:basepistol");
+    CHECK(av::agents::select_equip_clip(rig, "phantom", true) == "equipfast:carbine");
+    CHECK(av::agents::select_equip_clip(rig, "melee", true) == "equip:melee");
+    CHECK(av::agents::action_overlay_weight(0.0, 2.0) == 0.f);
+    CHECK(av::agents::action_overlay_weight(.08, 2.0) == 1.f);
+    CHECK(av::agents::action_overlay_weight(1.0, 2.0) == 1.f);
+    CHECK(av::agents::action_overlay_weight(2.09, 2.0) == doctest::Approx(.5f));
+    CHECK(av::agents::action_overlay_weight(2.2, 2.0) == 0.f);
 
     const auto stand = rig.pose("stand:vandal", 0.0, 0.f);
-    const auto reloading = rig.overlay_upper(stand, "reload:vandal", 1.0);
+    const auto reloading = rig.overlay_upper(stand, "reload:ak", 1.0);
     std::array<glm::mat4, av::agents::max_bones> stand_m{}, reload_m{};
     rig.matrices(stand, stand_m);
     rig.matrices(reloading, reload_m);
@@ -149,6 +176,16 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
         glm::vec3(reload_m[rig.weapon_bone()][3]) - glm::vec3(stand_m[rig.weapon_bone()][3]));
     CHECK(weapon_delta > .05f);
     CHECK(reload_m[0][3].y == doctest::Approx(stand_m[0][3].y));
+    const auto half = rig.overlay_upper(stand, "reload:ak", 1.0, .5f);
+    std::array<glm::mat4, av::agents::max_bones> half_m{};
+    rig.matrices(half, half_m);
+    const auto half_delta = glm::length(
+        glm::vec3(half_m[rig.weapon_bone()][3]) - glm::vec3(stand_m[rig.weapon_bone()][3]));
+    REQUIRE(weapon_delta > .01f);
+    CHECK(glm::length(glm::vec3(half_m[0][3]) - glm::vec3(stand_m[0][3])) < .01f);
+    CHECK(glm::length(glm::vec3(half_m[rig.weapon_bone()][3]) - glm::vec3(stand_m[rig.weapon_bone()][3])) >
+        .01f);
+    CHECK(half_delta < weapon_delta * .9f);
 
     const auto& weapons = rules();
     const auto loadout_rules = av::net::PlayerLoadoutRules::load(
@@ -230,5 +267,45 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
         REQUIRE(m_done.has_value());
         CHECK(glm::distance(*m_idle, *m_reload) > .01f);
         CHECK(glm::distance(*m_idle, *m_done) < .05f);
+
+        // A weapon switch plays the new class's equip clip instead of only crossfading the hold.
+        av::agents::Instance switched{2, 1, {0.f, 0.f, 0.f}, 0.f, 1.f, 0.f, "kayo", "stand", "phantom"};
+        switched.stock_weapon = "phantom";
+        const auto draw_switched = [&](double t) {
+            renderer.draw(ctx.Get(), rtv.Get(), dsv.Get(), 64, 64, cam, env, false, t,
+                          std::span{&switched, 1});
+            return renderer.muzzle(2);
+        };
+        const auto p_idle = draw_switched(2.0);
+        switched.equipping = true;
+        switched.equip_seconds = 0.25f;
+        const auto p_equip = draw_switched(2.25);
+        switched.equip_seconds = 1.30f;
+        const auto p_settled = draw_switched(3.30);
+        REQUIRE(p_idle.has_value());
+        REQUIRE(p_equip.has_value());
+        REQUIRE(p_settled.has_value());
+        CHECK(glm::distance(*p_idle, *p_equip) > .01f);
+        CHECK(glm::distance(*p_idle, *p_settled) < .02f);
+
+        // Reloading a non-AK class uses its own reload clip and returns to idle after the clip.
+        av::agents::Instance phantom{3, 1, {0.f, 0.f, 0.f}, 0.f, 1.f, 0.f, "kayo", "stand", "phantom"};
+        phantom.stock_weapon = "phantom";
+        const auto draw_phantom = [&](double t, bool rel, float rel_sec) {
+            phantom.reloading = rel;
+            phantom.reload_seconds = rel_sec;
+            renderer.draw(ctx.Get(), rtv.Get(), dsv.Get(), 64, 64, cam, env, false, t,
+                          std::span{&phantom, 1});
+            return renderer.muzzle(3);
+        };
+        const auto ph_idle = draw_phantom(4.0, false, -1.f);
+        (void)draw_phantom(4.1, true, .1f);
+        const auto ph_reload = draw_phantom(4.5, true, .5f);
+        const auto ph_settled = draw_phantom(5.45, true, 3.45f);
+        REQUIRE(ph_idle.has_value());
+        REQUIRE(ph_reload.has_value());
+        REQUIRE(ph_settled.has_value());
+        CHECK(glm::distance(*ph_idle, *ph_reload) > .01f);
+        CHECK(glm::distance(*ph_idle, *ph_settled) < .02f);
     }
 }

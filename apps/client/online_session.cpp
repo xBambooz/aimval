@@ -517,6 +517,17 @@ double OnlineSession::weapon_reload_seconds(std::string_view id) const
     }
 }
 
+double OnlineSession::weapon_equip_seconds(int slot, std::string_view id) const
+{
+    if (id.empty()) return 0;
+    try {
+        const int index = std::clamp(slot - 1, 0, 2);
+        return loadout_rules_.ready_seconds(index, weapons_.weapon(id));
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
+
 std::string OnlineSession::skin_key(int slot) const
 {
     return slot == 2 ? loadout_rules_.meleeSkin : std::string(slot_weapon(slot));

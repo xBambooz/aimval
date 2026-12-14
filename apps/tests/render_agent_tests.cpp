@@ -5,6 +5,7 @@
 #include "agents/agent_data.hpp"
 #include "agents/death_clips.hpp"
 #include "agents/agent_renderer.hpp"
+#include "../client/agent_death_presentation.hpp"
 #include "agents/ground_shadows.hpp"
 #include "agents/kayo_face.hpp"
 #include "agents/kayo_tints.hpp"
@@ -1096,4 +1097,104 @@ TEST_CASE("death puck swap timing and fade render across ragdoll and 2s swap")
     const auto faded_puck = render_sum(faded, false, true);
     CHECK(faded_puck > 0);
     CHECK(faded_puck < fresh_puck);
+}
+
+TEST_CASE("enemy highlight fresnel stays enabled on dying ragdoll agents")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    Instance enemy{};
+    enemy.outline = true;
+    enemy.outline_color = 0;
+    aimval::apply_agent_death_presentation(enemy, 0.5, true);
+    CHECK(enemy.dead);
+    CHECK(enemy.outline);
+    CHECK_FALSE(enemy.corpse_puck);
+    aimval::apply_agent_death_presentation(enemy, 2.0, true);
+    CHECK(enemy.corpse_puck);
+    CHECK(enemy.outline);
+
+    const auto clips_path = av::FileLayers::upward(root).resolve("local/bot-death-clips.json");
+    const auto packs = find_packs(root);
+    if (!clips_path || packs.empty() || !fs::is_regular_file(packs / "default.pack")) {
+        MESSAGE("Death highlight render test requires death clips and default.pack");
+        return;
+    }
+    const auto clip_pack = av::read_json(*clips_path);
+    REQUIRE(!clip_pack.at("clips").empty());
+    const std::string clip_name = clip_pack.at("clips").begin().key();
+
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    Renderer agents(device.Get(), root);
+    REQUIRE(agents.available());
+
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    const av::MapCamera camera{{0.f, 1.0f, 3.0f}, 0.f, 0.f};
+    const av::MapEnvironment env{};
+    const auto render = [&](bool outline) {
+        const float bg[]{0.f, 0.f, 0.f, 1.f};
+        context->ClearRenderTargetView(rtv.Get(), bg);
+        context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+        const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+        context->RSSetViewports(1, &vp);
+        Instance bot{};
+        bot.id = 11;
+        bot.born = 1;
+        bot.position = {0.f, 0.f, -1.5f};
+        bot.look = "jett";
+        bot.weapon = "vandal";
+        bot.outline = outline;
+        bot.outline_color = 0;
+        bot.death_clip = clip_name;
+        aimval::apply_agent_death_presentation(bot, 0.25, true);
+        agents.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, env, false, 1.0,
+                    std::span{&bot, 1});
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(staging_tex.Get(), color_tex.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        std::vector<unsigned char> pixels(size * size * 4);
+        const auto* src = static_cast<const unsigned char*>(mapped.pData);
+        for (unsigned y = 0; y < size; ++y) {
+            std::memcpy(&pixels[y * size * 4], src + y * mapped.RowPitch, size * 4);
+        }
+        context->Unmap(staging_tex.Get(), 0);
+        return pixels;
+    };
+
+    const auto plain = render(false);
+    const auto highlighted = render(true);
+    unsigned lit = 0, changed = 0, red_bias_plain = 0, red_bias_highlight = 0;
+    for (std::size_t i = 0; i < plain.size(); i += 4) {
+        if (plain[i] > 8 || plain[i + 1] > 8 || plain[i + 2] > 8) ++lit;
+        if (plain[i] != highlighted[i] || plain[i + 1] != highlighted[i + 1] ||
+            plain[i + 2] != highlighted[i + 2]) {
+            ++changed;
+        }
+        red_bias_plain += plain[i] > plain[i + 2] + 10;
+        red_bias_highlight += highlighted[i] > highlighted[i + 2] + 10;
+    }
+    CHECK(lit > 50);
+    CHECK(changed > 20);
+    CHECK(red_bias_highlight > red_bias_plain);
 }

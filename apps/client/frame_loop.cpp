@@ -5,6 +5,7 @@
 #include "av/render/scene_target.hpp"
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
+#include "agent_death_presentation.hpp"
 #include "death_camera.hpp"
 #ifdef AIMVAL_FRAME_WARP
 #include "frame_warp.hpp"
@@ -2887,18 +2888,13 @@ nlohmann::json run(Options options, const Settings& settings,
                             static_cast<unsigned>(player_settings().enemy_highlight);
                         agent.xray = xray_id && bot.id == *xray_id;
                         if (dead_age) {
-                            agent.dead = true;
-                            agent.death_age = static_cast<float>(*dead_age);
                             agent.position = drop_dead_to_ground(
                                 drill->camera_world(), agent.position, *dead_age);
                             agent.death_region = static_cast<unsigned>(bot.deathZone);
                             agent.death_damage = static_cast<float>(bot.deathDamage);
                             agent.death_from = glm::vec3(bot.deathFrom);
-                            agent.corpse_puck = !menus->settings().bot_ragdoll || *dead_age >= 2;
-                            agent.puck_age = static_cast<float>(std::max(0., *dead_age -
-                                (menus->settings().bot_ragdoll ? 2. : 0.)));
-                            agent.outline = false;
-                            agent.aim_pitch_enabled = false;
+                            apply_agent_death_presentation(
+                                agent, *dead_age, menus->settings().bot_ragdoll);
                         } else {
                             place_agent_head(agent, shapes, drill->bodies());
                         }
@@ -3249,6 +3245,14 @@ nlohmann::json run(Options options, const Settings& settings,
                             : -1.f;
                     }
                     agent.equipping = remote->weapon.equip > 0;
+                    if (agent.equipping) {
+                        const double equip_dur =
+                            online->weapon_equip_seconds(remote->weapon.slot, remote_weapon);
+                        agent.equip_seconds = equip_dur > 0.0
+                            ? static_cast<float>(std::max(0.0,
+                                equip_dur - remote->weapon.equip * av::sim::tick_seconds))
+                            : -1.f;
+                    }
                     // A Duel has one target, so a confirmed hit means this agent was hit.
                     agent.hit = presentation && presentation->crosshair.hit;
                     if (is_duel) {
@@ -3268,13 +3272,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     place_agent_head(agent, shapes, *online_bodies);
                     if (const auto death = online->opponent_death_age()) {
-                        agent.dead = true;
-                        agent.death_age = static_cast<float>(*death);
                         agent.position = drop_dead_to_ground(
                             online->camera_world(), agent.position, *death);
-                        agent.corpse_puck = !menus->settings().bot_ragdoll || *death >= 2;
-                        agent.puck_age = static_cast<float>(std::max(0., *death -
-                            (menus->settings().bot_ragdoll ? 2. : 0.)));
                         if (is_duel) {
                             const auto& duel = *snapshot.duel;
                             const auto victim = 1 - duel.slot;
@@ -3284,9 +3283,9 @@ nlohmann::json run(Options options, const Settings& settings,
                             agent.death_damage = duel.deathDamage[victim];
                             agent.death_from = agent.position + glm::vec3(std::sin(angle), 0, std::cos(angle));
                         }
-                        agent.outline = false;
+                        apply_agent_death_presentation(
+                            agent, *death, menus->settings().bot_ragdoll);
                         agent.head = {};
-                        agent.aim_pitch_enabled = false;
                     }
                     frame.agents.push_back(agent);
                 }
