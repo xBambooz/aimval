@@ -125,7 +125,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read_range(doc, "rank", value.rank, 0, 8);
     read(doc, "duelMap", value.duel_map);
     read(doc, "duelWeapon", value.duel_weapon);
-    read_range(doc, "duelBotRank", value.duel_bot_rank, 0, 8);
+    read_range(doc, "duelBotRank", value.duel_bot_rank, 0, 13);
     read_range(doc, "duelColor", value.duel_color, 0, 7);
     std::string duel_name;
     read(doc, "duelName", duel_name);
