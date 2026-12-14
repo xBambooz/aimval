@@ -3,6 +3,7 @@
 #include "av/net/client.hpp"
 #include "av/net/smokes.hpp"
 
+#include <deque>
 #include <filesystem>
 #include <random>
 
@@ -26,11 +27,33 @@ struct BotProfile {
     double headshotBenchmark = 0.2, headAimChance = 0.25;
     double tapShare = 0.05, burstShare = 0.4, deadzoneChance = 0;
     double movingShotChance = 0;
+    double visualLagSeconds = 0.10, predictionSeconds = 0.025;
+    double trackingTurnDegreesPerSecond = 240;
     // Shares describe bullets, not trigger pulls; convert to per-group weights.
     [[nodiscard]] int firing_group(double distance, double choice, double length) const;
 
     [[nodiscard]] static BotProfile load(const std::filesystem::path& path, std::string_view rank);
 };
+
+// A short history of *visible* observations, sampled on the bot's local tick clock.
+struct BotObservation {
+    Tick tick = 0;
+    sim::Vec3 feet{}, eye{}, velocity{};
+};
+
+class BotVisualTrack {
+public:
+    void clear() { history_.clear(); }
+    void observe(BotObservation sample);
+    [[nodiscard]] BotObservation perceived(Tick now, Tick delay, double predictionSeconds) const;
+    [[nodiscard]] bool empty() const { return history_.empty(); }
+
+private:
+    std::deque<BotObservation> history_;
+};
+
+[[nodiscard]] sim::ViewAngles bot_track_toward(sim::ViewAngles current,
+    sim::ViewAngles desired, double maxRadians);
 
 class DuelBot {
 public:
@@ -46,6 +69,7 @@ private:
     void move_toward(sim::PlayerInput& input, sim::Vec3 delta, double yaw) const;
 
     BotProfile profile_;
+    BotVisualTrack visualTrack_;
     std::mt19937 random_;
     SlotSkins skins_{};
     std::uint32_t round_ = 0;
