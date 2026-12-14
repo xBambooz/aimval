@@ -90,6 +90,8 @@ public:
 
     void prepare(const ViewmodelInput& input);
     [[nodiscard]] std::optional<std::array<float, 3>> muzzle_view_position() const;
+    [[nodiscard]] std::optional<std::array<float, 3>> gun_bone_view_position(
+        std::string_view bone) const;
     [[nodiscard]] bool has_inspect() const;
     // The routed Collection sight, if this skin has one (av/core/sight.hpp).
     struct SightInfo {
@@ -98,6 +100,7 @@ public:
         unsigned vertices{};
         bool open{};
         bool visible{};
+        bool reticle{};
     };
     [[nodiscard]] std::optional<SightInfo> sight_info() const;
     [[nodiscard]] const NaruKamiSnapshot* naru_fx_snapshot() const;

@@ -34,6 +34,23 @@ enum class Device {
     mystbloom,
 };
 
+// Devices whose red-dot holo reticle is projected on the Lens bone (upstream glow-runtime.mjs).
+// Prime, Rogue, Evori, Oni and Champions reuse the shared red-dot projector with lensOnly.
+[[nodiscard]] inline bool lens_holo_reticle(Device device) noexcept
+{
+    switch (device) {
+    case Device::red_dot:
+    case Device::prime:
+    case Device::rogue:
+    case Device::evori:
+    case Device::oni:
+    case Device::champions:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // The skin rigs carry a `<flag>Reflex: true` marker and are always mounted; the shared red dot is
 // only drawn on an unsinned gun that has a first person graph.
 [[nodiscard]] inline bool skin_device(Device device) noexcept
