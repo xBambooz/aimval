@@ -1045,8 +1045,13 @@ void PlayerScreens::change_duel_panel_control(Rml::Element& target)
     auto& field = static_cast<Rml::ElementFormControl&>(target);
     auto value = field.GetValue();
     if (target.GetId() == "panel-code") {
-        for (auto& c : value) {
-            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        const bool short_code = value.size() <= 6 &&
+            value.find('/') == value.npos && value.find('-') == value.npos &&
+            value.find('_') == value.npos;
+        if (short_code) {
+            for (auto& c : value) {
+                if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+            }
         }
         menus_.duel_panel_code_ = value;
         if (field.GetValue() != value) field.SetValue(value);
@@ -1170,6 +1175,22 @@ void PlayerScreens::update_duel_panel()
     update(1, "panel-stats", std::move(stats));
     update(2, "panel-history", std::move(history));
     update(3, "panel-account", std::move(who));
+    if (auto* quick_el = document_->GetElementById("panel-quick-status")) {
+        const bool active = menus_.quick_host_active();
+        quick_el->SetClass("hidden", !active);
+        if (active) {
+            std::string quick_rml = std::format(
+                "<span class='dh-quick-text es-soft'>{}</span>",
+                markup(menus_.quick_host_status()));
+            if (menus_.quick_host_has_invite()) {
+                quick_rml += "<button action='panel-quick-copy' class='dh-small es-control'>Copy invite</button>";
+            }
+            quick_rml += "<button action='panel-quick-cancel' class='dh-small es-quiet'>Cancel</button>";
+            quick_el->SetInnerRML(quick_rml);
+        } else {
+            quick_el->SetInnerRML("");
+        }
+    }
 }
 
 void PlayerScreens::update_content()
@@ -1951,6 +1972,12 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         menus_.refresh_duel_panel();
     } else if (action == "panel-host" || action == "panel-solo") {
         action_ = menus_.launch_panel_duel(action == "panel-solo");
+    } else if (action == "panel-quick-host") {
+        menus_.start_quick_host();
+    } else if (action == "panel-quick-copy") {
+        menus_.copy_quick_invite();
+    } else if (action == "panel-quick-cancel") {
+        menus_.cancel_quick_host();
     } else if (action == "copy-code" || action == "copy-invite") {
         if (!menus_.party_state.is_null()) menus_.copy_match_code(action == "copy-invite");
     } else if (action == "party-kick") {
