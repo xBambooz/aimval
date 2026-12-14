@@ -1169,6 +1169,8 @@ TEST_CASE("Map materials get a stable depth state that puts paint over trim over
     using namespace av::map_detail;
     const auto layer = [](const char* name, AlphaMode mode) { return depth_layer(name, mode); };
     CHECK(layer("wall_concrete", AlphaMode::opaque) == 0);
+    CHECK(depth_sub("Trim_M0_Academy_Modern_Interior_01_Bright_MI") !=
+          depth_sub("Trim_M0_Academy_Modern_Interior_01_MI"));
     CHECK(layer("fence_trim", AlphaMode::blend) == 1);
     CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == 2);
     CHECK(layer("floor_Paint__VB", AlphaMode::opaque) == 4);
