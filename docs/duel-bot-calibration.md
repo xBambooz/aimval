@@ -44,16 +44,28 @@ The previous controller used the live remote pose every tick once the first flic
 New deterministic tests exercise the observation delay, reversal, clear/reacquisition, rank ordering and bounded angular correction. Native verification still needs paired seeded scenarios (stationary, wide swing, short micro-peek, repeated A/D reversal, crouch transition), reporting hit rate, first damage time and survival by rank, distance and latency. Compare identical weapon/cover/seeds; do not promise movement always wins. Validate that higher ranks still punish predictable repetitions and that timing is not excessively exploitable. Rank labels now survive the lobby connection and local preview; all nine strings and both killfeed participant sides have formatting tests.
 
 ## Pro-inspired profiles and duel scoreboard (2026-12-14)
-NRG's current roster is confirmed by https://www.vlr.gg/team/1034/nrg/ and https://valorantesports.com/en-US/teams/nrg. The five custom selections preserve the nine regular rank IDs; no drill rank indices change. Pro stats come from [2026 Americas Stage 2](https://www.vlr.gg/event/stats/2977/) except eeiu, whose larger [Stage 1](https://www.vlr.gg/event/stats/2860/) sample is preferred over his 56-round Stage 2 sample. Earlier team affiliations are recorded in each profile.
+NRG's current roster is confirmed by https://www.vlr.gg/team/1034/nrg/ and https://valorantesports.com/en-US/teams/nrg. Use the same unfiltered [VCT 2026 Americas Stage 1 event](https://www.vlr.gg/event/stats/2860?agent=all&exclude=&min_rounds=200&sort=kd) for all five to avoid mixing event filters. Earlier affiliations are historical. This supersedes the preliminary mixed-event sample.
 
-| Player | Rounds | HS% | ACS | K:D | FK/round | FD/round |
-|---|---:|---:|---:|---:|---:|---:|
-| Ethan | 454 | 24 | 185 | .94 | .08 | .09 |
-| mada | 454 | 26 | 212 | 1.05 | .17 | .16 |
-| skuba | 454 | 29 | 186 | 1.08 | .05 | .05 |
-| eeiu | 360 | 27 | 182 | .93 | .08 | .04 |
-| zekken | 486 | 25 | 213 | 1.03 | .11 | .12 |
+| Player | Rounds | HS% | ACS | ADR | KAST | K:D | FK | FD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ethan | 489 | 24 | 186 | 123.8 | 74% | .93 | 39 | 33 |
+| mada | 489 | 22 | 201 | 126.4 | 70% | 1.03 | 81 | 90 |
+| skuba | 489 | 23 | 173 | 113.9 | 72% | .92 | 40 | 42 |
+| eeiu | 360 | 27 | 182 | 120.1 | 65% | .93 | 29 | 16 |
+| zekken | 323 | 20 | 226 | 139.0 | 68% | 1.05 | 54 | 50 |
 
-All-weapon tournament stats reflect roles and team circumstances; they do not measure duel-specific timing, burst lengths, crouching or raw reaction. The five profiles are independent Radiant-derived approximations: higher opening engagement rates motivate shorter defender holds for mada/zekken, lower opening rates motivate more patient skuba/eeiu settings. Shot mixes, turn rates, tracking lag and crouches are hypotheses, not observed personal signatures. Validate by manually annotating licensed/accessible POV replay frames and reporting sample sizes before claiming player fidelity. No ranked-account data verified. The UI marks these as inspired and uses an NRG text identifier; official logo integration remains pending asset verification.
+Opening involvement (FK+FD)/round is ~15%, 35%, 17%, 13%, 32% respectively; team role, utility and map context confound these statistics. All-weapon HS percentages are not rifle-only or practice target metrics. The aim intent and mechanical parameters are separately authored, not fit to these event percentages.
+
+### Peer-reviewed research and implementation
+- [Assessment of human expertise and movement kinematics in first-person shooter games](https://doi.org/10.3389/fnhum.2022.979293), Frontiers in Human Neuroscience (2022): 32 pro/semi-pro players, four VALORANT players; anonymous, speed/precision and movement trajectory vary with task demands. Supports distance-sensitive correction, not individual player identification.
+- [Exploring the mechanisms of target acquisition performance in esports](https://www.sciencedirect.com/science/article/pii/S0747563222003740), Computers in Human Behavior (2023): separates recognition, movement and verification phases; supports a short configurable correction/verification phase before a firing group.
+- [Modeling visually-guided aim-and-shoot behavior in first-person shooters](https://doi.org/10.1016/j.ijhcs.2025.103503), International Journal of Human-Computer Studies (2025): models perception, motor execution and shooting decisions using 20 players including 10 pros; supports delayed visual state, bounded prediction, and variable motor error. Simplified experimental task, not full VALORANT matches.
+- New verification policy tolerates larger angular error at close range, smaller at distance; a finite timeout preserves imperfect firing and prevents stalls. Distinct per-profile verification timing, tolerance, reaction, flick and prediction are explicitly **hypotheses**, not fitted individual measurements.
+
+### Ranked and qualitative evidence
+Tracker's public NA leaderboard snippets (https://tracker.gg/valorant/leaderboards/ranked/competitive, 2026-12-14) show handles ethan#404 (V26 Act VI, 508 RR, 114 wins), eeiu#1da (V26 Act VI, 515 RR, 180 wins). Historical V25 Act VI leaderboard shows zekken#nicol (769 RR, 103 wins). Identity is not independently confirmed; leaderboard snapshots vary, no individual ranked HS or weapon breakdown verified. No comparable verified ranked data for mada/skuba. Do not fill missing values or use leaderboard RR as a mechanical parameter.
+- [mada's NRG Esports Academy/ZOWIE session](https://www.youtube.com/watch?v=eLI0Csg58wE), Sep 27 2026, contains his aim/movement routine and ranked/VCT VOD breakdown. [Zekken coaching analysis](https://www.youtube.com/watch?v=pmkYrCQLuAo) offers qualitative ranked context. These are leads for POV annotation, not peer-reviewed or frame-counted here.
+- Annotate at least 100 eligible rifle engagements per player initially (target 300+), from full POVs not highlight reels. Record range, stance, first visible frame, movement reversal, first shot, first hit if observable, burst size, inter-shot gaps, crouch onset/duration, angle approach and context. Mark missing/uncertain observations, exclude spectator views from mouse kinematics, split by map/weapon/side and reserve held-out matches. Use independent second annotator on 20% with agreement reporting. Compare distribution and uncertainty, not just means. Only replace authored parameters with reproducibly measured values; never claim a faithful replica before held-out native validation.
+- Five NRG-inspired selections are labeled as such; official logo integration remains pending asset verification.
 
 Private/solo duel TAB scoreboard shares the existing arena HUD and shows completed server-confirmed kills, deaths, HS share, streak and own RTT. It excludes skipped/abandoned rounds, counts elimination trades for both seats and avoids duplicate results. The scoreboard shows authoritative match score independently of kills; opponent RTT is not transmitted and is shown as unavailable. Arena watch controls remain arena-only. Native validation: check human/solo/local duels on all maps, timeout/trade/skip, reconnect, map transitions, TAB/escape and buy menu, existing arena watch functionality, and both Rml and ImGui bot selectors.
