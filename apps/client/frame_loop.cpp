@@ -3293,6 +3293,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 frame.hud.ads = true;
                 frame.hud.scope = options.weapon_view.ads;
                 frame.hud.warden_scope = options.viewmodel == L"warden";
+                frame.hud.tourdeforce_scope = options.viewmodel == L"tourdeforce";
             }
         }
         frame.weapon.left_handed = left_handed;
