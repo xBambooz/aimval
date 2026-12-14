@@ -426,7 +426,7 @@ TEST_CASE("D8 combat report from a scripted Duel exchange")
     REQUIRE(report.opponents.size() == 1);
     const auto& row = report.opponents.front();
     CHECK(row.is_killer);
-    CHECK(report.killer_player_name == "Test opponent");
+    CHECK(report.killer_player_name == "Radiant Bot");
     CHECK(row.agent_id == duel_agent_id);
     CHECK(report.killer_agent_name == "KAY/O");
     CHECK(report.killer_weapon_name == "Vandal");
