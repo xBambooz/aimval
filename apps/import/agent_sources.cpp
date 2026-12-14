@@ -337,9 +337,10 @@ Inputs Sources::agent(const std::string& id) const
                     clips[name.substr(0, name.size() - suffix.size()) + ":" + hold] = std::move(copy);
                 }
             }
-            if (data.contains("reload") && data.at("reload").is_object()) {
+            if (auto reload = resolve("agents/reload.json")) {
+                const auto animations = read_json(reload->path);
                 auto& tracks = rig.at("tracks");
-                for (const auto& [hold, entry] : data.at("reload").items()) {
+                for (const auto& [hold, entry] : animations.at("reload").items()) {
                     const std::string key = "reload:" + hold;
                     bases[key] = entry.at("base");
                     tracks[key] = {{"moving", entry.at("moving")},
@@ -352,6 +353,7 @@ Inputs Sources::agent(const std::string& id) const
                                   {"track", key},
                                   {"once", true}};
                 }
+                inputs.dependencies.push_back(std::move(*reload));
             }
             inputs.dependencies.push_back(std::move(*holds));
         }
