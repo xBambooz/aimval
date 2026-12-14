@@ -367,6 +367,12 @@ Options parse(int argc, wchar_t** argv)
             throw std::runtime_error("Unknown command line option");
         }
     }
+    if (aimval::Options::env_flag_true(std::getenv("AIMVAL_TEST_DRILL_IDLE")) &&
+        !result.drill_idle_measurement(true)) {
+        throw std::runtime_error(
+            "AIMVAL_TEST_DRILL_IDLE requires --play-test without --smoke, --perf-idle, "
+            "--switch-test, --auto-walk or --play-test-fixed-step");
+    }
     if (result.play_test_fixed_step && (!result.play_test || !result.smoke)) {
         throw std::runtime_error("--play-test-fixed-step requires --play-test and --smoke");
     }
@@ -746,7 +752,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                                   report.at("marker_order_ok") != true)) {
             return 1;
         }
-        if (options.play_test && !options.smoke && !options.switch_test &&
+        if (options.drill_idle_measurement()) {
+            if (!aimval::Options::valid_drill_idle_report(report)) {
+                return 1;
+            }
+        } else if (options.play_test && !options.smoke && !options.switch_test &&
             (report.at("marker_order_ok") != true || report.at("drill").at("complete") != true ||
              (!options.death_shot && report.at("drill").at("hits") == 0) ||
              report.at("drill").at("record_saved") != true)) {
