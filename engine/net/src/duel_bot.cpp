@@ -176,6 +176,8 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         if (!fighting_) {
             fighting_ = true;
             fightStart_ = now;
+            progressTick_ = now;
+            progressPosition_ = self.position;
         }
         static const auto rules = network_movement_rules();
         const auto view = client.remote_view();
@@ -209,6 +211,8 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 deadzone_ = groupLength_ <= 2 && uniform() < profile_.deadzoneChance;
             };
             searching_ = false;
+            progressTick_ = now;
+            progressPosition_ = self.position;
             if (!tracking_) {
                 tracking_ = true;
                 plan_group();
@@ -228,7 +232,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 miss_ = uniform() < profile_.firstAccuracy ? 0 : profile_.tracking * radians;
                 miss_ *= uniform() < 0.5 ? -1 : 1;
             }
-            if (now < seen_ + reaction_ && duel.attacker && !searching_)
+            if (now < seen_ + reaction_ && duel.attacker)
                 move_toward(input, peekGoal_ - self.position, aim_.yaw);
             if (now >= seen_ + reaction_) {
                 const auto wanted = target_view();
@@ -276,7 +280,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                         nextBurst_ = std::max(now + ticks(profile_.burstRecovery),
                             strafeUntil_ + ticks(sample(profile_.brake)));
                     }
-                } else if (now >= seen_ + reaction_ && std::abs(lateral) > 1.2
+                } else if (now >= ready_ && now >= nextBurst_ && std::abs(lateral) > 1.2
                            && strafeDirection_ != 0) {
                     input.moveAxes[1] = static_cast<std::int8_t>(lateral > 0 ? -127 : 127);
                 }
@@ -311,6 +315,10 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             // Attackers swing first. Defenders hold the spawn angle, then clear the corner.
             const auto elapsed = now - fightStart_;
             const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
+            if (elapsed < hold) {
+                progressTick_ = now;
+                progressPosition_ = self.position;
+            }
             if (elapsed >= hold) {
                 sim::Vec3 goal = peekGoal_;
                 // A jiggle only makes sense when the out step can clear the corner in its
