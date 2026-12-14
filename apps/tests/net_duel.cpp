@@ -195,7 +195,8 @@ TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch h
                            "ascendant", "immortal", "radiant"};
     int spray = 100;
     double strafe = 0;
-    double crouch = 0;
+    double crouch = 1;
+    double benchmark = 0, deadzone = 0;
     double crouchHold = 10;
     double strafeTime = 0;
     for (const auto rank : ranks) {
@@ -203,7 +204,13 @@ TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch h
         const auto profile = BotProfile::load(profiles, rank);
         CHECK(profile.spray <= spray);
         CHECK(profile.strafe >= strafe);
-        CHECK(profile.crouch >= crouch);
+        CHECK(profile.crouch <= crouch);
+        CHECK(profile.headshotBenchmark > benchmark);
+        CHECK(profile.deadzoneChance >= deadzone);
+        benchmark = profile.headshotBenchmark;
+        deadzone = profile.deadzoneChance;
+        CHECK(profile.firing_group(15, 0, 0) == 1);
+        CHECK(profile.firing_group(15, 0.999, 0.999) >= 5);
         CHECK(profile.crouchHold.mean <= crouchHold);
         CHECK(profile.strafeTime.mean >= strafeTime);
         spray = profile.spray;
@@ -212,9 +219,10 @@ TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch h
         crouchHold = profile.crouchHold.mean;
         strafeTime = profile.strafeTime.mean;
     }
-    CHECK(spray == 3);
+    CHECK(spray == 6);
     CHECK(strafe == 0.9);
-    CHECK(crouch == 0.36);
+    CHECK(crouch == 0.22);
+    CHECK(deadzone == 0.45);
 }
 
 TEST_CASE("Duel bot walks a wide peek around a wall and fires")
@@ -314,7 +322,7 @@ TEST_CASE("Duel bot walks a wide peek around a wall and fires")
     CHECK(shots > 0);
 }
 
-TEST_CASE("Duel bot holds the spawn when no peek has line of sight")
+TEST_CASE("Duel bot searches locally when no peek has line of sight without blind firing")
 {
     const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
     const std::vector<sim::Triangle> collisionTriangles{
@@ -400,7 +408,8 @@ TEST_CASE("Duel bot holds the spawn when no peek has line of sight")
         }
         if (duel && duel->phase == DuelPhase::complete) break;
     }
-    CHECK(maxDistance < 0.9);
+    CHECK(maxDistance > 0.9);
+    CHECK(maxDistance < 3.5);
     CHECK(shots == 0);
 }
 
@@ -796,4 +805,27 @@ TEST_CASE("Duelists blocked at contact do not drift or rubber band")
     CHECK(toward.minGap <= 0.9);
     CHECK(away.minGap > 3.0);
     CHECK(toward.maxCorrection <= away.maxCorrection + 0.15);
+}
+
+TEST_CASE("Ranked bot firing groups favor taps at range and varied bursts")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto iron = BotProfile::load(path, "iron");
+    const auto radiant = BotProfile::load(path, "radiant");
+    auto measure = [](const BotProfile& p, double distance) {
+        std::array<int, 3> counts{};
+        for (int i = 0; i < 1000; ++i) {
+            const int n = p.firing_group(distance, (i + 0.5) / 1000, 0.5);
+            ++counts[n == 1 ? 0 : n <= 4 ? 1 : 2];
+        }
+        return counts;
+    };
+    const auto close = measure(radiant, 5), far = measure(radiant, 30);
+    CHECK(far[0] > close[0]);
+    CHECK(far[2] < close[2]);
+    CHECK(close[0] > 0);
+    CHECK(close[1] > 0);
+    CHECK(close[2] > 0);
+    CHECK(radiant.crouch < iron.crouch);
+    CHECK(radiant.movingShotChance < iron.movingShotChance);
 }
