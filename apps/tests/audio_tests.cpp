@@ -1342,7 +1342,7 @@ TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heav
 TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the effects channel")
 {
     namespace fs = std::filesystem;
-    const auto manifest = av::read_json(test::root / "data/audio/lobby-sfx.json");
+    auto manifest = av::read_json(test::root / "data/audio/lobby-sfx.json");
     for (const auto* name : {"join", "leave", "chat", "match_found"}) {
         CAPTURE(name);
         REQUIRE(manifest.at("events").contains(name));
@@ -1353,6 +1353,8 @@ TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the ef
         std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root / "data/audio");
     fs::create_directories(root / "assets-local/media/lobby");
+    // The bank also searches parent packs, where the real chat clip may be installed.
+    manifest["events"]["fixture_missing"] = manifest.at("events").at("chat");
     std::ofstream(root / "data/audio/lobby-sfx.json") << manifest.dump(2) << '\n';
     const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 4, .25f);
     REQUIRE(av::audio::write_wave(root / "assets-local/media/lobby/join.wav", tone));
@@ -1362,7 +1364,8 @@ TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the ef
     aimval::DrillAudio audio(root, false);
     CHECK(audio.bank().ui_line("chat"));
     CHECK_FALSE(audio.bank().ui_line("nope"));
-    CHECK_FALSE(audio.ui_sound("chat")); // clip not staged: silent
+    REQUIRE(audio.bank().ui_line("fixture_missing"));
+    CHECK_FALSE(audio.ui_sound("fixture_missing"));
     CHECK_FALSE(audio.ui_sound("nope"));
     audio.set_announcer_volume(0);
     audio.set_volume(1, 1);
