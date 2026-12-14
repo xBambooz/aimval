@@ -287,6 +287,7 @@ Bank::Bank(const std::filesystem::path& root)
         above_pitch_ = spatial.at("above_pitch").get<float>();
         below_pitch_ = spatial.at("below_pitch").get<float>();
         occluded_gain_ = spatial.at("occluded_gain").get<float>();
+        enemy_fire_gain_ = spatial.value("enemy_fire_gain", .5f);
         occlusion_enabled_ = spatial.at("occlusion_enabled").get<bool>();
         enemy_equip_enabled_ = spatial.at("enemy_equip_enabled").get<bool>();
         enemy_fire_linear_falloff_ = spatial.value("enemy_fire_linear_falloff", false);
@@ -1169,8 +1170,10 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
         emit({fire_path(*selected, rotation_++ % selected->variants), selected->fire_gain})) {
         return true;
     }
-    // Upstream app/site/next/js/OkAdunfX.js:33 @ f74986c (playEnemyFire).
-    const float gain = .5f * (cue == Cue::enemy ? .7f : 1);
+    // Upstream app/site/next/js/OkAdunfX.js:33 @ f74986c (playEnemyFire). Enemy fire keeps the
+    // full .5 clip level: extracted third-person layers (TP_CU and TP_Dist) measure about 3 dB
+    // hotter than the shared base clips, so the old .7 trim put remote shots under local fire.
+    const float gain = cue == Cue::enemy ? enemy_fire_gain_ : .5f;
     const float pitch = std::uniform_real_distribution(.97f, 1.03f)(random_);
     const auto emit_variants = [&](const auto& variants, bool pitch_player) {
         return cue == Cue::enemy ? emit({variants.front(), gain}, pitch) :

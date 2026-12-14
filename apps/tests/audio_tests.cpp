@@ -1021,7 +1021,7 @@ TEST_CASE("Enemy fire plays crisp weapon clips with spatial direction and distan
     REQUIRE(bank.play(mixer, Cue::enemy, "vandal", {}, 1, source, mix));
     CHECK(bank.last_clip().path == "media/vandal.rgT5EY0P.ogg");
     CHECK(bank.last_clip().spatial);
-    CHECK(bank.last_clip().gain == doctest::Approx(.5f * .7f * .5f));
+    CHECK(bank.last_clip().gain == doctest::Approx(.5f * .5f));
     CHECK(bank.last_clip().pitch >= .97f);
     CHECK(bank.last_clip().pitch <= 1.03f);
     // Other bot weapons play their base clip (cb and Ge in Dc2Dm9E6.js).
@@ -1054,17 +1054,17 @@ TEST_CASE("Remote voices keep the far ear audible and enemy fire retains directi
         REQUIRE(mixer.play(path, 1, 1, position, group));
         return render(mixer);
     };
-    // A source at 90 degrees plays at full level in the near ear and at the floor in the far
-    // one. Ambience keeps miniaudio's 0.2 floor.
+    // A source at 90 degrees plays at full level in the near ear and at the HRTF far-ear
+    // level in the other. Ambience shares the same HRTF panner.
     const auto side = energy({6, 0, 0});
-    CHECK(side[0] / side[1] == doctest::Approx(.5).epsilon(.02));
+    CHECK(side[0] / side[1] == doctest::Approx(.6).epsilon(.02));
     const auto ambient = energy({6, 0, 0}, av::audio::VoiceGroup::ambience);
-    CHECK(ambient[0] / ambient[1] == doctest::Approx(.2).epsilon(.02));
+    CHECK(ambient[0] / ambient[1] == doctest::Approx(.6).epsilon(.02));
     const auto front = energy({0, 0, -6});
     const auto behind = energy({0, 0, 6});
-    CHECK(front[0] == doctest::Approx(front[1]));
-    CHECK(behind[0] == doctest::Approx(front[0]));
-    CHECK(behind[1] == doctest::Approx(front[1]));
+    CHECK(front[0] == doctest::Approx(front[1]).epsilon(.02));
+    CHECK(behind[0] == doctest::Approx(front[0]).epsilon(.02));
+    CHECK(behind[1] == doctest::Approx(front[1]).epsilon(.02));
     fs::remove(path);
 
     if (!have_upstream()) return;
@@ -1684,7 +1684,7 @@ TEST_CASE("Audio bus limiter passes quiet mixes and keeps loud mixes under full 
     fs::remove(path);
 }
 
-TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and elevation while preserving 1P and UI")
+TEST_CASE("Always-on HRTF spatializes world sounds with ITD, ILD, front/back and elevation while preserving 1P and UI")
 {
     const auto path = test::root / "build/validation/hrtf-test.wav";
     fs::create_directories(path.parent_path());
@@ -1698,10 +1698,9 @@ TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and
     }
     REQUIRE(av::audio::write_wave(path, signal));
 
-    const auto render_pos = [&](bool hrtf, glm::vec3 pos,
+    const auto render_pos = [&](glm::vec3 pos,
                                 std::optional<av::audio::VoiceGroup> group = {}) {
         Mixer mixer;
-        mixer.hrtf(hrtf);
         mixer.listener({}, {0, 0, -1});
         if (group) {
             REQUIRE(mixer.play(path, 1, 1, std::nullopt, *group));
@@ -1731,11 +1730,13 @@ TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and
         return S{e_l, e_r, hf, peak_l, peak_r};
     };
 
-    // HRTF ON: right source has right ear louder and arriving earlier (ITD + ILD).
-    const auto right = stats(render_pos(true, {6, 0, 0}));
+    const auto unpositioned = stats(render_pos({}, av::audio::VoiceGroup::general));
+
+    // Right source has right ear louder and arriving earlier (ITD + ILD).
+    const auto right = stats(render_pos({6, 0, 0}));
     CHECK(right.e_r > right.e_l);
     CHECK(right.peak_r < right.peak_l);
-    const auto attack = render_pos(true, {6, 0, 0});
+    const auto attack = render_pos({6, 0, 0});
     const auto onset = [&](std::size_t ear) {
         while (ear < attack.size() && std::abs(attack[ear]) < .001f) ear += 2;
         return ear / 2;
@@ -1743,33 +1744,75 @@ TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and
     REQUIRE(onset(0) < attack.size() / 2);
     CHECK(onset(0) >= onset(1) + 30);
 
-    // HRTF ON: left source has left ear louder and arriving earlier.
-    const auto left = stats(render_pos(true, {-6, 0, 0}));
+    // Left source has left ear louder and arriving earlier.
+    const auto left = stats(render_pos({-6, 0, 0}));
     CHECK(left.e_l > left.e_r);
     CHECK(left.peak_l < left.peak_r);
 
-    // HRTF ON: front is brighter (more HF) than behind; above is brighter than below.
-    const auto front = stats(render_pos(true, {0, 0, -6}));
-    const auto back = stats(render_pos(true, {0, 0, 6}));
+    // Front is brighter (more HF) than behind; above is brighter than below.
+    const auto front = stats(render_pos({0, 0, -6}));
+    const auto back = stats(render_pos({0, 0, 6}));
     CHECK(front.hf > back.hf);
-    const auto above = stats(render_pos(true, {0, 6, -1}));
-    const auto below = stats(render_pos(true, {0, -6, -1}));
+    const auto above = stats(render_pos({0, 6, -1}));
+    const auto below = stats(render_pos({0, -6, -1}));
     CHECK(above.hf > below.hf);
 
-    // Stereo fallback (HRTF OFF): front and back are identical, no ITD.
-    const auto fb_off_front = stats(render_pos(false, {0, 0, -6}));
-    const auto fb_off_back = stats(render_pos(false, {0, 0, 6}));
-    CHECK(fb_off_front.hf == doctest::Approx(fb_off_back.hf));
+    // Always-on HRTF keeps front sources at full level and rear sources open (not muffled).
+    CHECK(front.e_l + front.e_r >= (unpositioned.e_l + unpositioned.e_r) * .95);
+    CHECK(front.hf >= unpositioned.hf * .95);
+    CHECK(back.hf > unpositioned.hf * .72);
 
-    // 1P and UI voices are preserved identically with HRTF ON vs OFF.
-    const auto local_off = render_pos(false, {}, av::audio::VoiceGroup::local_player);
-    const auto local_on = render_pos(true, {}, av::audio::VoiceGroup::local_player);
-    CHECK(stats(local_off).e_l == doctest::Approx(stats(local_on).e_l));
-    CHECK(stats(local_off).e_r == doctest::Approx(stats(local_on).e_r));
-    const auto ui_off = render_pos(false, {}, av::audio::VoiceGroup::feedback);
-    const auto ui_on = render_pos(true, {}, av::audio::VoiceGroup::feedback);
-    CHECK(stats(ui_off).e_l == doctest::Approx(stats(ui_on).e_l));
+    // 1P and UI voices bypass the HRTF and stay centered in both ears.
+    const auto local = stats(render_pos({}, av::audio::VoiceGroup::local_player));
+    CHECK(local.e_l == doctest::Approx(local.e_r));
+    const auto ui = stats(render_pos({}, av::audio::VoiceGroup::feedback));
+    CHECK(ui.e_l == doctest::Approx(ui.e_r));
+    CHECK(local.hf / local.e_l == doctest::Approx(ui.hf / ui.e_l).epsilon(.001));
     fs::remove(path);
+}
+
+TEST_CASE("Enemy gunfire at ten meters matches local fire power and keeps its highs")
+{
+    if (!have_upstream()) return;
+    using av::audio::Cue;
+    const auto render = [&](bool enemy, std::vector<float>& out) {
+        out.assign(Mixer::sample_rate * Mixer::channels / 2, 0.f);
+        av::audio::Bank bank(test::root);
+        Mixer mixer;
+        mixer.listener({}, {0, 0, -1});
+        if (enemy) {
+            const glm::vec3 source{10, 0, 0};
+            const auto mix = bank.spatial_mix(Cue::enemy, {}, source, false, "vandal");
+            REQUIRE(bank.play(mixer, Cue::enemy, "vandal", {}, 1, source, mix));
+        } else {
+            REQUIRE(bank.play(mixer, Cue::fire, "vandal", "default"));
+        }
+        REQUIRE(mixer.render(out));
+    };
+    const auto energy = [](const std::vector<float>& out, bool high) {
+        double sum = 0;
+        float previous = 0;
+        for (float sample : out) {
+            const float value = high ? sample - previous : sample;
+            previous = sample;
+            sum += double(value) * double(value);
+        }
+        return sum;
+    };
+    std::vector<float> local;
+    std::vector<float> enemy;
+    render(false, local);
+    render(true, enemy);
+    const auto local_energy = energy(local, false);
+    const auto enemy_energy = energy(enemy, false);
+    const auto local_high = energy(local, true);
+    const auto enemy_high = energy(enemy, true);
+    REQUIRE(local_energy > 0);
+    REQUIRE(local_high > 0);
+    // At 10 m enemy fire carries about the same total power as 1P fire and most of its highs.
+    CHECK(enemy_energy > local_energy * .8);
+    CHECK(enemy_energy < local_energy * 1.3);
+    CHECK(enemy_high > local_high * .65);
 }
 
 TEST_CASE("Reload debounces reconciliation jitter")
