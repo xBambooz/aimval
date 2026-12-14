@@ -52,9 +52,9 @@ sim::ViewAngles look(sim::Vec3 delta)
 
 bool duel_bot_rank(std::string_view rank)
 {
-    constexpr std::array<std::string_view, 9> ranks{
+    constexpr std::array<std::string_view, 14> ranks{
         "iron", "bronze", "silver", "gold", "platinum", "diamond", "ascendant", "immortal",
-        "radiant"};
+        "radiant", "nrg-ethan", "nrg-mada", "nrg-skuba", "nrg-eeiu", "nrg-zekken"};
     return std::ranges::find(ranks, rank) != ranks.end();
 }
 
@@ -85,6 +85,7 @@ BotProfile BotProfile::load(const std::filesystem::path& path, std::string_view 
             read_knob(tuning, "shotIntervalSeconds", 10),
             read_knob(tuning, "burstRecoverySeconds", 10)};
     profile.smokes = SmokeTable::load(path.parent_path().parent_path() / "rulesets/smokes.json");
+    profile.defenderHold = read_knob_or(r, "defenderHoldSeconds", profile.defenderHold, 10);
     profile.headshotBenchmark = read_knob(r, "headshotBenchmark", 1);
     profile.headAimChance = read_knob(r, "headAimChance", 1);
     profile.tapShare = read_knob(r, "tapBulletShare", 1);
