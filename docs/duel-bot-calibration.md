@@ -42,3 +42,18 @@ The previous controller used the live remote pose every tick once the first flic
 - No direct damage or hit probability multiplier is based on the player's inputs; actual movement, aim and the existing shot simulation decide outcomes.
 
 New deterministic tests exercise the observation delay, reversal, clear/reacquisition, rank ordering and bounded angular correction. Native verification still needs paired seeded scenarios (stationary, wide swing, short micro-peek, repeated A/D reversal, crouch transition), reporting hit rate, first damage time and survival by rank, distance and latency. Compare identical weapon/cover/seeds; do not promise movement always wins. Validate that higher ranks still punish predictable repetitions and that timing is not excessively exploitable. Rank labels now survive the lobby connection and local preview; all nine strings and both killfeed participant sides have formatting tests.
+
+## Pro-inspired profiles and duel scoreboard (2026-12-14)
+NRG's current roster is confirmed by https://www.vlr.gg/team/1034/nrg/ and https://valorantesports.com/en-US/teams/nrg. The five custom selections preserve the nine regular rank IDs; no drill rank indices change. Pro stats come from [2026 Americas Stage 2](https://www.vlr.gg/event/stats/2977/) except eeiu, whose larger [Stage 1](https://www.vlr.gg/event/stats/2860/) sample is preferred over his 56-round Stage 2 sample. Earlier team affiliations are recorded in each profile.
+
+| Player | Rounds | HS% | ACS | K:D | FK/round | FD/round |
+|---|---:|---:|---:|---:|---:|---:|
+| Ethan | 454 | 24 | 185 | .94 | .08 | .09 |
+| mada | 454 | 26 | 212 | 1.05 | .17 | .16 |
+| skuba | 454 | 29 | 186 | 1.08 | .05 | .05 |
+| eeiu | 360 | 27 | 182 | .93 | .08 | .04 |
+| zekken | 486 | 25 | 213 | 1.03 | .11 | .12 |
+
+All-weapon tournament stats reflect roles and team circumstances; they do not measure duel-specific timing, burst lengths, crouching or raw reaction. The five profiles are independent Radiant-derived approximations: higher opening engagement rates motivate shorter defender holds for mada/zekken, lower opening rates motivate more patient skuba/eeiu settings. Shot mixes, turn rates, tracking lag and crouches are hypotheses, not observed personal signatures. Validate by manually annotating licensed/accessible POV replay frames and reporting sample sizes before claiming player fidelity. No ranked-account data verified. The UI marks these as inspired and uses an NRG text identifier; official logo integration remains pending asset verification.
+
+Private/solo duel TAB scoreboard shares the existing arena HUD and shows completed server-confirmed kills, deaths, HS share, streak and own RTT. It excludes skipped/abandoned rounds, counts elimination trades for both seats and avoids duplicate results. The scoreboard shows authoritative match score independently of kills; opponent RTT is not transmitted and is shown as unavailable. Arena watch controls remain arena-only. Native validation: check human/solo/local duels on all maps, timeout/trade/skip, reconnect, map transitions, TAB/escape and buy menu, existing arena watch functionality, and both Rml and ImGui bot selectors.
