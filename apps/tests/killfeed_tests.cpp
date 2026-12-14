@@ -101,3 +101,19 @@ TEST_CASE("Killfeed wallbang needs a hole on the line before the victim")
     const std::vector<killfeed::Point> behind_shooter{{-2.f, 1.5f, 0.f}};
     CHECK_FALSE(killfeed::through_wall(origin, victim, behind_shooter));
 }
+
+TEST_CASE("Duel killfeed formats all bot rank labels without trusting unknown ranks")
+{
+    constexpr std::array<std::string_view, 9> ranks{"iron", "bronze", "silver", "gold",
+        "platinum", "diamond", "ascendant", "immortal", "radiant"};
+    constexpr std::array<std::string_view, 9> names{"Iron Bot", "Bronze Bot", "Silver Bot",
+        "Gold Bot", "Platinum Bot", "Diamond Bot", "Ascendant Bot", "Immortal Bot", "Radiant Bot"};
+    for (std::size_t i = 0; i < ranks.size(); ++i) CHECK(killfeed::duel_bot_name(ranks[i]) == names[i]);
+    CHECK(killfeed::duel_bot_name("") == "Bot");
+    CHECK(killfeed::duel_bot_name("unknown") == "Bot");
+    auto e = entry(0);
+    e.victim_name = killfeed::duel_bot_name("immortal");
+    CHECK(killfeed::row_at(e, .1).victim_name == "Immortal Bot");
+    std::swap(e.killer_name, e.victim_name);
+    CHECK(killfeed::row_at(e, .1).killer_name == "Immortal Bot");
+}
