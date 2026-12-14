@@ -28,6 +28,8 @@ namespace av { class D3D11Renderer; }
 
 namespace aimval {
 
+class QuickHostSession;
+
 enum class Screen { drills, settings, collection, agent_picker, creator, pause, results,
                     playing, loading, connecting, online, online_hud, duel_setups, duel_lobby,
                     servers, combat_report, match_overlay, buy_menu, duel_summary };
@@ -220,7 +222,17 @@ public:
     bool duel_lobby_chat(const std::string& text);
     LobbyChat duel_chat;
     void refresh_party();
+    void refresh_duel_panel();
     void copy_match_code(bool invite = false);
+    std::unique_ptr<QuickHostSession> quick_host;
+    static bool quick_host_enabled();
+    void start_quick_host();
+    void start_quick_join(const std::string& invite);
+    void cancel_quick_host();
+    void copy_quick_invite();
+    [[nodiscard]] bool quick_host_active() const;
+    [[nodiscard]] std::string quick_host_status() const;
+    [[nodiscard]] bool quick_host_has_invite() const;
     bool connecting{};
     bool party_busy{};
     // Destination of the loading screen; empty means the selected drill or room request.
@@ -249,7 +261,6 @@ private:
     void poll_account();
     void cancel_login();
     void server_back();
-    void refresh_duel_panel();
     MenuAction launch_panel_duel(bool solo);
     void duel_lobby_settings(nlohmann::json changes);
     void duel_lobby_timing(std::string_view freeze, std::string_view limit);
@@ -311,6 +322,7 @@ private:
     std::vector<std::pair<std::string, std::vector<std::string>>> duel_weapon_tiers_;
     bool duel_list_failed_{}, duel_refresh_pending_{}, duel_return_to_drills_{};
     std::string duel_panel_code_;
+    bool duel_quick_relay_only_{true};
     std::string error_;
     DrillResult result_;
     CombatReport combat_report_;

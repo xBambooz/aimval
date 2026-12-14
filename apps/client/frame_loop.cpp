@@ -1994,6 +1994,33 @@ nlohmann::json run(Options options, const Settings& settings,
                                                std::move(command), options.online.lobby);
                 }
             }
+            if (menus->quick_host) {
+                const auto before_status = menus->quick_host->status_text();
+                const auto had_invite = menus->quick_host_has_invite();
+                menus->quick_host->poll();
+                if (menus->quick_host->state() == QuickHostSession::State::failed) {
+                    menus->error(menus->quick_host->error());
+                    menus->cancel_quick_host();
+                } else if (menus->quick_host->ready_to_connect() && !connecting.valid()) {
+                    auto conn = menus->quick_host->take_connection();
+                    menus->duel_opponent_color = menus->quick_host->opponent_color();
+                    menus->room_request = {conn.code, conn.map, conn.mode, {}, conn.weapon, {}, {},
+                                           menus->quick_host->opponent_name()};
+                    menus->quick_host.reset();
+                    menus->connecting = true;
+                    menus->connecting_map = conn.map;
+                    menus->loading_step = 0;
+                    menus->loading_fill = -1;
+                    menus->error({});
+                    menus->draw_connecting(renderer);
+                    connect_started = av::monotonic_ns();
+                    connecting = std::async(std::launch::async,
+                        [c = std::move(conn)]() mutable { return std::move(c); });
+                } else if (menus->quick_host->status_text() != before_status ||
+                           menus->quick_host_has_invite() != had_invite) {
+                    if (menus->using_rml()) menus->refresh_duel_panel();
+                }
+            }
             if (action == MenuAction::connect && !connecting.valid()) {
                 menus->connecting = true;
                 menus->connecting_map = menus->room_request.map;
@@ -2018,7 +2045,7 @@ nlohmann::json run(Options options, const Settings& settings,
                                       std::future_status::ready) {
                 try {
                     auto connection = connecting.get();
-                    if (!connection.token.expires || connection.local) {
+                    if (!connection.token.expires || connection.local || connection.quick_peer) {
                         const std::wstring map_id(connection.map.begin(), connection.map.end());
                         const auto pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
                         stop_render_thread();
@@ -2087,7 +2114,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         warm_weapon_audio();
                         (void)audio->start_ambience(connection.map);
                         // A cold map can outlast the short join token.
-                        if (!connection.local) {
+                        if (!connection.local && !connection.quick_peer) {
                             connecting = std::async(std::launch::async, renew_room_token, root,
                                                     std::move(connection), options.online.lobby);
                             continue;
