@@ -142,7 +142,6 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.scroll_cycle = true;
     settings.volume = 0;
     settings.announcer_volume = .35f;
-    settings.hrtf = true;
     settings.rank = 8;
     settings.duel_map = "random";
     settings.duel_weapon = "random-Mid";
@@ -177,7 +176,6 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.scroll_cycle);
     CHECK(loaded.volume == 0);
     CHECK(loaded.announcer_volume == doctest::Approx(.35f));
-    CHECK(loaded.hrtf);
     CHECK(loaded.rank == 8);
     CHECK(loaded.duel_map == "random");
     CHECK(loaded.duel_weapon == "random-Mid");
@@ -202,6 +200,32 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(damaged.movement_ruleset == defaults.movement_ruleset);
     CHECK(damaged.enemy_highlight == defaults.enemy_highlight);
     CHECK(damaged.binds == defaults.binds);
+}
+
+TEST_CASE("Retired hrtf setting still loads old files and is dropped on save")
+{
+    const auto path = fs::path(AV_TEST_SCRATCH) / "menu-settings/legacy-hrtf.json";
+    fs::create_directories(path.parent_path());
+    PlayerSettings defaults;
+    defaults.binds = {{"jump", {32}}};
+    for (const bool enabled : {false, true}) {
+        std::ofstream(path)
+            << R"({"sensitivity":0.5,"volume":0.75,"hrtf":)" << (enabled ? "true" : "false")
+            << R"(,"binds":{"jump":[70]}})";
+        const auto loaded = load_player_settings(path, defaults);
+        CHECK(loaded.sensitivity == doctest::Approx(.5));
+        CHECK(loaded.volume == doctest::Approx(.75));
+        REQUIRE(loaded.binds.contains("jump"));
+        REQUIRE(loaded.binds.at("jump").is_array());
+        CHECK(loaded.binds.at("jump").at(0) == 70);
+        save_player_settings(path, loaded);
+        std::ifstream saved(path);
+        const std::string text((std::istreambuf_iterator<char>(saved)),
+                               std::istreambuf_iterator<char>());
+        CHECK(text.find("\"hrtf\"") == std::string::npos);
+        CHECK(text.find("\"sensitivity\"") != std::string::npos);
+        CHECK(text.find("\"jump\"") != std::string::npos);
+    }
 }
 
 TEST_CASE("Scroll jump modes and weapon cycling split the wheel directions")
