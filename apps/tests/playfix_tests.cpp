@@ -1961,7 +1961,7 @@ TEST_CASE("DrillSession head_wall_lines come from RouteSession planner grid acro
 {
     PlayerSettings player;
     player.binds = av::read_json(source / "data/input/default-binds.json");
-    player.easy_angle_aids = {false, false, true, false};
+    player.easy_angle_aids = {true, false, true, false};
 
     DrillFile syn;
     syn.source = "synthetic-s41-easy.json";
