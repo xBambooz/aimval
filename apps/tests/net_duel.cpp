@@ -197,7 +197,8 @@ TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch h
                            "ascendant", "immortal", "radiant"};
     int spray = 100;
     double strafe = 0;
-    double crouch = 0;
+    double crouch = 1;
+    double benchmark = 0, deadzone = 0;
     double crouchHold = 10;
     double strafeTime = 0;
     for (const auto rank : ranks) {
@@ -205,7 +206,13 @@ TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch h
         const auto profile = BotProfile::load(profiles, rank);
         CHECK(profile.spray <= spray);
         CHECK(profile.strafe >= strafe);
-        CHECK(profile.crouch >= crouch);
+        CHECK(profile.crouch <= crouch);
+        CHECK(profile.headshotBenchmark > benchmark);
+        CHECK(profile.deadzoneChance >= deadzone);
+        benchmark = profile.headshotBenchmark;
+        deadzone = profile.deadzoneChance;
+        CHECK(profile.firing_group(15, 0, 0) == 1);
+        CHECK(profile.firing_group(15, 0.999, 0.999) >= 5);
         CHECK(profile.crouchHold.mean <= crouchHold);
         CHECK(profile.strafeTime.mean >= strafeTime);
         spray = profile.spray;
@@ -214,9 +221,10 @@ TEST_CASE("Duel bot rank profile lengthens low-rank sprays and shortens crouch h
         crouchHold = profile.crouchHold.mean;
         strafeTime = profile.strafeTime.mean;
     }
-    CHECK(spray == 3);
+    CHECK(spray == 6);
     CHECK(strafe == 0.9);
-    CHECK(crouch == 0.36);
+    CHECK(crouch == 0.22);
+    CHECK(deadzone == 0.45);
 }
 
 TEST_CASE("Duel bot walks a wide peek around a wall and fires")
@@ -316,7 +324,7 @@ TEST_CASE("Duel bot walks a wide peek around a wall and fires")
     CHECK(shots > 0);
 }
 
-TEST_CASE("Duel bot holds the spawn when no peek has line of sight")
+TEST_CASE("Duel bot searches locally when no peek has line of sight without blind firing")
 {
     const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
     const std::vector<sim::Triangle> collisionTriangles{
@@ -402,7 +410,8 @@ TEST_CASE("Duel bot holds the spawn when no peek has line of sight")
         }
         if (duel && duel->phase == DuelPhase::complete) break;
     }
-    CHECK(maxDistance < 0.9);
+    CHECK(maxDistance > 0.9);
+    CHECK(maxDistance < 3.5);
     CHECK(shots == 0);
 }
 
@@ -798,6 +807,107 @@ TEST_CASE("Duelists blocked at contact do not drift or rubber band")
     CHECK(toward.minGap <= 0.9);
     CHECK(away.minGap > 3.0);
     CHECK(toward.maxCorrection <= away.maxCorrection + 0.15);
+}
+
+TEST_CASE("Ranked bot firing groups favor taps at range and varied bursts")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto iron = BotProfile::load(path, "iron");
+    const auto radiant = BotProfile::load(path, "radiant");
+    auto measure = [](const BotProfile& p, double distance) {
+        std::array<int, 3> counts{};
+        for (int i = 0; i < 1000; ++i) {
+            const int n = p.firing_group(distance, (i + 0.5) / 1000, 0.5);
+            ++counts[n == 1 ? 0 : n <= 4 ? 1 : 2];
+        }
+        return counts;
+    };
+    const auto close = measure(radiant, 5), far = measure(radiant, 30);
+    CHECK(far[0] > close[0]);
+    CHECK(far[2] < close[2]);
+    CHECK(close[0] > 0);
+    CHECK(close[1] > 0);
+    CHECK(close[2] > 0);
+    CHECK(radiant.crouch < iron.crouch);
+    CHECK(radiant.movingShotChance < iron.movingShotChance);
+}
+
+TEST_CASE("Duel bot visual track responds to swings and reversals with finite lag")
+{
+    BotVisualTrack track;
+    constexpr Tick start = 1000;
+    // A continuous wide swing, then a reversal. Samples are visible observations.
+    for (Tick i = 0; i <= 24; ++i) {
+        const double x = i <= 12 ? double(i) * .04 : double(24 - i) * .04;
+        track.observe({start + i, {x, 0, -5}, {x, 1.6, -5},
+                       {i <= 12 ? 5.0 : -5.0, 0, 0}});
+        if (i == 12) {
+            const auto slow = track.perceived(start + i, 10, 0);
+            const auto fast = track.perceived(start + i, 4, 0);
+            CHECK(slow.feet.x < fast.feet.x);
+            CHECK(fast.feet.x < x);
+        }
+        if (i == 15) {
+            const auto stale = track.perceived(start + i, 8, 0.1);
+            CHECK(stale.velocity.x > 0);
+            CHECK(stale.feet.x > .28);
+            CHECK(stale.feet.x < .50);
+        }
+        if (i == 24) CHECK(track.perceived(start + i, 4, 0).velocity.x < 0);
+    }
+    track.clear();
+    CHECK(track.empty());
+    track.observe({start + 40, {-2, 0, -5}, {-2, 1.2, -5}, {}});
+    CHECK(track.perceived(start + 40, 10, .04).eye.y == doctest::Approx(1.2));
+    CHECK(track.perceived(start + 40, 10, .04).feet.x == doctest::Approx(-2));
+}
+
+TEST_CASE("Duel bot tracking turns are bounded and use shortest wrapped yaw")
+{
+    constexpr auto pi = std::numbers::pi;
+    const auto corrected = bot_track_toward({0, 0}, {1, 1}, .1);
+    CHECK(std::hypot(corrected.yaw, corrected.pitch) == doctest::Approx(.1));
+    const auto wrapped = bot_track_toward({pi - .01, 0}, {-pi + .01, 0}, .005);
+    CHECK(wrapped.yaw > pi - .01);
+    CHECK(wrapped.yaw < pi);
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto iron = BotProfile::load(path, "iron");
+    const auto radiant = BotProfile::load(path, "radiant");
+    CHECK(iron.visualLagSeconds > radiant.visualLagSeconds);
+    CHECK(iron.trackingTurnDegreesPerSecond < radiant.trackingTurnDegreesPerSecond);
+    CHECK(radiant.visualLagSeconds > 0);
+}
+
+TEST_CASE("NRG inspired duel profiles load as distinct selectable bot ids")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto ethan = BotProfile::load(path, "nrg-ethan");
+    const auto mada = BotProfile::load(path, "nrg-mada");
+    const auto skuba = BotProfile::load(path, "nrg-skuba");
+    const auto eeiu = BotProfile::load(path, "nrg-eeiu");
+    const auto zekken = BotProfile::load(path, "nrg-zekken");
+    CHECK(doctest::Approx(.24) == ethan.headshotBenchmark);
+    CHECK(doctest::Approx(.22) == mada.headshotBenchmark);
+    CHECK(doctest::Approx(.23) == skuba.headshotBenchmark);
+    CHECK(doctest::Approx(.27) == eeiu.headshotBenchmark);
+    CHECK(doctest::Approx(.20) == zekken.headshotBenchmark);
+    CHECK(mada.defenderHold < skuba.defenderHold);
+    CHECK(zekken.strafe > ethan.strafe);
+    CHECK(skuba.tapShare > mada.tapShare);
+    CHECK_FALSE(duel_bot_rank("nrg-unknown"));
+}
+
+TEST_CASE("Duel bot shot verification allows finite corrections without perfect tracking")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto skuba = BotProfile::load(path, "nrg-skuba");
+    const auto zekken = BotProfile::load(path, "nrg-zekken");
+    CHECK(skuba.verificationSeconds > zekken.verificationSeconds);
+    CHECK(skuba.verified_shot(.3, 0, 8));
+    CHECK_FALSE(skuba.verified_shot(.5, 0, 30));
+    CHECK(skuba.verified_shot(10, skuba.verificationSeconds, 30));
+    CHECK(zekken.verified_shot(.5, 0, 30));
+    CHECK_FALSE(zekken.verified_shot(10, 0, 30));
 }
 
 namespace {

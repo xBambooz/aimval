@@ -1,6 +1,5 @@
 #include "drill_draw.hpp"
 #include "av/core/log.hpp"
-#include "../installer_common/theme.hpp"
 
 #include <charconv>
 #include "av/render/scene_target.hpp"
@@ -884,8 +883,8 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
                      const DrillBlind& blind, std::span<const DrillHitBurst> bursts, unsigned anisotropy,
                      bool ssao, bool map_shadows_bound,
                      std::span<const DrillBloodImpact> blood_impacts,
-                     std::uint64_t effects_epoch, std::span<const HeadWallLine> head_wall_lines,
-                     double player_floor, std::span<const CloudburstVisual> clouds,
+                     std::uint64_t effects_epoch, std::span<const HeadWallLine> /*head_wall_lines*/,
+                     double /*player_floor*/, std::span<const CloudburstVisual> clouds,
                      std::span<const av::sim::IsoOrb> iso_orbs,
                      double agent_seconds, std::span<const RopeVisual> ropes)
 {
@@ -1009,45 +1008,6 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
 
     mesh_.clear();
     const Vec3 eye{camera.eye[0], camera.eye[1], camera.eye[2]};
-    if (!head_wall_lines.empty()) {
-        namespace theme = av::installer::theme;
-        constexpr auto rgb = theme::platinum;
-        const Vec3 cyan = Vec3{GetRValue(rgb), GetGValue(rgb), GetBValue(rgb)} / 255.0;
-        const auto raw = av::map_forward(camera.yaw, camera.pitch);
-        const Vec3 forward{raw[0], raw[1], raw[2]};
-        const double tan_y = std::tan(camera.fov_16_9 * std::numbers::pi / 360) * 9 / 16;
-        const auto ribbon = [&](const HeadWallLine& line, Vec3 color_start, Vec3 color_end,
-                                float opacity, const Vec3& side, double pixels) {
-            const auto half = [&](const Vec3& point) {
-                return side * (std::max(.1, glm::dot(point - eye, forward)) * tan_y * pixels / 1080);
-            };
-            const auto u = half(line.start), v = half(line.end);
-            const auto a = line.start - u, b = line.start + u, c = line.end - v, d = line.end + v;
-            vertex(a, color_start, opacity);
-            vertex(b, color_start, opacity);
-            vertex(c, color_end, opacity);
-            vertex(c, color_end, opacity);
-            vertex(b, color_start, opacity);
-            vertex(d, color_end, opacity);
-        };
-        // app/site/next/js/OkAdunfX.js:540 at 91eb5be.
-        constexpr double cell = 32;
-        constexpr double reach = 48 + cell * .71;
-        for (const auto& line : head_wall_lines) {
-            const double mx = (line.start.x + line.end.x) * .5;
-            const double mz = (line.start.z + line.end.z) * .5;
-            const double cx = (std::floor(mx / cell) + .5) * cell;
-            const double cz = (std::floor(mz / cell) + .5) * cell;
-            if (std::hypot(cx - eye.x, cz - eye.z) > reach) continue;
-            const auto delta = glm::cross(line.end - line.start, eye - line.start);
-            if (glm::dot(delta, delta) < 1e-10) continue;
-            const auto side = glm::normalize(delta);
-            const double b_start = std::abs(line.floorStart - player_floor) <= 1.2 ? 1 : .4;
-            const double b_end = std::abs(line.floorEnd - player_floor) <= 1.2 ? 1 : .4;
-            ribbon(line, {}, {}, .45f, side, 5);
-            ribbon(line, cyan * b_start, cyan * b_end, .95f, side, 2.5);
-        }
-    }
     tracer_mesh_.clear();
     const auto tracer_vertex = [&](const Vec3& p, const Vec3& color, float alpha) {
         tracer_mesh_.push_back({{float(p.x), float(p.y), float(p.z)},

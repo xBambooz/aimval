@@ -4,6 +4,7 @@
 #include "drill_session.hpp"
 #include "duel_announcer.hpp"
 #include "killfeed.hpp"
+#include "duel_scoreboard.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/duels.hpp"
@@ -33,6 +34,7 @@ struct RoomConnection {
     bool bot{};
     std::wstring lobby;
     std::shared_ptr<QuickPeer> quick_peer;
+    std::string bot_rank;
 };
 
 class QuickPeer {
@@ -177,7 +179,8 @@ public:
     [[nodiscard]] std::optional<av::net::DuelState> duel_state() const { return client_.latest().duel; }
     [[nodiscard]] std::string opponent_label() const
     {
-        return !opponent_name_.empty() ? opponent_name_ : connection_.bot ? "Bot" : std::string{};
+        if (connection_.bot || connection_.local) return killfeed::duel_bot_name(connection_.bot_rank);
+        return opponent_name_;
     }
     [[nodiscard]] const std::string& weapon() const { return loadout_.weapon().id; }
     [[nodiscard]] std::string_view start_weapon() const { return loadout_.start_weapon(); }
@@ -187,6 +190,8 @@ public:
     [[nodiscard]] double weapon_reload_seconds(std::string_view id) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
     void set_own_name(std::string name) { own_name_ = std::move(name); }
+    [[nodiscard]] std::string own_label() const { return own_name_.empty() ? "Player" : own_name_; }
+    [[nodiscard]] auto duel_scoreboard() const { return duel_scoreboard_stats(scoreboard_results_); }
     struct ReplicatedAbilityState {
         av::sim::AbilityState state{};
         av::sim::AbilityView view{};
@@ -402,6 +407,7 @@ private:
     std::future<std::vector<std::uint32_t>> history_write_;
     std::chrono::steady_clock::time_point next_history_write_{};
     std::map<std::uint32_t, av::sim::DuelSceneRecord> scene_results_;
+    std::map<std::uint32_t, av::net::DuelResult> scoreboard_results_;
     std::set<std::uint32_t> pending_history_;
     std::string session_;
     std::optional<av::sim::DuelSessionSummary> summary_;
