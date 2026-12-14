@@ -829,3 +829,49 @@ TEST_CASE("Ranked bot firing groups favor taps at range and varied bursts")
     CHECK(radiant.crouch < iron.crouch);
     CHECK(radiant.movingShotChance < iron.movingShotChance);
 }
+
+TEST_CASE("Duel bot visual track responds to swings and reversals with finite lag")
+{
+    BotVisualTrack track;
+    constexpr Tick start = 1000;
+    // A continuous wide swing, then a reversal. Samples are visible observations.
+    for (Tick i = 0; i <= 24; ++i) {
+        const double x = i <= 12 ? double(i) * .04 : double(24 - i) * .04;
+        track.observe({start + i, {x, 0, -5}, {x, 1.6, -5},
+                       {i <= 12 ? 5.0 : -5.0, 0, 0}});
+        if (i == 12) {
+            const auto slow = track.perceived(start + i, 10, 0);
+            const auto fast = track.perceived(start + i, 4, 0);
+            CHECK(slow.feet.x < fast.feet.x);
+            CHECK(fast.feet.x < x);
+        }
+        if (i == 15) {
+            const auto stale = track.perceived(start + i, 8, 0.1);
+            CHECK(stale.velocity.x > 0);
+            CHECK(stale.feet.x > .28);
+            CHECK(stale.feet.x < .50);
+        }
+        if (i == 24) CHECK(track.perceived(start + i, 4, 0).velocity.x < 0);
+    }
+    track.clear();
+    CHECK(track.empty());
+    track.observe({start + 40, {-2, 0, -5}, {-2, 1.2, -5}, {}});
+    CHECK(track.perceived(start + 40, 10, .04).eye.y == doctest::Approx(1.2));
+    CHECK(track.perceived(start + 40, 10, .04).feet.x == doctest::Approx(-2));
+}
+
+TEST_CASE("Duel bot tracking turns are bounded and use shortest wrapped yaw")
+{
+    constexpr auto pi = std::numbers::pi;
+    const auto corrected = bot_track_toward({0, 0}, {1, 1}, .1);
+    CHECK(std::hypot(corrected.yaw, corrected.pitch) == doctest::Approx(.1));
+    const auto wrapped = bot_track_toward({pi - .01, 0}, {-pi + .01, 0}, .005);
+    CHECK(wrapped.yaw > pi - .01);
+    CHECK(wrapped.yaw < pi);
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto iron = BotProfile::load(path, "iron");
+    const auto radiant = BotProfile::load(path, "radiant");
+    CHECK(iron.visualLagSeconds > radiant.visualLagSeconds);
+    CHECK(iron.trackingTurnDegreesPerSecond < radiant.trackingTurnDegreesPerSecond);
+    CHECK(radiant.visualLagSeconds > 0);
+}
