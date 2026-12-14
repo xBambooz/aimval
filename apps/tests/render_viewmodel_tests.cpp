@@ -1245,6 +1245,10 @@ TEST_CASE("collection sights route by skin and gun like upstream")
     const auto primordium = route("viewmodel", "primordium-vandal-cobalt", "", true);
     CHECK(primordium.device == Device::primordium);
     CHECK(primordium.variant == "cobalt");
+    CHECK(primordium.reticle_texture == "aim-viewmodel/primordium-reflex-reticle.png");
+    CHECK(primordium.fire_texture == "aim-viewmodel/primordium-reflex-fire.png");
+    CHECK(primordium.smoke_texture == "aim-viewmodel/primordium-reflex-smoke.png");
+    CHECK(primordium.flow_texture == "aim-viewmodel/primordium-reflex-flow.png");
     CHECK(route("viewmodel", "primordium-vandal", "", true).variant == "base");
 
     // Unsighted guns and melee carry no device.
@@ -1266,6 +1270,37 @@ TEST_CASE("collection sights route by skin and gun like upstream")
     CHECK_FALSE(route("ares", "", "ares.gun.png", true).reticle);
     CHECK(route("viewmodel", "rgx-vandal-yellow", "rgx-vandal-yellow-fmodel-color.png", false)
               .reticle);
+}
+
+TEST_CASE("Primordium Vandal and shared Vandals expose inspect and Primordium sight textures")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto primordium_pack = root / "content/viewmodels/primordium-vandal.pack";
+    const auto champions_pack = root / "content/viewmodels/champions-vandal.pack";
+    const auto mvp_pack = root / "content/viewmodels/champions-vandal-mvp.pack";
+    if (!std::filesystem::is_regular_file(primordium_pack) ||
+        !std::filesystem::is_regular_file(mvp_pack)) {
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                 D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        return;
+    }
+    av::Viewmodel primordium(device.Get(), primordium_pack, root, "primordium-vandal");
+    CHECK(primordium.has_inspect());
+    if (std::filesystem::is_regular_file(champions_pack)) {
+        av::Viewmodel champions(device.Get(), champions_pack, root, "champions-vandal");
+        CHECK(champions.has_inspect());
+    }
+    av::ViewmodelInput input;
+    input.ads = 1.f;
+    input.seconds = .4f;
+    primordium.prepare(input);
+    const auto sight = primordium.sight_info();
+    REQUIRE(sight.has_value());
+    CHECK(sight->device == "primordium");
+    CHECK(sight->visible);
 }
 
 TEST_CASE("collection sight fold follows the ADS blend")

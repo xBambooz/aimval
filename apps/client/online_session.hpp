@@ -109,6 +109,7 @@ public:
     [[nodiscard]] std::string_view slot_weapon(int slot) const;
     [[nodiscard]] std::string_view remote_start_weapon() const { return remote_primary_weapon_; }
     [[nodiscard]] std::string_view remote_slot_weapon(int slot) const;
+    [[nodiscard]] double weapon_reload_seconds(std::string_view id) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
     void set_own_name(std::string name) { own_name_ = std::move(name); }
     struct ReplicatedAbilityState {

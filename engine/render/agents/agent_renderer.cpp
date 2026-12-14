@@ -68,8 +68,9 @@ struct Model {
 struct Animation {
     GaitState gait;
     FaceRuntime face;
-    double last_draw{-1}, fade_start{-1};
+    double last_draw{-1}, fade_start{-1}, reload_start{-1};
     std::uint64_t born{};
+    bool was_reloading{};
     std::string clip;
     Pose current, previous;
 };
@@ -130,21 +131,28 @@ std::string advance(Animation& state, const Instance& actor, double seconds, con
 
 // port: app/site/next/js/CnrSARj_.js (beautified 5630-5703, 5745-5780) @f74986c
 const Pose& animate(Animation& state, const Instance& actor, std::string clip,
+                    std::string_view reload_clip, double reload_time,
                     const Rig& rig, double seconds)
 {
     if (state.born != actor.born) {
         state.born = actor.born;
         state.last_draw = -1;
         state.fade_start = -1;
+        state.reload_start = -1;
+        state.was_reloading = false;
         state.clip.clear();
     }
+    const std::string key = !reload_clip.empty() ? clip + "+" + std::string(reload_clip) : clip;
     if (state.last_draw < 0 || seconds - state.last_draw >= .25) {
         state.fade_start = -1;
-    } else if (clip != state.clip) {
+    } else if (key != state.clip) {
         state.previous = state.current;
         state.fade_start = seconds;
     }
     state.current = rig.pose(clip, state.gait.clock, actor.crouch);
+    if (!reload_clip.empty()) {
+        state.current = rig.overlay_upper(std::move(state.current), reload_clip, reload_time);
+    }
     if (state.fade_start >= 0) {
         const auto t = float((seconds - state.fade_start) / .15);
         if (t < 1) {
@@ -153,7 +161,7 @@ const Pose& animate(Animation& state, const Instance& actor, std::string clip,
             state.fade_start = -1;
         }
     }
-    state.clip = std::move(clip);
+    state.clip = key;
     state.last_draw = seconds;
     return state.current;
 }
@@ -675,8 +683,29 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                                    ActorConstants& out_actor,
                                    std::array<glm::mat4, max_bones>& out_joints,
                                    std::string& out_death_clip) -> bool {
-        auto clip = advance(animation, bot, seconds, d.rig,
-                            resolve_weapon_pack(d.weapons, bot.weapon, bot.stock_weapon));
+        const auto weapon_pack = resolve_weapon_pack(d.weapons, bot.weapon, bot.stock_weapon);
+        auto clip = advance(animation, bot, seconds, d.rig, weapon_pack);
+        std::string reload_clip;
+        double reload_time = 0;
+        if (bot.reloading && !bot.dead) {
+            if (!animation.was_reloading || animation.last_draw < 0 || animation.born != bot.born) {
+                animation.reload_start = seconds;
+            }
+            animation.was_reloading = true;
+            reload_time = bot.reload_seconds >= 0.f
+                ? static_cast<double>(bot.reload_seconds)
+                : std::max(0.0, seconds - animation.reload_start);
+            const auto hold = resolve_hold(d.rig, weapon_pack);
+            const std::string candidate = !hold.empty() ? "reload:" + std::string(hold) : std::string{};
+            if (!candidate.empty() && d.rig.has_clip(candidate)) {
+                reload_clip = candidate;
+            } else if (hold != "melee" && d.rig.has_clip("reload:vandal")) {
+                reload_clip = "reload:vandal";
+            }
+        } else {
+            animation.was_reloading = false;
+            animation.reload_start = -1;
+        }
         // port: app/site/next/js/CnrSARj_.js (beautified 6388-6389, 6722-6744) @f74986c
         const BoundingSphere bounds{{bot.position.x, bot.position.y + bot.scale, bot.position.z},
                                     2 * bot.scale};
@@ -687,7 +716,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         const bool use_death_clip = bot.dead && d.rig.has_death_clip(out_death_clip);
         const auto pose = use_death_clip
             ? d.rig.pose("death:" + out_death_clip, bot.death_age, 0)
-            : animate(animation, bot, std::move(clip), d.rig, seconds);
+            : animate(animation, bot, std::move(clip), reload_clip, reload_time, d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
         out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground,
