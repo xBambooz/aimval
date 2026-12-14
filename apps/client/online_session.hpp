@@ -53,6 +53,7 @@ public:
     [[nodiscard]] bool is_open() const;
     [[nodiscard]] bool is_closed() const;
     [[nodiscard]] std::size_t dropped_packets() const;
+    [[nodiscard]] std::uint32_t child_process_id() const;
     void close();
 
     struct Impl;

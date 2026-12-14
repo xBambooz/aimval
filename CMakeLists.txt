@@ -283,6 +283,9 @@ if(NOT AIMVAL_HEADLESS)
     if(AIMVAL_TRACY)
         find_package(Tracy CONFIG REQUIRED)
     endif()
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" av_manifest)
+    string(JSON AV_QUICK_HOST_VERSION GET "${av_manifest}" version-string)
+    add_subdirectory(apps/quick_host)
     add_subdirectory(apps/client)
     set_property(SOURCE apps/common/aimval.rc
         TARGET_DIRECTORY aimval AimValLauncher AimValSetup

@@ -1,4 +1,5 @@
 #include "../client/online_session.hpp"
+#include "../client/quick_host_process.hpp"
 
 #include "av/core/json.hpp"
 #include "av/net/lobby_protocol.hpp"
@@ -203,7 +204,7 @@ TEST_CASE("Quick Host connects two actual peers over WebRTC DataChannel, rejects
     REQUIRE(intruder.state() == aimval::QuickHostSession::State::failed);
     CHECK(intruder.error().find("already used") != std::string::npos);
 
-    const auto connect_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+    const auto connect_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while ((!host.ready_to_connect() || !guest.ready_to_connect()) &&
            std::chrono::steady_clock::now() < connect_deadline) {
         host.poll();
@@ -223,6 +224,10 @@ TEST_CASE("Quick Host connects two actual peers over WebRTC DataChannel, rejects
     auto guest_conn = guest.take_connection();
     REQUIRE(host_conn.quick_peer != nullptr);
     REQUIRE(guest_conn.quick_peer != nullptr);
+    CHECK(host_conn.local == nullptr);
+    CHECK(host_conn.quick_peer->child_process_id() != 0);
+    CHECK(guest_conn.quick_peer->child_process_id() != 0);
+    CHECK(host_conn.quick_peer->child_process_id() != guest_conn.quick_peer->child_process_id());
 
     // Oversized packets are rejected.
     std::string oversized(aimval::QuickPeer::maxPacketBytes + 1, 'x');
@@ -259,4 +264,102 @@ TEST_CASE("Quick Host connects two actual peers over WebRTC DataChannel, rejects
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     CHECK(host_session.status() == "Connection lost");
+}
+
+TEST_CASE("Quick Host isolates child process with Low integrity, job teardown, and fail-closed checks")
+{
+    TempRoot root("quick-host-isolation");
+    const auto child_exe = av::executable_folder() / L"aimval_quick_host.exe";
+    REQUIRE(std::filesystem::is_regular_file(child_exe));
+
+    // Fail closed on missing binary.
+    CHECK_THROWS_AS(aimval::verify_quick_host_binary(root.path / "missing_quick_host.exe"),
+                    std::runtime_error);
+
+    // Bounded IPC rejects oversized frames without sending.
+    aimval::QuickHostChildProcess child;
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::optional<aimval::quick_host::IpcFrame> ack;
+    bool closed = false;
+
+    child.launch(
+        child_exe,
+        root.path,
+        [&](aimval::quick_host::IpcFrame frame) {
+            std::lock_guard lock(mutex);
+            if (frame.type == aimval::quick_host::MsgType::helloAck) ack = std::move(frame);
+            cv.notify_all();
+        },
+        [&]() {
+            std::lock_guard lock(mutex);
+            closed = true;
+            cv.notify_all();
+        });
+
+    REQUIRE(child.is_alive());
+    REQUIRE(child.process_id() != 0);
+
+    // Verify Low integrity level and restricted token.
+    HANDLE raw_token = nullptr;
+    REQUIRE(OpenProcessToken(child.process_handle(), TOKEN_QUERY, &raw_token));
+    DWORD il_size = 0;
+    GetTokenInformation(raw_token, TokenIntegrityLevel, nullptr, 0, &il_size);
+    REQUIRE(il_size > 0);
+    std::vector<BYTE> il_buf(il_size);
+    REQUIRE(GetTokenInformation(raw_token, TokenIntegrityLevel, il_buf.data(), il_size, &il_size));
+    const auto* tml = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(il_buf.data());
+    const DWORD rid = *GetSidSubAuthority(
+        tml->Label.Sid, static_cast<DWORD>(*GetSidSubAuthorityCount(tml->Label.Sid) - 1));
+    CHECK(rid == SECURITY_MANDATORY_LOW_RID);
+    DWORD priv_size = 0;
+    GetTokenInformation(raw_token, TokenPrivileges, nullptr, 0, &priv_size);
+    REQUIRE(priv_size > 0);
+    std::vector<BYTE> priv_buf(priv_size);
+    REQUIRE(GetTokenInformation(raw_token, TokenPrivileges, priv_buf.data(), priv_size, &priv_size));
+    const auto* privs = reinterpret_cast<const TOKEN_PRIVILEGES*>(priv_buf.data());
+    CHECK(privs->PrivilegeCount <= 1);
+    CloseHandle(raw_token);
+
+    // Verify Job Object assignment and active-process / kill-on-close limits.
+    BOOL in_job = FALSE;
+    REQUIRE(IsProcessInJob(child.process_handle(), child.job_handle(), &in_job));
+    CHECK(in_job == TRUE);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_info{};
+    REQUIRE(QueryInformationJobObject(child.job_handle(), JobObjectExtendedLimitInformation,
+                                      &job_info, sizeof(job_info), nullptr));
+    CHECK((job_info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) != 0);
+    CHECK((job_info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) != 0);
+    CHECK(job_info.BasicLimitInformation.ActiveProcessLimit == 1);
+
+    // Oversized IPC frame is rejected locally.
+    std::string oversized(aimval::quick_host::maxIpcFrameBytes, 'z');
+    CHECK_FALSE(child.send(aimval::quick_host::MsgType::outboundPacket, oversized));
+
+    // Version/protocol mismatch fails closed.
+    const nlohmann::json bad_hello{
+        {"version", "0.0.0-mismatch"},
+        {"protocol", 999999},
+        {"role", "guest"},
+        {"root", root.path.string()},
+        {"map", "ascent"},
+        {"weapon", "vandal"},
+        {"iceServers", nlohmann::json::array()},
+    };
+    REQUIRE(child.send(aimval::quick_host::MsgType::hello, bad_hello.dump()));
+    {
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return ack.has_value() || closed; }));
+        REQUIRE(ack.has_value());
+        const auto doc = nlohmann::json::parse(ack->payload);
+        CHECK_FALSE(doc.value("ok", true));
+    }
+
+    // Teardown terminates child process cleanly.
+    HANDLE dup_proc = nullptr;
+    REQUIRE(DuplicateHandle(GetCurrentProcess(), child.process_handle(), GetCurrentProcess(),
+                            &dup_proc, SYNCHRONIZE, FALSE, 0));
+    child.close();
+    CHECK(WaitForSingleObject(dup_proc, 2000) == WAIT_OBJECT_0);
+    CloseHandle(dup_proc);
 }
