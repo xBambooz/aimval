@@ -1,4 +1,5 @@
 #include "online_session.hpp"
+#include "../quick_host/ipc.hpp"
 #include "observer_crosshair.hpp"
 #include "lobby_http.hpp"
 #include "combat_report.hpp"
@@ -17,11 +18,15 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
+#include <deque>
 #include <format>
 #include <fstream>
+#include <mutex>
 #include <numbers>
 
 namespace aimval {
@@ -38,6 +43,7 @@ constexpr auto angle_units = 65536.0 / 360;
 constexpr std::string_view code_chars =
     "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjklmnpqrstuvwxyz";
 constexpr av::net::UdpEndpoint local_endpoint{0, 1};
+constexpr av::net::UdpEndpoint guest_endpoint{0, 2};
 constexpr std::uint64_t local_time = 1;
 
 std::string_view flag_name(av::net::DuelFlagReason reason)
@@ -274,7 +280,7 @@ OnlineSession::OnlineSession(RoomConnection connection, const std::filesystem::p
             }
         }
     }
-    if (!connection_.local) socket_.emplace().bind(0);
+    if (!connection_.local && !connection_.quick_peer) socket_.emplace().bind(0);
 }
 
 void OnlineSession::set_replicated_ability(std::size_t seat, ReplicatedAbilityState ability)
@@ -794,6 +800,25 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     }
     client_.set_remote_buffer_ticks(static_cast<av::net::Tick>(
         network_buffering_ticks(player.network_buffering)));
+    if (duel_sync_ == DuelSync::playing && connection_.quick_peer &&
+        connection_.quick_peer->is_closed()) {
+        duel_sync_ = DuelSync::expired;
+    }
+    if (connection_.quick_peer) {
+        std::vector<std::string> incoming;
+        connection_.quick_peer->drain_packets(incoming);
+        const av::net::SendPacket send_to_peer = [&](av::net::UdpEndpoint to, std::string_view reply) {
+            if (to == local_endpoint) client_.receive(reply, tick_ + 1);
+            else if (to == guest_endpoint) (void)connection_.quick_peer->send_packet(reply);
+        };
+        for (const auto& pkt : incoming) {
+            if (connection_.local) {
+                connection_.local->rooms->receive(guest_endpoint, pkt, tick_ + 1, local_time, send_to_peer);
+            } else {
+                client_.receive(pkt, tick_ + 1);
+            }
+        }
+    }
     std::array<char, av::net::maxDatagram> buffer;
     av::net::UdpEndpoint sender{};
     for (int i = 0; socket_ && i < av::net::tickRate; ++i) {
@@ -1075,11 +1100,22 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         input.buttons &= static_cast<std::uint32_t>(MoveButton::crouch) |
                          static_cast<std::uint32_t>(MoveButton::walk);
         if (auto& local = connection_.local) {
-            const av::net::SendPacket receive = [&](auto, std::string_view reply) {
-                client_.receive(reply, tick_);
+            const av::net::SendPacket send_to_peer = [&](av::net::UdpEndpoint to, std::string_view reply) {
+                if (to == local_endpoint) client_.receive(reply, tick_);
+                else if (to == guest_endpoint && connection_.quick_peer) {
+                    (void)connection_.quick_peer->send_packet(reply);
+                }
             };
-            if (!packet.empty()) local->rooms->receive(local_endpoint, packet, tick_, local_time, receive);
-            (void)local->rooms->step(tick_, receive);
+            if (!packet.empty()) local->rooms->receive(local_endpoint, packet, tick_, local_time, send_to_peer);
+            (void)local->rooms->step(tick_, send_to_peer);
+        } else if (connection_.quick_peer) {
+            if (!packet.empty()) (void)connection_.quick_peer->send_packet(packet);
+            if (tick_ % av::net::tickRate == 0) {
+                const auto report = client_.movement_report();
+                if (!report.empty()) (void)connection_.quick_peer->send_packet(report);
+                const auto name = client_.arena_name(own_name_);
+                if (!name.empty()) (void)connection_.quick_peer->send_packet(name);
+            }
         } else if (socket_ && !packet.empty()) {
             (void)socket_->send(connection_.server, packet);
             if (pending_choice_) {
@@ -1940,5 +1976,87 @@ std::string OnlineSession::status() const
     }
     return round + suffix;
 }
+
+bool valid_quick_invite(std::string_view value)
+{
+    try {
+        (void)parse_quick_invite(value);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+std::string parse_quick_invite(std::string_view value)
+{
+    auto trimmed = quick_host::trim_copy(value);
+    constexpr std::string_view prefix = "aimval://quick/";
+    if (trimmed.starts_with(prefix)) trimmed.erase(0, prefix.size());
+    if (trimmed.size() < 20 || trimmed.size() > 64) {
+        throw std::runtime_error("Invalid quick invite");
+    }
+    for (const char ch : trimmed) {
+        const auto uch = static_cast<unsigned char>(ch);
+        if (!std::isalnum(uch) && ch != '-' && ch != '_') {
+            throw std::runtime_error("Invalid quick invite");
+        }
+    }
+    return trimmed;
+}
+
+RoomConnection connect_quick_local_duel(
+    const std::filesystem::path& root, std::string map, std::string weapon,
+    std::shared_ptr<QuickPeer> peer, av::net::RoomToken& guest_token_out,
+    std::shared_ptr<av::net::MovementMap> terrain, std::optional<std::uint32_t> seed)
+{
+    using namespace av::net;
+    if (!map_assets(map)) throw std::runtime_error("Unsupported Duel map");
+    if (!valid_room_loadout(weapon)) throw std::runtime_error("Invalid duel weapon");
+    const auto data = root / "data";
+    auto stages = load_duel_setups(data / "duels", map, false);
+    if (stages.empty()) {
+        throw std::runtime_error("No approved local duel scenes for this map");
+    }
+    if (!terrain) terrain = load_online_terrain(root, map);
+    auto setups = std::make_shared<std::vector<DuelSetup>>(std::move(stages));
+    auto duel_rules = std::make_shared<DuelRules>(data / "rulesets");
+    auto local = std::make_shared<LocalDuel>();
+    find_duel_peeks(*setups, *terrain, local->rules);
+    const auto* movement = &local->rules;
+    const auto secret = random_secret();
+    const auto effective_weapon = weapon.empty() ? std::string("vandal") : weapon;
+    const auto factory = [terrain, movement, duel_rules, setups, effective_weapon, seed](
+                             std::string_view, std::string_view) {
+        return make_duel_simulation(terrain, *movement, duel_rules, setups,
+                                    seed ? *seed : std::random_device{}(), effective_weapon);
+    };
+    local->rooms = std::make_unique<Rooms>(1, secret, factory, RewindMode::enabled);
+    std::string reply;
+    const SendPacket receive = [&](UdpEndpoint, std::string_view bytes) { reply = bytes; };
+    const auto nonce = random_tag();
+    local->rooms->admin(local_endpoint, hello(Kind::adminHello, nonce), 0, receive);
+    Reader reader(reply);
+    if (read_kind(reader) != Kind::adminChallenge) {
+        throw std::runtime_error("Quick host room handshake failed");
+    }
+    const auto proof = read_challenge(reader);
+    if (!proof) throw std::runtime_error("Quick host room handshake failed");
+    const auto host_seat = random_tag();
+    auto guest_seat = random_tag();
+    while (guest_seat == host_seat) guest_seat = random_tag();
+    local->rooms->admin(local_endpoint, create_room_request(
+        *proof, secret, map, "duels", {}, {host_seat, guest_seat}), 0, receive);
+    reader = Reader(reply);
+    Tag reply_nonce{}, id{};
+    if (read_kind(reader) != Kind::roomCreated || !reader.get(reply_nonce) ||
+        reply_nonce != nonce || !reader.get(id) || id == Tag{}) {
+        throw std::runtime_error("Could not start Quick Host room");
+    }
+    guest_token_out = issue_token(secret, id, local_time + 60, guest_seat);
+    return {{}, std::move(map), "duels", effective_weapon,
+            issue_token(secret, id, local_time + 60, host_seat),
+            {}, std::move(terrain), std::move(local), {}, false, {}, std::move(peer)};
+}
+
 
 }
