@@ -347,6 +347,9 @@ public:
     [[nodiscard]] av::ViewmodelInput weapon_view(double alpha) const;
     [[nodiscard]] av::CrosshairInput crosshair(unsigned height) const;
     [[nodiscard]] SessionPresentation presentation() const;
+    [[nodiscard]] ScoreboardHud scoreboard_hud(std::string_view player_name = {},
+                                               int agent_color = -1,
+                                               std::string_view drill_name = {}) const;
     [[nodiscard]] bool fired() const { return result().shots != previous_shots_; }
     [[nodiscard]] bool hit_feedback() const { return hit_feedback_ > 0; }
     [[nodiscard]] const av::sim::DrillResult& result() const { return round_.result(); }
