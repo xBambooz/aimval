@@ -65,6 +65,10 @@ if(AIMVAL_TRACY)
     target_link_libraries(aimval PRIVATE Tracy::TracyClient)
     target_compile_definitions(aimval PRIVATE AIMVAL_TRACY)
 endif()
+if(AIMVAL_ALLOC_PROBE)
+    target_sources(aimval PRIVATE alloc_probe.cpp)
+    target_compile_definitions(aimval PRIVATE AIMVAL_ALLOC_PROBE)
+endif()
 
 add_custom_target(aimval_data
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data"
