@@ -1267,10 +1267,10 @@ void Menus::draw_duel_lobby_settings()
         }
         ImGui::EndCombo();
     }
-    if (solo_available && ImGui::BeginCombo("Solo bot rank",
+    if (solo_available && ImGui::BeginCombo("Solo opponent",
         bot.is_null() ? "Off" : duel_bot_label(bot.get_ref<const std::string&>()).data())) {
         if (ImGui::Selectable("Off", bot.is_null())) duel_lobby_settings({{"bot", nullptr}});
-        for (std::size_t i = 0; i < duel_bot_ids.size(); ++i) {
+        for (const auto i : duel_bot_display_order) {
             if (ImGui::Selectable(duel_bot_labels[i].data(), !bot.is_null() &&
                 bot.get_ref<const std::string&>() == duel_bot_ids[i]))
                 duel_lobby_settings({{"bot", duel_bot_ids[i]}});
@@ -1785,8 +1785,9 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
             room_request = {{}, selected_map, "duels", {}};
             duel_lobby_action("host");
         }
-        if (ImGui::BeginCombo("Solo bot rank", duel_bot_labels[room_rank_].data())) {
-            for (int i = 0; i < int(duel_bot_ids.size()); ++i) {
+        if (ImGui::BeginCombo("Solo opponent", duel_bot_labels[room_rank_].data())) {
+            for (const auto index : duel_bot_display_order) {
+                const int i = static_cast<int>(index);
                 if (ImGui::Selectable(duel_bot_labels[i].data(), i == room_rank_)) room_rank_ = i;
             }
             ImGui::EndCombo();
