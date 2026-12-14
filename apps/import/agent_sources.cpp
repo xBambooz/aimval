@@ -337,11 +337,14 @@ Inputs Sources::agent(const std::string& id) const
                     clips[name.substr(0, name.size() - suffix.size()) + ":" + hold] = std::move(copy);
                 }
             }
-            if (auto reload = resolve("agents/reload.json")) {
-                const auto animations = read_json(reload->path);
+            const auto add_actions = [&](const json& animations, const char* section,
+                                         const char* prefix) {
+                if (!animations.contains(section) || !animations.at(section).is_object()) {
+                    return;
+                }
                 auto& tracks = rig.at("tracks");
-                for (const auto& [hold, entry] : animations.at("reload").items()) {
-                    const std::string key = "reload:" + hold;
+                for (const auto& [name, entry] : animations.at(section).items()) {
+                    const std::string key = std::string(prefix) + ":" + name;
                     bases[key] = entry.at("base");
                     tracks[key] = {{"moving", entry.at("moving")},
                                    {"t", entry.at("t")},
@@ -353,7 +356,17 @@ Inputs Sources::agent(const std::string& id) const
                                   {"track", key},
                                   {"once", true}};
                 }
+            };
+            if (auto reload = resolve("agents/reload.json")) {
+                const auto animations = read_json(reload->path);
+                add_actions(animations, "reload", "reload");
                 inputs.dependencies.push_back(std::move(*reload));
+            }
+            if (auto equip = resolve("agents/equip.json")) {
+                const auto animations = read_json(equip->path);
+                add_actions(animations, "equip", "equip");
+                add_actions(animations, "equipfast", "equipfast");
+                inputs.dependencies.push_back(std::move(*equip));
             }
             inputs.dependencies.push_back(std::move(*holds));
         }
