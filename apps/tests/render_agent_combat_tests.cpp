@@ -3,8 +3,14 @@
 #endif
 
 #include "agents/agent_data.hpp"
+#include "agents/agent_renderer.hpp"
+
+#include <d3d11.h>
+#include <wrl/client.h>
 
 #include "av/core/file_layers.hpp"
+#include "av/net/combat_loadout.hpp"
+#include "av/net/moves.hpp"
 #include "av/sim/drill_body.hpp"
 #include "av/sim/hitscan.hpp"
 #include "av/sim/weapons.hpp"
@@ -121,4 +127,108 @@ TEST_CASE("Third-person weapon muzzle sits at the barrel tip, well away from the
     CHECK(glm::distance(world, neck) > .4f);
     // Actor space is +Z forward: the muzzle is in front of the body.
     CHECK(world.z > .3f);
+}
+
+TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish, and cancel")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto packs = av::agents::find_packs(root);
+    if (packs.empty() || !std::filesystem::is_regular_file(packs / "rig.pack")) {
+        return;
+    }
+    const av::agents::Rig rig(packs / "rig.pack");
+    REQUIRE(rig.has_clip("reload:vandal"));
+
+    const auto stand = rig.pose("stand:vandal", 0.0, 0.f);
+    const auto reloading = rig.overlay_upper(stand, "reload:vandal", 1.0);
+    std::array<glm::mat4, av::agents::max_bones> stand_m{}, reload_m{};
+    rig.matrices(stand, stand_m);
+    rig.matrices(reloading, reload_m);
+    // Upper-body weapon bone moves during reload while the feet stay anchored on the gait pose.
+    const auto weapon_delta = glm::length(
+        glm::vec3(reload_m[rig.weapon_bone()][3]) - glm::vec3(stand_m[rig.weapon_bone()][3]));
+    CHECK(weapon_delta > .05f);
+    CHECK(reload_m[0][3].y == doctest::Approx(stand_m[0][3].y));
+
+    const auto& weapons = rules();
+    const auto loadout_rules = av::net::PlayerLoadoutRules::load(
+        root / "data/rulesets/player-loadout.json");
+    av::net::CombatLoadout loadout(weapons, loadout_rules);
+    loadout.reset("vandal");
+    av::sim::PlayerState player;
+    av::sim::ShotRandom rng(1);
+    av::sim::PlayerInput fire_input;
+    fire_input.shotCount = 1;
+    (void)loadout.advance(fire_input, player, {0, 1.6, 0}, rng, false);
+    CHECK(loadout.snapshot().reload == 0);
+
+    av::sim::PlayerInput reload_input;
+    reload_input.buttons = av::net::reloadButton;
+    (void)loadout.advance(reload_input, player, {0, 1.6, 0}, rng, false);
+    const auto started_ticks = loadout.snapshot().reload;
+    CHECK(started_ticks > 0);
+
+    // Advance one tick: remaining ticks decrease.
+    (void)loadout.advance({}, player, {0, 1.6, 0}, rng, false);
+    CHECK(loadout.snapshot().reload == started_ticks - 1);
+
+    // Cancel reload by switching to melee.
+    CHECK(loadout.select(2));
+    CHECK(loadout.snapshot().reload == 0);
+
+    // Restart reload after equip finishes and advance to completion.
+    CHECK(loadout.select(0));
+    for (int i = 0; i < 160; ++i) {
+        (void)loadout.advance({}, player, {0, 1.6, 0}, rng, false);
+    }
+    (void)loadout.advance(reload_input, player, {0, 1.6, 0}, rng, false);
+    const auto total = loadout.snapshot().reload;
+    REQUIRE(total > 0);
+    for (int i = 0; i < total; ++i) {
+        (void)loadout.advance({}, player, {0, 1.6, 0}, rng, false);
+    }
+    CHECK(loadout.snapshot().reload == 0);
+
+    // Exercise AgentRenderer end-to-end across idle -> reloading -> idle transition.
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                    D3D11_SDK_VERSION, &gpu, nullptr, &ctx))) {
+        const D3D11_TEXTURE2D_DESC rt_desc{64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+            D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+        const D3D11_TEXTURE2D_DESC ds_desc{64, 64, 1, 1, DXGI_FORMAT_D24_UNORM_S8_UINT, {1, 0},
+            D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> rt_tex, ds_tex;
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+        Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+        REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &rt_tex)));
+        REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&ds_desc, nullptr, &ds_tex)));
+        REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(rt_tex.Get(), nullptr, &rtv)));
+        REQUIRE(SUCCEEDED(gpu->CreateDepthStencilView(ds_tex.Get(), nullptr, &dsv)));
+
+        av::agents::Renderer renderer(gpu.Get(), root);
+        av::MapCamera cam;
+        cam.eye = {0.f, 1.4f, 4.f};
+        av::MapEnvironment env;
+        av::agents::Instance actor{1, 1, {0.f, 0.f, 0.f}, 0.f, 1.f, 0.f, "kayo", "stand", "vandal"};
+        actor.stock_weapon = "vandal";
+
+        const auto draw_at = [&](double t, bool rel, float rel_sec) {
+            actor.reloading = rel;
+            actor.reload_seconds = rel_sec;
+            renderer.draw(ctx.Get(), rtv.Get(), dsv.Get(), 64, 64, cam, env, false, t,
+                          std::span{&actor, 1});
+            return renderer.muzzle(1);
+        };
+        const auto m_idle = draw_at(1.0, false, -1.f);
+        (void)draw_at(1.05, true, 0.05f);
+        const auto m_reload = draw_at(1.25, true, 1.0f);
+        (void)draw_at(1.30, false, -1.f);
+        const auto m_done = draw_at(1.50, false, -1.f);
+        REQUIRE(m_idle.has_value());
+        REQUIRE(m_reload.has_value());
+        REQUIRE(m_done.has_value());
+        CHECK(glm::distance(*m_idle, *m_reload) > .01f);
+        CHECK(glm::distance(*m_idle, *m_done) < .05f);
+    }
 }

@@ -1158,6 +1158,7 @@ nlohmann::json run(Options options, const Settings& settings,
             [&](int slot) { return drill->viewmodel_weapon(slot); });
         drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
         drill->set_inspect_clips(inspect_clip_flags());
+        if (audio) warm_weapon_audio();
     };
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
         const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
@@ -2971,6 +2972,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (!frame.observing)
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                 online->set_inspect_clips(inspect_clip_flags());
+                if (audio) warm_weapon_audio();
             }
             if (staged_online_map && online->map() == staged_online_name) {
                 stop_render_thread();
@@ -3210,6 +3212,13 @@ nlohmann::json run(Options options, const Settings& settings,
                     agent.firing = remote->weapon.slot != 0 &&
                         remote->weapon.fireAge <= av::net::fireAgeBias + av::net::tickRate / 10;
                     agent.reloading = remote->weapon.reload > 0;
+                    if (agent.reloading) {
+                        const double reload_dur = online->weapon_reload_seconds(remote_weapon);
+                        agent.reload_seconds = reload_dur > 0.0
+                            ? static_cast<float>(std::max(
+                                0.0, reload_dur - remote->weapon.reload * av::sim::tick_seconds))
+                            : -1.f;
+                    }
                     agent.equipping = remote->weapon.equip > 0;
                     // A Duel has one target, so a confirmed hit means this agent was hit.
                     agent.hit = presentation && presentation->crosshair.hit;
