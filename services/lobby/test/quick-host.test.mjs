@@ -30,7 +30,7 @@ async function quickFixture(t, options = {}) {
         address: 'game.example.test',
         gamePort: 7000,
         now: () => time,
-        quickHost: {
+        quickHost: options.quickHost === false ? false : {
             iceServers: ['stun:stun.example.test:3478'],
             turnUrls: ['turn:turn.example.test:3478?transport=udp'],
             turnSecret: 'ephemeral-turn-test-secret-key',
@@ -55,6 +55,11 @@ async function quickFixture(t, options = {}) {
         }
     };
 }
+
+test('disabled Quick Host does not expose the signaling endpoint', async t => {
+    const { call } = await quickFixture(t, { quickHost: false });
+    assert.equal((await call('/quick', { op: 'ice' }))[0], 404);
+});
 
 test('anonymous peers get STUN only and cannot reserve more than two rooms', async t => {
     const { call, advance } = await quickFixture(t);
