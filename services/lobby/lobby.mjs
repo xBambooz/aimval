@@ -130,7 +130,8 @@ export function createLobby({
     let cursor = codes.entries();
     const accounts = accountsService({ now, stateDirectory, discord });
     const community = directory({ now, nextCode, secret, arena, accounts, approvedHashes });
-    const quick = quickHostService({ now, maxRooms: maxCodes, accounts, ...quickHost });
+    const quick = (quickHost ?? process.env.AIMVAL_QUICK_HOST === '1')
+        ? quickHostService({ now, maxRooms: maxCodes, accounts, ...quickHost }) : null;
 
     function clientAddress(request) {
         const peer = request.socket.remoteAddress;
@@ -739,7 +740,7 @@ export function createLobby({
         connectionsCheckingInterval: 1000
     }, async (request, response) => {
         const partyRoute = request.url === '/aimval/lobby/party';
-        const quickRoute = request.url === '/aimval/lobby/quick';
+        const quickRoute = quick !== null && request.url === '/aimval/lobby/quick';
         const accountRoute = request.url === '/aimval/lobby/account';
         const dashboard = request.url === '/aimval/lobby/manage';
         const hostRoute = request.url === communityPath || dashboard;
@@ -896,7 +897,7 @@ export function createLobby({
     server.maxConnections = 128;
     const sweep = setInterval(() => {
         community.sweep();
-        quick.sweep();
+        quick?.sweep();
         const time = now();
         for (const [ip, limit] of addresses) {
             if (limit.until <= time) addresses.delete(ip);
