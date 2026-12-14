@@ -138,6 +138,7 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read_range(doc, "enemy_highlight", value.enemy_highlight, 0, 3);
     read_range(doc, "volume", value.volume, 0.f, 1.f);
     read_range(doc, "announcerVolume", value.announcer_volume, 0.f, 1.f);
+    read(doc, "hrtf", value.hrtf);
     read(doc, "borderless", value.borderless);
     read(doc, "show_network_rtt", value.show_network_rtt);
     read(doc, "discordPresence", value.discord_presence);
@@ -412,6 +413,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"headshotEffect", headshot_effect_name(value.headshot_effect)},
         {"volume", value.volume}, {"rank", value.rank},
         {"announcerVolume", value.announcer_volume},
+        {"hrtf", value.hrtf},
         {"duelMap", value.duel_map}, {"duelWeapon", value.duel_weapon},
         {"duelBotRank", value.duel_bot_rank},
         {"duelColor", value.duel_color}, {"duelName", value.duel_name},

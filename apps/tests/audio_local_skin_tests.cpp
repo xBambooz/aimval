@@ -297,7 +297,9 @@ TEST_CASE("The Prelude to Chaos sounds resolve and decode when the assets layer 
     CHECK(bank.play(mixer, av::audio::Cue::reload, "vandal", id));
     std::fill(samples.begin(), samples.end(), 0.f);
     REQUIRE(mixer.render(samples));
-    CHECK(peak(samples) > 0);
+    const float reload_peak = peak(samples);
+    CHECK(reload_peak > 0);
+    CHECK(reload_peak < 0.55f);
     mixer.stop();
     CHECK(bank.play(mixer, av::audio::Cue::inspect, "vandal", id));
     CHECK(bank.play(mixer, av::audio::Cue::equip, "vandal") == bank.resolve("media/default-vandal/equip.wav").has_value());
