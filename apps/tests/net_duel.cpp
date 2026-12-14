@@ -875,3 +875,22 @@ TEST_CASE("Duel bot tracking turns are bounded and use shortest wrapped yaw")
     CHECK(iron.trackingTurnDegreesPerSecond < radiant.trackingTurnDegreesPerSecond);
     CHECK(radiant.visualLagSeconds > 0);
 }
+
+TEST_CASE("NRG inspired duel profiles load as distinct selectable bot ids")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto ethan = BotProfile::load(path, "nrg-ethan");
+    const auto mada = BotProfile::load(path, "nrg-mada");
+    const auto skuba = BotProfile::load(path, "nrg-skuba");
+    const auto eeiu = BotProfile::load(path, "nrg-eeiu");
+    const auto zekken = BotProfile::load(path, "nrg-zekken");
+    CHECK(doctest::Approx(.24) == ethan.headshotBenchmark);
+    CHECK(doctest::Approx(.26) == mada.headshotBenchmark);
+    CHECK(doctest::Approx(.29) == skuba.headshotBenchmark);
+    CHECK(doctest::Approx(.27) == eeiu.headshotBenchmark);
+    CHECK(doctest::Approx(.25) == zekken.headshotBenchmark);
+    CHECK(mada.defenderHold < skuba.defenderHold);
+    CHECK(zekken.strafe > ethan.strafe);
+    CHECK(skuba.tapShare > mada.tapShare);
+    CHECK_FALSE(duel_bot_rank("nrg-unknown"));
+}
