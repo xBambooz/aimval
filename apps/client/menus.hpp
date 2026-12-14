@@ -85,6 +85,20 @@ struct DrillLaunchConfig {
 inline constexpr std::array<std::string_view, 9> rank_ids{
     "iron", "bronze", "silver", "gold", "platinum", "diamond", "ascendant", "immortal", "radiant"
 };
+// Keep drill ranks unchanged. Duel selections have additional pro-inspired profiles.
+inline constexpr std::array<std::string_view, 14> duel_bot_ids{
+    "iron", "bronze", "silver", "gold", "platinum", "diamond", "ascendant", "immortal", "radiant",
+    "nrg-ethan", "nrg-mada", "nrg-skuba", "nrg-eeiu", "nrg-zekken"};
+inline constexpr std::array<std::string_view, 14> duel_bot_labels{
+    "Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascendant", "Immortal", "Radiant",
+    "NRG Ethan (inspired)", "NRG mada (inspired)", "NRG skuba (inspired)",
+    "NRG eeiu (inspired)", "NRG zekken (inspired)"};
+inline std::string_view duel_bot_label(std::string_view id)
+{
+    for (std::size_t i = 0; i < duel_bot_ids.size(); ++i)
+        if (duel_bot_ids[i] == id) return duel_bot_labels[i];
+    return id;
+}
 
 struct DrillResult {
     double seconds{};
