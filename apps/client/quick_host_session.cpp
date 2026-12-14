@@ -73,6 +73,31 @@ std::string path_to_utf8(const std::filesystem::path& path)
     return {reinterpret_cast<const char*>(u8.data()), u8.size()};
 }
 
+bool is_relay_candidate(std::string_view cand)
+{
+    return cand.find(" typ relay") != std::string_view::npos;
+}
+
+std::vector<std::string> filter_relay_ice_urls(std::vector<std::string> urls, bool relay_only)
+{
+    if (!relay_only) return urls;
+    std::erase_if(urls, [](const std::string& url) {
+        return !url.starts_with("turn:") && !url.starts_with("turns:");
+    });
+    if (urls.empty()) {
+        throw std::runtime_error("Quick Host relay unavailable");
+    }
+    return urls;
+}
+
+void filter_relay_candidates(std::vector<std::string>& candidates, bool relay_only)
+{
+    if (!relay_only) return;
+    std::erase_if(candidates, [](const std::string& cand) {
+        return !is_relay_candidate(cand);
+    });
+}
+
 } // namespace
 
 struct QuickPeer::Impl {
@@ -275,6 +300,7 @@ void QuickPeer::close()
 struct QuickHostSession::Impl {
     Role role{Role::host};
     State state{State::idle};
+    bool relay_only{false};
     std::filesystem::path root;
     std::wstring lobby_override;
     std::string name;
@@ -319,6 +345,7 @@ struct QuickHostSession::Impl {
             {"root", path_to_utf8(root)},
             {"map", map},
             {"weapon", weapon},
+            {"relayOnly", relay_only},
             {"iceServers", ice_urls},
         };
         if (!raw_peer->child.send(MsgType::hello, hello.dump())) {
@@ -349,12 +376,14 @@ QuickHostSession::QuickHostSession() = default;
 QuickHostSession::~QuickHostSession() { cancel(); }
 
 void QuickHostSession::start_host(const std::filesystem::path& root, RoomRequest request,
-                                  std::string name, int color, std::wstring_view lobby_override)
+                                  std::string name, int color, std::wstring_view lobby_override,
+                                  bool relay_only)
 {
     cancel();
     impl_ = std::make_unique<Impl>();
     auto& s = *impl_;
     s.role = Role::host;
+    s.relay_only = relay_only;
     s.root = root;
     s.lobby_override = std::wstring(lobby_override);
     s.name = std::move(name);
@@ -377,17 +406,21 @@ void QuickHostSession::start_host(const std::filesystem::path& root, RoomRequest
     s.status_text = "Preparing Quick Host...";
     s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     s.rpc_op = "ice";
+    nlohmann::json ice_payload{{"op", "ice"}};
+    if (s.relay_only) ice_payload["relayOnly"] = true;
     s.rpc = std::async(std::launch::async, quick_lobby_request, s.root,
-                       nlohmann::json{{"op", "ice"}}, s.lobby_override);
+                       std::move(ice_payload), s.lobby_override);
 }
 
 void QuickHostSession::start_join(const std::filesystem::path& root, std::string invite,
-                                  std::string name, int color, std::wstring_view lobby_override)
+                                  std::string name, int color, std::wstring_view lobby_override,
+                                  bool relay_only)
 {
     cancel();
     impl_ = std::make_unique<Impl>();
     auto& s = *impl_;
     s.role = Role::guest;
+    s.relay_only = relay_only;
     s.root = root;
     s.lobby_override = std::wstring(lobby_override);
     s.name = std::move(name);
@@ -406,6 +439,7 @@ void QuickHostSession::start_join(const std::filesystem::path& root, std::string
     s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     s.rpc_op = "join";
     nlohmann::json payload{{"op", "join"}, {"invite", s.invite}, {"name", s.name}, {"color", s.color}};
+    if (s.relay_only) payload["relayOnly"] = true;
     s.rpc = std::async(std::launch::async, quick_lobby_request, s.root, std::move(payload), s.lobby_override);
 }
 
@@ -441,7 +475,8 @@ void QuickHostSession::poll()
                 return;
             }
             if (op == "ice") {
-                const auto ice_urls = parse_ice_urls(response.value("iceServers", nlohmann::json::array()));
+                const auto ice_urls = filter_relay_ice_urls(
+                    parse_ice_urls(response.value("iceServers", nlohmann::json::array())), s.relay_only);
                 s.launch_child(ice_urls);
                 s.status_text = "Creating Quick Host invite...";
             } else if (op == "host") {
@@ -465,7 +500,8 @@ void QuickHostSession::poll()
                     throw std::runtime_error("Host DTLS fingerprint mismatch");
                 }
 
-                const auto ice_urls = parse_ice_urls(response.value("iceServers", nlohmann::json::array()));
+                const auto ice_urls = filter_relay_ice_urls(
+                    parse_ice_urls(response.value("iceServers", nlohmann::json::array())), s.relay_only);
                 s.launch_child(ice_urls);
                 const nlohmann::json remote_sdp{
                     {"type", "offer"},
@@ -479,8 +515,10 @@ void QuickHostSession::poll()
                 if (response.contains("candidates") && response["candidates"].is_array()) {
                     for (const auto& cand : response["candidates"]) {
                         if (cand.is_string()) {
-                            (void)s.peer->impl_->child.send(
-                                MsgType::remoteCandidate, cand.get<std::string>());
+                            const auto& cand_str = cand.get_ref<const std::string&>();
+                            if (!s.relay_only || is_relay_candidate(cand_str)) {
+                                (void)s.peer->impl_->child.send(MsgType::remoteCandidate, cand_str);
+                            }
                         }
                     }
                     s.remote_cursor = response["candidates"].size();
@@ -521,8 +559,10 @@ void QuickHostSession::poll()
                     response["candidates"].is_array()) {
                     for (const auto& cand : response["candidates"]) {
                         if (cand.is_string()) {
-                            (void)s.peer->impl_->child.send(
-                                MsgType::remoteCandidate, cand.get<std::string>());
+                            const auto& cand_str = cand.get_ref<const std::string&>();
+                            if (!s.relay_only || is_relay_candidate(cand_str)) {
+                                (void)s.peer->impl_->child.send(MsgType::remoteCandidate, cand_str);
+                            }
                         }
                     }
                     s.remote_cursor = response.value("nextCursor", s.remote_cursor);
@@ -552,6 +592,7 @@ void QuickHostSession::poll()
             }
         }
         if (!offer_sdp.empty() && !fp.empty()) {
+            filter_relay_candidates(initial_candidates, s.relay_only);
             s.local_offer_sent = true;
             s.rpc_op = "host";
             nlohmann::json payload{
@@ -642,6 +683,9 @@ void QuickHostSession::poll()
             }
         }
         if (!answer_sdp.empty() || !candidates.empty()) {
+            filter_relay_candidates(candidates, s.relay_only);
+        }
+        if (!answer_sdp.empty() || !candidates.empty()) {
             s.rpc_op = "signal";
             nlohmann::json payload{{"op", "signal"}, {"invite", s.invite}, {"ticket", s.ticket}};
             if (!answer_sdp.empty()) {
@@ -691,6 +735,11 @@ QuickHostSession::State QuickHostSession::state() const
 QuickHostSession::Role QuickHostSession::role() const
 {
     return impl_ ? impl_->role : Role::host;
+}
+
+bool QuickHostSession::relay_only() const
+{
+    return impl_ && impl_->relay_only;
 }
 
 const std::string& QuickHostSession::invite() const

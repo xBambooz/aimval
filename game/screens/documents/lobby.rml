@@ -141,6 +141,10 @@
                     <label for="panel-bot-rank">Bot rank</label>
                     <select id="panel-bot-rank" class="es-control"></select>
                 </div>
+                <div class="dh-field">
+                    <label for="panel-quick-relay">Quick Host</label>
+                    <select id="panel-quick-relay" class="es-control"></select>
+                </div>
                 <div class="dh-actions">
                     <button action="panel-host" class="es-primary">Host a lobby</button>
                     <button action="panel-quick-host" class="es-control">Quick Host</button>
@@ -162,6 +166,7 @@
                     <input id="panel-code" type="text" class="es-input" maxlength="96"/>
                     <button action="panel-join" class="es-control">Join</button>
                 </div>
+                <div id="panel-quick-join-warn" class="dh-note es-muted">Quick Host join reveals your IP address.</div>
                 <div id="panel-lobbies" class="dh-list"></div>
             </section>
             <section class="dh-section es-line">

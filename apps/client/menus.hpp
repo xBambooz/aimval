@@ -321,6 +321,7 @@ private:
     std::vector<std::pair<std::string, std::vector<std::string>>> duel_weapon_tiers_;
     bool duel_list_failed_{}, duel_refresh_pending_{}, duel_return_to_drills_{};
     std::string duel_panel_code_;
+    bool duel_quick_relay_only_{};
     std::string error_;
     DrillResult result_;
     CombatReport combat_report_;
