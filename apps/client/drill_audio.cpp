@@ -146,17 +146,6 @@ void DrillAudio::set_announcer_volume(float volume)
     }
 }
 
-void DrillAudio::set_hrtf(bool enabled)
-{
-    if (enabled == hrtf_) return;
-    hrtf_ = enabled;
-    mixer.hrtf(enabled);
-    if (!ambience_map_.empty()) bank_.play_ambience(mixer, ambience_map_);
-    if (trace_enabled_) {
-        trace(std::format("hrtf={}", enabled));
-    }
-}
-
 bool DrillAudio::announcer(std::string_view event)
 {
     const bool started = bank_.play_announcer(mixer, event, 1.f);
