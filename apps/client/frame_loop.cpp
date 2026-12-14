@@ -2665,7 +2665,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (!tabHeld) dismissedRoster = false;
         const bool testRoster = online && arena_shot_dir && !arena_roster_shot &&
             (arena_waiting_shot || arena_paired_shot);
-        const bool showRoster = (tabHeld || testRoster) && !dismissedRoster && !online->client().roster().empty()
+        const bool showArenaRoster = online && !online->client().roster().empty();
+        const bool showDuelBoard = online && !online->client().in_arena() && online->duel_state().has_value();
+        const bool showRoster = online && menus && (tabHeld || testRoster) && !dismissedRoster
+            && (showArenaRoster || showDuelBoard)
             && !menus->match_overlay_open() && !menus->buy_menu_open();
         if (online && capture_watch && arena_roster_shot && online->client().latest().arenaWaiting &&
             !online->client().watching() && online->seconds() - watchAttempt > .5) {
@@ -2678,7 +2681,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         constexpr int visibleRows = 16;
         if (!showRoster) rosterSession = 0;
-        if (showRoster) {
+        if (showRoster && showArenaRoster) {
             const auto& roster = online->client().roster();
             const auto self = online->client().id();
             const auto current = std::ranges::find(roster, rosterSession ? rosterSession : self,
@@ -3518,7 +3521,27 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                 }
             }
-            if (showRoster && online && !online->client().roster().empty()) {
+            if (showRoster && showDuelBoard && snapshot.duel) {
+                auto& hud = frame.ingame_hud;
+                const auto stats = online->duel_scoreboard();
+                const auto seat = snapshot.duel->slot;
+                const auto opponent = online->opponent_label();
+                const std::array<std::string, 2> names{online->own_label(),
+                    opponent.empty() ? "Opponent" : opponent};
+                if (seat < stats.size()) {
+                    hud.rosterRange = "Duel scoreboard     Completed scenes only     Hold TAB";
+                    hud.rosterKit = std::format("Score   {} - {}", snapshot.duel->score[seat], snapshot.duel->score[1 - seat]);
+                    for (std::size_t i = 0; i < 2; ++i) {
+                        const auto& row = stats[i == 0 ? seat : 1 - seat];
+                        const auto ping = i == 0 ? online->client().network_stats().rttMs : std::nullopt;
+                        hud.roster.push_back({{names[i], "Duel", names[1 - i],
+                            std::to_string(row.kills), std::to_string(row.deaths),
+                            row.hits ? std::format("{:.0f}%", 100.0 * row.headshots / row.hits) : "-",
+                            std::to_string(row.streak), ping ? std::format("{:.0f} ms", *ping) : "-"},
+                            false, i == 0, i == 1});
+                    }
+                }
+            } else if (showRoster && showArenaRoster) {
                 const auto& rows = online->client().roster();
                 const auto count = static_cast<int>(rows.size());
                 rosterStart = std::clamp(rosterStart, 0, std::max(0, count - visibleRows));
