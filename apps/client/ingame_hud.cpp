@@ -4,6 +4,7 @@
 #include "ingame_hud.hpp"
 #include "minimap_math.hpp"
 #include "weapon_wheel_layout.hpp"
+#include "../../game/screens/equipment_icons.hpp"
 #include "../installer_common/theme.hpp"
 
 #include "av/assets/image.hpp"
@@ -591,7 +592,11 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         return text + "...";
     };
     const auto weapon_icon = [&](const std::string& id) -> const Sprite* {
-        const auto it = killfeed_weapons_.find(id);
+        auto it = killfeed_weapons_.find(id);
+        if (it == killfeed_weapons_.end() || !it->second.view) {
+            const auto silhouette = weapon_silhouette_id(id);
+            if (silhouette != id) it = killfeed_weapons_.find(std::string(silhouette));
+        }
         return it != killfeed_weapons_.end() && it->second.view ? &it->second : nullptr;
     };
     const float right_edge = static_cast<float>(width) - right_margin * scale;
@@ -931,19 +936,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     const float readout_y = bottom - 58.f * scale;
 
     const auto find_weapon_icon = [&](std::string_view id) -> const Sprite* {
-        if (const auto it = weapon_icons_.find(std::string(id)); it != weapon_icons_.end() && it->second.view) {
-            return &it->second;
-        }
-        if (id == "headhunter") {
-            if (const auto it = weapon_icons_.find("sheriff"); it != weapon_icons_.end() && it->second.view) {
-                return &it->second;
-            }
-        } else if (id == "tourdeforce") {
-            if (const auto it = weapon_icons_.find("operator"); it != weapon_icons_.end() && it->second.view) {
-                return &it->second;
-            }
-        }
-        return nullptr;
+        const auto find = [&](std::string_view key) -> const Sprite* {
+            const auto it = weapon_icons_.find(std::string(key));
+            return it != weapon_icons_.end() && it->second.view ? &it->second : nullptr;
+        };
+        if (const auto* icon = find(id)) return icon;
+        const auto silhouette = weapon_silhouette_id(id);
+        return silhouette == id ? nullptr : find(silhouette);
     };
     WheelLayout wcol;
     if (!data.dead && !data.weapons.empty()) {
