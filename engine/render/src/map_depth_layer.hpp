@@ -23,10 +23,10 @@ namespace av::map_detail {
 //   a vertex blend variant (__VB) adds 2 and the other __A, __VA, __MIX variants add 1.
 //   The layer is capped at the last state so a mural variant stays in the existing states.
 inline constexpr unsigned depth_layer_count = 5;
-inline constexpr unsigned depth_sub_count = 4;
+inline constexpr unsigned depth_sub_count = 12;
 inline constexpr unsigned depth_state_count = depth_layer_count * depth_sub_count;
-inline constexpr int depth_bias_per_layer = 12;
-inline constexpr int depth_bias_per_sub = 3;
+inline constexpr int depth_bias_per_layer = depth_sub_count;
+inline constexpr int depth_bias_per_sub = 1;
 inline constexpr float depth_slope_per_layer = 1.5f;
 
 [[nodiscard]] inline std::string lower_name(std::string_view name)
@@ -105,7 +105,9 @@ inline constexpr float depth_slope_per_layer = 1.5f;
         hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
     }
     hash = (hash ^ salt) * 16777619u;
-    return (hash >> 8) % depth_sub_count;
+    // Keep the original four groups in order. Use the two spare depth steps
+    // between groups to separate materials that previously drew at equal depth.
+    return ((hash >> 8) % 4) * 3 + (hash >> 16) % 3;
 }
 
 [[nodiscard]] inline unsigned depth_state(std::string_view name, assets::AlphaMode mode,

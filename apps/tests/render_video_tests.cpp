@@ -1169,6 +1169,8 @@ TEST_CASE("Map materials get a stable depth state that puts paint over trim over
     using namespace av::map_detail;
     const auto layer = [](const char* name, AlphaMode mode) { return depth_layer(name, mode); };
     CHECK(layer("wall_concrete", AlphaMode::opaque) == 0);
+    CHECK(depth_sub("Trim_M0_Academy_Modern_Interior_01_Bright_MI") !=
+          depth_sub("Trim_M0_Academy_Modern_Interior_01_MI"));
     CHECK(layer("fence_trim", AlphaMode::blend) == 1);
     CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == 2);
     CHECK(layer("floor_Paint__VB", AlphaMode::opaque) == 4);
@@ -1264,4 +1266,19 @@ TEST_CASE("Wall murals outrank opaque overlays and the salt finish separates woo
             CHECK(layer(upper(name), mode) == layer(name, mode));
         }
     }
+}
+
+TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and geometric bake")
+{
+    const auto shader = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "engine/render/shaders/static_map.hlsl";
+    std::ifstream input(shader);
+    REQUIRE(input.is_open());
+    const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    CHECK(source.find("cross(normal, dy) * tx.x + cross(dx, normal) * ty.x") != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, normal)") == std::string::npos);
+    constexpr std::string_view scale = "bump.xy *= surface.z * .25;";
+    const auto base = source.find(scale);
+    REQUIRE(base != std::string::npos);
+    CHECK(source.find(scale, base + scale.size()) != std::string::npos);
 }
