@@ -158,7 +158,7 @@ bool DrillAudio::announcer(std::string_view event)
 
 bool DrillAudio::ui_sound(std::string_view event)
 {
-    const bool started = bank_.play_ui(mixer, event, 1.f);
+    const bool started = bank_.play_ui(mixer, event, event == "match_found" ? 0.5f : 1.f);
     if (trace_enabled_) trace(std::format("ui event={} played={}", event, started));
     return started;
 }
