@@ -19,7 +19,7 @@
         <div class="room-fields">
             <label for="room-map">Map</label>
             <select id="room-map" class="es-control"></select>
-            <label for="room-rank">Solo bot rank</label>
+            <label for="room-rank">Solo opponent</label>
             <select id="room-rank" class="es-control"></select>
             <label for="room-weapon">Duel loadout</label>
             <select id="room-weapon" class="es-control"></select>
