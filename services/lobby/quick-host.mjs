@@ -47,12 +47,15 @@ function validateSdp(sdp, expectedType, expectedFingerprint) {
         throw new RequestError(400, 'Invalid session description');
     }
     const lines = sdp.split(/\r?\n/);
+    if (lines.some(line => line.includes('\r'))) {
+        throw new RequestError(400, 'Invalid session description');
+    }
     let hasApplication = false;
     let foundFingerprint = null;
     for (const line of lines) {
         if (!line) continue;
         if (line.startsWith('m=')) {
-            if (!line.startsWith('m=application ')) {
+            if (hasApplication || !/^m=application \d{1,5} UDP\/DTLS\/SCTP webrtc-datachannel$/.test(line)) {
                 throw new RequestError(400, 'Only WebRTC data channels are allowed');
             }
             hasApplication = true;
@@ -260,6 +263,10 @@ export function quickHostService({
         }
 
         if (op === 'signal') {
+            const incoming = validateCandidates(body.candidates);
+            const target = isHost ? entry.hostCandidates : entry.guestCandidates;
+            requireValue(target.length + incoming.length <= maxCandidates, 'Too many ICE candidates');
+            requireValue(!isHost || body.answer === undefined, 'Only the guest can answer');
             if (isGuest && body.answer !== undefined) {
                 if (entry.answer !== null) {
                     throw new RequestError(409, 'Answer already submitted');
@@ -268,12 +275,7 @@ export function quickHostService({
                 entry.answer = validateSdp(body.answer, 'answer', expectedFp);
                 entry.guestFingerprint = expectedFp;
             }
-            const incoming = validateCandidates(body.candidates);
-            const target = isHost ? entry.hostCandidates : entry.guestCandidates;
-            for (const candidate of incoming) {
-                if (target.length >= maxCandidates) break;
-                target.push(candidate);
-            }
+            target.push(...incoming);
             return { ok: true };
         }
 
