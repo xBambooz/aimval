@@ -3,6 +3,8 @@
 #include "av/net/client.hpp"
 #include "av/net/smokes.hpp"
 
+#include <array>
+#include <optional>
 #include <deque>
 #include <filesystem>
 #include <random>
@@ -30,6 +32,11 @@ struct BotProfile {
     double visualLagSeconds = 0.10, predictionSeconds = 0.025;
     double trackingTurnDegreesPerSecond = 240;
     double verificationSeconds = 0.035, verificationToleranceDegrees = 0.8;
+    // Human outcome quantiles (p10, p25, p50, p75, p90), in seconds.
+    std::optional<std::array<double, 5>> sightToShotSeconds;
+    double duelFirstHitTarget = 0, duelLandedHeadTarget = 0;
+    [[nodiscard]] double contact_shot_target(double draw) const;
+    [[nodiscard]] double opening_reaction(double draw) const;
     [[nodiscard]] bool verified_shot(double angularErrorDegrees, double elapsedSeconds, double distance) const;
     // Shares describe bullets, not trigger pulls; convert to per-group weights.
     [[nodiscard]] int firing_group(double distance, double choice, double length) const;
