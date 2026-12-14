@@ -22,7 +22,7 @@ struct AngleAidSettings {
     bool kill_order{}, height_tick{}, wall_lines{}, next_bot_xray{};
     [[nodiscard]] bool any() const
     {
-        return kill_order || height_tick || wall_lines || next_bot_xray;
+        return kill_order || height_tick || next_bot_xray;
     }
     [[nodiscard]] bool operator==(const AngleAidSettings&) const = default;
 };
@@ -37,8 +37,8 @@ struct AngleAidPresets {
 [[nodiscard]] inline constexpr AngleAidPresets angle_aids_preset(std::string_view preset) noexcept
 {
     constexpr AngleAidSettings all_off{false, false, false, false};
-    constexpr AngleAidSettings all_on{true, true, true, true};
-    constexpr AngleAidSettings easy_default{true, true, true, false};
+    constexpr AngleAidSettings all_on{true, true, false, true};
+    constexpr AngleAidSettings easy_default{true, true, false, false};
     if (preset == "off") return {all_off, all_off};
     if (preset == "all") return {all_on, all_on};
     if (preset == "hard") return {all_off, all_on};

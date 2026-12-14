@@ -158,7 +158,9 @@ bool DrillAudio::announcer(std::string_view event)
 
 bool DrillAudio::ui_sound(std::string_view event)
 {
-    const bool started = bank_.play_ui(mixer, event, 1.f);
+    // Match found is a transition sweetener, not a gameplay alert. Keep other UI cues unchanged.
+    const float gain = event == "match_found" ? .4f : 1.f;
+    const bool started = bank_.play_ui(mixer, event, gain);
     if (trace_enabled_) trace(std::format("ui event={} played={}", event, started));
     return started;
 }

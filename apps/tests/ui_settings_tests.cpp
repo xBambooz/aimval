@@ -625,7 +625,7 @@ TEST_CASE("S14a video settings round-trip with legacy defaults")
     const auto path = fs::path(AV_TEST_SCRATCH) / "video-s14a/settings.json";
     PlayerSettings settings;
     settings.shot_graph = ShotGraphMode::numbers;
-    settings.easy_angle_aids.wall_lines = false;
+    settings.easy_angle_aids.wall_lines = true; // Legacy in-memory opt-in must not persist.
     settings.angle_aids.height_tick = true;
     settings.tracers.custom = true;
     settings.tracers.player.frequency = 5;
@@ -644,7 +644,7 @@ TEST_CASE("S14a video settings round-trip with legacy defaults")
     std::ofstream(path) << R"({"shootingErrorGraph":"bad","bulletTracers":{"player":{"color":"bad","width":8}}})";
     const auto legacy = load_player_settings(path, {});
     CHECK(legacy.shot_graph == ShotGraphMode::off);
-    CHECK(legacy.easy_angle_aids.wall_lines);
+    CHECK_FALSE(legacy.easy_angle_aids.wall_lines);
     CHECK_FALSE(legacy.angle_aids.any());
     CHECK_FALSE(legacy.tracers.custom);
     CHECK(legacy.tracers.player.color == settings.tracers.player.color);
@@ -801,7 +801,7 @@ TEST_CASE("S38 nextBotXray defaults, presets, and persistence")
     const PlayerSettings defaults;
     CHECK(defaults.easy_angle_aids.kill_order);
     CHECK(defaults.easy_angle_aids.height_tick);
-    CHECK(defaults.easy_angle_aids.wall_lines);
+    CHECK_FALSE(defaults.easy_angle_aids.wall_lines);
     CHECK_FALSE(defaults.easy_angle_aids.next_bot_xray);
     CHECK_FALSE(defaults.angle_aids.any());
     CHECK_FALSE(defaults.angle_aids.next_bot_xray);
@@ -823,13 +823,13 @@ TEST_CASE("S38 nextBotXray defaults, presets, and persistence")
     CHECK_FALSE(hard.easy.next_bot_xray);
     CHECK(hard.other.kill_order);
     CHECK(hard.other.height_tick);
-    CHECK(hard.other.wall_lines);
+    CHECK_FALSE(hard.other.wall_lines);
     CHECK(hard.other.next_bot_xray);
 
     const auto all = angle_aids_preset("all");
     CHECK(all.easy.kill_order);
     CHECK(all.easy.height_tick);
-    CHECK(all.easy.wall_lines);
+    CHECK_FALSE(all.easy.wall_lines);
     CHECK(all.easy.next_bot_xray);
     CHECK(all.other == all.easy);
 
