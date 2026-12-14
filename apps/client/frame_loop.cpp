@@ -222,6 +222,7 @@ nlohmann::json run(Options options, const Settings& settings,
     nlohmann::json live_pass_timings;
     std::unique_ptr<av::StaticMap> map;
     std::string loaded_map;
+    std::string expected_drill_map;
     std::optional<FreeCamera> free_camera;
     av::MapEnvironment map_environment;
     av::MapDrawStats map_stats;
@@ -329,6 +330,26 @@ nlohmann::json run(Options options, const Settings& settings,
             throw std::runtime_error("Cannot write play test stage");
         }
     };
+    const auto write_play_ready_signal = [&](std::string_view map_name, unsigned drawn_batches,
+                                             std::uint64_t presented_frames, double drill_seconds) {
+        if (!options.output) return;
+        auto path = *options.output;
+        path.replace_extension("playing");
+        const nlohmann::json payload{
+            {"stage", "playing"},
+            {"pid", static_cast<std::uint64_t>(GetCurrentProcessId())},
+            {"map", map_name},
+            {"drawn", drawn_batches},
+            {"frames", presented_frames},
+            {"drill_seconds", drill_seconds},
+        };
+        std::ofstream signal(path);
+        signal << payload.dump() << '\n';
+        if (!signal) {
+            throw std::runtime_error("Cannot write play ready signal");
+        }
+    };
+    const bool drill_idle_test = options.drill_idle_measurement();
     bool signaled_play = false, signaled_hit = false, signaled_impact = false;
     bool signaled_flash = false, signaled_kill = false;
     bool signaled_spray_mid = false, signaled_spray_end = false, signaled_ads_equip = false;
@@ -911,7 +932,14 @@ nlohmann::json run(Options options, const Settings& settings,
             results.add(frame.id, frame.trace, options.threaded,
                         options.smoke || options.latency_report || options.play_test,
                         pass_profiler != nullptr);
-            if (options.play_test && !options.smoke) {
+            if (drill_idle_test && !signaled_play && map && !loaded_map.empty() &&
+                loaded_map == expected_drill_map && map_stats.drawn > 0 &&
+                results.frames > 0) {
+                signaled_play = true;
+                write_play_ready_signal(loaded_map, map_stats.drawn, results.frames,
+                                        frame.drill_seconds);
+            }
+            if (options.play_test && !options.smoke && !drill_idle_test) {
                 if (!signaled_impact && !frame.decals.empty() && !frame.tracers.empty()) {
                     signaled_impact = true;
                     test_signal("impact");
@@ -2121,6 +2149,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus->loading_fill = -1;
                         menus->draw_loading(renderer);
                         const auto chosen = menus->selected();
+                        expected_drill_map = chosen.map;
                         const auto launch = menus->drill_launch_config();
                         const auto effective_weapon_utf8 = !launch.start_weapon.empty()
                             ? launch.start_weapon : chosen.weapon;
@@ -2195,6 +2224,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (action == MenuAction::start) {
                         menus->close_buy_menu();
                         const auto chosen = menus->selected();
+                        expected_drill_map = chosen.map;
                         const auto launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
                         DrillLaunchOptions session_launch{
@@ -2349,7 +2379,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         auto scripted = options.play_test && !options.switch_test &&
                               !options.play_test_fixed_step && !options.perf_idle && !options.auto_walk
-            && buy_script.empty()
+            && buy_script.empty() && !drill_idle_test
             ? drill->scripted_input(menus->settings(), settings) : av::InputSample{};
         if (options.death_shot && options.play_test) {
             const auto& fire_keys = menus->settings().binds.at("fire");
@@ -2727,6 +2757,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 const auto switch_start = av::monotonic_ns();
                 const int previous_slot = drill->active_slot();
                 const bool fast_test = options.play_test && !options.smoke && !options.auto_walk &&
+                                       !drill_idle_test &&
                                        now - round_started > 2'500'000'000;
                 const auto elapsed = frame_dump ? dump_step
                     : options.play_test_fixed_step || options.switch_test
@@ -3776,7 +3807,9 @@ nlohmann::json run(Options options, const Settings& settings,
                            {"flashes_faced", result.flashesFaced},
                            {"flashes_blinded", result.flashesBlinded},
                            {"flash_blind_seconds", result.flashBlindSeconds},
-                           {"complete", result.complete}, {"record_saved", record_saved},
+                           {"complete", result.complete}, {"player_died", result.playerDied},
+                           {"duration", drill->drill_file().doc.rules.duration},
+                           {"record_saved", record_saved},
                            {"volume", menus->settings().volume}, {"scene_size", scene_size},
                            {"viewmodel_skin", drill_skin.id},
                            {"viewmodel_pack", drill_skin.pack.generic_string()},
