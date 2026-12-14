@@ -1033,6 +1033,7 @@ struct RecoveryRunResult {
     double settleLocalPoseError = 1e9;
     double maxActivePredError = 0;
     double maxLocalPoseOffset = 0;
+    double maxLocalPoseStep = 0;
     double maxRemoteStep = 0;
     Tick maxActivePendingDepth = 0;
     double maxKnownGapPredError = 0;
@@ -1047,6 +1048,8 @@ struct RecoveryRunResult {
     std::uint64_t unobservedAuthSnapshots = 0;
     std::uint64_t knownGapPredSamples = 0;
     sim::Vec3 spawnPos{};
+    sim::Vec3 previousLocalPose{};
+    std::uint64_t localPoseSamples = 0;
     sim::Vec3 pauseAuthPos{};
     sim::Vec3 pausePredictedPos{};
     sim::Vec3 phase1AuthPos{};
@@ -1163,6 +1166,8 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
                 return Client::Clock::time_point{}
                     + std::chrono::microseconds(simNow * 1000000LL / tickRate);
             });
+        clients[seat]->set_remote_smoothing(true);
+        clients[seat]->set_adaptive_remote_buffer(true);
     }
     clients[0]->set_correction_mode(cfg.correctionMode);
     constexpr std::array<UdpEndpoint, 2> endpoints{{{10, 9300}, {10, 9301}}};
@@ -1464,6 +1469,12 @@ RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
             const sim::Vec3 poseVec{pose.x, pose.y, pose.z};
             out.maxLocalPoseOffset = std::max(
                 out.maxLocalPoseOffset, glm::length(poseVec - predMove.position));
+            if (out.localPoseSamples > 0) {
+                out.maxLocalPoseStep = std::max(
+                    out.maxLocalPoseStep, glm::length(poseVec - out.previousLocalPose));
+            }
+            out.previousLocalPose = poseVec;
+            ++out.localPoseSamples;
 
             if (const auto* self = find_self(*clients[0])) {
                 const Tick snapTick = clients[0]->latest().tick;
@@ -1656,6 +1667,35 @@ TEST_CASE("Duel movement prediction and reconciliation converge when delay chang
         CHECK(shifted.maxLocalPoseOffset > 0.0);
         CHECK((useWeaponRebase ? shifted.rebaseCalls > 0 : shifted.rebaseCalls == 0));
     }
+}
+
+TEST_CASE("Duel rendered motion stays smooth through input lag spikes and snapshot loss bursts")
+{
+    const auto run = run_recovery_scenario({
+        .baseDelayTicks = 3,
+        .jitterTicks = 2,
+        .lossPercent = 3,
+        .seed = 0x13572468u,
+        .burstPeriod = 200,
+        .burstLength = 12,
+        .spikeStart = 40,
+        .spikeEnd = 150,
+        .spikeDelayTicks = 18,
+        .correctionMode = CorrectionMode::blend,
+        .totalFightTicks = 360,
+    });
+    CHECK(run.fought);
+    CHECK(run.connected);
+    CHECK(run.monotonicTicks);
+    CHECK(run.corrections > 0);
+    CHECK(run.maxActivePredError <= 1e-4);
+    CHECK(run.maxKnownGapPredError <= 1e-4);
+    CHECK(run.maxLocalPoseOffset > 0.0);
+    CHECK(run.localPoseSamples > 0);
+    CHECK(run.maxLocalPoseStep < 0.30);
+    CHECK(run.maxRemoteStep > 0.0);
+    CHECK(run.maxRemoteStep < 0.35);
+    CHECK(run.corrections <= 128);
 }
 
 TEST_CASE("Duel movement prediction and reconciliation converge deterministically under seeded jitter and loss")
