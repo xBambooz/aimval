@@ -181,22 +181,6 @@ float3 highlight_response(float3 rgb) {
     return rgb * (1 - (1 - .70710678) * excess / (excess + .36));
 }
 
-float3 wall_detail(Pixel input, float3 geometric, inout float3 albedoColor) {
-    uint width, height;
-    albedo.GetDimensions(width, height);
-    float2 texel = 1.0 / float2(width, height);
-    float2 uv = uv_for(input, 0);
-    float3 west = albedo.Sample(colorSampler, uv - float2(texel.x, 0)).rgb;
-    float3 east = albedo.Sample(colorSampler, uv + float2(texel.x, 0)).rgb;
-    float3 north = albedo.Sample(colorSampler, uv - float2(0, texel.y)).rgb;
-    float3 south = albedo.Sample(colorSampler, uv + float2(0, texel.y)).rgb;
-    albedoColor = saturate(albedoColor + .25 *
-        clamp(albedoColor - .25 * (west + east + north + south), -.10, .10));
-    float2 gradient = float2(dot(east - west, luminance), dot(south - north, luminance));
-    gradient /= .20 + abs(gradient);
-    return mapped_normal(input, geometric, uv, float3(-.16 * gradient, 1));
-}
-
 float3 illuminate(Pixel input, float3 normal, float3 geometric) {
     float3 direct = sunColor.rgb * saturate(dot(normal, sunDirection.xyz)) *
                     sun_shadow(input.world, input.depth, geometric);
@@ -386,14 +370,12 @@ float4 shade(Pixel input, bool front, bool masked) {
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
     // Cutout and blended surfaces keep their textures, as upstream does.
     bool flat = lightingParams.z > 0 && !masked && flags.y == 0;
-    float3 sampledAlbedo = 1;
     float4 color = baseColor * input.color;
     if (flags.x & 1) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
                               : albedo.Sample(colorSampler, uv);
         color *= sampled;
-        sampledAlbedo = sampled.rgb;
     }
     if (masked) {
         clip(color.a - emissive.w);
@@ -423,9 +405,6 @@ float4 shade(Pixel input, bool front, bool masked) {
         normal = valorant
             ? surface_normal(input, geometric, uv, bump, maps[1].scaleOffset.xy, maps[1].rotationUv.xyz)
             : mapped_normal(input, geometric, uv, bump);
-    } else if (valorant && (flags.x & 1) && flags.y == 0 && !masked && !flat) {
-        normal = wall_detail(input, geometric, sampledAlbedo);
-        color.rgb = baseColor.rgb * input.color.rgb * sampledAlbedo;
     }
     if (flags.x & 64) {
         float2 uv = input.uv * 4;
@@ -434,9 +413,7 @@ float4 shade(Pixel input, bool front, bool masked) {
             ? layerColor.SampleLevel(linearWrap, uv, 16).rgb
             : layerColor.Sample(linearWrap, uv).rgb, blend);
         float3 bump = layerNormal.Sample(linearWrap, uv).xyz * 2 - 1;
-        if (valorant) {
-            bump.xy *= surface.z * .25;
-        }
+        bump.xy *= surface.z * .25;
         float3 layer = valorant
             ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))
             : mapped_normal(input, geometric, uv, bump);
