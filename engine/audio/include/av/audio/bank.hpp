@@ -185,6 +185,7 @@ private:
     PlayedClip last_clip_;
     float announcer_gain_{1};
     float elevation_{}, above_pitch_{1}, below_pitch_{1}, occluded_gain_{1};
+    float enemy_fire_gain_{.5f};
     float direction_angle_deg_{45}, direction_gains_[static_cast<unsigned>(GunfireAspect::count)]{
         1, .8f, .62f};
     bool occlusion_enabled_{}, enemy_equip_enabled_{}, stock_actions_enabled_{};

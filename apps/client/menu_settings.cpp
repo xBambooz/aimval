@@ -319,7 +319,6 @@ void Menus::settings_page(double fov, bool reflex_available)
                 settings_.announcer_volume = percent / 100;
                 changed = true;
             }
-            changed |= ImGui::Checkbox("Headphone HRTF", &settings_.hrtf);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Import", nullptr, tab(4))) {
