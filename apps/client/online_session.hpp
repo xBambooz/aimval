@@ -5,6 +5,7 @@
 #include "duel_announcer.hpp"
 #include "killfeed.hpp"
 #include "duel_scoreboard.hpp"
+#include "scoreboard.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/duels.hpp"
@@ -192,6 +193,9 @@ public:
     void set_own_name(std::string name) { own_name_ = std::move(name); }
     [[nodiscard]] std::string own_label() const { return own_name_.empty() ? "Player" : own_name_; }
     [[nodiscard]] auto duel_scoreboard() const { return duel_scoreboard_stats(scoreboard_results_); }
+    [[nodiscard]] bool pvp_mode() const { return connection_.mode == "pvp"; }
+    [[nodiscard]] const std::array<ScoreboardStats, 2>& pvp_scoreboard() const { return pvp_stats_; }
+    [[nodiscard]] ScoreboardHud scoreboard_hud(int own_color, int enemy_color) const;
     struct ReplicatedAbilityState {
         av::sim::AbilityState state{};
         av::sim::AbilityView view{};
@@ -408,6 +412,7 @@ private:
     std::chrono::steady_clock::time_point next_history_write_{};
     std::map<std::uint32_t, av::sim::DuelSceneRecord> scene_results_;
     std::map<std::uint32_t, av::net::DuelResult> scoreboard_results_;
+    std::array<ScoreboardStats, 2> pvp_stats_{};
     std::set<std::uint32_t> pending_history_;
     std::string session_;
     std::optional<av::sim::DuelSessionSummary> summary_;

@@ -1331,6 +1331,11 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
         } else if (const auto* hit = std::get_if<HitEvent>(&event.payload);
                    hit && hit->damage && event.generation == snapshot.generation &&
                    event.tick > combat_life_ended_) {
+            if (pvp_mode() && hit->shooter < pvp_stats_.size() && hit->victim < pvp_stats_.size()) {
+                auto& stats = pvp_stats_[hit->shooter];
+                ++stats.hits;
+                if (hit->zone == static_cast<std::uint8_t>(av::sim::HitZone::head)) ++stats.headshots;
+            }
             combat_participant_.record(hit->shooter == seat, static_cast<av::sim::HitZone>(hit->zone),
                                        hit->damage / 100.0);
             if (hit->victim < last_hit_.size()) last_hit_[hit->victim] = LastHit{hit->shot, hit->origin, hit->point};
@@ -1360,6 +1365,11 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
                 }
             }
         } else if (const auto* kill = std::get_if<KillEvent>(&event.payload)) {
+            if (pvp_mode() && kill->killer < pvp_stats_.size() && kill->victim < pvp_stats_.size() &&
+                kill->killer != kill->victim) {
+                ++pvp_stats_[kill->victim].deaths;
+                if (!kill->weapon.empty()) ++pvp_stats_[kill->killer].kills;
+            }
             if (dead_since_[kill->victim]) dead_since_[kill->victim] = event.tick;
             if (kill->victim == seat && dead_since_[seat]) death_kill_ = *kill;
             if (!client_.watching() && kill->killer == seat && !kill->weapon.empty()) {
@@ -1847,6 +1857,60 @@ SessionPresentation OnlineSession::presentation(
     }
     // D13 supplies the result to record when the server session completes.
     return out;
+}
+
+ScoreboardHud OnlineSession::scoreboard_hud(int own_color, int enemy_color) const
+{
+    ScoreboardHud empty;
+    if (client_.in_arena()) return empty;
+    const auto& snapshot = client_.latest();
+    const auto self = std::ranges::find(snapshot.players, client_.id(), &av::net::PlayerState::id);
+    const std::size_t local_seat = self != snapshot.players.end()
+        ? static_cast<std::size_t>(self - snapshot.players.begin())
+        : static_cast<std::size_t>(client_.seat() % 2);
+    const auto alive = [&](std::size_t seat) {
+        if (seat >= snapshot.players.size() || !snapshot.players[seat].id) return false;
+        const auto& weapon = snapshot.players[seat].weapon;
+        return !(weapon.slot && weapon.health == 0);
+    };
+    const auto display_weapon = [](std::string_view id) {
+        return id.empty() ? std::string("-") : combat_display_name(id);
+    };
+    const auto own_weapon = [&] {
+        const auto id = slot_weapon(active_slot());
+        return display_weapon(id.empty() ? std::string_view(weapon()) : id);
+    };
+    const auto remote_weapon = [&] {
+        const auto& remote = snapshot.players[1 - local_seat];
+        const auto id = remote.weapon.slot && remote.weapon.slot <= 3
+            ? remote_slot_weapon(static_cast<int>(remote.weapon.slot) - 1)
+            : remote_start_weapon();
+        return display_weapon(id);
+    };
+    DuelScoreboardInput in;
+    in.names = {own_label(), opponent_label().empty() ? std::string("Opponent") : opponent_label()};
+    in.agents = {scoreboard_agent_name(agent(), duel_agent_id),
+                 scoreboard_agent_name(agent(true), duel_agent_id)};
+    in.agent_colors = {own_color, enemy_color};
+    in.loadouts = {own_weapon(), remote_weapon()};
+    in.ping = {scoreboard_ping_text(client_.network_stats().rttMs), scoreboard_ping_text(std::nullopt)};
+    in.alive = {alive(local_seat), alive(1 - local_seat)};
+    if (const auto duel = duel_state()) {
+        const auto seat = static_cast<std::size_t>(duel->slot % 2);
+        in.mode = ScoreboardMode::duel;
+        const auto stats = duel_scoreboard();
+        const auto seat_stats = [&](std::size_t own) {
+            const auto& s = stats[own == 0 ? seat : 1 - seat];
+            return ScoreboardStats{s.kills, s.deaths, 0, s.hits, s.headshots};
+        };
+        in.stats = {seat_stats(0), seat_stats(1)};
+        in.team_scores = {static_cast<int>(duel->score[seat]),
+                          static_cast<int>(duel->score[1 - seat])};
+        return make_duel_scoreboard(in);
+    }
+    in.mode = ScoreboardMode::pvp;
+    in.stats = {pvp_stats_[local_seat], pvp_stats_[1 - local_seat]};
+    return make_duel_scoreboard(in);
 }
 
 std::optional<av::net::RemoteView> OnlineSession::remote_view() const
