@@ -167,10 +167,15 @@ fs::path viewmodel_pack(const fs::path& root, const std::wstring& id)
             return candidate;
         }
     }
+    const auto filename = name + L".pack";
     for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
-        const auto candidate = av::pack_root(dir) / "viewmodels" / (name + L".pack");
-        if (fs::is_regular_file(candidate)) {
-            return candidate;
+        std::error_code error;
+        for (const auto& candidate : {av::pack_root(dir) / "viewmodels" / filename,
+                                      dir / "content" / "viewmodels" / filename,
+                                      dir / "assets-local" / "content" / "viewmodels" / filename}) {
+            if (fs::is_regular_file(candidate, error)) {
+                return candidate;
+            }
         }
         if (dir == dir.root_path()) {
             break;

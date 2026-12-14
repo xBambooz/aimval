@@ -1545,7 +1545,7 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         }
     }
     if (const auto lens = sight.rig.index("Lens");
-        sight.route.device == av::sight::Device::red_dot && sight.reticle.groups.empty() &&
+        av::sight::lens_holo_reticle(sight.route.device) && sight.reticle.groups.empty() &&
         lens >= 0) {
         sight.views.push_back(upload(gpu, red_dot_reticle_mask(), false, false));
         Material material = glow;
@@ -1773,10 +1773,13 @@ struct Viewmodel::Impl {
     glm::vec3 movement_pivot{};
     glm::vec3 punch_pivot{};
     bool scale_fire_to_interval{};
+    std::vector<int> gun_idle_pins;
+    std::optional<Pose> gun_idle_pins_pose;
     int muzzle_bone_{-1};
     glm::vec3 muzzle_local_offset_{0.f};
     std::optional<EvaluatedPose> prepared_;
     std::optional<std::array<float, 3>> muzzle_view_pos_;
+    std::vector<std::array<float, 3>> gun_bone_view_positions_;
     Rig arms;
     Rig gun;
     ArmIkRig ik;
@@ -1926,6 +1929,18 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     muzzle_local_offset_ = compute_silencer_muzzle_offset(
         manifest, payload, arms, gun, attach_bone, muzzle_bone_, camera, attachment);
     scale_fire_to_interval = manifest.value("scaleFireToInterval", false);
+    if (const auto pins = manifest.find("gunIdlePins");
+        pins != manifest.end() && pins->is_array()) {
+        for (const auto& pin : *pins) {
+            if (!pin.is_string()) {
+                continue;
+            }
+            const int bone = gun.index(pin.get<std::string>());
+            if (bone >= 0) {
+                gun_idle_pins.push_back(bone);
+            }
+        }
+    }
     for (const auto& [key, spec] : manifest.at("anims").items()) {
         if (spec.at("bones").empty()) {
             continue;
@@ -1996,6 +2011,13 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             clips.emplace("armsInspect", read_clip(spec,
                 section(inspect_src->manifest, inspect_src->bytes, "armsInspect.anim"), arms));
         }
+    }
+    if (!gun_idle_pins.empty()) {
+        Pose pins_pose = gun.bind;
+        if (const auto clip = clips.find("gunIdle"); clip != clips.end()) {
+            clip->second.sample(0.f, false, pins_pose);
+        }
+        gun_idle_pins_pose = std::move(pins_pose);
     }
     auto idle_arms = arms.bind;
     if (const auto clip = clips.find("armsIdle"); clip != clips.end()) {
@@ -2619,6 +2641,17 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
             it->second.sample(time, loop, out);
         }
     };
+    const auto pin_gun_idle = [&](Pose& pose) {
+        if (!gun_idle_pins_pose) {
+            return;
+        }
+        for (const int bone : gun_idle_pins) {
+            if (bone >= 0 && static_cast<std::size_t>(bone) < pose.size()) {
+                pose[static_cast<std::size_t>(bone)] =
+                    (*gun_idle_pins_pose)[static_cast<std::size_t>(bone)];
+            }
+        }
+    };
 
     bool visual_kunai = false;
     if (naru) {
@@ -2826,11 +2859,15 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         }
         apply_layers(*graph);
         if (gun_firing) {
-            sample("gunFire", input.fire_seconds, false, g);
+            sample("gunFire", fire_time("gunFire"), false, g);
+            pin_gun_idle(g);
         }
     } else if (swing) {
         sample(arms_fire, fire_time(arms_fire), false, a);
         sample(gun_fire, fire_time(gun_fire), false, g);
+        if (std::string_view(gun_fire) == "gunFire") {
+            pin_gun_idle(g);
+        }
     } else if (animated) {
         if (native_frame) {
             apply_layers(*graph);
@@ -3073,6 +3110,12 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         muzzle_view_pos_ = {p.x, p.y, p.z};
     } else {
         muzzle_view_pos_.reset();
+    }
+    gun_bone_view_positions_.clear();
+    gun_bone_view_positions_.reserve(pose.gw.size());
+    for (const auto& bone : pose.gw) {
+        const auto p = glm::vec3(pose.gun_mount * bone[3]);
+        gun_bone_view_positions_.push_back({p.x, p.y, p.z});
     }
     prepared_ = std::move(pose);
 }
@@ -3400,8 +3443,8 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         if (!sight->reticle.groups.empty() && pose.sight_open) {
             bind_sight(sight->reticle);
             // The emissive pass writes alpha 0, so the default alpha blend would draw nothing;
-            // the red dot's holo mask is additive like its upstream projector.
-            const bool holo = sight->route.device == av::sight::Device::red_dot;
+            // the shared red dot holo mask is additive like its upstream projector.
+            const bool holo = av::sight::lens_holo_reticle(sight->route.device);
             // The mask is authored in Lens bone space, so skin it without the inverse bind.
             const auto lens = static_cast<std::size_t>(sight->rig.index("Lens"));
             const auto saved = holo && lens < cb.palette.size()
@@ -3635,6 +3678,16 @@ std::optional<std::array<float, 3>> Viewmodel::muzzle_view_position() const
     return impl_->muzzle_view_pos_;
 }
 
+std::optional<std::array<float, 3>> Viewmodel::gun_bone_view_position(
+    std::string_view bone) const
+{
+    const int index = impl_->gun.index(bone);
+    if (index < 0 || static_cast<std::size_t>(index) >= impl_->gun_bone_view_positions_.size()) {
+        return std::nullopt;
+    }
+    return impl_->gun_bone_view_positions_[static_cast<std::size_t>(index)];
+}
+
 bool Viewmodel::has_inspect() const
 {
     return impl_->clips.contains("armsInspect");
@@ -3651,6 +3704,7 @@ std::optional<Viewmodel::SightInfo> Viewmodel::sight_info() const
     info.vertices = impl_->sight->vertices;
     info.open = impl_->sight_open.open;
     info.visible = impl_->sight->route.mesh_visible;
+    info.reticle = !impl_->sight->reticle.groups.empty();
     return info;
 }
 
