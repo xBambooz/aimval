@@ -283,3 +283,85 @@ TEST_CASE("shot view survives redundant encoding and cannot repeat with held inp
     Reader truncated(std::string_view(encoded).substr(0, encoded.size() - 1));
     CHECK_FALSE(decode_moves(truncated));
 }
+
+TEST_CASE("hitbox history interpolates velocity, pitch, ads and selects discrete weapon and grounded at half")
+{
+    HitboxHistory history;
+    auto make_frame = [](Tick tick, av::sim::Vec3 pos, av::sim::Vec3 vel, double yaw, double pitch,
+                         double crouch, bool grounded, std::string weapon, std::uint16_t ads,
+                         std::uint8_t zoom) {
+        Hitboxes frame{};
+        frame[0].id = 2;
+        frame[0].tick = tick;
+        frame[0].pose = av::sim::PlayerState{pos, vel, {yaw, pitch}, crouch, grounded};
+        frame[0].weapon = std::move(weapon);
+        frame[0].ads = ads;
+        frame[0].zoomLevel = zoom;
+        return frame;
+    };
+
+    constexpr double pi = std::numbers::pi;
+    history.save(10, make_frame(10, {0, 0, 0}, {2, 0, -4}, pi - 0.1, -0.2, 0.0, true, "vandal", 10000, 0));
+    history.save(12, make_frame(12, {4, 8, 12}, {10, 8, 4}, -pi + 0.3, 0.4, 1.0, false, "melee", 50000, 1));
+    const auto current = make_frame(20, {99, 0, 0}, {0, 0, 0}, 0, 0, 0, true, "classic", 0, 0);
+
+    const auto atZero = history.sample(20, {10, 0}, {10, 12}, current)[0];
+    REQUIRE(atZero.pose.has_value());
+    CHECK(atZero.tick == 10);
+    CHECK(atZero.weapon == "vandal");
+    CHECK(atZero.ads == 10000);
+    CHECK(atZero.zoomLevel == 0);
+    CHECK(atZero.pose->grounded);
+    CHECK(atZero.pose->velocity.x == doctest::Approx(2.0));
+    CHECK(atZero.pose->view.pitch == doctest::Approx(-0.2));
+
+    // 10.5 on [10, 12] -> fraction = 0.25 (< 0.5): keeps older discrete fields, lerps continuous.
+    const auto low = history.sample(20, {10, 32768}, {10, 12}, current)[0];
+    REQUIRE(low.pose.has_value());
+    CHECK(low.tick == 10);
+    CHECK(low.weapon == "vandal");
+    CHECK(low.zoomLevel == 0);
+    CHECK(low.ads == 20000);
+    CHECK(low.pose->grounded);
+    CHECK(low.pose->position.x == doctest::Approx(1.0));
+    CHECK(low.pose->velocity.x == doctest::Approx(4.0));
+    CHECK(low.pose->velocity.y == doctest::Approx(2.0));
+    CHECK(low.pose->velocity.z == doctest::Approx(-2.0));
+    CHECK(low.pose->view.pitch == doctest::Approx(-0.05));
+    CHECK(std::remainder(low.pose->view.yaw - (pi + 0.0), 2 * pi) == doctest::Approx(0.0).epsilon(1e-6));
+
+    // 11.0 on [10, 12] -> fraction = 0.5 (>= 0.5): switches discrete fields to newer, tick stays view.tick.
+    const auto mid = history.sample(20, {11, 0}, {10, 12}, current)[0];
+    REQUIRE(mid.pose.has_value());
+    CHECK(mid.tick == 11);
+    CHECK(mid.weapon == "melee");
+    CHECK(mid.zoomLevel == 1);
+    CHECK(mid.ads == 30000);
+    CHECK_FALSE(mid.pose->grounded);
+    CHECK(mid.pose->velocity.x == doctest::Approx(6.0));
+    CHECK(mid.pose->view.pitch == doctest::Approx(0.1));
+
+    // 11.5 on [10, 12] -> fraction = 0.75 (> 0.5).
+    const auto high = history.sample(20, {11, 32768}, {10, 12}, current)[0];
+    REQUIRE(high.pose.has_value());
+    CHECK(high.tick == 11);
+    CHECK(high.weapon == "melee");
+    CHECK(high.zoomLevel == 1);
+    CHECK(high.ads == 40000);
+    CHECK_FALSE(high.pose->grounded);
+    CHECK(high.pose->velocity.x == doctest::Approx(8.0));
+    CHECK(high.pose->view.pitch == doctest::Approx(0.25));
+
+    // Quantized uint16 ADS rounding at exact half (32767.5 -> 32768) and adjacent endpoints.
+    history.save(22, make_frame(22, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 0, 0));
+    history.save(24, make_frame(24, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 65535, 0));
+    CHECK(history.sample(25, {23, 0}, {22, 24}, current)[0].ads == 32768);
+
+    history.save(26, make_frame(26, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32767, 0));
+    history.save(28, make_frame(28, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32768, 0));
+    CHECK(history.sample(29, {27, 0}, {26, 28}, current)[0].ads == 32768);
+
+    history.save(26, make_frame(26, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32766, 0));
+    history.save(28, make_frame(28, {0, 0, 0}, {}, 0, 0, 0, true, "vandal", 32768, 0));
+    CHECK(history.sample(29, {27, 0}, {26, 28}, current)[0].ads == 32767);
+}
