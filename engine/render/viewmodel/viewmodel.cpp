@@ -5,6 +5,7 @@
 #include "muzzle.hpp"
 #include "procedural.hpp"
 #include "rig.hpp"
+#include "skin_fx.hpp"
 #include "vfx/system.hpp"
 
 #include "av/assets/image.hpp"
@@ -44,10 +45,6 @@ using Microsoft::WRL::ComPtr;
 using nlohmann::json;
 using namespace vm;
 
-constexpr const char shader[] =
-#include "shader.inc"
-;
-
 struct Vertex {
     glm::vec3 position;
     glm::vec3 normal;
@@ -57,10 +54,35 @@ struct Vertex {
     glm::vec4 tangent{0};
 };
 
+struct CurveKey {
+    float time{};
+    float value{};
+};
+
+float sample_curve(const std::vector<CurveKey>& keys, float time)
+{
+    if (keys.empty()) {
+        return 0.f;
+    }
+    if (time <= keys.front().time) {
+        return keys.front().value;
+    }
+    for (std::size_t i = 1; i < keys.size(); ++i) {
+        if (time <= keys[i].time) {
+            const float span = keys[i].time - keys[i - 1].time;
+            const float t = span > 1e-6f ? (time - keys[i - 1].time) / span : 0.f;
+            return keys[i - 1].value + (keys[i].value - keys[i - 1].value) * t;
+        }
+    }
+    return keys.back().value;
+}
+
 struct Material {
     std::string name;
     std::array<ID3D11ShaderResourceView*, 6> textures{};
     std::array<ID3D11ShaderResourceView*, 6> valorant_textures{};
+    std::array<ID3D11ShaderResourceView*, 2> skin_textures{};
+    std::array<ID3D11ShaderResourceView*, 2> valorant_skin_textures{};
     ID3D11ShaderResourceView* arm_mask{nullptr};
     ID3D11ShaderResourceView* valorant_arm_mask{nullptr};
     glm::vec4 arm_mask_info{0};
@@ -77,6 +99,13 @@ struct Material {
     glm::vec4 iridescence{0};
     // x = albedo lift, y = albedo floor (upstream skinMaterials albedoLift/albedoFloor).
     glm::vec4 albedo{0};
+    glm::vec4 skin_mode{0};
+    glm::vec4 skin_params{0};
+    glm::vec4 skin_params2{0};
+    glm::vec4 skin_color{0};
+    glm::vec4 skin_color2{0};
+    std::vector<CurveKey> midas_scroll_curve;
+    std::vector<CurveKey> midas_opacity_curve;
     bool transparent{};
     // Upstream's Edge energy overlays draw additively (three.js AdditiveBlending, SrcAlpha/One).
     bool additive{};
@@ -125,7 +154,15 @@ struct Constants {
     glm::vec4 arm_tint{0};
     glm::vec4 arm_mask_info{0};
     glm::vec4 albedo{0};
+    glm::vec4 skin_mode{0};
+    glm::vec4 skin_params{0};
+    glm::vec4 skin_params2{0};
+    glm::vec4 skin_color{0};
+    glm::vec4 skin_color2{0};
 };
+
+static_assert(offsetof(Constants, skin_mode) == 257 * 64 + 41 * 16);
+static_assert(sizeof(Constants) == 257 * 64 + 46 * 16);
 
 void require(HRESULT status, const char* action)
 {
@@ -134,9 +171,9 @@ void require(HRESULT status, const char* action)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
+ShaderBlob compile(const char* entry, const char* profile)
 {
-    static ShaderBytecode bytecode(shader, "viewmodel");
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("viewmodel");
     return bytecode.get(entry, profile);
 }
 
@@ -746,6 +783,79 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
         const bool linear_glow = has_sigil || aem_mask || !alpha_mask.empty() ||
             glow.find("-orm.") != std::string::npos ||
             glow.find("-aem.") != std::string::npos || glow.find("_AEM.") != std::string::npos;
+        std::string extra_tex0;
+        std::string extra_tex1;
+        bool extra_tex0_color{true};
+        bool extra_tex1_color{false};
+        if (const auto gaia_blue = optional_string(settings, "gaiaBlueFinish"); !gaia_blue.empty()) {
+            mat.skin_mode.x = (gaia_blue == "bark") ? 3.f : 4.f;
+        } else if (settings.contains("midasEnvironment") &&
+                   !settings.at("midasEnvironment").is_null() &&
+                   settings.at("midasEnvironment") != false && !glow.empty()) {
+            mat.skin_mode.x = 5.f;
+        } else if (optional_bool(settings, "midasTrim", false)) {
+            mat.skin_mode.x = 6.f;
+        } else if (const auto midas_it = settings.find("midasAnimation");
+                   midas_it != settings.end() && midas_it->is_object()) {
+            const auto& ma = *midas_it;
+            const bool is_red = ma.value("kind", std::string{}) == "red";
+            mat.skin_mode.x = is_red ? 7.f : 8.f;
+            mat.skin_mode.y = 1.f;
+            mat.transparent = true;
+            extra_tex0 = optional_string(maps, "midasMain");
+            extra_tex1 = optional_string(maps, "midasNoise");
+            extra_tex0_color = false;
+            const auto sp = ma.value("speed", std::array<float, 2>{0.f, 0.f});
+            const auto tl = ma.value("tile", std::array<float, 2>{1.f, 1.f});
+            mat.skin_params2 = {sp[0], sp[1], tl[0], tl[1]};
+            mat.skin_params.z = ma.value("mainPower", 1.f);
+            mat.skin_params.w = std::abs(ma.value("noiseStrength", 0.f));
+            const auto nsp = ma.value("noiseSpeed", std::array<float, 2>{0.f, 0.f});
+            const auto ntl = ma.value("noiseTile", std::array<float, 2>{1.f, 1.f});
+            mat.skin_color2 = {nsp[0], nsp[1], ntl[0], ntl[1]};
+            mat.skin_color = mat.tint;
+            if (const auto c_it = ma.find("curves"); c_it != ma.end() && c_it->is_object()) {
+                const auto read_curve = [&](const char* cname, std::vector<CurveKey>& dst) {
+                    if (const auto k_it = c_it->find(cname); k_it != c_it->end() && k_it->is_array()) {
+                        for (const auto& pt : *k_it) {
+                            dst.push_back({pt.value("Time", 0.f), pt.value("Value", 0.f)});
+                        }
+                    }
+                };
+                read_curve("Line Scroll", mat.midas_scroll_curve);
+                read_curve("Opacity", mat.midas_opacity_curve);
+            }
+        } else if (const auto rc_it = settings.find("reconProjectedCamo");
+                   rc_it != settings.end() && rc_it->is_object()) {
+            const auto& rc = *rc_it;
+            mat.skin_mode.x = 9.f;
+            const auto mode_s = rc.value("mode", std::string{});
+            mat.skin_params.x = mode_s == "darkUpper" ? 2.f : (mode_s == "upper" ? 1.f : 0.f);
+            if (mode_s == "darkUpper") {
+                mat.skin_params2.x = rc.value("lowerCm", 0.f);
+                mat.skin_params2.y = rc.value("upperCm", 0.f);
+            } else {
+                const auto off = rc.value("offset", std::array<float, 3>{0.f, 0.f, 0.f});
+                mat.skin_params2 = {off[0], off[1], off[2], 0.f};
+            }
+        } else if (const auto ch_it = settings.find("championsSourceSurface");
+                   ch_it != settings.end() && ch_it->is_object()) {
+            const auto& ch = *ch_it;
+            const auto& sc = ch.at("scalars");
+            const auto& col = ch.at("colors");
+            mat.skin_mode.x = 10.f;
+            const float width = sc.value("Color Texture Scale", 27.f);
+            const float height = width * sc.value("Ratio Divisor", .25f);
+            mat.skin_params2 = {sc.value("Texture Offset U", 0.f), sc.value("Texture Offset V", 0.f),
+                                width, height};
+            mat.skin_params.w = ch.value("logo", true) ? 1.f : 0.f;
+            const auto l_col = col.value("Logo Emissive Color", std::array<float, 3>{1.5f, 1.f, .3f});
+            const auto e_col = col.value("Emissive Color", std::array<float, 3>{1.f, .64f, .11f});
+            mat.skin_color = {l_col[0], l_col[1], l_col[2], ch.value("mvpLogoIntensity", 8.f)};
+            mat.skin_color2 = {e_col[0], e_col[1], e_col[2], sc.value("Emissive Intensity", 0.f)};
+            extra_tex0 = optional_string(maps, "championsLogo");
+            extra_tex0_color = false;
+        }
         const std::array<const ViewTexture*, 6> bound{
             &texture_from(gpu, textures, source_pack, color, true, {255, 255, 255, 255}),
             &texture_from(gpu, textures, source_pack, normal, false, {128, 128, 255, 255}),
@@ -756,6 +866,13 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
         for (std::size_t slot = 0; slot < bound.size(); ++slot) {
             mat.textures[slot] = bound[slot]->legacy.Get();
             mat.valorant_textures[slot] = bound[slot]->enhanced();
+        }
+        const std::array<const ViewTexture*, 2> extra_bound{
+            &texture_from(gpu, textures, source_pack, extra_tex0, extra_tex0_color, {0, 0, 0, 255}),
+            &texture_from(gpu, textures, source_pack, extra_tex1, extra_tex1_color, {255, 255, 255, 255})};
+        for (std::size_t slot = 0; slot < extra_bound.size(); ++slot) {
+            mat.skin_textures[slot] = extra_bound[slot]->legacy.Get();
+            mat.valorant_skin_textures[slot] = extra_bound[slot]->enhanced();
         }
     }
     return result;
@@ -864,11 +981,16 @@ struct SightData {
     Mesh glow;
     Mesh reticle;
     Mesh ring;
-    // Gaia crystal reticle (Lens) and wing projectors (R_Wing, L_Wing), bone local geometry.
+    // Gaia crystal reticle (Lens) and wing projectors (R_Wing, L_Wing), bone local geometry,
+    // plus Primordium fiery Lens reticle.
     struct Effect {
         Mesh mesh;
         int bone{-1};
         bool projector{};
+        bool primordium{};
+        float delay{};
+        float lifetime{};
+        int loops{};
     };
     std::vector<Effect> effects;
 };
@@ -1065,6 +1187,47 @@ Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rota
     return mesh;
 }
 
+Mesh primordium_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat4& transform,
+                            int bone, const Material& material)
+{
+    const auto position = spec.at("position").get<std::vector<float>>();
+    const auto uv = spec.at("uv").get<std::vector<float>>();
+    const auto index = spec.at("index").get<std::vector<std::uint16_t>>();
+    const auto count = position.size() / 3;
+    if (!count || uv.size() != count * 2 || index.empty() || index.size() % 3 != 0 ||
+        std::ranges::any_of(index, [count](auto i) { return i >= count; })) {
+        throw std::runtime_error("Invalid Primordium sight effect mesh");
+    }
+    std::vector<float> color;
+    if (spec.contains("color") && spec.at("color").is_array()) {
+        color = spec.at("color").get<std::vector<float>>();
+    }
+    float peak = 1.f;
+    for (const float c : color) {
+        peak = std::max(peak, c);
+    }
+    const float color_scale = peak > 1.f ? 1.f / 255.f : 1.f;
+    std::vector<Vertex> vertices;
+    vertices.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const glm::vec3 p = glm::vec3(transform * glm::vec4{
+            position[i * 3], position[i * 3 + 1], position[i * 3 + 2], 1.f});
+        const float alpha = (i * 4 + 3 < color.size()) ? color[i * 4 + 3] * color_scale : 1.f;
+        vertices.emplace_back(p, glm::vec3{0.f, 0.f, 1.f},
+            glm::vec2{uv[i * 2], uv[i * 2 + 1]},
+            std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(std::max(bone, 0)), 0, 0, 0},
+            std::array<std::uint8_t, 4>{255, 0, 0, 0},
+            glm::vec4{1.f, 0.f, 0.f, alpha});
+    }
+    Mesh mesh;
+    mesh.vertices = buffer(gpu, static_cast<unsigned>(vertices.size() * sizeof(Vertex)),
+                           D3D11_BIND_VERTEX_BUFFER, vertices.data());
+    mesh.indices = buffer(gpu, static_cast<unsigned>(index.size() * sizeof(std::uint16_t)),
+                          D3D11_BIND_INDEX_BUFFER, index.data());
+    mesh.groups.push_back({0, static_cast<unsigned>(index.size()), material});
+    return mesh;
+}
+
 // Loads a routed sight device from its packed device files (content/sights/<id>.pack).
 std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
                                     const assets::Pack* sight_pack, av::sight::Route route)
@@ -1236,13 +1399,22 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     case av::sight::Device::evori: roughness = 1.f; metalness = .25f; break;
     case av::sight::Device::oni: roughness = .8f; metalness = .3f; break;
     case av::sight::Device::kuronami:
+    case av::sight::Device::primordium:
     case av::sight::Device::mystbloom: roughness = 1.f; metalness = 1.f; break;
     default: break;
     }
     Material body;
     body.values = {1.f, 1.f, roughness, metalness};
     body.surface = {1.f, 0.f, 0.f, 0.f};
-    bind_views(body, color_view, normal_view, orm_view, white);
+    if (sight.route.device == av::sight::Device::primordium &&
+        variant.contains(sight.route.variant) &&
+        variant.at(sight.route.variant).contains("emission")) {
+        const auto e = variant.at(sight.route.variant).at("emission").get<std::array<float, 3>>();
+        body.emissive = {e[0], e[1], e[2], 0.f};
+        bind_views(body, color_view, normal_view, orm_view, emissive_view);
+    } else {
+        bind_views(body, color_view, normal_view, orm_view, white);
+    }
     Material glass = body;
     glass.transparent = true;
     glass.tint = {0.f, 0.f, 0.f, .35f};
@@ -1281,7 +1453,70 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     if (!glow_groups.empty()) {
         sight.glow = sight_mesh(gpu, device, bin_bytes, glow_groups);
     }
-    if (!sight.route.reticle_texture.empty() && data.contains("reticle")) {
+    if (sight.route.device == av::sight::Device::primordium &&
+        !sight.route.reticle_texture.empty() && !sight.route.fire_texture.empty() &&
+        !sight.route.smoke_texture.empty() && !sight.route.flow_texture.empty() &&
+        data.contains("effects") && variant.contains(sight.route.variant)) {
+        // port: app/site/aim-ads/reflex/primordium-runtime.mjs createPrimordiumReflex
+        const auto& effects = data.at("effects");
+        const auto& entry = variant.at(sight.route.variant);
+        const ViewTexture mask = sight_view(gpu, sight_pack, sight.route.reticle_texture, false);
+        const ViewTexture smoke = sight_view(gpu, sight_pack, sight.route.smoke_texture, true);
+        const ViewTexture flow = sight_view(gpu, sight_pack, sight.route.flow_texture, true);
+        const ViewTexture fire = sight_view(gpu, sight_pack, sight.route.fire_texture, true);
+        sight.views.push_back(mask);
+        sight.views.push_back(smoke);
+        sight.views.push_back(flow);
+        sight.views.push_back(fire);
+        const std::array<const ViewTexture*, 6> bound{
+            &sight.views[sight.views.size() - 4],
+            &sight.views[sight.views.size() - 3],
+            &sight.views[sight.views.size() - 2],
+            &sight.views[sight.views.size() - 1],
+            &white, &white};
+        for (const auto& attach : entry.at("attach")) {
+            const auto bone_name = attach.at("bone").get<std::string>();
+            if (bone_name != "Lens") {
+                continue;
+            }
+            const int bone = sight.rig.index(bone_name);
+            if (bone < 0) {
+                continue;
+            }
+            const auto& arot = attach.at("rotation");
+            const auto& aloc = attach.value("location", json::object());
+            glm::mat4 group_mat{fx_rotation(arot.value("Roll", 0.f), arot.value("Pitch", 0.f),
+                                            arot.value("Yaw", 0.f))};
+            group_mat[3] = {aloc.value("X", 0.f), -aloc.value("Y", 0.f), aloc.value("Z", 0.f), 1.f};
+            for (const auto& spec : attach.at("emitters")) {
+                const auto mesh_key = spec.at("mesh").get<std::string>();
+                if (!effects.contains(mesh_key)) {
+                    continue;
+                }
+                const auto size = spec.at("size").get<std::array<float, 3>>();
+                const auto loc = spec.at("location").get<std::array<float, 3>>();
+                const auto& origin = spec.value("origin", json::object());
+                const auto mrot = spec.at("meshRotation").get<std::array<float, 3>>();
+                const auto col = spec.at("color").get<std::array<float, 3>>();
+                glm::mat4 obj_rot{fx_rotation(mrot[0] * 360.f, mrot[1] * 360.f, mrot[2] * 360.f)};
+                glm::mat4 obj_mat = glm::translate(glm::mat4{1.f},
+                    {loc[0] + origin.value("X", 0.f), -loc[1] - origin.value("Y", 0.f),
+                     loc[2] + origin.value("Z", 0.f)}) *
+                    obj_rot * glm::scale(glm::mat4{1.f}, {size[0], size[1], size[2]});
+                Material material;
+                material.surface = {1.f, 0.f, 0.f, 0.f};
+                material.emissive = {col[0], col[1], col[2], 0.f};
+                for (std::size_t slot = 0; slot < bound.size(); ++slot) {
+                    material.textures[slot] = bound[slot]->legacy.Get();
+                    material.valorant_textures[slot] = bound[slot]->enhanced();
+                }
+                sight.effects.push_back({
+                    primordium_effect_mesh(gpu, effects.at(mesh_key), group_mat * obj_mat, bone, material),
+                    bone, false, true, spec.value("delay", 0.f), spec.value("lifetime", 0.f),
+                    spec.value("loops", 1)});
+            }
+        }
+    } else if (!sight.route.reticle_texture.empty() && data.contains("reticle")) {
         ViewTexture reticle = sight_view(gpu, sight_pack, sight.route.reticle_texture, true);
         sight.views.push_back(reticle);
         Material material = glow;
@@ -1438,6 +1673,36 @@ struct Viewmodel::Impl {
         bool looping{};
     };
 
+    struct Champions2021 {
+        bool mvp{};
+        float inspect_duration{};
+        std::vector<float> envelope;
+        float rate{60.f};
+        float beat{};
+        float last_time{-1.f};
+    };
+
+    // port: app/site/aim-viewmodel/support-grip.mjs @e2f5531
+    struct SupportGrip {
+        float forward{};
+        float side{};
+        float up{};
+        float equip_start{.93f};
+        float equip_contact{1.f};
+        int clavicle{-1};
+    };
+
+    // port: app/site/aim-viewmodel/recon-grip.mjs @e2f5531
+    struct ReconGrip {
+        int clavicle{-1};
+        int gun_root{-1};
+        glm::mat4 reference{1};
+        std::vector<int> branch_bones;
+        std::vector<Bone> branch_idle;
+        float weight{1.f};
+        float last_time{-1.f};
+    };
+
     // port: app/site/aim-viewmodel/naru-kami.mjs:10-82 and DXHU7cEs.js:14,109,239 @91eb5be
     struct NaruKami {
         int kunai_bone{-1};
@@ -1470,6 +1735,7 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11PixelShader> ring_ps;
     ComPtr<ID3D11PixelShader> gaia_sight_ps;
     ComPtr<ID3D11PixelShader> gaia_projector_ps;
+    ComPtr<ID3D11PixelShader> primordium_sight_ps;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
@@ -1521,6 +1787,10 @@ struct Viewmodel::Impl {
     std::optional<MeleeMontage> melee_heavy;
     std::optional<NaruKami> naru;
     std::unique_ptr<NaruKamiFx> naru_fx;
+    std::unique_ptr<av::vm::SkinFx> skin_fx;
+    std::optional<SupportGrip> support_grip;
+    std::optional<ReconGrip> recon_grip;
+    std::optional<Champions2021> champions_2021;
     std::optional<PackedClip> arm_equip;
     std::optional<PackedClip> gun_equip;
     std::vector<Mesh> meshes;
@@ -1653,11 +1923,123 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
         clips.emplace(key, read_clip(spec, section(manifest, payload, key + ".anim"),
                                      skeleton == "arms" ? arms : gun));
     }
+    if (id == "viewmodel" || id == "default-vandal" || id == "phantom") {
+        // port: app/site/aim-viewmodel/native-held-rifles.mjs @e2f5531
+        const std::string family = (id == "phantom") ? "phantom" : "vandal";
+        const std::string expected_idle = (family == "vandal")
+            ? "FP_Core_AK_S0_IdlePose" : "FP_Core_Carbine_S0_IdlePose";
+        const auto& anims_json = manifest.at("anims");
+        const std::string own_idle = anims_json.contains("armsIdle")
+            ? anims_json.at("armsIdle").value("source", std::string{}) : std::string{};
+        if (own_idle.empty() || own_idle == expected_idle) {
+            const auto native_src = animation_pack(pack, FileLayers::from_content(root),
+                "aim-viewmodel/native-held-rifles");
+            if (native_src) {
+                const auto& n_clips = native_src->manifest.at("clips");
+                if (n_clips.contains(family)) {
+                    const auto& c = n_clips.at(family);
+                    const auto& spec = c.contains("spec") ? c.at("spec") : c;
+                    clips["armsIdle"] = read_clip(spec,
+                        section(native_src->manifest, native_src->bytes, family + ".anim"), arms);
+                }
+            }
+        }
+    }
+    if (!clips.contains("armsInspect") && arms.names.size() == 104 &&
+        (id == "viewmodel" || id.find("vandal") != std::string::npos)) {
+        const auto layers = FileLayers::from_content(root);
+        auto inspect_src = animation_pack(pack, layers, "aim-viewmodel/champions-vandal-mvp");
+        if (!inspect_src) {
+            std::optional<std::filesystem::path> pack_path;
+            for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
+                std::error_code ec;
+                const auto direct = av::pack_root(dir) / "viewmodels/champions-vandal-mvp.pack";
+                if (std::filesystem::is_regular_file(direct, ec)) {
+                    pack_path = direct;
+                    break;
+                }
+                if (auto resolved = FileLayers::from_content(dir).resolve(
+                        "content/viewmodels/champions-vandal-mvp.pack")) {
+                    pack_path = *resolved;
+                    break;
+                }
+                if (dir == dir.root_path()) {
+                    break;
+                }
+            }
+            if (pack_path) {
+                const auto src_pack = assets::read_pack(*pack_path);
+                const std::string stem = "aim-viewmodel/champions-vandal-mvp";
+                const auto m = std::ranges::find(src_pack.blobs, stem + ".json",
+                                                 &assets::PackedBlob::name);
+                const auto b = std::ranges::find(src_pack.blobs, stem + ".bin",
+                                                 &assets::PackedBlob::name);
+                if (m != src_pack.blobs.end() && b != src_pack.blobs.end()) {
+                    inspect_src = AnimationPack{parse(*m), b->bytes};
+                }
+            }
+        }
+        if (inspect_src && inspect_src->manifest.contains("anims") &&
+            inspect_src->manifest.at("anims").contains("armsInspect")) {
+            const auto& spec = inspect_src->manifest.at("anims").at("armsInspect");
+            clips.emplace("armsInspect", read_clip(spec,
+                section(inspect_src->manifest, inspect_src->bytes, "armsInspect.anim"), arms));
+        }
+    }
     auto idle_arms = arms.bind;
     if (const auto clip = clips.find("armsIdle"); clip != clips.end()) {
         clip->second.sample(0, false, idle_arms);
     }
     const auto idle_world = arms.world(idle_arms);
+    {
+        const int clavicle = arms.index("L_Clavicle");
+        if (clavicle >= 0 && arms.parents[static_cast<std::size_t>(clavicle)] >= 0) {
+            auto make_grip = [&](float f, float s, float u, float es = .93f, float ec = 1.f) {
+                support_grip = SupportGrip{f, s, u, es, ec, clavicle};
+            };
+            if (id.starts_with("kuronami-vandal-")) make_grip(.8f, 0.f, 2.2f, .90f, .95f);
+            else if (id.starts_with("gaia-vandal-")) make_grip(.4f, 0.f, 1.9f);
+            else if (id.starts_with("rgx-vandal-")) make_grip(.35f, -.95f, 1.8f);
+            else if (id == "champions-vandal" || id == "champions-vandal-mvp") make_grip(.35f, -.70f, 1.65f);
+            else if (id == "prime-vandal" || id == "prime-vandal-orange" ||
+                     id == "prime-vandal-blue" || id == "prime-vandal-yellow") make_grip(.35f, -.95f, .6f);
+            else if (id == "evori-vandal-pink") make_grip(.35f, -.95f, 3.f);
+            else if (id == "singularity-vandal") make_grip(0.f, 0.f, 3.f);
+            else if (id.starts_with("solarstride-vandal-")) make_grip(0.f, 0.f, 2.2f);
+            else if (id == "primordium-vandal" || id == "primordium-vandal-cobalt") make_grip(0.f, 0.f, 1.9f);
+        }
+        if (id == "recon-phantom" || id == "recon-phantom-red") {
+            const auto& anims_json = manifest.at("anims");
+            const std::string idle_src = anims_json.contains("armsIdle")
+                ? anims_json.at("armsIdle").value("source", std::string{}) : std::string{};
+            const int gun_root = gun.index("Root");
+            if (clavicle >= 0 && gun_root >= 0 && arms.parents[static_cast<std::size_t>(clavicle)] >= 0 &&
+                idle_src == "FP_Core_Carbine_SpecOps_IdlePose_Foregrip02_Verticle") {
+                ReconGrip rg;
+                rg.clavicle = clavicle;
+                rg.gun_root = gun_root;
+                auto idle_gun_pose = gun.bind;
+                if (const auto clip = clips.find("gunIdle"); clip != clips.end()) {
+                    clip->second.sample(0, false, idle_gun_pose);
+                }
+                const auto gun_root_world = idle_world[static_cast<std::size_t>(attach_bone)] *
+                    attachment * gun.world(idle_gun_pose)[static_cast<std::size_t>(gun_root)];
+                rg.reference = glm::inverse(gun_root_world) * idle_world[static_cast<std::size_t>(clavicle)];
+                rg.branch_bones.push_back(clavicle);
+                rg.branch_idle.push_back(idle_arms[static_cast<std::size_t>(clavicle)]);
+                for (std::size_t idx = 0; idx < rg.branch_bones.size(); ++idx) {
+                    const int parent = rg.branch_bones[idx];
+                    for (std::size_t b = 0; b < arms.parents.size(); ++b) {
+                        if (arms.parents[b] == parent) {
+                            rg.branch_bones.push_back(static_cast<int>(b));
+                            rg.branch_idle.push_back(idle_arms[b]);
+                        }
+                    }
+                }
+                recon_grip = std::move(rg);
+            }
+        }
+    }
     punch_pivot = glm::vec3(idle_world[attach_bone][3]);
     movement_pivot = ik.wgo >= 0 ? glm::vec3(idle_world[ik.wgo][3]) : punch_pivot;
     if (const auto clip = clips.find("armsAds"); clip != clips.end()) {
@@ -1980,6 +2362,51 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             meshes.push_back(mesh(gpu, manifest, payload, part, gun, false, parts));
         }
     }
+    if (const auto sfx_it = manifest.find("skinFx"); sfx_it != manifest.end() && sfx_it->is_object()) {
+        const auto mod = sfx_it->value("module", std::string{});
+        if (mod == "untoned-fx.mjs") {
+            for (auto& m : meshes) {
+                if (m.arms) continue;
+                for (auto& g : m.groups) {
+                    g.material.skin_mode.y = 1.f;
+                }
+            }
+        } else if (mod == "soulstrife-fx.mjs") {
+            const float metal = sfx_it->value("metalness", .35f);
+            const float strength = sfx_it->value("strength", 1.f);
+            const auto tint_v = sfx_it->value("tint", std::array<float, 3>{.78f, .86f, 1.f});
+            const auto noise_file = sfx_it->value("noise", std::string{"solarstride-fx-t-noise-1-003.png"});
+            const auto& noise_tex = texture_from(gpu, textures, pack, noise_file, false, {128, 128, 128, 255});
+            for (auto& m : meshes) {
+                if (m.arms) continue;
+                for (auto& g : m.groups) {
+                    g.material.skin_mode.y = 1.f;
+                    g.material.values.w = metal;
+                    g.material.values.z = std::max(g.material.values.z * .9f, .35f);
+                    if (g.material.textures[3] != nullptr) {
+                        g.material.skin_mode.x = 2.f;
+                        g.material.skin_params.x = strength;
+                        g.material.skin_color = {tint_v[0], tint_v[1], tint_v[2], 1.f};
+                        g.material.skin_textures[0] = noise_tex.legacy.Get();
+                        g.material.valorant_skin_textures[0] = noise_tex.enhanced();
+                    }
+                }
+            }
+        }
+    }
+    if (const auto ch_it = manifest.find("champions2021"); ch_it != manifest.end() && ch_it->is_object()) {
+        Champions2021 ch;
+        ch.mvp = ch_it->value("mvp", false);
+        ch.inspect_duration = ch_it->value("inspectDuration", 0.f);
+        if (const auto env_it = ch_it->find("musicEnvelope"); env_it != ch_it->end() && env_it->is_object()) {
+            ch.rate = env_it->value("rate", 60.f);
+            if (env_it->contains("values") && env_it->at("values").is_array()) {
+                ch.envelope = env_it->at("values").get<std::vector<float>>();
+            }
+        }
+        champions_2021 = std::move(ch);
+    }
+    skin_fx = av::vm::SkinFx::create(gpu, pack, root, id, manifest, payload, arms, gun);
 
     trace_phase("meshes_textures");
     // Skin effects (docs/SKINS_VFX.md): skins listed in data/skins/registry.json bring a descriptor
@@ -1991,6 +2418,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
         weapon_key.erase(0, 8);
     }
     const auto registry_path = root / "data/skins/registry.json";
+    bool skin_muzzle_flash = false;
     if (std::filesystem::is_regular_file(registry_path)) {
         const auto registry = read_json(registry_path);
         if (const auto entry = vfx::find_skin(registry, id)) {
@@ -2008,14 +2436,19 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                 const auto at_muzzle = [](const vfx::Effect& effect) {
                     return effect.bone == "Muzzle" || effect.bone == "MuzzlePoint";
                 };
-                std::erase_if(descriptor.effects, [&](const vfx::Effect& effect) {
-                    return at_muzzle(effect) && (effect.on_fire || effect.on_heavy_fire) &&
-                        !(effect.on_idle || effect.on_ads || effect.on_equip ||
-                          effect.on_reload || effect.on_inspect);
-                });
-                for (auto& effect : descriptor.effects | std::views::filter(at_muzzle)) {
-                    effect.on_fire = false;
-                    effect.on_heavy_fire = false;
+                // A descriptor with "muzzleFlash": "skin" keeps its own muzzle fire effects and
+                // replaces the stock flash; otherwise the stock flash draws in their place.
+                skin_muzzle_flash = descriptor.own_muzzle_flash;
+                if (!skin_muzzle_flash) {
+                    std::erase_if(descriptor.effects, [&](const vfx::Effect& effect) {
+                        return at_muzzle(effect) && (effect.on_fire || effect.on_heavy_fire) &&
+                            !(effect.on_idle || effect.on_ads || effect.on_equip ||
+                              effect.on_reload || effect.on_inspect);
+                    });
+                    for (auto& effect : descriptor.effects | std::views::filter(at_muzzle)) {
+                        effect.on_fire = false;
+                        effect.on_heavy_fire = false;
+                    }
                 }
                 effects = std::make_unique<vfx::System>(gpu, std::move(descriptor),
                     parse(blob(pack, stem + ".vfx.json")), blob(pack, stem + ".vfx.bin").bytes,
@@ -2029,7 +2462,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     if (std::filesystem::is_regular_file(muzzle_path)) {
         muzzle_spec_ = vfx::find_muzzle_spec(read_json(muzzle_path), weapon_key);
     }
-    if (muzzle_bone_ >= 0) {
+    if (muzzle_bone_ >= 0 && !skin_muzzle_flash) {
         const auto layers = FileLayers::upward(root);
         muzzle = MuzzleFlash::load(gpu, root, weapon_key,
             [&](const std::string& name, bool color) -> ID3D11ShaderResourceView* {
@@ -2064,7 +2497,8 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
             "Create viewmodel sight ring shader");
     const std::pair<const char*, ComPtr<ID3D11PixelShader>*> gaia_shaders[] = {
         {"ps_gaia_sight", std::addressof(gaia_sight_ps)},
-        {"ps_gaia_projector", std::addressof(gaia_projector_ps)}};
+        {"ps_gaia_projector", std::addressof(gaia_projector_ps)},
+        {"ps_primordium_sight", std::addressof(primordium_sight_ps)}};
     for (const auto& [entry, shader_out] : gaia_shaders) {
         const auto gaia_pixel = compile(entry, "ps_5_0");
         require(gpu->CreatePixelShader(gaia_pixel->GetBufferPointer(),
@@ -2198,6 +2632,9 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     }
     // Idle loops for skins that ship an animated idle (orb and turbine); one frame clips stay still.
     sample("gunIdle", input.seconds, true, g);
+    if (const auto evori_it = clips.find("evoriAds"); evori_it != clips.end() && input.ads > 0.f) {
+        evori_it->second.sample(std::clamp(input.ads, 0.f, 1.f) * evori_it->second.duration, false, g);
+    }
     const Pose idle_gun = g;
     const auto ads = std::clamp(input.ads, 0.f, 1.f);
     Pose ads_pose;
@@ -2469,6 +2906,77 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     if (inspect && inspect_clip != clips.end()) {
         pose.inspect_progress = input.inspect_seconds / inspect_clip->second.duration;
     }
+    if (recon_grip) {
+        auto& rg = *recon_grip;
+        const float r_dt = (rg.last_time < 0.f || input.seconds < rg.last_time)
+            ? 0.f : std::min(0.05f, input.seconds - rg.last_time);
+        rg.last_time = input.seconds;
+        if (!reload) {
+            rg.weight = std::min(1.f, rg.weight + r_dt / 0.10f);
+        } else {
+            rg.weight = std::min(rg.weight, std::max(0.f, 1.f - input.reload_seconds / 0.08f));
+        }
+        if (rg.weight > 0.f) {
+            const auto aw_now = arms.world(a);
+            const auto gw_now = gun.world(g);
+            const int parent_idx = arms.parents[static_cast<std::size_t>(rg.clavicle)];
+            const glm::mat4 gun_world = aw_now[static_cast<std::size_t>(attach_bone)] *
+                attachment * gw_now[static_cast<std::size_t>(rg.gun_root)];
+            const glm::mat4 local = glm::inverse(aw_now[static_cast<std::size_t>(parent_idx)]) *
+                gun_world * rg.reference;
+            const glm::vec3 p(local[3]);
+            const glm::vec3 s(glm::length(glm::vec3(local[0])),
+                              glm::length(glm::vec3(local[1])),
+                              glm::length(glm::vec3(local[2])));
+            glm::mat3 rot_m(1.f);
+            if (s.x > 1e-6f) rot_m[0] = glm::vec3(local[0]) / s.x;
+            if (s.y > 1e-6f) rot_m[1] = glm::vec3(local[1]) / s.y;
+            if (s.z > 1e-6f) rot_m[2] = glm::vec3(local[2]) / s.z;
+            const glm::quat q = glm::normalize(glm::quat_cast(rot_m));
+            auto& root_b = a[static_cast<std::size_t>(rg.clavicle)];
+            root_b.position = glm::mix(root_b.position, p, rg.weight);
+            root_b.rotation = glm::slerp(root_b.rotation, q, rg.weight);
+            root_b.scale = glm::mix(root_b.scale, s, rg.weight);
+            for (std::size_t i = 1; i < rg.branch_bones.size(); ++i) {
+                auto& child = a[static_cast<std::size_t>(rg.branch_bones[i])];
+                const auto& ref_b = rg.branch_idle[i];
+                child.position = glm::mix(child.position, ref_b.position, rg.weight);
+                child.rotation = glm::slerp(child.rotation, ref_b.rotation, rg.weight);
+                child.scale = glm::mix(child.scale, ref_b.scale, rg.weight);
+            }
+        }
+    }
+    if (support_grip && support_grip->clavicle >= 0) {
+        const auto smooth = [](float v) {
+            const float t = std::clamp(v, 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        };
+        const auto& sg = *support_grip;
+        const float equip_w = equip
+            ? smooth((input.equip_seconds - sg.equip_start) / (sg.equip_contact - sg.equip_start))
+            : 1.f;
+        const auto r_clip = clips.find("armsReload");
+        const float r_dur = r_clip != clips.end() ? r_clip->second.duration : 0.f;
+        const float reload_w = (reload && r_dur > 0.f)
+            ? 1.f - smooth(input.reload_seconds / 0.14f) *
+                    smooth((r_dur - input.reload_seconds) / 0.14f)
+            : 1.f;
+        const float inspect_w = (inspect && inspect_clip != clips.end())
+            ? std::clamp(std::min(input.inspect_seconds / 0.2f,
+                (inspect_clip->second.duration - input.inspect_seconds) / 0.2f), 0.f, 1.f)
+            : 0.f;
+        const float weight = equip_w * reload_w * (1.f - smooth(inspect_w));
+        if (weight > 0.f) {
+            const auto aw_now = arms.world(a);
+            const int parent_idx = arms.parents[static_cast<std::size_t>(sg.clavicle)];
+            const glm::mat4 parent_from_gun =
+                glm::inverse(aw_now[static_cast<std::size_t>(parent_idx)]) *
+                (aw_now[static_cast<std::size_t>(attach_bone)] * attachment);
+            const glm::vec3 offset = glm::mat3(parent_from_gun) *
+                glm::vec3(sg.forward, sg.side, sg.up + 1.25f * ads) * weight;
+            a[static_cast<std::size_t>(sg.clavicle)].position += offset;
+        }
+    }
     pose.aw = arms.world(a);
     if (input.kayo_arms_enabled && input.team_tint >= 0) {
         if (!kayo_load_attempted) {
@@ -2652,6 +3160,23 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             input.valorant_lighting ? group.material.valorant_arm_mask : group.material.arm_mask;
         context->PSSetShaderResources(7, 1, &mask_srv);
     };
+    if (champions_2021) {
+        auto& ch = *champions_2021;
+        const float ch_dt = (ch.last_time < 0.f || input.seconds < ch.last_time)
+            ? 0.f : std::min(0.1f, input.seconds - ch.last_time);
+        ch.last_time = input.seconds;
+        const bool inspecting = input.inspect_seconds >= 0.f &&
+            (ch.inspect_duration <= 0.f || input.inspect_seconds < ch.inspect_duration) &&
+            input.ads <= 0.f && input.reload_seconds < 0.f;
+        if (inspecting && !ch.envelope.empty()) {
+            const std::size_t idx = static_cast<std::size_t>(input.inspect_seconds * ch.rate) % ch.envelope.size();
+            const float target_b = ch.envelope[idx];
+            const float k = target_b > ch.beat ? 512.f : 10.f;
+            ch.beat += (target_b - ch.beat) * (1.f - std::exp(-ch_dt * k));
+        } else {
+            ch.beat = 0.f;
+        }
+    }
     const auto model_depth = [&](bool transparent) {
         return muzzle ? (transparent ? muzzle_mask_alpha.Get() : muzzle_mask.Get())
                       : (transparent ? blend_depth.Get() : nullptr);
@@ -2687,11 +3212,41 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             cb.surface.z = effects ? 1.f : 0.f;
             cb.iridescence = group.material.iridescence;
             cb.albedo = group.material.albedo;
+            cb.skin_mode = group.material.skin_mode;
+            cb.skin_params = group.material.skin_params;
+            cb.skin_params2 = group.material.skin_params2;
+            cb.skin_color = group.material.skin_color;
+            cb.skin_color2 = group.material.skin_color2;
+            if (cb.skin_mode.x > 6.5f && cb.skin_mode.x < 8.5f) {
+                const float eq_age = input.equip_seconds >= 0.f ? input.equip_seconds : 1e6f;
+                if (!group.material.midas_scroll_curve.empty()) {
+                    cb.skin_params.x = sample_curve(group.material.midas_scroll_curve, eq_age);
+                }
+                if (!group.material.midas_opacity_curve.empty()) {
+                    cb.skin_params.y = sample_curve(group.material.midas_opacity_curve, eq_age);
+                } else {
+                    cb.skin_params.y = 1.f;
+                }
+            } else if (cb.skin_mode.x > 9.5f && cb.skin_mode.x < 10.5f && champions_2021) {
+                cb.skin_params.x = champions_2021->mvp ? 1.f : 0.f;
+                const bool inspecting = input.inspect_seconds >= 0.f &&
+                    (champions_2021->inspect_duration <= 0.f ||
+                     input.inspect_seconds < champions_2021->inspect_duration) &&
+                    input.ads <= 0.f && input.reload_seconds < 0.f;
+                cb.skin_params.y = inspecting && champions_2021->inspect_duration > 0.f
+                    ? std::clamp(std::min(input.inspect_seconds / .25f,
+                        (champions_2021->inspect_duration - input.inspect_seconds) / .2f), 0.f, 1.f)
+                    : 0.f;
+                cb.skin_params.z = champions_2021->beat;
+            }
             apply_arm_tint_and_mask(active_mesh, group);
             context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
             const auto& bound_textures =
                 input.valorant_lighting ? group.material.valorant_textures : group.material.textures;
             context->PSSetShaderResources(0, 6, bound_textures.data());
+            const auto& bound_skin = input.valorant_lighting
+                ? group.material.valorant_skin_textures : group.material.skin_textures;
+            context->PSSetShaderResources(8, 2, bound_skin.data());
             context->DrawIndexed(group.count, group.first, 0);
         }
     }
@@ -2783,7 +3338,8 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         };
         const auto draw_group = [&](const Group& group, bool emissive_pass,
                                     ID3D11PixelShader* shader = nullptr,
-                                    ID3D11BlendState* state = nullptr) {
+                                    ID3D11BlendState* state = nullptr,
+                                    float time_override = -1.f) {
             if (emissive_pass) {
                 context->PSSetShader(shader ? shader : emissive_ps.Get(), nullptr, 0);
                 context->OMSetBlendState(state ? state : blend.Get(), nullptr, UINT_MAX);
@@ -2802,12 +3358,13 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             cb.material = group.material.values;
             cb.glow_mask = {0.f, 0.f, 0.f, 0.f};
             cb.kuronami = {0.f, 0.f, 0.f, 0.f};
-            cb.view_time = {input.seconds, 0.f, 0.f, 0.f};
+            cb.view_time = {time_override >= 0.f ? time_override : input.seconds, 0.f, 0.f, 0.f};
             cb.surface = group.material.surface;
             cb.surface.z = 1.f;
             cb.iridescence = {0.f, 0.f, 0.f, 0.f};
             cb.arm_tint = {0.f, 0.f, 0.f, 0.f};
             cb.arm_mask_info = {0.f, 0.f, 0.f, 0.f};
+            cb.skin_mode = {0.f, 0.f, 0.f, 0.f};
             context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
             const auto& bound_textures = input.valorant_lighting
                 ? group.material.valorant_textures : group.material.textures;
@@ -2869,12 +3426,25 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 draw_group(faded, true, ring_ps.Get());
             }
         }
-        // Gaia crystal reticle and wing projectors fade in over .25 s after the aim opens.
+        // Gaia crystal reticle and wing projectors fade in over .25 s after the aim opens,
+        // and Primordium's fiery Lens reticle fades in over .08 s after its emitter delay.
         if (!sight->effects.empty() && pose.sight_open) {
-            const float fade = av::sight::gaia_fade(sight_open.open_at, input.seconds);
+            const float elapsed = sight_open.open_at >= 0.f
+                ? std::max(0.f, input.seconds - sight_open.open_at) : 0.f;
+            const float gaia = av::sight::gaia_fade(sight_open.open_at, input.seconds);
             for (const auto& effect : sight->effects) {
                 const auto bone = static_cast<std::size_t>(effect.bone);
-                if (bone >= pose.sw.size() || bone >= cb.palette.size() || fade <= 0.f) {
+                if (bone >= pose.sw.size() || bone >= cb.palette.size()) {
+                    continue;
+                }
+                float fade = gaia;
+                if (effect.primordium) {
+                    const float local = elapsed - effect.delay;
+                    const bool ended = effect.loops == 1 && effect.lifetime > 0.f &&
+                        local >= effect.lifetime;
+                    fade = !ended ? std::clamp(local / .08f, 0.f, 1.f) : 0.f;
+                }
+                if (fade <= 0.f) {
                     continue;
                 }
                 const auto saved = cb.palette[bone];
@@ -2883,9 +3453,13 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 for (const auto& group : effect.mesh.groups) {
                     auto faded = group;
                     faded.material.emissive.w = fade;
-                    draw_group(faded, true,
-                               effect.projector ? gaia_projector_ps.Get() : gaia_sight_ps.Get(),
-                               effect.projector ? additive_blend.Get() : premultiplied_blend.Get());
+                    if (effect.primordium) {
+                        draw_group(faded, true, primordium_sight_ps.Get(), blend.Get(), elapsed);
+                    } else {
+                        draw_group(faded, true,
+                                   effect.projector ? gaia_projector_ps.Get() : gaia_sight_ps.Get(),
+                                   effect.projector ? additive_blend.Get() : premultiplied_blend.Get());
+                    }
                 }
                 cb.palette[bone] = saved;
             }
@@ -2917,6 +3491,29 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             true,
         };
         naru_fx->draw(context, target, fx_frame);
+    }
+    if (skin_fx) {
+        av::vm::SkinFxFrame sf;
+        sf.seconds = input.seconds;
+        sf.ads = pose.ads;
+        sf.fire_seconds = input.fire_seconds;
+        sf.reload_seconds = input.reload_seconds;
+        sf.equip_seconds = input.equip_seconds;
+        sf.inspect_seconds = input.inspect_seconds;
+        sf.is_inspecting = (pose.inspect_seconds >= 0.f);
+        sf.is_reloading = (input.reload_seconds >= 0.f);
+        sf.melee_heavy = input.melee_heavy;
+        sf.melee_combo = input.melee_combo;
+        skin_fx->draw(context, cb.projection, gun_mount, gw, aw, sf);
+        if (effects) {
+            // The HDR mesh pass below uses the model layout and constants again.
+            context->RSSetState(raster.Get());
+            context->IASetInputLayout(layout.Get());
+            context->VSSetShader(vs.Get(), nullptr, 0);
+            context->VSSetConstantBuffers(0, 1, constants.GetAddressOf());
+            context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
+            context->PSSetSamplers(0, 3, samplers.data());
+        }
     }
     if (effects) {
         effects->begin_hdr(context, target, depth.Get());

@@ -314,6 +314,17 @@ void compact_textures(assets::Scene& scene)
                 used.insert(slot->texture);
             }
         }
+        const auto extras = json::parse(material.extras, nullptr, false);
+        if (extras.is_object() && extras.contains("aimvalVisual") &&
+            extras.at("aimvalVisual").is_object()) {
+            const auto& visual = extras.at("aimvalVisual");
+            for (const auto& [key, slot] : assets::visual_slots) {
+                (void)slot;
+                if (visual.contains(key) && visual.at(key).is_number_unsigned()) {
+                    used.insert(visual.at(key).get<std::uint32_t>());
+                }
+            }
+        }
     }
     if (used.size() == scene.textures.size()) {
         return;
@@ -333,6 +344,21 @@ void compact_textures(assets::Scene& scene)
             if (slot->texture != assets::no_index) {
                 slot->texture = remap[slot->texture];
             }
+        }
+        auto extras = json::parse(material.extras, nullptr, false);
+        if (extras.is_object() && extras.contains("aimvalVisual") &&
+            extras.at("aimvalVisual").is_object()) {
+            auto& visual = extras.at("aimvalVisual");
+            for (const auto& [key, slot] : assets::visual_slots) {
+                (void)slot;
+                if (visual.contains(key) && visual.at(key).is_number_unsigned()) {
+                    const auto index = visual.at(key).get<std::uint32_t>();
+                    if (index < remap.size() && remap[index] != assets::no_index) {
+                        visual[key] = remap[index];
+                    }
+                }
+            }
+            material.extras = extras.dump();
         }
     }
 }
@@ -833,6 +859,63 @@ Inputs Sources::viewmodel(const std::string& id) const
     for (const auto& file : inputs.files) {
         if (file.name.ends_with(".json")) {
             find_references(read_json(file.source.path), refs);
+        }
+    }
+    const auto pack_aux = [&](const std::string& aux_id) {
+        if (aux_id.empty()) {
+            return;
+        }
+        auto aux_json = resolve(dir + aux_id + ".json");
+        auto aux_bin = resolve(dir + aux_id + ".bin");
+        if (!aux_json || !aux_bin) {
+            return;
+        }
+        find_references(read_json(aux_json->path), refs);
+        append(inputs, std::move(*aux_json));
+        append(inputs, std::move(*aux_bin));
+    };
+    const auto vm_json = read_json(require(dir + id + ".json").path);
+    // The module supplies its default noise path outside the manifest.
+    if (const auto fx = vm_json.find("skinFx"); fx != vm_json.end() && fx->is_object() &&
+        fx->value("module", "") == "soulstrife-fx.mjs" && !fx->contains("noise")) {
+        refs.insert("solarstride-fx-t-noise-1-003.png");
+    }
+    if (id == "viewmodel" || id == "default-vandal" || id == "phantom") {
+        pack_aux("native-held-rifles");
+    }
+    if (const auto it = vm_json.find("rogueLaser"); it != vm_json.end() && it->is_object()) {
+        pack_aux(it->value("glowPack", std::string{}));
+    }
+    if (const auto it = vm_json.find("solarstrideFx"); it != vm_json.end() && it->is_object()) {
+        pack_aux(it->value("pack", std::string{}));
+    }
+    if (const auto it = vm_json.find("primeKunai"); it != vm_json.end() && it->is_object()) {
+        pack_aux(it->value("fx", std::string{}));
+    }
+    if (id.starts_with("phaseguard-splitter")) {
+        pack_aux("prime-kunai-fx");
+    }
+    if (id == "evori-vandal-pink") {
+        pack_aux("evori-familiar");
+    }
+    if (const auto gun_it = vm_json.find("gun");
+        gun_it != vm_json.end() && gun_it->is_object() && gun_it->contains("sigilOutline")) {
+        for (const auto* name : {"vct-2026-sigil-outline-scroll.png",
+                                 "vct-2026-sigil-outline-smoke.png"}) {
+            if (auto tex = resolve(dir + name)) {
+                append(inputs, std::move(*tex), {}, usage_for(name));
+            }
+        }
+    }
+    if (id == "headhunter") {
+        const std::string hh_dir = "aim-ads/reflex/headhunter-sight/";
+        if (auto sight_json = resolve(hh_dir + "sight.json")) {
+            append(inputs, std::move(*sight_json));
+            for (const auto& name : names("aim-ads/reflex/headhunter-sight")) {
+                if (is_image(name)) {
+                    append(inputs, require(hh_dir + name), {}, usage_for(name));
+                }
+            }
         }
     }
     for (const auto& ref : refs) {

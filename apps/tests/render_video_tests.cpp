@@ -1126,12 +1126,51 @@ TEST_CASE("D3D11Renderer recreates its swap chain and recovers cleanly")
     (void)renderer.present(false);
 }
 
+TEST_CASE("DXGI device loss classification and controlled failure message")
+{
+    using av::DxgiFailureKind;
+    CHECK(av::classify_dxgi_result(S_OK) == DxgiFailureKind::none);
+    CHECK(av::classify_dxgi_result(S_FALSE) == DxgiFailureKind::none);
+    CHECK(av::classify_dxgi_result(DXGI_STATUS_OCCLUDED) == DxgiFailureKind::occluded);
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_WAS_STILL_DRAWING) == DxgiFailureKind::would_block);
+
+    // Ordinary mode/call transitions stay distinct from device loss so swap chain recovery still runs.
+    CHECK(av::classify_dxgi_result(DXGI_STATUS_MODE_CHANGED) == DxgiFailureKind::swapchain_lost);
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_INVALID_CALL) == DxgiFailureKind::swapchain_lost);
+
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_DEVICE_REMOVED) == DxgiFailureKind::device_lost);
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_DEVICE_RESET) == DxgiFailureKind::device_lost);
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_DEVICE_HUNG) == DxgiFailureKind::device_lost);
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_DRIVER_INTERNAL_ERROR) == DxgiFailureKind::device_lost);
+
+    CHECK(av::classify_dxgi_result(E_OUTOFMEMORY) == DxgiFailureKind::other_error);
+    CHECK(av::classify_dxgi_result(DXGI_ERROR_ACCESS_DENIED) == DxgiFailureKind::other_error);
+
+    const av::DeviceRemovedError err(DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_HUNG, "Present");
+    CHECK(err.status() == DXGI_ERROR_DEVICE_REMOVED);
+    CHECK(err.reason() == DXGI_ERROR_DEVICE_HUNG);
+    const std::string what = err.what();
+    CHECK(what.find("Present") != std::string::npos);
+    CHECK(what.find("DXGI_ERROR_DEVICE_REMOVED") != std::string::npos);
+    CHECK(what.find("DXGI_ERROR_DEVICE_HUNG") != std::string::npos);
+    CHECK(what.find("0x887A0005") != std::string::npos);
+    CHECK(what.find("0x887A0006") != std::string::npos);
+
+    const std::string fallback = av::format_device_removed_message(
+        nullptr, DXGI_ERROR_DEVICE_RESET, E_FAIL);
+    CHECK(fallback.find("D3D11") != std::string::npos);
+    CHECK(fallback.find("DXGI_ERROR_DEVICE_RESET") != std::string::npos);
+    CHECK(fallback.find("HRESULT") != std::string::npos);
+}
+
 TEST_CASE("Map materials get a stable depth state that puts paint over trim over surface")
 {
     using av::assets::AlphaMode;
     using namespace av::map_detail;
     const auto layer = [](const char* name, AlphaMode mode) { return depth_layer(name, mode); };
     CHECK(layer("wall_concrete", AlphaMode::opaque) == 0);
+    CHECK(depth_sub("Trim_M0_Academy_Modern_Interior_01_Bright_MI") !=
+          depth_sub("Trim_M0_Academy_Modern_Interior_01_MI"));
     CHECK(layer("fence_trim", AlphaMode::blend) == 1);
     CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == 2);
     CHECK(layer("floor_Paint__VB", AlphaMode::opaque) == 4);
@@ -1227,4 +1266,19 @@ TEST_CASE("Wall murals outrank opaque overlays and the salt finish separates woo
             CHECK(layer(upper(name), mode) == layer(name, mode));
         }
     }
+}
+
+TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and geometric bake")
+{
+    const auto shader = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "engine/render/shaders/static_map.hlsl";
+    std::ifstream input(shader);
+    REQUIRE(input.is_open());
+    const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    CHECK(source.find("cross(normal, dy) * tx.x + cross(dx, normal) * ty.x") != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, normal)") == std::string::npos);
+    constexpr std::string_view scale = "bump.xy *= surface.z * .25;";
+    const auto base = source.find(scale);
+    REQUIRE(base != std::string::npos);
+    CHECK(source.find(scale, base + scale.size()) != std::string::npos);
 }

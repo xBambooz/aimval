@@ -21,10 +21,6 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr const char shader[] =
-#include "shader.inc"
-;
-
 struct Vertex {
     glm::vec3 position;
     glm::vec3 normal;
@@ -69,6 +65,7 @@ struct Constants {
     glm::vec4 style;
     glm::vec4 mote_offset;
     glm::vec4 ramp_control;
+    glm::vec4 post_mask; // xyz: 1 multiplies that layer into alpha after the LUT; w: vertex RGB
 };
 
 struct PostConstants {
@@ -142,9 +139,9 @@ void require(HRESULT status, const char* action)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
+ShaderBlob compile(const char* entry, const char* profile)
 {
-    static ShaderBytecode bytecode(shader, "vfx");
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("vfx");
     return bytecode.get(entry, profile);
 }
 
@@ -274,6 +271,7 @@ struct Playback {
     bool active{true};
     float life{1};
     float age{};
+    float seconds{}; // since the effect's delay, the particle motion clock
 };
 
 Playback playback(const Effect& effect, const Frame& frame)
@@ -299,7 +297,8 @@ Playback playback(const Effect& effect, const Frame& frame)
         return {};
     }
     return {timed_active(effect, elapsed), timed_life(effect, elapsed),
-            std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f)};
+            std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f),
+            (std::max)(elapsed - effect.delay, 0.f)};
 }
 
 bool is_muzzle_effect(const Effect& effect)
@@ -308,7 +307,7 @@ bool is_muzzle_effect(const Effect& effect)
 }
 
 glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4& mount,
-                       const glm::mat4& bone_world)
+                       const glm::mat4& bone_world, const glm::mat4& socket, float motion_seconds)
 {
     const bool muzzle = is_muzzle_effect(effect);
     const float scale = muzzle ? frame.muzzle_ads_scale : 1.f;
@@ -316,7 +315,19 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
     if (scale != 1.f) {
         scaled.location *= scale;
     }
-    glm::mat4 world = mount * bone_world * local_matrix(scaled);
+    glm::mat4 local = local_matrix(scaled);
+    if (effect.motion.moves()) {
+        // Births move in the bone frame they spawned in (Cascade local space emitters).
+        const glm::vec3 drift = effect.motion.offset(motion_seconds) * scale;
+        local[3] += glm::vec4{drift.x, -drift.y, drift.z, 0};
+    }
+    glm::mat4 world = mount * bone_world * socket * local;
+    if (effect.motion.world_acceleration != glm::vec3{0}) {
+        // World axes with a level camera: Unreal X forward, Y right, Z up to view x right, y up,
+        // z back, in meters.
+        const glm::vec3 fall = effect.motion.world_offset(motion_seconds) * .01f;
+        world[3] += glm::vec4{fall.y, fall.z, -fall.x, 0};
+    }
     if (muzzle && frame.muzzle_override) {
         const glm::vec3 target = *frame.muzzle_override +
             glm::mat3(mount * bone_world) * (scaled.location * .01f);
@@ -635,7 +646,8 @@ std::vector<Placement> System::placements(const Frame& frame) const
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
         const auto& bone_world = effect.arms && !frame.arms_bone_world.empty() ? frame.arms_bone_world : frame.bone_world;
         const auto& mount = effect.arms && !frame.arms_bones.empty() ? frame.arms_mount : frame.mount;
-        const int bone = find_effect_bone(bones, effect.bone);
+        const auto resolved = resolve_effect_bone(bones, effect.bone);
+        const int bone = resolved.index;
         const bool use_override = is_muzzle_effect(effect) &&
             (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
         if (bone < 0 && !use_override) {
@@ -645,7 +657,7 @@ std::vector<Placement> System::placements(const Frame& frame) const
         }
         placement.bone = bone >= 0 ? bones[static_cast<std::size_t>(bone)] : effect.bone;
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
-        const auto world = effect_world(effect, frame, mount, bw);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds);
         placement.center = glm::vec3{world[3]};
         placement.axis_locked = !effect.axis.empty();
         placement.extent = effect.extent * (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
@@ -700,14 +712,15 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
         const auto& bone_world = effect.arms && !frame.arms_bone_world.empty() ? frame.arms_bone_world : frame.bone_world;
         const auto& mount = effect.arms && !frame.arms_bones.empty() ? frame.arms_mount : frame.mount;
-        const auto bone = find_effect_bone(bones, effect.bone);
+        const auto resolved = resolve_effect_bone(bones, effect.bone);
+        const int bone = resolved.index;
         const bool use_override = is_muzzle_effect(effect) &&
             (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
         if (bone < 0 && !use_override) {
             continue;
         }
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
-        const auto world = effect_world(effect, frame, mount, bw);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds);
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)
                          : effect.kind == Kind::sprite ? s.sprite : s.beam;
 
@@ -758,7 +771,9 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             cb.layer_polar[static_cast<int>(i)] = layer.polar ? 1.f : 0.f;
             cb.layer_clamp[static_cast<int>(i)] = layer.clip ? 2.f : layer.clamp ? 1.f : 0.f;
             cb.layer_bias[static_cast<int>(i)] = layer.bias;
+            cb.post_mask[static_cast<int>(i)] = layer.after_lut ? 1.f : 0.f;
         }
+        cb.post_mask.w = effect.vertex_rgb ? 1.f : 0.f;
         cb.layer_polar.w = effect.fresnel_schlick ? 1.f : 0.f;
         if (!effect.layers.empty()) {
             cb.wave_x = {effect.layers[0].wave_x, 0};

@@ -1,0 +1,248 @@
+{
+  "library_version": 1,
+  "passes": [
+    {
+      "pass": "static_map",
+      "source": "static_map.hlsl",
+      "flags": ["O3"],
+      "shaders": [
+        {
+          "entry": "map_vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD0", "TEXCOORD1"],
+            "cbuffers": [{ "name": "Frame", "slot": 0 }]
+          }
+        },
+        {
+          "entry": "screen_vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["SV_VertexID"]
+          }
+        },
+        {
+          "entry": "depth_vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION"],
+            "cbuffers": [{ "name": "Frame", "slot": 0 }]
+          }
+        },
+        {
+          "entry": "map_vfx_vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "TEXCOORD0"]
+          }
+        },
+        {
+          "entry": "map_ps",
+          "profile": "ps_5_0",
+          "expected_bindings": {
+            "cbuffers": [
+              { "name": "Frame", "slot": 0 },
+              { "name": "Material", "slot": 1 },
+              { "name": "MapSunShadow", "slot": 3 }
+            ]
+          }
+        },
+        { "entry": "cutout_ps", "profile": "ps_5_0" },
+        { "entry": "coverage_ps", "profile": "ps_5_0" },
+        { "entry": "cutout_coverage_ps", "profile": "ps_5_0" },
+        { "entry": "copy_ps", "profile": "ps_5_0" },
+        { "entry": "sky_ps", "profile": "ps_5_0" },
+        { "entry": "decode_ps", "profile": "ps_5_0" },
+        { "entry": "shadow_ps", "profile": "ps_5_0" },
+        { "entry": "ssao_ps", "profile": "ps_5_0" },
+        { "entry": "map_vfx_ps", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "agent",
+      "source": "agent.hlsl",
+      "flags": ["O3"],
+      "shaders": [
+        {
+          "entry": "vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "NORMAL", "TEXCOORD0", "BLENDINDICES", "BLENDWEIGHT"],
+            "cbuffers": [
+              { "name": "Scene", "slot": 0 },
+              { "name": "Actor", "slot": 1 }
+            ]
+          }
+        },
+        { "entry": "ps", "profile": "ps_5_0" },
+        { "entry": "ps_face", "profile": "ps_5_0" },
+        { "entry": "ps_xray", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "scene_target",
+      "source": "scene_target.hlsl",
+      "flags": [],
+      "shaders": [
+        {
+          "entry": "vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["SV_VertexID"]
+          }
+        },
+        {
+          "entry": "ps",
+          "profile": "ps_5_0",
+          "expected_bindings": {
+            "cbuffers": [{ "name": "Post", "slot": 0 }],
+            "srvs": [{ "name": "image", "slot": 0 }],
+            "samplers": [{ "name": "linearClamp", "slot": 0 }]
+          }
+        }
+      ]
+    },
+    {
+      "pass": "crosshair",
+      "source": "crosshair.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        {
+          "entry": "vs_main",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["SV_VertexID"]
+          }
+        },
+        {
+          "entry": "ps_main",
+          "profile": "ps_5_0",
+          "expected_bindings": {
+            "cbuffers": [{ "name": "Overlay", "slot": 0 }]
+          }
+        }
+      ]
+    },
+    {
+      "pass": "corpse_puck",
+      "source": "corpse_puck.hlsl",
+      "flags": [],
+      "shaders": [
+        {
+          "entry": "vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "NORMAL", "TEXCOORD0"],
+            "cbuffers": [{ "name": "Frame", "slot": 0 }]
+          }
+        },
+        { "entry": "ps", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "vfx",
+      "source": "vfx.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        {
+          "entry": "vs_main",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "NORMAL", "TEXCOORD0", "TEXCOORD1", "COLOR"]
+          }
+        },
+        { "entry": "ps_main", "profile": "ps_5_0" },
+        { "entry": "vs_screen", "profile": "vs_5_0" },
+        { "entry": "ps_threshold", "profile": "ps_5_0" },
+        { "entry": "ps_down", "profile": "ps_5_0" },
+        { "entry": "ps_up", "profile": "ps_5_0" },
+        { "entry": "ps_composite", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "muzzle",
+      "source": "muzzle.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        {
+          "entry": "particle_vs",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "TEXCOORD0", "COLOR"]
+          }
+        },
+        { "entry": "particle_ps", "profile": "ps_5_0" },
+        { "entry": "screen_vs", "profile": "vs_5_0" },
+        { "entry": "composite_ps", "profile": "ps_5_0" },
+        { "entry": "light_ps", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "naru_kami_fx",
+      "source": "naru_kami_fx.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        {
+          "entry": "vs_basic",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "TEXCOORD0"]
+          }
+        },
+        { "entry": "ps_basic", "profile": "ps_5_0" },
+        {
+          "entry": "vs_water",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "TEXCOORD0"]
+          }
+        },
+        { "entry": "ps_water", "profile": "ps_5_0" },
+        {
+          "entry": "vs_sweep",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "TEXCOORD0", "TEXCOORD1"]
+          }
+        },
+        { "entry": "ps_sweep", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "skin_fx",
+      "source": "skin_fx.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        { "entry": "vs_unlit", "profile": "vs_5_0" },
+        { "entry": "vs_hull", "profile": "vs_5_0" },
+        { "entry": "ps_unlit", "profile": "ps_5_0" },
+        { "entry": "ps_hull", "profile": "ps_5_0" },
+        { "entry": "ps_beam", "profile": "ps_5_0" },
+        { "entry": "ps_blade_rays", "profile": "ps_5_0" },
+        { "entry": "ps_solar_mid", "profile": "ps_5_0" },
+        { "entry": "ps_headhunter", "profile": "ps_5_0" }
+      ]
+    },
+    {
+      "pass": "viewmodel",
+      "source": "viewmodel.hlsl",
+      "flags": ["STRICTNESS"],
+      "shaders": [
+        {
+          "entry": "vs_main",
+          "profile": "vs_5_0",
+          "expected_bindings": {
+            "inputs": ["POSITION", "NORMAL", "TEXCOORD0", "BLENDINDICES", "BLENDWEIGHT"],
+            "cbuffers": [{ "name": "Model", "slot": 0 }]
+          }
+        },
+        { "entry": "ps_main", "profile": "ps_5_0" },
+        { "entry": "ps_emissive", "profile": "ps_5_0" },
+        { "entry": "ps_ads_ring", "profile": "ps_5_0" },
+        { "entry": "ps_gaia_sight", "profile": "ps_5_0" },
+        { "entry": "ps_gaia_projector", "profile": "ps_5_0" },
+        { "entry": "ps_primordium_sight", "profile": "ps_5_0" }
+      ]
+    }
+  ]
+}

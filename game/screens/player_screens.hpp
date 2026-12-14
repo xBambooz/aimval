@@ -307,7 +307,6 @@ private:
         std::string status_shown;
         bool help_open{true};
         bool details_open{};
-        bool restart_pending{};
         bool dirty{};
         bool closing{};
     };

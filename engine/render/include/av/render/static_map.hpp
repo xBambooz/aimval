@@ -121,6 +121,7 @@ using MapOpaquePass = std::function<void(ID3D11RenderTargetView*, ID3D11DepthSte
 
 class StaticMap {
 public:
+    [[nodiscard]] ID3D11Texture2D* world_depth() const;
     StaticMap(ID3D11Device* device, const std::filesystem::path& pack,
               const MapSky& sky = {});
     StaticMap(ID3D11Device* device, const std::filesystem::path& pack,

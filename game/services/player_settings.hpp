@@ -71,6 +71,7 @@ struct PlayerSettings {
     bool limit_fps_background{true};
     int max_fps_background{30};
     int reflex{1};
+    bool frame_warp{};
     bool show_network_rtt{true};
     // Discord Rich Presence (Playing AimVal). Silent when Discord is not running.
     bool discord_presence{true};
@@ -117,9 +118,6 @@ struct PlayerSettings {
     // VALORANT settings import: bUseVSync, InvertMouse and DefaultToWalk.
     bool vsync{false};
     bool invert_mouse_y{false};
-    // VALORANT's Raw Input Buffer (patch 3.07, Beta). Off is the VALORANT default, inferred
-    // from "enabling" in the patch notes; see docs/INPUT_LATENCY.md.
-    bool raw_input_buffer{false};
     bool default_to_walk{false};
     bool ads_toggle{true};
     bool scope_zoom_key_only{false};
@@ -141,6 +139,7 @@ struct PlayerSettings {
     HeadshotEffect headshot_effect{HeadshotEffect::flash};
     float volume{1};
     float announcer_volume{1};
+    bool hrtf{false};
     int rank{};
     std::string duel_map{"ascent"};
     std::string duel_weapon{"vandal"};
@@ -246,29 +245,6 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
         }
         settings.graphics_preset = preset;
     }
-}
-
-[[nodiscard]] inline bool video_restart_pending(
-    const PlayerSettings& startup, const PlayerSettings& current) noexcept
-{
-    return (video_choice_requires_restart(VideoChoice::display_mode) &&
-            startup.borderless != current.borderless) ||
-           (video_choice_requires_restart(VideoChoice::monitor) &&
-            startup.monitor != current.monitor) ||
-           (video_choice_requires_restart(VideoChoice::pipeline) &&
-            startup.threaded != current.threaded) ||
-           (video_choice_requires_restart(VideoChoice::fps_cap) &&
-            startup.cap != current.cap) ||
-           (video_choice_requires_restart(VideoChoice::reflex) &&
-            startup.reflex != current.reflex) ||
-           (video_choice_requires_restart(VideoChoice::anti_aliasing) &&
-            startup.anti_aliasing != current.anti_aliasing) ||
-           (video_choice_requires_restart(VideoChoice::map_lamps) &&
-            startup.few_map_lamps != current.few_map_lamps) ||
-           (video_choice_requires_restart(VideoChoice::sun_shadows) &&
-            startup.sun_shadows != current.sun_shadows) ||
-           (video_choice_requires_restart(VideoChoice::vsync) &&
-            startup.vsync != current.vsync);
 }
 
 inline constexpr int network_buffering_ticks(int mode)

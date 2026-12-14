@@ -16,9 +16,13 @@ struct Bounds {
 
 struct PlayerHitboxes {
     std::uint64_t id = 0;
+    Tick tick = 0;
     std::array<Bounds, 16> bounds{};
     std::size_t count = 0;
     std::optional<sim::PlayerState> pose;
+    std::string weapon;
+    std::uint16_t ads = 0;
+    std::uint8_t zoomLevel = 0;
 };
 
 using Hitboxes = std::array<PlayerHitboxes, roomCapacity>;

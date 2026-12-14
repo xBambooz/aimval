@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace av::net {
@@ -33,6 +34,7 @@ void Client::reconnect(RoomToken token)
     session_ = 0;
     sequence_ = 0;
     leadAdjustedThrough_ = positionCorrections_ = 0;
+    trimIdleLead_ = false;
     snapshotAck_ = 0;
     eventAck_ = 0;
     eventClock_ = localEventClock_ = 0;
@@ -144,7 +146,10 @@ void Client::reconcile(const Snapshot& snapshot)
     if (!pending_.empty() && pending_.front().input.tick == snapshot.tick) {
         const bool matches = pending_.front().state.same_movement(*authoritative);
         pending_.pop_front();
-        if (spawned_ && matches && !rebaseWeapon_) {
+        // pending_ is strictly ordered and unique within [snapshot.tick + 1, nextMove_),
+        // so its size equals the span length iff every tick is present with no gaps.
+        const Tick pendingCount = nextMove_ > snapshot.tick + 1 ? nextMove_ - (snapshot.tick + 1) : 0;
+        if (spawned_ && matches && !rebaseWeapon_ && pending_.size() == pendingCount) {
             predicted_.weapon = authoritative->weapon;
             return;
         }
@@ -159,22 +164,27 @@ void Client::reconcile(const Snapshot& snapshot)
                            snapshot.duel->phase == DuelPhase::death ||
                            snapshot.duel->phase == DuelPhase::result));
     nextMove_ = std::max(nextMove_, snapshot.tick + 1);
-    // Welcome budgets network lead before the first command. The server steps
-    // idle movement during those ticks, including vertical motion and timers.
-    const auto firstInput = pending_.empty() ? nextMove_ : pending_.front().input.tick;
-    for (auto tick = snapshot.tick + 1; tick < firstInput; ++tick) {
-        sim::PlayerInput idle;
-        idle.tick = tick;
-        if (simulate) {
-            corrected = predict_(corrected, idle);
+    // Welcome and lead adjustments can leave idle gaps before, within, or after
+    // pending moves; step idle across every missing tick up to nextMove_.
+    const auto stepIdle = [&](Tick from, Tick to) {
+        for (auto tick = from; tick < to; ++tick) {
+            sim::PlayerInput idle;
+            idle.tick = tick;
+            if (simulate) {
+                corrected = predict_(corrected, idle);
+            }
         }
-    }
+    };
+    auto cursor = snapshot.tick + 1;
     for (auto& move : pending_) {
+        stepIdle(cursor, move.input.tick);
         if (simulate) {
             corrected = predict_(corrected, move.input);
         }
         move.state = corrected;
+        cursor = move.input.tick + 1;
     }
+    stepIdle(cursor, nextMove_);
     if (!spawned_) {
         predicted_ = corrected;
         spawned_ = true;
@@ -386,6 +396,18 @@ std::string Client::step(Tick localTick, sim::PlayerInput input, const ShotViews
         return {};
     }
 
+    // Let the server consume one surplus tick without renumbering queued moves.
+    // Never skip a press, a release, a turn, or a tick of a held spray.
+    if (std::exchange(trimIdleLead_, false) && batch_.count && !duelControl_) {
+        const auto& last = batch_.moves.front();
+        if (!input.buttons && !last.buttons && !input.shotCount && !last.shotCount &&
+            !input.moveAxes[0] && !input.moveAxes[1] && input.moveAxes == last.moveAxes &&
+            input.yaw == last.yaw && input.pitch == last.pitch) {
+            leadAdjustedThrough_ = sequence_;
+            currentLocalTick_ = std::max(currentLocalTick_, localTick);
+            return {};
+        }
+    }
     input.tick = nextMove_++;
     if (!watching_ && spawned_ && (!latest_.duel || latest_.duel->phase == DuelPhase::fight ||
                      (rebaseWeapon_ && (latest_.duel->phase == DuelPhase::freeze ||
@@ -617,14 +639,20 @@ void Client::receive(std::string_view packet, Tick localTick)
         snapshotAck_ = header.sequence;
         previous_ = latest_;
         latest_ = *snapshot;
-        // A hitch can exhaust the initial lead. Rebudget once from a fresh
-        // late acknowledgement, ignoring packets already in flight at adjustment.
+        // The server clears queued moves at round changes. Only then is it safe
+        // to reuse future ticks after a temporary delay inflated the input lead.
+        const bool newRound = latest_.duel && previous_.duel &&
+            latest_.duel->round != previous_.duel->round;
         const auto& sent = inputSendTimes_[header.ack % inputSendTimes_.size()];
-        if (header.ack > leadAdjustedThrough_ && sent.sequence == header.ack &&
-            sent.moveTick < latest_.tick) {
+        const bool fresh = header.ack > leadAdjustedThrough_ && sent.sequence == header.ack;
+        // Wait for an acknowledgement of each adjustment and keep two ticks of jitter margin.
+        trimIdleLead_ = fresh && !target && !newRound && latest_.duel &&
+            latest_.duel->phase == DuelPhase::fight &&
+            sent.moveTick > latest_.tick + moveRedundancy + 2;
+        if (fresh && (newRound || sent.moveTick < latest_.tick)) {
             // Count steps since send, not ticks missed while the client was stalled.
             const auto lead = std::min(maxMoveLead - 1, sequence_ - header.ack + 1 + moveRedundancy);
-            nextMove_ = std::max(nextMove_, latest_.tick + lead);
+            nextMove_ = newRound ? latest_.tick + lead : std::max(nextMove_, latest_.tick + lead);
             leadAdjustedThrough_ = sequence_;
             batch_.count = 0; // The codec infers consecutive ticks from the newest move.
         }

@@ -248,17 +248,22 @@ MapCache::MapCache(fs::path root, bool fetch, std::size_t limit, bool draftDuels
       sceneUrl_(std::move(sceneUrl)), scenesDir_(std::move(scenesDir)),
       rulesetsDir_(std::move(rulesetsDir)) {}
 
+void MapCache::preload_rules()
+{
+    if (!duelRules_) duelRules_ = std::make_shared<net::DuelRules>(rulesetsDir_);
+}
+
 std::unique_ptr<net::RoomSimulation> MapCache::create(std::string_view map, std::string_view mode)
 {
     const auto loaded = load(map);
     if (!loaded) return nullptr;
     if (mode == "pvp" || mode == "duel") {
-        if (!duelRules_) duelRules_ = std::make_shared<net::DuelRules>(rulesetsDir_);
+        preload_rules();
         return net::make_pvp_simulation(loaded->movement, rules_, duelRules_);
     }
     if (mode != "duels" && !mode.starts_with("duels-")) return nullptr;
     try {
-        if (!duelRules_) duelRules_ = std::make_shared<net::DuelRules>(rulesetsDir_);
+        preload_rules();
         std::string_view weapon = "vandal";
         std::uint16_t sceneLimit = duelRules_->sceneLimit;
         if (mode != "duels") {

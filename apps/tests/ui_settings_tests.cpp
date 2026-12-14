@@ -142,6 +142,7 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.scroll_cycle = true;
     settings.volume = 0;
     settings.announcer_volume = .35f;
+    settings.hrtf = true;
     settings.rank = 8;
     settings.duel_map = "random";
     settings.duel_weapon = "random-Mid";
@@ -176,6 +177,7 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.scroll_cycle);
     CHECK(loaded.volume == 0);
     CHECK(loaded.announcer_volume == doctest::Approx(.35f));
+    CHECK(loaded.hrtf);
     CHECK(loaded.rank == 8);
     CHECK(loaded.duel_map == "random");
     CHECK(loaded.duel_weapon == "random-Mid");
@@ -276,6 +278,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
     for (bool enabled : {false, true}) {
         PlayerSettings settings;
         settings.valorant_lighting = enabled;
+        settings.frame_warp = enabled;
         settings.skybox = enabled;
         settings.show_network_rtt = enabled;
         settings.discord_presence = enabled;
@@ -285,6 +288,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
         save_player_settings(path, settings);
         PlayerSettings defaults;
         defaults.valorant_lighting = !enabled;
+        defaults.frame_warp = !enabled;
         defaults.skybox = !enabled;
         defaults.show_network_rtt = !enabled;
         defaults.discord_presence = !enabled;
@@ -292,6 +296,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
         defaults.map_vfx = !enabled;
         const auto loaded = load_player_settings(path, defaults);
         CHECK(loaded.valorant_lighting == enabled);
+        CHECK(loaded.frame_warp == enabled);
         CHECK(loaded.skybox == enabled);
         CHECK(loaded.show_network_rtt == enabled);
         CHECK(loaded.discord_presence == enabled);
@@ -319,6 +324,7 @@ TEST_CASE("Video settings accept only supported modes and preserve older default
     }
     std::ofstream(path) << R"({"anisotropic_filtering":3})";
     CHECK(load_player_settings(path, {}).anisotropic_filtering == 1);
+    CHECK_FALSE(load_player_settings(path, {}).frame_warp);
     CHECK(network_buffering_ticks(0) == 1);
     CHECK(network_buffering_ticks(1) == 2);
     CHECK(network_buffering_ticks(2) == 4);
@@ -500,22 +506,24 @@ TEST_CASE("Smooth aim setting defaults off and persists")
     CHECK_FALSE(load_player_settings(path, {}).smooth_aim);
 }
 
-TEST_CASE("Raw input buffer setting defaults off and persists")
+TEST_CASE("The retired raw input buffer key is ignored and dropped on the next save")
 {
     const auto path = fs::path(AV_TEST_SCRATCH) / "raw-input-buffer/settings.json";
     fs::create_directories(path.parent_path());
 
-    std::ofstream(path) << "{}";
-    CHECK_FALSE(load_player_settings(path, {}).raw_input_buffer);
-
-    PlayerSettings settings;
-    settings.raw_input_buffer = true;
-    save_player_settings(path, settings);
-    CHECK(load_player_settings(path, {}).raw_input_buffer);
-    CHECK(av::read_json(path).at("raw_input_buffer") == true);
-
-    std::ofstream(path) << R"({"raw_input_buffer":"bogus"})";
-    CHECK_FALSE(load_player_settings(path, {}).raw_input_buffer);
+    for (const char* legacy : {R"({"raw_input_buffer":false,"vsync":true})",
+                               R"({"raw_input_buffer":true,"vsync":true})",
+                               R"({"raw_input_buffer":"bogus","vsync":true})"}) {
+        std::ofstream(path) << legacy;
+        const auto loaded = load_player_settings(path, {});
+        CHECK(loaded.vsync);
+        CHECK_FALSE(loaded.smooth_aim);
+        save_player_settings(path, loaded);
+        const auto saved = av::read_json(path);
+        CHECK_FALSE(saved.contains("raw_input_buffer"));
+        // A second load and save changes nothing, so the migration never repeats.
+        CHECK(load_player_settings(path, {}).vsync);
+    }
 }
 
 TEST_CASE("3D render scale keeps upstream values and persists")
@@ -952,76 +960,6 @@ TEST_CASE("S44 Interface mode persists and Compatibility preset sets and restore
     CHECK(effective_graphics_preset(s) == GraphicsPreset::quality);
 }
 
-TEST_CASE("S44 video restart flags match upstream restart notes")
-{
-    CHECK(video_choice_requires_restart(VideoChoice::display_mode));
-    CHECK(video_choice_requires_restart(VideoChoice::monitor));
-    CHECK(video_choice_requires_restart(VideoChoice::pipeline));
-    CHECK(video_choice_requires_restart(VideoChoice::fps_cap));
-    CHECK(video_choice_requires_restart(VideoChoice::reflex));
-    CHECK(video_choice_requires_restart(VideoChoice::anti_aliasing));
-    CHECK(video_choice_requires_restart(VideoChoice::map_lamps));
-    CHECK(video_choice_requires_restart(VideoChoice::sun_shadows));
-
-    CHECK_FALSE(video_choice_requires_restart(VideoChoice::graphics_preset));
-    CHECK_FALSE(video_choice_requires_restart(VideoChoice::interface_mode));
-    CHECK_FALSE(video_choice_requires_restart(VideoChoice::map_textures));
-    CHECK_FALSE(video_choice_requires_restart(VideoChoice::map_culling));
-    CHECK_FALSE(video_choice_requires_restart(VideoChoice::bot_ragdoll));
-    CHECK_FALSE(video_choice_requires_restart(VideoChoice::smooth_aim));
-
-    const PlayerSettings startup;
-    PlayerSettings current = startup;
-    CHECK_FALSE(video_restart_pending(startup, current));
-
-    // Live choices (culling, interface, textures, ragdoll, smooth aim) do not
-    // raise the restart banner on their own.
-    current.map_culling = !startup.map_culling;
-    current.interface_mode = InterfaceMode::performance;
-    current.flat_map_textures = true;
-    current.bot_ragdoll = false;
-    current.smooth_aim = true;
-    CHECK_FALSE(video_restart_pending(startup, current));
-
-    current.borderless = !startup.borderless;
-    CHECK(video_restart_pending(startup, current));
-    current.borderless = startup.borderless;
-    CHECK_FALSE(video_restart_pending(startup, current));
-
-    current.threaded = !startup.threaded;
-    CHECK(video_restart_pending(startup, current));
-    current.threaded = startup.threaded;
-    current.monitor = startup.monitor + 1;
-    CHECK(video_restart_pending(startup, current));
-    current.monitor = startup.monitor;
-    current.cap = startup.cap + 144;
-    CHECK(video_restart_pending(startup, current));
-    current.cap = startup.cap;
-    current.reflex = (startup.reflex + 1) % 3;
-    CHECK(video_restart_pending(startup, current));
-
-    // Sun shadows, map lamps and anti-aliasing also carry the restart flag,
-    // as upstream notes (app/video-settings.js:9, app/site/local/potato.mjs:10).
-    const PlayerSettings fresh;
-    current = fresh;
-    CHECK_FALSE(video_restart_pending(fresh, current));
-    current.sun_shadows = false;
-    CHECK(video_restart_pending(fresh, current));
-    current.sun_shadows = fresh.sun_shadows;
-    current.few_map_lamps = true;
-    CHECK(video_restart_pending(fresh, current));
-    current.few_map_lamps = fresh.few_map_lamps;
-    current.anti_aliasing = 1;
-    CHECK(video_restart_pending(fresh, current));
-    current.anti_aliasing = fresh.anti_aliasing;
-    CHECK_FALSE(video_restart_pending(fresh, current));
-
-    // Compatibility changes sun shadows, anti-aliasing and map lamps, so picking
-    // it raises the restart banner too.
-    apply_graphics_preset(current, GraphicsPreset::compat);
-    CHECK(video_restart_pending(fresh, current));
-}
-
 TEST_CASE("Map-specific drills do not offer other maps in the match overlay")
 {
     const std::array<std::string_view, 3> maps{"ascent", "duality", "triad"};
@@ -1088,7 +1026,6 @@ TEST_CASE("VALORANT import reads display settings, profiles and resolves bind co
     CHECK(next.crosshair.at("innerLength") == 2);
     CHECK(next.binds.at("use") == nlohmann::json({int('E'), int('G')}));
     CHECK(next.binds.at("ability3") == nlohmann::json::array({0}));
-    CHECK(video_restart_pending(settings, next));
 
     const auto path = account.parent_path() / "settings.json";
     save_player_settings(path, next);

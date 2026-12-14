@@ -9,6 +9,7 @@ import { queryGameStatus } from './game-status.mjs';
 import { directory, RequestError } from './directory.mjs';
 import { accountsService } from './accounts.mjs';
 import { communityPath } from './community.mjs';
+import { quickHostService } from './quick-host.mjs';
 import { website } from './website.mjs';
 import {
     adminProtocolVersion, arenaRoomId, createRoom, endRoomSession, issueRoomToken, listRooms,
@@ -26,6 +27,7 @@ const roomModes = new Set(['pvp', 'duel', 'duels']);
 const arenaCode = 'ARENA2';
 const arenaCacheMs = 1000;
 const bodyLimit = 2048;
+const quickBodyLimit = 8192;
 const rateWindowMs = 60_000;
 const maxAddresses = 2048;
 const maxPending = 32;
@@ -38,15 +40,15 @@ const chatBurst = 5;
 const chatBurstMs = 10_000;
 const chatGapMs = 400;
 
-async function readBody(request, response) {
-    if (Number(request.headers['content-length']) > bodyLimit) {
+async function readBody(request, response, limit = bodyLimit) {
+    if (Number(request.headers['content-length']) > limit) {
         throw new RequestError(413, 'Request too large');
     }
     let size = 0;
     const chunks = [];
     for await (const chunk of request) {
         size += chunk.length;
-        if (size > bodyLimit) {
+        if (size > limit) {
             // Flush the rejection before the iterator closes the request.
             reply(response, 413, { error: 'Request too large' });
             await finished(response, { cleanup: true });
@@ -79,7 +81,7 @@ export function createLobby({
     maxCodes = 128, rateLimit = 30, sweepMs = 1000,
     create = createRoom, status = roomSessionStatus, end = endRoomSession,
     scene = roomSessionScene, listGameRooms = listRooms, now = Date.now, launchRetryMs = 250,
-    stateDirectory = process.env.STATE_DIRECTORY, discord, approvedHashes
+    stateDirectory = process.env.STATE_DIRECTORY, discord, approvedHashes, quickHost
 }) {
     if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32
         || Buffer.byteLength(secret) > 1024) {
@@ -128,12 +130,17 @@ export function createLobby({
     let cursor = codes.entries();
     const accounts = accountsService({ now, stateDirectory, discord });
     const community = directory({ now, nextCode, secret, arena, accounts, approvedHashes });
+    const quick = (quickHost ?? process.env.AIMVAL_QUICK_HOST === '1')
+        ? quickHostService({ now, maxRooms: maxCodes, accounts, ...quickHost }) : null;
 
-    function rateAllowed(request, route) {
+    function clientAddress(request) {
         const peer = request.socket.remoteAddress;
         const real = request.headers['x-real-ip'];
-        const address = peer === loopback && typeof real === 'string' && isIP(real) ? real : peer;
-        const ip = `${route}:${address}`;
+        return peer === loopback && typeof real === 'string' && isIP(real) ? real : peer;
+    }
+
+    function rateAllowed(request, route) {
+        const ip = `${route}:${clientAddress(request)}`;
         const time = now();
         let limit = addresses.get(ip);
         if (!limit || limit.until <= time) {
@@ -733,6 +740,7 @@ export function createLobby({
         connectionsCheckingInterval: 1000
     }, async (request, response) => {
         const partyRoute = request.url === '/aimval/lobby/party';
+        const quickRoute = quick !== null && request.url === '/aimval/lobby/quick';
         const accountRoute = request.url === '/aimval/lobby/account';
         const dashboard = request.url === '/aimval/lobby/manage';
         const hostRoute = request.url === communityPath || dashboard;
@@ -740,7 +748,7 @@ export function createLobby({
         const onlineRoute = request.method === 'GET' && request.url === '/aimval/lobby/online';
         const websiteRead = request.method === 'GET' && request.url.startsWith('/aimval/lobby/');
         if (!rateAllowed(request, healthRoute || onlineRoute ? 'health' : hostRoute ? 'community'
-            : partyRoute || accountRoute ? 'party' : websiteRead ? 'website' : 'room')) {
+            : partyRoute || quickRoute || accountRoute ? 'party' : websiteRead ? 'website' : 'room')) {
             return reply(response, 429, { error: 'Too many requests' });
         }
         if (onlineRoute) {
@@ -776,18 +784,20 @@ export function createLobby({
         }
         const createRoute = request.url === '/aimval/lobby/rooms';
         if (request.method !== 'POST'
-            || (!createRoute && !partyRoute && !hostRoute && !accountRoute && request.url !== '/aimval/lobby/join')) {
+            || (!createRoute && !partyRoute && !quickRoute && !hostRoute && !accountRoute && request.url !== '/aimval/lobby/join')) {
             return reply(response, 404, { error: 'Route not found' });
         }
         if (pending >= maxPending) return reply(response, 503, { error: 'Lobby busy' });
         ++pending;
         try {
-            const body = await readBody(request, response);
+            const body = await readBody(request, response, quickRoute ? quickBodyLimit : bodyLimit);
             if (!body) return;
             if (hostRoute) {
                 reply(response, 200, await community.handle(body, request, dashboard));
             } else if (accountRoute) {
                 reply(response, 200, accounts.account(body, request));
+            } else if (quickRoute) {
+                reply(response, 200, quick.handle(body, request, clientAddress(request)));
             } else if (partyRoute) {
                 reply(response, 200, await party(body));
             } else if (createRoute) {
@@ -887,6 +897,7 @@ export function createLobby({
     server.maxConnections = 128;
     const sweep = setInterval(() => {
         community.sweep();
+        quick?.sweep();
         const time = now();
         for (const [ip, limit] of addresses) {
             if (limit.until <= time) addresses.delete(ip);

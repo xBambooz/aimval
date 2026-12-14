@@ -1245,6 +1245,10 @@ TEST_CASE("collection sights route by skin and gun like upstream")
     const auto primordium = route("viewmodel", "primordium-vandal-cobalt", "", true);
     CHECK(primordium.device == Device::primordium);
     CHECK(primordium.variant == "cobalt");
+    CHECK(primordium.reticle_texture == "aim-viewmodel/primordium-reflex-reticle.png");
+    CHECK(primordium.fire_texture == "aim-viewmodel/primordium-reflex-fire.png");
+    CHECK(primordium.smoke_texture == "aim-viewmodel/primordium-reflex-smoke.png");
+    CHECK(primordium.flow_texture == "aim-viewmodel/primordium-reflex-flow.png");
     CHECK(route("viewmodel", "primordium-vandal", "", true).variant == "base");
 
     // Unsighted guns and melee carry no device.
@@ -1266,6 +1270,37 @@ TEST_CASE("collection sights route by skin and gun like upstream")
     CHECK_FALSE(route("ares", "", "ares.gun.png", true).reticle);
     CHECK(route("viewmodel", "rgx-vandal-yellow", "rgx-vandal-yellow-fmodel-color.png", false)
               .reticle);
+}
+
+TEST_CASE("Primordium Vandal and shared Vandals expose inspect and Primordium sight textures")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto primordium_pack = root / "content/viewmodels/primordium-vandal.pack";
+    const auto champions_pack = root / "content/viewmodels/champions-vandal.pack";
+    const auto mvp_pack = root / "content/viewmodels/champions-vandal-mvp.pack";
+    if (!std::filesystem::is_regular_file(primordium_pack) ||
+        !std::filesystem::is_regular_file(mvp_pack)) {
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                 D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        return;
+    }
+    av::Viewmodel primordium(device.Get(), primordium_pack, root, "primordium-vandal");
+    CHECK(primordium.has_inspect());
+    if (std::filesystem::is_regular_file(champions_pack)) {
+        av::Viewmodel champions(device.Get(), champions_pack, root, "champions-vandal");
+        CHECK(champions.has_inspect());
+    }
+    av::ViewmodelInput input;
+    input.ads = 1.f;
+    input.seconds = .4f;
+    primordium.prepare(input);
+    const auto sight = primordium.sight_info();
+    REQUIRE(sight.has_value());
+    CHECK(sight->device == "primordium");
+    CHECK(sight->visible);
 }
 
 TEST_CASE("collection sight fold follows the ADS blend")
@@ -2224,5 +2259,50 @@ TEST_CASE("viewmodel ADS during the draw clip reaches the ADS placement")
     REQUIRE(after_draw);
     for (int axis = 0; axis < 3; ++axis) {
         CHECK(std::abs((*during_draw)[axis] - (*after_draw)[axis]) < 0.002f);
+    }
+}
+
+TEST_CASE("Parity viewmodel packs load and render without error")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &ctx)));
+
+    D3D11_TEXTURE2D_DESC rt_desc{};
+    rt_desc.Width = 64;
+    rt_desc.Height = 64;
+    rt_desc.MipLevels = 1;
+    rt_desc.ArraySize = 1;
+    rt_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rt_desc.SampleDesc.Count = 1;
+    rt_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> rt;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &rt)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(rt.Get(), nullptr, &rtv)));
+
+    for (const char* id : {
+             "bandit", "warden", "headhunter", "rogue-vandal", "solarstride-vandal-blue",
+             "vct-2025-vandal", "champions-vandal-mvp", "champions-2024-blade",
+             "vct-2026-sigil-americas-mvp", "evori-vandal-pink", "recon-phantom",
+             "gaia-vandal-blue", "mystbloom-phantom", "soulstrife", "prime-kunai",
+             "phaseguard-splitter"}) {
+        const auto path = source / "content/viewmodels" / (std::string(id) + ".pack");
+        if (!std::filesystem::is_regular_file(path)) continue;
+        av::Viewmodel vm(gpu.Get(), path, source, id);
+        av::ViewmodelInput in;
+        in.seconds = 0.5f;
+        in.ads = 0.8f;
+        in.equip_seconds = 0.4f;
+        in.inspect_seconds = 0.5f;
+        in.fire_seconds = 0.1f;
+        vm.prepare(in);
+        vm.draw(ctx.Get(), rtv.Get(), 64, 64, in);
+        CHECK(vm.muzzle_view_position().has_value() == (std::string_view(id) != "champions-2024-blade" &&
+              std::string_view(id) != "vct-2026-sigil-americas-mvp" &&
+              std::string_view(id) != "soulstrife" && std::string_view(id) != "prime-kunai" &&
+              std::string_view(id) != "phaseguard-splitter"));
     }
 }

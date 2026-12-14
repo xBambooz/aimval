@@ -46,7 +46,7 @@
           "reload": [
             {
               "at": 0,
-              "gain": 0.35,
+              "gain": 0.09,
               "clips": [
                 "reload-move-a1.wav",
                 "reload-move-a2.wav",
@@ -55,7 +55,7 @@
             },
             {
               "at": 0,
-              "gain": 0.3,
+              "gain": 0.08,
               "clips": [
                 "reload-elem-a1.wav",
                 "reload-elem-a2.wav",
@@ -64,7 +64,7 @@
             },
             {
               "at": 1000,
-              "gain": 0.5,
+              "gain": 0.13,
               "clips": [
                 "reload-magout1.wav",
                 "reload-magout2.wav",
@@ -73,7 +73,7 @@
             },
             {
               "at": 1530,
-              "gain": 0.5,
+              "gain": 0.13,
               "clips": [
                 "reload-magin-start1.wav",
                 "reload-magin-start2.wav",
@@ -82,7 +82,7 @@
             },
             {
               "at": 1530,
-              "gain": 0.35,
+              "gain": 0.09,
               "clips": [
                 "reload-move-b1.wav",
                 "reload-move-b2.wav",
@@ -91,7 +91,7 @@
             },
             {
               "at": 1530,
-              "gain": 0.3,
+              "gain": 0.08,
               "clips": [
                 "reload-elem-b1.wav",
                 "reload-elem-b2.wav",
@@ -100,7 +100,7 @@
             },
             {
               "at": 1660,
-              "gain": 0.45,
+              "gain": 0.12,
               "clips": [
                 "reload-bolt-back1.wav",
                 "reload-bolt-back2.wav",
@@ -109,7 +109,7 @@
             },
             {
               "at": 1970,
-              "gain": 0.5,
+              "gain": 0.13,
               "clips": [
                 "reload-magin-end1.wav",
                 "reload-magin-end2.wav",
@@ -118,7 +118,7 @@
             },
             {
               "at": 2050,
-              "gain": 0.45,
+              "gain": 0.12,
               "clips": [
                 "reload-bolt-fwd1.wav",
                 "reload-bolt-fwd2.wav",
@@ -127,7 +127,7 @@
             },
             {
               "at": 2050,
-              "gain": 0.35,
+              "gain": 0.09,
               "clips": [
                 "reload-move-c1.wav",
                 "reload-move-c2.wav",
@@ -136,7 +136,7 @@
             },
             {
               "at": 2050,
-              "gain": 0.3,
+              "gain": 0.08,
               "clips": [
                 "reload-elem-c1.wav",
                 "reload-elem-c2.wav",

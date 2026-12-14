@@ -14,7 +14,7 @@
 #include "av/core/log.hpp"
 
 #include <DirectXCollision.h>
-#include <d3dcompiler.h>
+#include "../shader_bytecode.hpp"
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
@@ -34,11 +34,6 @@ using namespace DirectX;
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 
-constexpr char shader[] =
-#include "src/sun_shadow_shader.inc"
-#include "agent_shader.inc"
-;
-
 map_detail::Lighting default_lighting()
 {
     const auto empty = nlohmann::json::array();
@@ -57,6 +52,7 @@ struct ActorConstants {
     glm::vec4 outline_rgb;
     glm::vec4 team_tint;
     glm::vec4 contact;
+    glm::vec4 face_options{};
 };
 
 struct Model {
@@ -72,8 +68,9 @@ struct Model {
 struct Animation {
     GaitState gait;
     FaceRuntime face;
-    double last_draw{-1}, fade_start{-1};
+    double last_draw{-1}, fade_start{-1}, reload_start{-1};
     std::uint64_t born{};
+    bool was_reloading{};
     std::string clip;
     Pose current, previous;
 };
@@ -85,17 +82,10 @@ void require(HRESULT status, const char* action)
     }
 }
 
-ComPtr<ID3DBlob> compile(const char* entry, const char* profile)
+ShaderBlob compile(const char* entry, const char* profile)
 {
-    ComPtr<ID3DBlob> code, diagnostics;
-    const auto status = D3DCompile(shader, sizeof(shader) - 1, "Agent shader", nullptr, nullptr,
-                                  entry, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                                  &code, &diagnostics);
-    if (FAILED(status) && diagnostics) {
-        throw std::runtime_error(static_cast<const char*>(diagnostics->GetBufferPointer()));
-    }
-    require(status, "Compile agent shader");
-    return code;
+    static ShaderBytecode bytecode = ShaderBytecode::from_library("agent");
+    return bytecode.get(entry, profile);
 }
 
 ComPtr<ID3D11Buffer> buffer(ID3D11Device* device, unsigned bytes, unsigned flag,
@@ -141,21 +131,28 @@ std::string advance(Animation& state, const Instance& actor, double seconds, con
 
 // port: app/site/next/js/CnrSARj_.js (beautified 5630-5703, 5745-5780) @f74986c
 const Pose& animate(Animation& state, const Instance& actor, std::string clip,
+                    std::string_view reload_clip, double reload_time,
                     const Rig& rig, double seconds)
 {
     if (state.born != actor.born) {
         state.born = actor.born;
         state.last_draw = -1;
         state.fade_start = -1;
+        state.reload_start = -1;
+        state.was_reloading = false;
         state.clip.clear();
     }
+    const std::string key = !reload_clip.empty() ? clip + "+" + std::string(reload_clip) : clip;
     if (state.last_draw < 0 || seconds - state.last_draw >= .25) {
         state.fade_start = -1;
-    } else if (clip != state.clip) {
+    } else if (key != state.clip) {
         state.previous = state.current;
         state.fade_start = seconds;
     }
     state.current = rig.pose(clip, state.gait.clock, actor.crouch);
+    if (!reload_clip.empty()) {
+        state.current = rig.overlay_upper(std::move(state.current), reload_clip, reload_time);
+    }
     if (state.fade_start >= 0) {
         const auto t = float((seconds - state.fade_start) / .15);
         if (t < 1) {
@@ -164,7 +161,7 @@ const Pose& animate(Animation& state, const Instance& actor, std::string clip,
             state.fade_start = -1;
         }
     }
-    state.clip = std::move(clip);
+    state.clip = key;
     state.last_draw = seconds;
     return state.current;
 }
@@ -686,8 +683,29 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                                    ActorConstants& out_actor,
                                    std::array<glm::mat4, max_bones>& out_joints,
                                    std::string& out_death_clip) -> bool {
-        auto clip = advance(animation, bot, seconds, d.rig,
-                            resolve_weapon_pack(d.weapons, bot.weapon, bot.stock_weapon));
+        const auto weapon_pack = resolve_weapon_pack(d.weapons, bot.weapon, bot.stock_weapon);
+        auto clip = advance(animation, bot, seconds, d.rig, weapon_pack);
+        std::string reload_clip;
+        double reload_time = 0;
+        if (bot.reloading && !bot.dead) {
+            if (!animation.was_reloading || animation.last_draw < 0 || animation.born != bot.born) {
+                animation.reload_start = seconds;
+            }
+            animation.was_reloading = true;
+            reload_time = bot.reload_seconds >= 0.f
+                ? static_cast<double>(bot.reload_seconds)
+                : std::max(0.0, seconds - animation.reload_start);
+            const auto hold = resolve_hold(d.rig, weapon_pack);
+            const std::string candidate = !hold.empty() ? "reload:" + std::string(hold) : std::string{};
+            if (!candidate.empty() && d.rig.has_clip(candidate)) {
+                reload_clip = candidate;
+            } else if (hold != "melee" && d.rig.has_clip("reload:vandal")) {
+                reload_clip = "reload:vandal";
+            }
+        } else {
+            animation.was_reloading = false;
+            animation.reload_start = -1;
+        }
         // port: app/site/next/js/CnrSARj_.js (beautified 6388-6389, 6722-6744) @f74986c
         const BoundingSphere bounds{{bot.position.x, bot.position.y + bot.scale, bot.position.z},
                                     2 * bot.scale};
@@ -698,7 +716,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
         const bool use_death_clip = bot.dead && d.rig.has_death_clip(out_death_clip);
         const auto pose = use_death_clip
             ? d.rig.pose("death:" + out_death_clip, bot.death_age, 0)
-            : animate(animation, bot, std::move(clip), d.rig, seconds);
+            : animate(animation, bot, std::move(clip), reload_clip, reload_time, d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
         out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground,
@@ -818,11 +836,11 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
                 if (local_face) {
                     d.actor.bones[0] = joints[d.rig.head()] * *model.head_effect * face_local_transform(fc);
                     d.actor.outline_rgb = {spec.color_a, spec.pixel_blue};
-                    d.actor.team_tint = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, d.face_pixel_mask ? 1.f : 0.f};
+                    d.actor.face_options = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, d.face_pixel_mask ? 1.f : 0.f};
                     d.actor.contact = {spec.color_b, 0};
                 } else {
                     d.actor.outline_rgb = {0, 0, 0, 0};
-                    d.actor.team_tint = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, 0};
+                    d.actor.face_options = {glitch_uv.x, glitch_uv.y, fc.emissive_gain, 0};
                     d.actor.contact = {};
                 }
                 context->UpdateSubresource(d.actor_cb.Get(), 0, nullptr, &d.actor, 0, 0);

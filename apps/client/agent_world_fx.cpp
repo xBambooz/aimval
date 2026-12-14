@@ -1135,12 +1135,12 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
                         ID3D11DepthStencilView* depth, unsigned width, unsigned height,
                         const av::MapCamera& camera, double seconds, std::int64_t tick,
                         const av::sim::AbilityState& state,
-                        std::span<const av::sim::DrillBot> bots,
+                        std::span<const ShieldBot> bots,
                         const av::sim::DrillSpecialView* special)
 {
     if (!width || !height) return;
     const bool any_shield = !shields_.empty() || !bot_bursts_.empty() ||
-        std::any_of(bots.begin(), bots.end(), [](const av::sim::DrillBot& b) { return b.alive && b.isoShield; });
+        std::ranges::any_of(bots, &ShieldBot::isoShield);
     const bool counter_raze = special && special->razeIntercept;
     const bool agent_fx = state.agent == av::sim::AgentId::reyna ||
         state.agent == av::sim::AgentId::iso || state.agent == av::sim::AgentId::raze ||
@@ -1169,7 +1169,7 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
     if (state.agent == av::sim::AgentId::reyna) {
         draw_reyna(context, &matrix.m[0][0], camera, width, height, seconds, tick, state);
     } else if (state.agent == av::sim::AgentId::iso) {
-        draw_iso(context, &matrix.m[0][0], camera, width, height, seconds, tick, state, bots);
+        draw_iso(context, &matrix.m[0][0], camera, width, height, seconds, tick, state);
     } else if (state.agent == av::sim::AgentId::raze) {
         draw_raze(context, &matrix.m[0][0], camera, seconds, tick, state);
     }
@@ -1498,8 +1498,7 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
 
 void AgentWorldFx::draw_iso(ID3D11DeviceContext* context, const float* vp, const av::MapCamera& camera,
                             unsigned width, unsigned height, double seconds, std::int64_t tick,
-                            const av::sim::AbilityState& state,
-                            std::span<const av::sim::DrillBot> bots)
+                            const av::sim::AbilityState& state)
 {
     using av::sim::tick_seconds;
     const auto forward = av::map_forward(camera.yaw, camera.pitch);
@@ -1638,7 +1637,7 @@ void AgentWorldFx::draw_iso(ID3D11DeviceContext* context, const float* vp, const
 }
 
 void AgentWorldFx::draw_bot_shields(ID3D11DeviceContext* context, const float* vp, const av::MapCamera& camera,
-                                    double seconds, std::span<const av::sim::DrillBot> bots)
+                                    double seconds, std::span<const ShieldBot> bots)
 {
     // bot-shield-any-agent-v1: the Kill Contract duel bot carries the shield whoever the player plays.
     const auto forward = av::map_forward(camera.yaw, camera.pitch);
@@ -1694,7 +1693,7 @@ void AgentWorldFx::draw_bot_shields(ID3D11DeviceContext* context, const float* v
 
     std::vector<BotShield> seen_shields;
     for (const auto& bot : bots) {
-        if (!bot.alive || !bot.isoShield) continue;
+        if (!bot.isoShield) continue;
         const auto found = std::find_if(shields_.begin(), shields_.end(),
                                         [&](const BotShield& s) { return s.id == bot.id; });
         BotShield shield;
@@ -1704,8 +1703,7 @@ void AgentWorldFx::draw_bot_shields(ID3D11DeviceContext* context, const float* v
             shield.id = bot.id;
             shield.born = seconds;
         }
-        shield.position = {float(bot.position.x + bot.offset.x), float(bot.position.y + bot.offset.y),
-                           float(bot.position.z + bot.offset.z)};
+        shield.position = {float(bot.position.x), float(bot.position.y), float(bot.position.z)};
         seen_shields.push_back(std::move(shield));
     }
     for (const auto& old : shields_) {
@@ -1713,8 +1711,7 @@ void AgentWorldFx::draw_bot_shields(ID3D11DeviceContext* context, const float* v
             continue;
         }
         // breakBurst only when the bot is still alive (shield broken), not when it died (iso-bot-shield.mjs:286).
-        const bool alive = std::any_of(bots.begin(), bots.end(),
-                                       [&](const av::sim::DrillBot& b) { return b.id == old.id && b.alive; });
+        const bool alive = std::ranges::find(bots, old.id, &ShieldBot::id) != bots.end();
         if (!alive) continue;
         BotBurst burst;
         burst.position = old.position;

@@ -130,7 +130,7 @@ private:
             secure_ ? WINHTTP_FLAG_SECURE : 0));
         DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
         auto headers = headers_;
-        const auto token = route == L"/join" ? lobby_identity.get(endpoint_) : account_token;
+        const auto token = (route == L"/join" || route == L"/quick") ? lobby_identity.get(endpoint_) : account_token;
         if (!token.empty()) headers += L"Authorization: Bearer " +
             std::wstring(token.begin(), token.end()) + L"\r\n";
         auto body = payload ? payload->dump() : std::string{};
@@ -156,7 +156,7 @@ private:
                                  WINHTTP_NO_HEADER_INDEX)) {
             throw std::runtime_error("Invalid lobby response");
         }
-        std::vector<char> response(route == L"/account" || operation == "list" ? 512 * 1024 + 1 : 8193);
+        std::vector<char> response(route == L"/account" || operation == "list" ? 512 * 1024 + 1 : 16385);
         DWORD used = 0;
         while (used < response.size()) {
             DWORD count = 0;

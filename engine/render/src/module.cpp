@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -31,16 +32,72 @@ SIZE render_size(HWND window, bool stretched, double width_scale = 1)
     return {width, height};
 }
 
-bool is_swapchain_lost(HRESULT hr) noexcept
+} // namespace
+
+DeviceRemovedError::DeviceRemovedError(HRESULT status, HRESULT reason, const char* operation)
+    : std::runtime_error(format_device_removed_message(operation, status, reason))
+    , status_(status)
+    , reason_(reason)
 {
-    return hr == DXGI_ERROR_DEVICE_REMOVED ||
-           hr == DXGI_ERROR_DEVICE_RESET ||
-           hr == DXGI_ERROR_DEVICE_HUNG ||
-           hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR ||
-           hr == DXGI_ERROR_INVALID_CALL ||
-           hr == DXGI_STATUS_MODE_CHANGED;
 }
 
+DxgiFailureKind classify_dxgi_result(HRESULT hr) noexcept
+{
+    switch (hr) {
+    case DXGI_STATUS_OCCLUDED:
+        return DxgiFailureKind::occluded;
+    case DXGI_ERROR_WAS_STILL_DRAWING:
+        return DxgiFailureKind::would_block;
+    case DXGI_STATUS_MODE_CHANGED:
+    case DXGI_ERROR_INVALID_CALL:
+        return DxgiFailureKind::swapchain_lost;
+    case DXGI_ERROR_DEVICE_REMOVED:
+    case DXGI_ERROR_DEVICE_RESET:
+    case DXGI_ERROR_DEVICE_HUNG:
+    case DXGI_ERROR_DRIVER_INTERNAL_ERROR:
+        return DxgiFailureKind::device_lost;
+    default:
+        return SUCCEEDED(hr) ? DxgiFailureKind::none : DxgiFailureKind::other_error;
+    }
+}
+
+const char* dxgi_error_name(HRESULT hr) noexcept
+{
+    switch (hr) {
+    case S_OK:
+        return "S_OK";
+    case DXGI_ERROR_DEVICE_REMOVED:
+        return "DXGI_ERROR_DEVICE_REMOVED";
+    case DXGI_ERROR_DEVICE_RESET:
+        return "DXGI_ERROR_DEVICE_RESET";
+    case DXGI_ERROR_DEVICE_HUNG:
+        return "DXGI_ERROR_DEVICE_HUNG";
+    case DXGI_ERROR_DRIVER_INTERNAL_ERROR:
+        return "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
+    case DXGI_ERROR_INVALID_CALL:
+        return "DXGI_ERROR_INVALID_CALL";
+    case DXGI_STATUS_MODE_CHANGED:
+        return "DXGI_STATUS_MODE_CHANGED";
+    case DXGI_STATUS_OCCLUDED:
+        return "DXGI_STATUS_OCCLUDED";
+    case DXGI_ERROR_WAS_STILL_DRAWING:
+        return "DXGI_ERROR_WAS_STILL_DRAWING";
+    case DXGI_ERROR_ACCESS_DENIED:
+        return "DXGI_ERROR_ACCESS_DENIED";
+    case E_OUTOFMEMORY:
+        return "E_OUTOFMEMORY";
+    default:
+        return "HRESULT";
+    }
+}
+
+std::string format_device_removed_message(const char* operation, HRESULT status, HRESULT reason)
+{
+    const char* op = (operation && *operation) ? operation : "D3D11";
+    return std::format(
+        "D3D11 device lost during {}: status={} (0x{:08X}), reason={} (0x{:08X})",
+        op, dxgi_error_name(status), static_cast<unsigned long>(status),
+        dxgi_error_name(reason), static_cast<unsigned long>(reason));
 }
 
 D3D11Renderer::D3D11Renderer(HWND window, bool stretched, SIZE fixed_size)
@@ -91,12 +148,13 @@ void D3D11Renderer::create_swapchain()
     desc.Flags = flags_;
 
     ComPtr<IDXGISwapChain1> basic;
-    require(factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc,
-                                            nullptr, nullptr, &basic), "CreateSwapChainForHwnd");
-    require(factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER),
-            "MakeWindowAssociation");
-    require(basic.As(&swapchain_), "Query IDXGISwapChain2");
-    require(swapchain_->SetMaximumFrameLatency(1), "SetMaximumFrameLatency");
+    check_result(factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc,
+                                                 nullptr, nullptr, &basic),
+                 "CreateSwapChainForHwnd");
+    check_result(factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER),
+                 "MakeWindowAssociation");
+    check_result(basic.As(&swapchain_), "Query IDXGISwapChain2");
+    check_result(swapchain_->SetMaximumFrameLatency(1), "SetMaximumFrameLatency");
     create_target();
     frame_ready_ = swapchain_->GetFrameLatencyWaitableObject();
     if (!frame_ready_) {
@@ -108,6 +166,12 @@ void D3D11Renderer::create_swapchain()
 
 bool D3D11Renderer::recreate_swapchain()
 {
+    if (device_) {
+        const HRESULT reason = device_->GetDeviceRemovedReason();
+        if (classify_dxgi_result(reason) == DxgiFailureKind::device_lost) {
+            fail_device_lost(reason, "recreate_swapchain");
+        }
+    }
     if (context_) {
         context_->ClearState();
         context_->Flush();
@@ -127,6 +191,8 @@ bool D3D11Renderer::recreate_swapchain()
     try {
         create_swapchain();
         return true;
+    } catch (const DeviceRemovedError&) {
+        throw;
     } catch (const std::exception& error) {
         av::log(av::LogLevel::warning,
                 std::string("Swap chain recreation deferred: ") + error.what());
@@ -137,9 +203,34 @@ bool D3D11Renderer::recreate_swapchain()
 void D3D11Renderer::create_target()
 {
     ComPtr<ID3D11Texture2D> buffer;
-    require(swapchain_->GetBuffer(0, IID_PPV_ARGS(&buffer)), "GetBuffer");
-    require(device_->CreateRenderTargetView(buffer.Get(), nullptr, &target_),
-            "CreateRenderTargetView");
+    check_result(swapchain_->GetBuffer(0, IID_PPV_ARGS(&buffer)), "GetBuffer");
+    check_result(device_->CreateRenderTargetView(buffer.Get(), nullptr, &target_),
+                 "CreateRenderTargetView");
+}
+
+void D3D11Renderer::check_result(HRESULT result, const char* operation) const
+{
+    if (SUCCEEDED(result)) {
+        return;
+    }
+    if (classify_dxgi_result(result) == DxgiFailureKind::device_lost) {
+        fail_device_lost(result, operation);
+    }
+    if (device_) {
+        const HRESULT reason = device_->GetDeviceRemovedReason();
+        if (classify_dxgi_result(reason) == DxgiFailureKind::device_lost) {
+            fail_device_lost(result, operation);
+        }
+    }
+    require(result, operation);
+}
+
+void D3D11Renderer::fail_device_lost(HRESULT status, const char* operation) const
+{
+    const HRESULT reason = device_ ? device_->GetDeviceRemovedReason() : status;
+    const std::string message = format_device_removed_message(operation, status, reason);
+    av::log(av::LogLevel::error, message);
+    throw DeviceRemovedError(status, reason, operation);
 }
 
 SIZE D3D11Renderer::client_size() const
@@ -162,15 +253,22 @@ bool D3D11Renderer::resize()
     }
     if (occluded_) {
         const HRESULT test = swapchain_->Present(0, DXGI_PRESENT_TEST);
-        if (test == DXGI_STATUS_OCCLUDED) {
+        switch (classify_dxgi_result(test)) {
+        case DxgiFailureKind::occluded:
             return false;
-        }
-        if (is_swapchain_lost(test)) {
+        case DxgiFailureKind::device_lost:
+            fail_device_lost(test, "Present(DXGI_PRESENT_TEST)");
+        case DxgiFailureKind::swapchain_lost:
             if (!recreate_swapchain()) {
                 return false;
             }
-        } else if (SUCCEEDED(test)) {
+            break;
+        case DxgiFailureKind::none:
             occluded_ = false;
+            break;
+        case DxgiFailureKind::would_block:
+        case DxgiFailureKind::other_error:
+            break;
         }
     }
     const auto width = static_cast<UINT>(fixed_size_.cx ? fixed_size_.cx : size.cx);
@@ -180,10 +278,19 @@ bool D3D11Renderer::resize()
         target_.Reset();
         const HRESULT hr = swapchain_->ResizeBuffers(
             0, width, height, DXGI_FORMAT_UNKNOWN, flags_);
-        if (is_swapchain_lost(hr)) {
+        switch (classify_dxgi_result(hr)) {
+        case DxgiFailureKind::device_lost:
+            fail_device_lost(hr, "ResizeBuffers");
+        case DxgiFailureKind::swapchain_lost:
             return recreate_swapchain();
+        case DxgiFailureKind::none:
+            break;
+        case DxgiFailureKind::occluded:
+        case DxgiFailureKind::would_block:
+        case DxgiFailureKind::other_error:
+            check_result(hr, "ResizeBuffers");
+            break;
         }
-        require(hr, "ResizeBuffers");
         width_ = width;
         height_ = height;
         create_target();
@@ -261,20 +368,25 @@ bool D3D11Renderer::present(bool vsync)
     UINT flags = !vsync && tearing() ? DXGI_PRESENT_ALLOW_TEARING : 0;
     if (GetForegroundWindow() != window_) flags |= DXGI_PRESENT_DO_NOT_WAIT;
     const auto result = swapchain_->Present(vsync ? 1 : 0, flags);
-    if (result == DXGI_STATUS_OCCLUDED) {
+    switch (classify_dxgi_result(result)) {
+    case DxgiFailureKind::occluded:
         occluded_ = true;
         return false;
-    }
-    if (is_swapchain_lost(result)) {
+    case DxgiFailureKind::device_lost:
+        fail_device_lost(result, "Present");
+    case DxgiFailureKind::swapchain_lost:
         (void)recreate_swapchain();
         return false;
-    }
-    if (result == DXGI_ERROR_WAS_STILL_DRAWING) {
+    case DxgiFailureKind::would_block:
+        return false;
+    case DxgiFailureKind::none:
+        occluded_ = false;
+        return result == S_OK;
+    case DxgiFailureKind::other_error:
+        check_result(result, "Present");
         return false;
     }
-    require(result, "Present");
-    occluded_ = false;
-    return result == S_OK;
+    return false;
 }
 
 }
