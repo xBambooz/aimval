@@ -1654,6 +1654,13 @@ TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and
     const auto right = stats(render_pos(true, {6, 0, 0}));
     CHECK(right.e_r > right.e_l);
     CHECK(right.peak_r < right.peak_l);
+    const auto attack = render_pos(true, {6, 0, 0});
+    const auto onset = [&](std::size_t ear) {
+        while (ear < attack.size() && std::abs(attack[ear]) < .001f) ear += 2;
+        return ear / 2;
+    };
+    REQUIRE(onset(0) < attack.size() / 2);
+    CHECK(onset(0) >= onset(1) + 30);
 
     // HRTF ON: left source has left ear louder and arriving earlier.
     const auto left = stats(render_pos(true, {-6, 0, 0}));
@@ -1705,7 +1712,15 @@ TEST_CASE("Reload debounces reconciliation jitter")
     gun.reloadEndTick = 420;
     audio.step(player, pose, def, gun, 0);
     CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 1);
-    // Brief 1-tick prediction flicker to 0 and back within debounce window: must not re-trigger.
+    // An action voice must survive a single missed tick, then stop on a real cancel.
+    const auto path = test::root / "build/validation/reload-probe.wav";
+    fs::create_directories(path.parent_path());
+    const std::vector<float> tone(8192, .25f);
+    REQUIRE(av::audio::write_wave(path, tone));
+    audio.mixer.stop();
+    // Keep the offline graph rendering silence after the action voice stops.
+    REQUIRE(audio.mixer.play(path, 0, 1, {}, av::audio::VoiceGroup::ambience, 0, true));
+    REQUIRE(audio.mixer.play(path, 1, 1, {}, av::audio::VoiceGroup::action));
     gun.tick = 102;
     gun.reloadEndTick = 0;
     audio.step(player, pose, def, gun, 0);
@@ -1713,4 +1728,14 @@ TEST_CASE("Reload debounces reconciliation jitter")
     gun.reloadEndTick = 420;
     audio.step(player, pose, def, gun, 0);
     CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 1);
+    std::array<float, 1024> samples{};
+    REQUIRE(audio.mixer.render(samples));
+    CHECK(*std::ranges::max_element(samples) > .1f);
+    gun.reloadEndTick = 0;
+    for (gun.tick = 104; gun.tick <= 105; ++gun.tick) audio.step(player, pose, def, gun, 0);
+    REQUIRE(audio.mixer.render(samples));
+    CHECK(*std::ranges::max_element(samples) == 0.f);
+    gun.reloadEndTick = 425;
+    audio.step(player, pose, def, gun, 0);
+    CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 2);
 }

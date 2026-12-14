@@ -231,6 +231,12 @@ void hrtf_process(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCou
     const float target_gain_l = dist_gain * (.62f + .38f * (.5f - .5f * x));
     const float target_gain_r = dist_gain * (.62f + .38f * (.5f + .5f * x));
 
+    if (!node.has_last) {
+        node.cur_delay_l = target_delay_l;
+        node.cur_delay_r = target_delay_r;
+        node.cur_gain_l = target_gain_l;
+        node.cur_gain_r = target_gain_r;
+    }
     if (!node.has_last || std::abs(x - node.last_x) + std::abs(y - node.last_y) +
                                std::abs(z - node.last_z) > .01f) {
         node.last_x = x;

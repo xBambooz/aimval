@@ -126,7 +126,8 @@ private:
     };
     std::map<std::uint32_t, ActorFoley> actor_foley_;
     std::uint64_t shots_{}, kills_{};
-    std::int64_t reload_{}, reload_cooldown_tick_{-1};
+    std::int64_t reload_{}, missing_reload_tick_{-1};
+    std::string ambience_map_;
     std::int64_t melee_tick_{-1};
     bool equipped_{}, gun_inspecting_{}, hrtf_{};
     std::uint32_t equip_count_{};
