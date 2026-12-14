@@ -32,6 +32,7 @@ struct Instance {
     bool scoped{false};
     bool firing{false};
     bool reloading{false};
+    float reload_seconds{-1.f};
     bool equipping{false};
     bool hit{false};
     bool dead{false};

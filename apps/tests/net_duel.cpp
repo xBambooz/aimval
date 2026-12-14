@@ -4,8 +4,10 @@
 #include "../netbot/simulated_link.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <doctest/doctest.h>
+#include <map>
 #include <numbers>
 
 namespace {
@@ -906,4 +908,864 @@ TEST_CASE("Duel bot shot verification allows finite corrections without perfect 
     CHECK(skuba.verified_shot(10, skuba.verificationSeconds, 30));
     CHECK(zekken.verified_shot(.5, 0, 30));
     CHECK_FALSE(zekken.verified_shot(10, 0, 30));
+}
+
+namespace {
+
+class VariableLink {
+public:
+    VariableLink(net::Tick baseDelayTicks, net::Tick jitterTicks, int lossPercent,
+                 std::uint32_t seed, net::Tick burstPeriod = 0, net::Tick burstLength = 0)
+        : baseDelay_(baseDelayTicks),
+          jitter_(jitterTicks),
+          lossPercent_(lossPercent),
+          burstPeriod_(burstPeriod),
+          burstLength_(burstLength),
+          rng_(seed) {}
+
+    void set_delay_ticks(net::Tick delayTicks) { baseDelay_ = delayTicks; }
+
+    void send(net::Tick now, std::size_t player, bool toServer, std::string_view packet)
+    {
+        ++sent;
+        if (burstPeriod_ > 0 && burstLength_ > 0 && (now % burstPeriod_) < burstLength_) {
+            ++dropped;
+            return;
+        }
+        if (lossPercent_ > 0 && rng_.uniform_int(1, 100) <= lossPercent_) {
+            ++dropped;
+            return;
+        }
+        net::Tick jitterOffset = 0;
+        if (jitter_ > 0) {
+            const auto span = static_cast<int>(jitter_);
+            const int delta = rng_.uniform_int(-span, span);
+            const auto signedDelay = static_cast<int>(baseDelay_) + delta;
+            jitterOffset = static_cast<net::Tick>(std::max(0, signedDelay));
+        } else {
+            jitterOffset = baseDelay_;
+        }
+        const net::Tick due = now + jitterOffset;
+        const std::size_t lane = player * 2 + (toServer ? 1 : 0);
+        if (due < maxDue_[lane]) {
+            ++reordered;
+        } else {
+            maxDue_[lane] = due;
+        }
+        deliveries_.push_back({due, player, toServer, std::string(packet)});
+    }
+
+    template <class Receive>
+    void deliver(net::Tick now, Receive receive)
+    {
+        std::stable_sort(deliveries_.begin(), deliveries_.end(),
+            [](const netbot::Delivery& a, const netbot::Delivery& b) { return a.due < b.due; });
+        std::size_t consumed = 0;
+        while (consumed < deliveries_.size() && deliveries_[consumed].due <= now) {
+            receive(deliveries_[consumed]);
+            ++consumed;
+        }
+        if (consumed > 0) {
+            deliveries_.erase(deliveries_.begin(),
+                              deliveries_.begin() + static_cast<std::ptrdiff_t>(consumed));
+        }
+    }
+
+    int sent = 0;
+    int dropped = 0;
+    int reordered = 0;
+
+private:
+    net::Tick baseDelay_ = 0;
+    net::Tick jitter_ = 0;
+    int lossPercent_ = 0;
+    net::Tick burstPeriod_ = 0;
+    net::Tick burstLength_ = 0;
+    Rng rng_;
+    std::array<net::Tick, 4> maxDue_{};
+    std::vector<netbot::Delivery> deliveries_;
+};
+
+const PlayerState* find_self(const Client& client)
+{
+    const auto& players = client.latest().players;
+    const auto it = std::ranges::find(players, client.id(), &PlayerState::id);
+    return it == players.end() ? nullptr : &*it;
+}
+
+std::shared_ptr<const MovementMap> make_flat_arena_map()
+{
+    const std::vector<sim::Triangle> floor{
+        {{{-30, 0, -30}, {30, 0, 30}, {30, 0, -30}}},
+        {{{-30, 0, -30}, {-30, 0, 30}, {30, 0, 30}}},
+    };
+    std::vector<sim::ProjectileTriangle> projectileFloor;
+    projectileFloor.reserve(floor.size());
+    for (const auto& tri : floor) {
+        projectileFloor.push_back({tri, sim::ShotSurface::concrete});
+    }
+    return std::make_shared<const MovementMap>(MovementMap{
+        sim::CollisionWorld(floor), {}, sim::ProjectileWorld(projectileFloor)});
+}
+
+struct RecoveryRunResult {
+    bool connected = false;
+    bool fought = false;
+    bool monotonicTicks = true;
+    bool predPreJumpObserved = false;
+    bool authPreJumpObserved = false;
+    bool predGroundedBetweenJumps = false;
+    bool authGroundedBetweenJumps = false;
+    bool predPostJumpObserved = false;
+    bool authPostJumpObserved = false;
+    bool predCrouchObserved = false;
+    bool authCrouchObserved = false;
+    bool predCrouchReleased = false;
+    bool authCrouchReleased = false;
+    bool predCrouchStayedReleased = false;
+    bool authCrouchStayedReleased = false;
+    bool postShotObserved = false;
+    bool backlogAdvancedTick = false;
+    std::uint64_t backlogAcceptedCount = 0;
+    unsigned shotEvents = 0;
+    double finalError = 1e9;
+    double settleCheckError = 1e9;
+    double settleLocalPoseError = 1e9;
+    double maxActivePredError = 0;
+    double maxLocalPoseOffset = 0;
+    double maxRemoteStep = 0;
+    Tick maxActivePendingDepth = 0;
+    double maxKnownGapPredError = 0;
+    double maxSameTickAuthError = 0;
+    std::uint64_t emptyPendingGaps = 0;
+    std::uint64_t leadingGaps = 0;
+    std::uint64_t interiorGaps = 0;
+    std::uint64_t trailingGaps = 0;
+    std::uint64_t sameTickMatched = 0;
+    std::uint64_t sameTickMismatches = 0;
+    std::uint64_t knownGapAuthSnapshots = 0;
+    std::uint64_t unobservedAuthSnapshots = 0;
+    std::uint64_t knownGapPredSamples = 0;
+    sim::Vec3 spawnPos{};
+    sim::Vec3 pauseAuthPos{};
+    sim::Vec3 pausePredictedPos{};
+    sim::Vec3 phase1AuthPos{};
+    sim::Vec3 phase2AuthPos{};
+    sim::Vec3 phase3AuthPos{};
+    sim::Vec3 phase1PredPos{};
+    sim::Vec3 phase2PredPos{};
+    sim::Vec3 phase3PredPos{};
+    sim::Vec3 finalPredictedPos{};
+    sim::Vec3 finalAuthPos{};
+    std::uint64_t corrections = 0;
+    std::uint64_t rebaseCalls = 0;
+    Tick pauseLatestTick = 0;
+    Tick pauseNextMoveTick = 0;
+    Tick resumeLatestTick = 0;
+    Tick resumeNextMoveTick = 0;
+    Tick latestTick = 0;
+    Tick nextMoveTick = 0;
+    int sent = 0;
+    int dropped = 0;
+    int reordered = 0;
+};
+
+struct RecoveryScenario {
+    Tick baseDelayTicks = 2;
+    Tick jitterTicks = 0;
+    int lossPercent = 0;
+    std::uint32_t seed = 101;
+    Tick burstPeriod = 0;
+    Tick burstLength = 0;
+    Tick spikeStart = 0;
+    Tick spikeEnd = 0;
+    Tick spikeDelayTicks = 2;
+    Tick pauseStart = 0;
+    Tick pauseLength = 0;
+    CorrectionMode correctionMode = CorrectionMode::snap;
+    bool useWeaponRebase = false;
+    Tick totalFightTicks = 440;
+};
+
+struct ObservedGaps {
+    bool emptyPending = false;
+    bool leading = false;
+    bool interior = false;
+    bool trailing = false;
+    bool any() const { return emptyPending || leading || interior || trailing; }
+};
+
+ObservedGaps classify_pending_gaps(Tick snapTick, Tick nextMove,
+                                   const std::map<Tick, sim::PlayerInput>& sentInputs)
+{
+    ObservedGaps gaps;
+    if (nextMove <= snapTick + 1) {
+        return gaps;
+    }
+    bool anyPresent = false;
+    bool firstPresent = false;
+    bool lastPresent = false;
+    bool sawPresentThenMissing = false;
+    for (Tick t = snapTick + 1; t < nextMove; ++t) {
+        const bool present = sentInputs.contains(t);
+        if (t == snapTick + 1) firstPresent = present;
+        if (t + 1 == nextMove) lastPresent = present;
+        if (present) {
+            if (sawPresentThenMissing) gaps.interior = true;
+            anyPresent = true;
+        } else if (anyPresent) {
+            sawPresentThenMissing = true;
+        }
+    }
+    if (!anyPresent) {
+        gaps.emptyPending = true;
+    } else {
+        gaps.leading = !firstPresent;
+        gaps.trailing = !lastPresent;
+    }
+    return gaps;
+}
+
+RecoveryRunResult run_recovery_scenario(const RecoveryScenario& cfg)
+{
+    const auto data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    const auto map = make_flat_arena_map();
+    auto rules = std::make_shared<DuelRules>(data / "rulesets");
+    const auto movement = network_movement_rules();
+    const sim::Vec3 a{0.0, 0.0, 5.0}, b{0.0, 0.0, -5.0};
+    auto setups = std::make_shared<std::vector<DuelSetup>>();
+    setups->push_back({"recovery", {{{a, a, 0.0, 0.0, a}, {b, b, 0.0, 0.0, b}}}, 2,
+                       tickRate * 12, 1});
+    const auto secret = random_secret();
+    Rooms rooms(1, secret, [&](std::string_view, std::string_view) {
+        return make_duel_simulation(map, movement, rules, setups, 113, "vandal", 1);
+    });
+    const auto room = create_test_room(rooms, secret);
+    std::array<std::optional<Client>, 2> clients;
+    Tick simNow = 0;
+    const auto predict_for_seat = [&](std::size_t seat, PlayerState p, const sim::PlayerInput& in) {
+        std::array<sim::MovementBlocker, 1> blockers;
+        std::size_t count = 0;
+        for (const auto& other : clients[seat]->latest().players) {
+            if (other.id == 0 || other.id == p.id) continue;
+            blockers[count++] = player_blocker(movement, other);
+            break;
+        }
+        return predict_movement(p, in, movement, map->collision, "vandal", 1,
+            std::span<const sim::MovementBlocker>(blockers.data(), count));
+    };
+    for (std::size_t seat = 0; seat < 2; ++seat) {
+        clients[seat].emplace(issue_token(secret, room, 1030),
+            [&, seat](PlayerState p, const sim::PlayerInput& in) {
+                return predict_for_seat(seat, std::move(p), in);
+            },
+            [&]() {
+                return Client::Clock::time_point{}
+                    + std::chrono::microseconds(simNow * 1000000LL / tickRate);
+            });
+    }
+    clients[0]->set_correction_mode(cfg.correctionMode);
+    constexpr std::array<UdpEndpoint, 2> endpoints{{{10, 9300}, {10, 9301}}};
+    VariableLink link(cfg.baseDelayTicks, cfg.jitterTicks, cfg.lossPercent, cfg.seed,
+                      cfg.burstPeriod, cfg.burstLength);
+
+    RecoveryRunResult out;
+    if (cfg.useWeaponRebase) {
+        clients[0]->set_weapon_reconcile([&](const Snapshot&, const PlayerState&) {
+            ++out.rebaseCalls;
+        });
+    }
+    std::optional<Tick> fightStart;
+    std::optional<sim::Vec3> prevRemote;
+    std::array<Tick, 2> prevSnapTick{};
+    std::array<Tick, 2> localTicks{};
+    std::vector<std::string> pausedInbound;
+    std::map<Tick, sim::PlayerInput> sentInputs;
+    std::map<Tick, PlayerState> initialPreds;
+    std::vector<std::pair<Tick, Tick>> skippedTickRanges;
+    constexpr Tick firstJumpTick = 10;
+    constexpr Tick secondJumpTick = 115;
+    constexpr Tick phase1End = 120;
+    constexpr Tick crouchStart = 135;
+    constexpr Tick crouchEnd = 185;
+    constexpr Tick shotTick = 240;
+    constexpr Tick phase2End = 260;
+    constexpr Tick settleStart = 350;
+    constexpr Tick settleCheckTick = 400;
+    const Tick totalFightTicks = cfg.totalFightTicks;
+
+    const auto record_skipped_range = [&](Tick from, Tick to) {
+        if (to > from) {
+            skippedTickRanges.emplace_back(from, to);
+        }
+    };
+    const auto is_known_skipped_tick = [&](Tick tick) {
+        return std::ranges::any_of(skippedTickRanges, [tick](const auto& range) {
+            return tick >= range.first && tick < range.second;
+        });
+    };
+    const auto predict_to_next_move = [&](const PlayerState& authSelf, Tick snapTick, Tick nextMove) {
+        PlayerState expected = authSelf;
+        for (Tick t = snapTick + 1; t < nextMove; ++t) {
+            sim::PlayerInput in;
+            if (const auto it = sentInputs.find(t); it != sentInputs.end()) {
+                in = it->second;
+            }
+            in.tick = t;
+            expected = predict_for_seat(0, std::move(expected), in);
+        }
+        return expected;
+    };
+
+    std::uint64_t preFightCorrections = 0;
+    std::optional<Tick> firstJumpServerTick;
+    std::optional<Tick> secondJumpServerTick;
+    std::optional<Tick> phase1EndServerTick;
+    std::optional<Tick> crouchStartServerTick;
+    std::optional<Tick> crouchEndServerTick;
+    std::optional<Tick> phase2EndServerTick;
+    std::optional<Tick> settleStartServerTick;
+    std::optional<Tick> firstFightPredTick;
+    bool phase1AuthCaptured = false;
+    bool phase2AuthCaptured = false;
+    bool phase3AuthCaptured = false;
+
+    for (Tick now = 0; now < tickRate * 10; ++now) {
+        simNow = now;
+        if (fightStart) {
+            const Tick elapsed = now - *fightStart;
+            if (cfg.spikeEnd > cfg.spikeStart && elapsed >= cfg.spikeStart && elapsed < cfg.spikeEnd) {
+                link.set_delay_ticks(cfg.spikeDelayTicks);
+            } else {
+                link.set_delay_ticks(cfg.baseDelayTicks);
+            }
+        }
+
+        const bool client0Paused = fightStart && cfg.pauseLength > 0
+            && (now - *fightStart) >= cfg.pauseStart
+            && (now - *fightStart) < cfg.pauseStart + cfg.pauseLength;
+
+        const SendPacket serverSend = [&](UdpEndpoint to, std::string_view bytes) {
+            link.send(now, to.port - endpoints.front().port, false, bytes);
+        };
+        const auto receive_client0 = [&](std::string_view pkt) {
+            const auto beforeSnaps = clients[0]->snapshot_count();
+            const Tick preRecvNext = clients[0]->next_move_tick();
+            clients[0]->receive(pkt, localTicks[0]);
+            const Tick postRecvNext = clients[0]->next_move_tick();
+            record_skipped_range(preRecvNext, postRecvNext);
+            if (clients[0]->snapshot_count() <= beforeSnaps || !fightStart || !firstFightPredTick) {
+                return;
+            }
+            if ((now - *fightStart) >= settleStart) {
+                return;
+            }
+            const auto& latest = clients[0]->latest();
+            if (!latest.duel || latest.duel->phase != DuelPhase::fight || latest.tick < *firstFightPredTick) {
+                return;
+            }
+            const Tick nextMove = clients[0]->next_move_tick();
+            const auto gaps = classify_pending_gaps(latest.tick, nextMove, sentInputs);
+            if (gaps.emptyPending) ++out.emptyPendingGaps;
+            if (gaps.leading) ++out.leadingGaps;
+            if (gaps.interior) ++out.interiorGaps;
+            if (gaps.trailing) ++out.trailingGaps;
+            if (const auto* self = find_self(*clients[0])) {
+                if (const auto it = initialPreds.find(latest.tick); it != initialPreds.end()) {
+                    ++out.sameTickMatched;
+                    const double posErr = glm::length(it->second.movement.position - self->movement.position);
+                    out.maxSameTickAuthError = std::max(out.maxSameTickAuthError, posErr);
+                    if (!it->second.same_movement(*self)) {
+                        ++out.sameTickMismatches;
+                    }
+                } else if (is_known_skipped_tick(latest.tick)) {
+                    ++out.knownGapAuthSnapshots;
+                } else {
+                    ++out.unobservedAuthSnapshots;
+                }
+                if (gaps.any()) {
+                    const PlayerState expected = predict_to_next_move(*self, latest.tick, nextMove);
+                    const double err = glm::length(
+                        clients[0]->predicted().movement.position - expected.movement.position);
+                    out.maxKnownGapPredError = std::max(out.maxKnownGapPredError, err);
+                    ++out.knownGapPredSamples;
+                }
+            }
+        };
+        const auto receive = [&](const netbot::Delivery& delivery) {
+            if (delivery.toServer) {
+                rooms.receive(endpoints[delivery.player], delivery.packet, now, 1000, serverSend);
+            } else if (delivery.player == 0 && client0Paused) {
+                pausedInbound.emplace_back(delivery.packet);
+            } else if (delivery.player == 0) {
+                receive_client0(delivery.packet);
+            } else {
+                clients[delivery.player]->receive(delivery.packet, localTicks[delivery.player]);
+            }
+        };
+        // Deliver the ordered pause backlog before fresh snapshots so sequence numbers advance monotonically.
+        if (!client0Paused && !pausedInbound.empty()) {
+            const auto beforeCount = clients[0]->snapshot_count();
+            const Tick beforeTick = clients[0]->latest().tick;
+            for (const auto& pkt : pausedInbound) {
+                receive_client0(pkt);
+            }
+            pausedInbound.clear();
+            out.backlogAcceptedCount += clients[0]->snapshot_count() - beforeCount;
+            if (clients[0]->latest().tick > beforeTick) {
+                out.backlogAdvancedTick = true;
+            }
+        }
+        link.deliver(now, receive);
+
+        for (std::size_t i = 0; i < 2; ++i) {
+            const Tick snapTick = clients[i]->latest().tick;
+            if (snapTick < prevSnapTick[i]) out.monotonicTicks = false;
+            prevSnapTick[i] = snapTick;
+        }
+
+        const bool fighting = std::ranges::all_of(clients, [](const auto& client) {
+            const auto& duel = client->latest().duel;
+            return duel && duel->phase == DuelPhase::fight;
+        });
+        if (fighting && !fightStart) {
+            fightStart = now;
+            preFightCorrections = clients[0]->correction_count();
+            if (const auto* self = find_self(*clients[0])) {
+                out.spawnPos = self->movement.position;
+            }
+        }
+        if (fightStart) out.fought = true;
+        if (fightStart && now - *fightStart >= totalFightTicks) break;
+
+        if (fightStart) {
+            const Tick elapsed = now - *fightStart;
+            if (cfg.pauseLength > 0 && elapsed == cfg.pauseStart) {
+                out.pauseLatestTick = clients[0]->latest().tick;
+                out.pauseNextMoveTick = clients[0]->next_move_tick();
+                out.pausePredictedPos = clients[0]->predicted().movement.position;
+                if (const auto* self = find_self(*clients[0])) {
+                    out.pauseAuthPos = self->movement.position;
+                }
+            }
+            if (elapsed == phase1End) {
+                out.phase1PredPos = clients[0]->predicted().movement.position;
+            } else if (elapsed == phase2End) {
+                out.phase2PredPos = clients[0]->predicted().movement.position;
+            } else if (elapsed == settleStart) {
+                out.phase3PredPos = clients[0]->predicted().movement.position;
+            }
+        }
+
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (i == 0 && client0Paused) continue;
+            sim::PlayerInput input;
+            if (fightStart) {
+                const Tick elapsed = now - *fightStart;
+                if (i == 0) {
+                    input.yaw = 0;
+                    if (elapsed < phase1End) {
+                        input.moveAxes[1] = 127;
+                    } else if (elapsed < phase2End) {
+                        input.moveAxes[1] = -127;
+                    } else if (elapsed < settleStart) {
+                        input.moveAxes[1] = 127;
+                    }
+                    if (elapsed == firstJumpTick || elapsed == secondJumpTick) {
+                        input.buttons |= static_cast<std::uint32_t>(sim::MoveButton::jump);
+                    }
+                    if (elapsed >= crouchStart && elapsed < crouchEnd) {
+                        input.buttons |= static_cast<std::uint32_t>(sim::MoveButton::crouch);
+                    }
+                    if (elapsed == shotTick) {
+                        input.shotCount = 1;
+                    }
+                } else {
+                    input.yaw = 32768; // Face away so shots do not end the round early.
+                }
+            }
+            const Tick preStepNext = clients[i]->next_move_tick();
+            const auto pkt = clients[i]->step(localTicks[i], input);
+            if (i == 0 && clients[0]->next_move_tick() == preStepNext + 1) {
+                sentInputs[preStepNext] = input;
+                initialPreds[preStepNext] = clients[0]->predicted();
+                if (fightStart) {
+                    if (!firstFightPredTick) firstFightPredTick = preStepNext;
+                    const Tick elapsed = now - *fightStart;
+                    if (elapsed == firstJumpTick && !firstJumpServerTick) firstJumpServerTick = preStepNext;
+                    if (elapsed == secondJumpTick && !secondJumpServerTick) secondJumpServerTick = preStepNext;
+                    if (elapsed == phase1End - 1 && !phase1EndServerTick) phase1EndServerTick = preStepNext;
+                    if (elapsed == crouchStart && !crouchStartServerTick) crouchStartServerTick = preStepNext;
+                    if (elapsed == crouchEnd && !crouchEndServerTick) crouchEndServerTick = preStepNext;
+                    if (elapsed == phase2End - 1 && !phase2EndServerTick) phase2EndServerTick = preStepNext;
+                    if (elapsed == settleStart - 1 && !settleStartServerTick) settleStartServerTick = preStepNext;
+                }
+            }
+            if (!pkt.empty()) link.send(now, i, true, pkt);
+        }
+        link.deliver(now, receive);
+        rooms.step(now, serverSend);
+        link.deliver(now, receive);
+
+        for (const auto& ev : clients[1]->take_events(localTicks[1])) {
+            if (std::holds_alternative<ShotEvent>(ev.payload)) {
+                ++out.shotEvents;
+                if (fightStart && (now - *fightStart) >= shotTick) {
+                    out.postShotObserved = true;
+                }
+            }
+        }
+        if (fightStart) {
+            const Tick elapsed = now - *fightStart;
+            if (cfg.pauseLength > 0 && elapsed == cfg.pauseStart + cfg.pauseLength) {
+                out.resumeLatestTick = clients[0]->latest().tick;
+                out.resumeNextMoveTick = clients[0]->next_move_tick();
+            }
+            const auto& predMove = clients[0]->predicted().movement;
+            const Tick predTick = clients[0]->next_move_tick() > 0 ? clients[0]->next_move_tick() - 1 : 0;
+            if (firstJumpServerTick) {
+                const Tick preJumpWindowEnd = *firstJumpServerTick + 65;
+                if (predTick >= *firstJumpServerTick && predTick < preJumpWindowEnd
+                    && (predMove.position.y > 0.05 || !predMove.grounded)) {
+                    out.predPreJumpObserved = true;
+                }
+                if (predTick >= preJumpWindowEnd
+                    && (!secondJumpServerTick || predTick < *secondJumpServerTick)
+                    && predMove.grounded && predMove.position.y <= 0.01) {
+                    out.predGroundedBetweenJumps = true;
+                }
+                if (secondJumpServerTick && predTick >= *secondJumpServerTick
+                    && (!phase2EndServerTick || predTick <= *phase2EndServerTick)
+                    && out.predGroundedBetweenJumps
+                    && (predMove.position.y > 0.05 || !predMove.grounded)) {
+                    out.predPostJumpObserved = true;
+                }
+            }
+            if (crouchStartServerTick) {
+                const Tick crouchWindowEnd = crouchEndServerTick
+                    ? *crouchEndServerTick
+                    : *crouchStartServerTick + (crouchEnd - crouchStart);
+                if (predTick >= *crouchStartServerTick && predTick < crouchWindowEnd
+                    && predMove.crouchAmount > 0.5) {
+                    out.predCrouchObserved = true;
+                }
+                if (crouchEndServerTick && predTick >= *crouchEndServerTick
+                    && (!settleStartServerTick || predTick <= *settleStartServerTick)
+                    && out.predCrouchObserved && predMove.crouchAmount < 0.1) {
+                    out.predCrouchReleased = true;
+                }
+                if (settleStartServerTick && predTick > *settleStartServerTick
+                    && out.predCrouchReleased && predMove.crouchAmount < 0.05) {
+                    out.predCrouchStayedReleased = true;
+                }
+            }
+
+            const auto pose = clients[0]->local_pose();
+            const sim::Vec3 poseVec{pose.x, pose.y, pose.z};
+            out.maxLocalPoseOffset = std::max(
+                out.maxLocalPoseOffset, glm::length(poseVec - predMove.position));
+
+            if (const auto* self = find_self(*clients[0])) {
+                const Tick snapTick = clients[0]->latest().tick;
+                if (phase1EndServerTick && !phase1AuthCaptured && snapTick >= *phase1EndServerTick) {
+                    out.phase1AuthPos = self->movement.position;
+                    phase1AuthCaptured = true;
+                }
+                if (phase2EndServerTick && !phase2AuthCaptured && snapTick >= *phase2EndServerTick) {
+                    out.phase2AuthPos = self->movement.position;
+                    phase2AuthCaptured = true;
+                }
+                if (settleStartServerTick && !phase3AuthCaptured && snapTick >= *settleStartServerTick) {
+                    out.phase3AuthPos = self->movement.position;
+                    phase3AuthCaptured = true;
+                }
+                if (firstJumpServerTick) {
+                    const Tick preJumpWindowEnd = *firstJumpServerTick + 65;
+                    if (snapTick >= *firstJumpServerTick && snapTick < preJumpWindowEnd
+                        && (self->movement.position.y > 0.05 || !self->movement.grounded)) {
+                        out.authPreJumpObserved = true;
+                    }
+                    if (snapTick >= preJumpWindowEnd
+                        && (!secondJumpServerTick || snapTick < *secondJumpServerTick)
+                        && self->movement.grounded && self->movement.position.y <= 0.01) {
+                        out.authGroundedBetweenJumps = true;
+                    }
+                    if (secondJumpServerTick && snapTick >= *secondJumpServerTick
+                        && (!phase2EndServerTick || snapTick <= *phase2EndServerTick)
+                        && out.authGroundedBetweenJumps
+                        && (self->movement.position.y > 0.05 || !self->movement.grounded)) {
+                        out.authPostJumpObserved = true;
+                    }
+                }
+                if (crouchStartServerTick) {
+                    const Tick crouchWindowEnd = crouchEndServerTick
+                        ? *crouchEndServerTick
+                        : *crouchStartServerTick + (crouchEnd - crouchStart);
+                    if (snapTick >= *crouchStartServerTick && snapTick < crouchWindowEnd
+                        && self->movement.crouchAmount > 0.5) {
+                        out.authCrouchObserved = true;
+                    }
+                    if (crouchEndServerTick && snapTick >= *crouchEndServerTick
+                        && (!settleStartServerTick || snapTick <= *settleStartServerTick)
+                        && out.authCrouchObserved && self->movement.crouchAmount < 0.1) {
+                        out.authCrouchReleased = true;
+                    }
+                    if (settleStartServerTick && snapTick > *settleStartServerTick
+                        && out.authCrouchReleased && self->movement.crouchAmount < 0.05) {
+                        out.authCrouchStayedReleased = true;
+                    }
+                }
+                if (elapsed < settleStart && !client0Paused) {
+                    const Tick snapTick = clients[0]->latest().tick;
+                    const Tick nextMove = clients[0]->next_move_tick();
+                    if (nextMove > snapTick + 1) {
+                        out.maxActivePendingDepth = std::max(
+                            out.maxActivePendingDepth, nextMove - snapTick - 1);
+                        const PlayerState expected = predict_to_next_move(*self, snapTick, nextMove);
+                        const double err = glm::length(predMove.position - expected.movement.position);
+                        out.maxActivePredError = std::max(out.maxActivePredError, err);
+                        if (firstFightPredTick && snapTick >= *firstFightPredTick
+                            && classify_pending_gaps(snapTick, nextMove, sentInputs).any()) {
+                            out.maxKnownGapPredError = std::max(out.maxKnownGapPredError, err);
+                            ++out.knownGapPredSamples;
+                        }
+                    }
+                }
+                if (elapsed == settleCheckTick) {
+                    out.settleCheckError = glm::length(predMove.position - self->movement.position);
+                    out.settleLocalPoseError = glm::length(poseVec - self->movement.position);
+                }
+            }
+            if (const auto view = clients[1]->remote_view()) {
+                const sim::Vec3 cur{view->player.x, view->player.y, view->player.z};
+                if (prevRemote) {
+                    out.maxRemoteStep = std::max(out.maxRemoteStep, glm::length(cur - *prevRemote));
+                }
+                prevRemote = cur;
+            }
+        }
+        ++localTicks[0];
+        ++localTicks[1];
+    }
+
+    out.connected = clients[0]->status() == Client::Status::connected
+        && clients[1]->status() == Client::Status::connected;
+    out.corrections = clients[0]->correction_count() - preFightCorrections;
+    out.latestTick = clients[0]->latest().tick;
+    out.nextMoveTick = clients[0]->next_move_tick();
+    out.sent = link.sent;
+    out.dropped = link.dropped;
+    out.reordered = link.reordered;
+    out.finalPredictedPos = clients[0]->predicted().movement.position;
+    if (const auto* self = find_self(*clients[0])) {
+        out.finalAuthPos = self->movement.position;
+        out.finalError = glm::length(out.finalPredictedPos - out.finalAuthPos);
+    }
+    return out;
+}
+
+void check_strafe_and_reversal(const RecoveryRunResult& r)
+{
+    const double authDx1 = r.phase1AuthPos.x - r.spawnPos.x;
+    const double authDx2 = r.phase2AuthPos.x - r.phase1AuthPos.x;
+    const double authDx3 = r.phase3AuthPos.x - r.phase2AuthPos.x;
+    CHECK(std::abs(authDx1) > 1.0);
+    CHECK(std::abs(authDx2) > 1.0);
+    CHECK(std::abs(authDx3) > 1.0);
+    CHECK(authDx2 * authDx1 < 0.0);
+    CHECK(authDx3 * authDx2 < 0.0);
+
+    const double predDx1 = r.phase1PredPos.x - r.spawnPos.x;
+    const double predDx2 = r.phase2PredPos.x - r.phase1PredPos.x;
+    const double predDx3 = r.phase3PredPos.x - r.phase2PredPos.x;
+    CHECK(std::abs(predDx1) > 1.0);
+    CHECK(std::abs(predDx2) > 1.0);
+    CHECK(std::abs(predDx3) > 1.0);
+    CHECK(predDx2 * predDx1 < 0.0);
+    CHECK(predDx3 * predDx2 < 0.0);
+}
+
+void check_recovery_run(const RecoveryRunResult& r, bool expectZeroCorrections)
+{
+    REQUIRE(r.fought);
+    REQUIRE(r.connected);
+    CHECK(r.monotonicTicks);
+    CHECK(r.sent > 0);
+    CHECK(r.nextMoveTick > r.latestTick);
+    CHECK(r.maxActivePendingDepth >= 2);
+    CHECK(r.maxActivePredError <= 1e-4);
+    CHECK(r.maxKnownGapPredError <= 1e-4);
+    CHECK(r.unobservedAuthSnapshots == 0);
+    CHECK(r.sameTickMatched > 0);
+    CHECK(r.predPreJumpObserved);
+    CHECK(r.authPreJumpObserved);
+    CHECK(r.predGroundedBetweenJumps);
+    CHECK(r.authGroundedBetweenJumps);
+    CHECK(r.predPostJumpObserved);
+    CHECK(r.authPostJumpObserved);
+    CHECK(r.predCrouchObserved);
+    CHECK(r.authCrouchObserved);
+    CHECK(r.predCrouchReleased);
+    CHECK(r.authCrouchReleased);
+    CHECK(r.predCrouchStayedReleased);
+    CHECK(r.authCrouchStayedReleased);
+    CHECK(r.postShotObserved);
+    CHECK(r.shotEvents >= 1);
+    CHECK(r.maxRemoteStep > 0.0);
+    CHECK(r.maxRemoteStep < (expectZeroCorrections ? 0.15 : 0.35));
+    check_strafe_and_reversal(r);
+    CHECK(r.settleCheckError <= 1e-4);
+    CHECK(r.settleLocalPoseError <= 1e-4);
+    CHECK(r.finalError <= 1e-4);
+    if (expectZeroCorrections) {
+        CHECK(r.corrections == 0);
+        CHECK(r.emptyPendingGaps == 0);
+        CHECK(r.leadingGaps == 0);
+        CHECK(r.interiorGaps == 0);
+        CHECK(r.trailingGaps == 0);
+        CHECK(r.knownGapAuthSnapshots == 0);
+        CHECK(r.knownGapPredSamples == 0);
+        CHECK(r.sameTickMismatches == 0);
+        CHECK(r.maxSameTickAuthError <= 1e-4);
+    } else {
+        CHECK(r.corrections > 0);
+        CHECK(r.corrections <= 128);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Duel movement prediction and reconciliation converge when delay changes mid-strafe")
+{
+    const auto control = run_recovery_scenario({.baseDelayTicks = 2});
+    check_recovery_run(control, true);
+
+    for (const bool useWeaponRebase : {false, true}) {
+        CAPTURE(useWeaponRebase);
+        const auto shifted = run_recovery_scenario({
+            .baseDelayTicks = 2,
+            .spikeStart = 60,
+            .spikeEnd = 190,
+            .spikeDelayTicks = 12,
+            .correctionMode = CorrectionMode::blend,
+            .useWeaponRebase = useWeaponRebase,
+        });
+        check_recovery_run(shifted, false);
+        CHECK(shifted.knownGapPredSamples > 0);
+        CHECK((shifted.interiorGaps > 0 || shifted.trailingGaps > 0));
+        CHECK(shifted.maxLocalPoseOffset > 0.0);
+        CHECK((useWeaponRebase ? shifted.rebaseCalls > 0 : shifted.rebaseCalls == 0));
+    }
+}
+
+TEST_CASE("Duel movement prediction and reconciliation converge deterministically under seeded jitter and loss")
+{
+    const auto control = run_recovery_scenario({.baseDelayTicks = 5});
+    check_recovery_run(control, true);
+
+    for (const bool useWeaponRebase : {false, true}) {
+        CAPTURE(useWeaponRebase);
+        const RecoveryScenario noisyCfg{
+            .baseDelayTicks = 5,
+            .jitterTicks = 2,
+            .lossPercent = 5,
+            .seed = 0x5EED07B2u,
+            .burstPeriod = 120,
+            .burstLength = 14,
+            .useWeaponRebase = useWeaponRebase,
+        };
+        const auto first = run_recovery_scenario(noisyCfg);
+        const auto second = run_recovery_scenario(noisyCfg);
+
+        check_recovery_run(first, false);
+        CHECK(first.dropped > 0);
+        CHECK(first.reordered > 0);
+        CHECK(first.sent > first.dropped);
+        CHECK((useWeaponRebase ? first.rebaseCalls > 0 : first.rebaseCalls == 0));
+
+        CHECK(first.finalPredictedPos == second.finalPredictedPos);
+        CHECK(first.finalAuthPos == second.finalAuthPos);
+        CHECK(first.corrections == second.corrections);
+        CHECK(first.latestTick == second.latestTick);
+    }
+}
+
+TEST_CASE("Duel movement prediction recovers input edges and tick progression after simulated pause and resume")
+{
+    const auto control = run_recovery_scenario({.baseDelayTicks = 4});
+    check_recovery_run(control, true);
+
+    for (const bool useWeaponRebase : {false, true}) {
+        CAPTURE(useWeaponRebase);
+        const auto paused = run_recovery_scenario({
+            .baseDelayTicks = 4,
+            .pauseStart = 50,
+            .pauseLength = 48,
+            .correctionMode = CorrectionMode::blend,
+            .useWeaponRebase = useWeaponRebase,
+        });
+
+        check_recovery_run(paused, false);
+        CHECK(paused.maxLocalPoseOffset > 0.0);
+        CHECK(paused.backlogAcceptedCount > 1);
+        CHECK(paused.backlogAdvancedTick);
+        CHECK(glm::length(paused.pauseAuthPos - paused.spawnPos) > 0.5);
+        CHECK(paused.resumeLatestTick > paused.pauseLatestTick);
+        CHECK(paused.resumeNextMoveTick > paused.pauseNextMoveTick);
+        CHECK(paused.latestTick > paused.resumeLatestTick);
+        CHECK((useWeaponRebase ? paused.rebaseCalls > 0 : paused.rebaseCalls == 0));
+        CHECK(paused.emptyPendingGaps > 0);
+        CHECK(paused.knownGapAuthSnapshots > 0);
+        CHECK(paused.knownGapPredSamples > 0);
+    }
+}
+
+TEST_CASE("Duel reconciliation fills empty, interior, and trailing lead gaps across callback paths")
+{
+    for (const bool useWeaponRebase : {false, true}) {
+        CAPTURE(useWeaponRebase);
+        const auto spike = run_recovery_scenario({
+            .baseDelayTicks = 2,
+            .spikeStart = 20,
+            .spikeEnd = 36,
+            .spikeDelayTicks = 10,
+            .correctionMode = CorrectionMode::blend,
+            .useWeaponRebase = useWeaponRebase,
+            .totalFightTicks = 120,
+        });
+        CHECK(spike.connected);
+        CHECK(spike.fought);
+        CHECK(spike.monotonicTicks);
+        CHECK(spike.maxActivePredError <= 1e-4);
+        CHECK(spike.maxKnownGapPredError <= 1e-4);
+        CHECK(spike.knownGapPredSamples > 0);
+        CHECK(spike.interiorGaps > 0);
+        CHECK(spike.trailingGaps > 0);
+        CHECK(spike.sameTickMatched > 0);
+        CHECK(spike.unobservedAuthSnapshots == 0);
+        CHECK(spike.corrections > 0);
+        CHECK((useWeaponRebase ? spike.rebaseCalls > 0 : spike.rebaseCalls == 0));
+
+        const auto emptyPending = run_recovery_scenario({
+            .baseDelayTicks = 2,
+            .pauseStart = 20,
+            .pauseLength = 24,
+            .correctionMode = CorrectionMode::blend,
+            .useWeaponRebase = useWeaponRebase,
+            .totalFightTicks = 120,
+        });
+        CHECK(emptyPending.connected);
+        CHECK(emptyPending.fought);
+        CHECK(emptyPending.monotonicTicks);
+        CHECK(emptyPending.maxActivePredError <= 1e-4);
+        CHECK(emptyPending.maxKnownGapPredError <= 1e-4);
+        CHECK(emptyPending.knownGapPredSamples > 0);
+        CHECK(emptyPending.emptyPendingGaps > 0);
+        CHECK(emptyPending.knownGapAuthSnapshots > 0);
+        CHECK(emptyPending.sameTickMatched > 0);
+        CHECK(emptyPending.unobservedAuthSnapshots == 0);
+        CHECK(emptyPending.backlogAcceptedCount > 1);
+        CHECK(emptyPending.backlogAdvancedTick);
+        CHECK((useWeaponRebase ? emptyPending.rebaseCalls > 0 : emptyPending.rebaseCalls == 0));
+    }
 }

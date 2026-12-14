@@ -1,10 +1,14 @@
 #include "client.hpp"
+#include "frame_report.hpp"
 #include "screen_layout.hpp"
 #include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
 #include "death_camera.hpp"
+#ifdef AIMVAL_FRAME_WARP
+#include "frame_warp.hpp"
+#endif
 #include "drill_session.hpp"
 #include "drill_draw.hpp"
 #include "agent_world_fx.hpp"
@@ -34,7 +38,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
+#include "render_thread.hpp"
 #include <cstdlib>
 #include <deque>
 #include <exception>
@@ -57,15 +61,6 @@ namespace {
 
 using av::FrameStep;
 using av::LatencyMarker;
-using av::ReflexMode;
-
-constexpr auto step_names = std::to_array({
-    "sleep", "simulation_start", "pump_messages", "drain", "input_sample", "apply_look",
-    "advance", "fire", "trigger_flash", "simulation_end", "render_submit_start", "render",
-    "render_submit_end", "present_start", "present", "present_end",
-});
-static_assert(step_names.size() == av::FrameTrace::step_count);
-
 struct Frame {
     std::uint64_t id;
     av::FrameTrace trace;
@@ -74,6 +69,12 @@ struct Frame {
     std::int64_t dx{};
     std::int64_t dy{};
     av::MapCamera map_camera;
+#ifdef AIMVAL_FRAME_WARP
+    double frame_warp_sensitivity{};
+    bool frame_warp_invert{};
+    std::uint64_t benchmark_sample_ns{};
+    std::uint64_t benchmark_sim_start_ns{};
+#endif
     av::ViewmodelInput weapon;
     std::shared_ptr<av::Viewmodel> viewmodel;
     av::CrosshairInput hud;
@@ -94,7 +95,12 @@ struct Frame {
     std::vector<CloudburstVisual> clouds;
     // Map ropes deformed by the players hanging on them, built once per frame.
     std::vector<RopeVisual> ropes;
-    std::vector<av::sim::IsoOrb> iso_orbs;
+    std::int64_t drill_tick{};
+    av::sim::AbilityState abilities;
+    av::sim::DrillSpecialView special;
+    std::vector<ShieldBot> living_bots;
+    std::string smoke_text;
+    bool log_smoke{};
     av::sim::DrillBlind blind;
     bool nearsight = false;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
@@ -141,402 +147,6 @@ void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitS
     }
 }
 
-struct Results {
-    explicit Results(unsigned size) : ring(size) {}
-    std::vector<Frame> ring;
-    std::vector<double> times_ms;
-    std::deque<double> recent_ms;
-    // Frames the pass table and total cover. The live overlay keeps 240, perf runs widen it.
-    unsigned window{240};
-    std::uint64_t frames{};
-    std::uint64_t last_present_ns{};
-    std::uint64_t bad_order{};
-    double last_frame_ms{};
-
-    void add(const Frame& frame, bool threaded, bool collect, bool profile)
-    {
-        if (!frame.trace.valid(threaded)) {
-            ++bad_order;
-        }
-        const auto now = av::monotonic_ns();
-        if (last_present_ns) {
-            last_frame_ms = static_cast<double>(now - last_present_ns) / 1'000'000.0;
-            if (profile) {
-                recent_ms.push_back(last_frame_ms);
-                if (recent_ms.size() > window) recent_ms.pop_front();
-            } else {
-                recent_ms.clear();
-            }
-            if (collect) {
-                times_ms.push_back(last_frame_ms);
-            }
-        }
-        last_present_ns = now;
-        auto& recorded = ring[frames % ring.size()];
-        recorded.id = frame.id;
-        recorded.trace = frame.trace;
-        ++frames;
-    }
-};
-
-nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& results)
-{
-    auto table = nlohmann::json::object();
-    const double frame_count = static_cast<double>(profiler.samples().size());
-    const auto add = [&](const char* name, std::vector<double> values, double frames = 0) {
-        std::ranges::sort(values);
-        const auto percentile = [&](double fraction) {
-            const auto rank = static_cast<std::size_t>(std::ceil(fraction * values.size()));
-            return values[rank - 1];
-        };
-        table[name] = {{"samples", values.size()}};
-        if (!values.empty()) {
-            table[name]["p50_ms"] = percentile(.5);
-            table[name]["p99_ms"] = percentile(.99);
-            if (frames > 0) {
-                // Cost per frame over all frames, counting frames where the pass did not run.
-                table[name]["mean_ms"] = std::accumulate(values.begin(), values.end(), 0.0) / frames;
-            }
-        }
-    };
-    for (unsigned i = 0; i < av::map_pass_count; ++i) {
-        std::vector<double> values;
-        for (const auto& sample : profiler.samples()) {
-            if (sample.pass_ms[i] >= 0) values.push_back(sample.pass_ms[i]);
-        }
-        add(av::map_pass_name(static_cast<av::MapPass>(i)), std::move(values), frame_count);
-    }
-    std::vector<double> spans;
-    for (const auto& sample : profiler.samples()) spans.push_back(sample.span_ms);
-    add("gpu_frame", std::move(spans), frame_count);
-    const auto cpu = [&](const char* name, FrameStep first, FrameStep last) {
-        std::vector<double> values;
-        const auto keep = std::min<std::uint64_t>({results.window, results.frames,
-                                                  results.ring.size()});
-        for (auto i = results.frames - keep; i < results.frames; ++i) {
-            const auto& trace = results.ring[i % results.ring.size()].trace;
-            std::uint64_t start = 0, end = 0;
-            for (unsigned j = 0; j < trace.size; ++j) {
-                if (trace.entries[j].step == first) start = trace.entries[j].time_ns;
-                if (trace.entries[j].step == last) end = trace.entries[j].time_ns;
-            }
-            if (start && end >= start) values.push_back((end - start) / 1'000'000.0);
-        }
-        add(name, std::move(values));
-    };
-    cpu("sim", FrameStep::simulation_start, FrameStep::simulation_end);
-    cpu("submit", FrameStep::render_submit_start, FrameStep::render_submit_end);
-    cpu("present", FrameStep::present_start, FrameStep::present_end);
-    add("total", std::vector<double>(results.recent_ms.begin(), results.recent_ms.end()));
-    return table;
-}
-
-enum class RenderStage : std::uint8_t {
-    idle,
-    wait_latency,
-    resize,
-    render,
-    ui,
-    present,
-    post_present,
-};
-
-const char* stage_name(RenderStage stage) noexcept
-{
-    switch (stage) {
-    case RenderStage::idle: return "idle";
-    case RenderStage::wait_latency: return "wait_latency";
-    case RenderStage::resize: return "resize";
-    case RenderStage::render: return "render";
-    case RenderStage::ui: return "ui";
-    case RenderStage::present: return "present";
-    case RenderStage::post_present: return "post_present";
-    }
-    return "unknown";
-}
-
-struct RenderStageTracker {
-    std::atomic<RenderStage> stage{RenderStage::idle};
-    std::atomic<std::uint64_t> started_ns{0};
-    std::atomic<std::uint64_t> frame_id{0};
-
-    void set(RenderStage next, std::uint64_t id = 0) noexcept
-    {
-        if (id) {
-            frame_id.store(id, std::memory_order_relaxed);
-        }
-        started_ns.store(av::monotonic_ns(), std::memory_order_relaxed);
-        stage.store(next, std::memory_order_release);
-    }
-};
-
-// The game waits for the oldest in-flight job before sampling another frame.
-// Dispatch sent messages while waiting because DXGI can call into the window thread.
-class RenderThread {
-public:
-    template<class Draw>
-    RenderThread(unsigned lag, Draw draw, std::uint64_t previous = 0,
-                 av::Window* window = nullptr, RenderStageTracker* tracker = nullptr)
-        : lag_(lag), progress_(CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle),
-          window_(window), tracker_(tracker),
-          submitted_(previous), completed_(previous)
-    {
-        if (!progress_) {
-            throw std::runtime_error("Cannot create the render completion event");
-        }
-        worker_ = std::thread([this, draw] {
-            try {
-                for (;;) {
-                    if (tracker_) {
-                        tracker_->set(RenderStage::idle);
-                    }
-                    std::unique_lock lock(mutex_);
-                    ready_.wait(lock, [&] {
-                        return stopping_ || (!pending_.empty() &&
-                               started_ >= pending_.front().id + lag_);
-                    });
-                    if (pending_.empty()) {
-                        return;
-                    }
-                    auto frame = std::move(pending_.front());
-                    pending_.pop_front();
-                    lock.unlock();
-                    if (tracker_) {
-                        tracker_->set(RenderStage::render, frame.id);
-                    }
-                    draw(frame);
-                    if (tracker_) {
-                        tracker_->set(RenderStage::idle);
-                    }
-                    lock.lock();
-                    completed_ = frame.id;
-                    SetEvent(progress_.get());
-                }
-            } catch (...) {
-                if (tracker_) {
-                    tracker_->set(RenderStage::idle);
-                }
-                std::scoped_lock lock(mutex_);
-                error_ = std::current_exception();
-                SetEvent(progress_.get());
-            }
-        });
-    }
-
-    ~RenderThread()
-    {
-        finish();
-    }
-
-    [[nodiscard]] bool wait_for_slot(std::uint64_t id)
-    {
-        return wait_until(id > lag_ ? id - lag_ - 1 : 0);
-    }
-
-    void begin(std::uint64_t id)
-    {
-        {
-            std::scoped_lock lock(mutex_);
-            started_ = id;
-        }
-        ready_.notify_one();
-    }
-
-    void submit(Frame frame)
-    {
-        {
-            std::scoped_lock lock(mutex_);
-            pending_.push_back(std::move(frame));
-            submitted_ = pending_.back().id;
-        }
-        ready_.notify_one();
-    }
-
-    void flush()
-    {
-        stop();
-        if (wait_until(submitted_)) {
-            worker_.join();
-        } else {
-            finish();
-        }
-    }
-
-private:
-    void stop()
-    {
-        {
-            std::scoped_lock lock(mutex_);
-            stopping_ = true;
-        }
-        ready_.notify_one();
-    }
-
-    void finish() noexcept
-    {
-        if (worker_.joinable()) {
-            stop();
-            // Bounded wait so shutdown never hangs if the render worker is stalled.
-            const auto pump = [this] {
-                // WM_CLOSE ends gameplay, but DXGI still needs messages until the worker exits.
-                if (window_) (void)window_->pump_messages();
-                return true;
-            };
-            const auto result = av::wait_bounded_pumping(
-                worker_.native_handle(), 5000, 50, 2000, {},
-                [this](std::uint64_t waited_ms) { log_watchdog("finish", submitted_, waited_ms); },
-                pump);
-            if (result == av::WaitResult::signaled) {
-                worker_.join();
-            } else {
-                av::log(av::LogLevel::warning,
-                        "RenderThread::finish timed out waiting for worker; detaching");
-                worker_.detach();
-            }
-        }
-    }
-
-    void log_watchdog(const char* context, std::uint64_t frame, std::uint64_t waited_ms)
-    {
-        std::uint64_t completed{};
-        std::uint64_t submitted{};
-        {
-            std::scoped_lock lock(mutex_);
-            completed = completed_;
-            submitted = submitted_;
-        }
-        const auto now = av::monotonic_ns();
-        const auto stage = tracker_
-            ? tracker_->stage.load(std::memory_order_acquire)
-            : RenderStage::idle;
-        const auto stage_start = tracker_
-            ? tracker_->started_ns.load(std::memory_order_relaxed)
-            : 0ULL;
-        const auto stage_ms = stage_start && now >= stage_start
-            ? (now - stage_start) / 1'000'000ULL : 0ULL;
-        const auto worker_frame = tracker_
-            ? tracker_->frame_id.load(std::memory_order_relaxed)
-            : 0ULL;
-        const auto messages = window_
-            ? window_->recent_messages_summary()
-            : std::string("unavailable");
-        av::log(av::LogLevel::warning, std::format(
-            "RenderThread::{} waited {} ms for frame {} (completed {}, submitted {}); "
-            "worker stage={} ({} ms, frame {}); recent window msgs: {}",
-            context, waited_ms, frame, completed, submitted,
-            stage_name(stage), stage_ms, worker_frame, messages));
-    }
-
-    bool wait_until(std::uint64_t frame)
-    {
-        std::exception_ptr pending_error;
-        const auto ready = [&] {
-            std::scoped_lock lock(mutex_);
-            if (error_) {
-                pending_error = error_;
-                return true;
-            }
-            return completed_ >= frame;
-        };
-        const auto pump = [this] {
-            return window_ ? window_->pump_messages() : true;
-        };
-        const auto result = av::wait_bounded_pumping(
-            progress_.get(), 5000, 50, 2000, ready,
-            [this, frame](std::uint64_t waited_ms) { log_watchdog("wait_until", frame, waited_ms); },
-            pump);
-        if (pending_error) {
-            std::rethrow_exception(pending_error);
-        }
-        if (result == av::WaitResult::timed_out) {
-            log_watchdog("wait_until_timeout", frame, 5000);
-        }
-        return result == av::WaitResult::signaled;
-    }
-
-    unsigned lag_;
-    std::unique_ptr<void, decltype(&CloseHandle)> progress_;
-    av::Window* window_{};
-    RenderStageTracker* tracker_{};
-    std::thread worker_;
-    std::mutex mutex_;
-    std::condition_variable ready_;
-    std::deque<Frame> pending_;
-    std::exception_ptr error_;
-    std::uint64_t started_{};
-    std::uint64_t submitted_{};
-    std::uint64_t completed_{};
-    bool stopping_{};
-};
-
-const char* mode_name(ReflexMode mode)
-{
-    switch (mode) {
-    case ReflexMode::on: return "on";
-    case ReflexMode::boost: return "boost";
-    default: return "off";
-    }
-}
-
-nlohmann::json make_report(Results& results, const Options& options, const Settings& settings,
-                          const av::Latency& latency, const av::D3D11Renderer& renderer,
-                          unsigned cap)
-{
-    std::ranges::sort(results.times_ms);
-    const auto percentile = [&](double fraction) {
-        const auto& times = results.times_ms;
-        if (times.empty()) {
-            return 0.0;
-        }
-        const auto rank = static_cast<std::size_t>(std::ceil(fraction * times.size()));
-        return times[rank - 1];
-    };
-
-    const auto stats = latency.stats();
-    nlohmann::json report = {
-        {"pipeline", options.threaded ? "valorant" : "lowest"},
-        {"lag", options.threaded ? settings.lag : 0},
-        {"frames", results.frames},
-        {"frame_time_ms", {{"p50", percentile(0.5)}, {"p99", percentile(0.99)},
-                           {"p99_9", percentile(0.999)}}},
-        {"marker_order_ok", results.frames != 0 && results.bad_order == 0},
-        {"bad_order_frames", results.bad_order},
-        {"present", {{"tearing", renderer.tearing() && !options.vsync},
-                     {"sync_interval", options.vsync ? 1 : 0},
-                     {"buffer_width", renderer.width()}, {"buffer_height", renderer.height()},
-                     {"stretched", options.stretched}, {"borderless", options.window.borderless}}},
-        {"reflex", {
-            {"requested", mode_name(options.reflex)},
-            {"effective", mode_name(latency.effective_mode())},
-            {"available", latency.available()}, {"cap_fps", cap},
-            {"driver_interval_us", latency.driver_interval_us()},
-            {"set_mode_status", latency.mode_status()}, {"driver_reports", stats.frames},
-            {"get_latency_status", stats.report_status}, {"app_called_sleep", stats.driver_sleep},
-            {"marker_errors", latency.marker_errors()}, {"sleep_errors", latency.sleep_errors()},
-            {"last_marker_error", latency.last_marker_error()},
-            {"pc_latency_ms", stats.pc_ms}, {"simulation_ms", stats.simulation_ms},
-            {"render_submit_ms", stats.render_submit_ms}, {"present_ms", stats.present_ms},
-            {"gpu_render_ms", stats.gpu_ms},
-        }},
-    };
-    if (options.smoke || options.latency_report) {
-        auto history = nlohmann::json::array();
-        const auto keep = std::min<std::uint64_t>(settings.trace_frames, results.frames);
-        for (auto i = results.frames - keep; i < results.frames; ++i) {
-            const auto& frame = results.ring[i % results.ring.size()];
-            auto trace = nlohmann::json::array();
-            for (unsigned j = 0; j < frame.trace.size; ++j) {
-                const auto& entry = frame.trace.entries[j];
-                trace.push_back({step_names[static_cast<unsigned>(entry.step)],
-                                 entry.thread, entry.time_ns});
-            }
-            history.push_back({{"id", frame.id}, {"steps", std::move(trace)}});
-        }
-        report["trace"] = std::move(history);
-    }
-    return report;
-}
-
 glm::vec3 drop_dead_to_ground(const av::sim::ProjectileWorld* world, glm::vec3 pos, double age)
 {
     if (!world || age <= 0.) return pos;
@@ -557,15 +167,19 @@ glm::vec3 drop_dead_to_ground(const av::sim::ProjectileWorld* world, glm::vec3 p
 
 }
 
-nlohmann::json run(const Options& options, const Settings& settings,
+nlohmann::json run(Options options, const Settings& settings,
                    const nlohmann::json& binds)
 {
+    AV_TRACY_SET_THREAD_NAME("Main");
     const auto exit_keys = binds.at("exit").get<std::vector<unsigned>>();
-    const auto cap = options.cap_fps.value_or(options.perf_idle ? 0U
+    auto cap = options.cap_fps.value_or(options.perf_idle ? 0U
         : options.smoke ? settings.smoke_cap_fps
                                                            : settings.cap_fps);
     av::Window window(options.window);
     av::RawInput input(&window);
+    // Developer diagnostic only: read one WM_INPUT message at a time instead of the buffer.
+    const bool standard_raw_input = std::getenv("AIMVAL_RAW_INPUT_STANDARD") != nullptr;
+    input.set_diagnostics(std::getenv("AIMVAL_INPUT_DIAGNOSTICS") != nullptr);
     // Keep NVAPI loaded until D3D11 has released the Reflex device.
     std::optional<av::Latency> latency_owner;
     const SIZE fixed_size = options.shot_size
@@ -606,6 +220,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     nlohmann::json live_pass_timings;
     std::unique_ptr<av::StaticMap> map;
     std::string loaded_map;
+    std::string expected_drill_map;
     std::optional<FreeCamera> free_camera;
     av::MapEnvironment map_environment;
     av::MapDrawStats map_stats;
@@ -713,6 +328,26 @@ nlohmann::json run(const Options& options, const Settings& settings,
             throw std::runtime_error("Cannot write play test stage");
         }
     };
+    const auto write_play_ready_signal = [&](std::string_view map_name, unsigned drawn_batches,
+                                             std::uint64_t presented_frames, double drill_seconds) {
+        if (!options.output) return;
+        auto path = *options.output;
+        path.replace_extension("playing");
+        const nlohmann::json payload{
+            {"stage", "playing"},
+            {"pid", static_cast<std::uint64_t>(GetCurrentProcessId())},
+            {"map", map_name},
+            {"drawn", drawn_batches},
+            {"frames", presented_frames},
+            {"drill_seconds", drill_seconds},
+        };
+        std::ofstream signal(path);
+        signal << payload.dump() << '\n';
+        if (!signal) {
+            throw std::runtime_error("Cannot write play ready signal");
+        }
+    };
+    const bool drill_idle_test = options.drill_idle_measurement();
     bool signaled_play = false, signaled_hit = false, signaled_impact = false;
     bool signaled_flash = false, signaled_kill = false;
     bool signaled_spray_mid = false, signaled_spray_end = false, signaled_ads_equip = false;
@@ -734,9 +369,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
     // Diagnostic: AIMVAL_SMOKE_LOG=1 writes smoke-log.txt next to the executable (scene smoke age and phase).
-    std::FILE* smoke_log = std::getenv("AIMVAL_SMOKE_LOG")
-        ? std::fopen((av::executable_folder() / "smoke-log.txt").string().c_str(), "w") : nullptr;
-    std::string smoke_now;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> smoke_log(
+        std::getenv("AIMVAL_SMOKE_LOG")
+            ? std::fopen((av::executable_folder() / "smoke-log.txt").string().c_str(), "w") : nullptr,
+        &std::fclose);
     std::optional<std::filesystem::path> arena_shot_dir;
     if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
         arena_shot_dir = std::filesystem::path(folder);
@@ -751,7 +387,21 @@ nlohmann::json run(const Options& options, const Settings& settings,
     // --auto-walk as a numbered PNG in that folder. Dumping steps the session a fixed 1/60 s per
     // frame, so two runs walk the same path and their frames compare pixel for pixel.
     std::optional<std::filesystem::path> frame_dump;
-    if (const char* dir = std::getenv("AIMVAL_FRAME_DUMP"); dir && *dir && options.auto_walk) {
+#ifdef AIMVAL_FRAME_WARP
+    const char* benchmark_mode = std::getenv("AIMVAL_FRAME_WARP_BENCH");
+    const bool warp_benchmark = benchmark_mode && free_camera && options.latency_report &&
+                                !options.threaded && options.frames > 30;
+    const bool benchmark_warp = warp_benchmark && std::string_view(benchmark_mode) == "warp";
+    const bool benchmark_source = warp_benchmark && std::string_view(benchmark_mode) == "source";
+    const float benchmark_yaw = free_camera ? free_camera->camera().yaw : 0;
+    std::vector<double> benchmark_submit_ms;
+    std::vector<double> benchmark_camera_offsets(warp_benchmark ? options.frames + 1ULL : 0);
+    unsigned benchmark_warped{};
+#else
+    constexpr bool warp_benchmark = false;
+#endif
+    if (const char* dir = std::getenv("AIMVAL_FRAME_DUMP");
+        dir && *dir && (options.auto_walk || warp_benchmark)) {
         frame_dump = std::filesystem::path(dir);
         std::filesystem::create_directories(*frame_dump);
     }
@@ -790,9 +440,14 @@ nlohmann::json run(const Options& options, const Settings& settings,
     Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_texture;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> frame_view;
     UINT frame_texture_w{}, frame_texture_h{};
+#ifdef AIMVAL_FRAME_WARP
+    FrameWarp frame_warp;
+    av::InputSample late_input;
+#endif
     const auto draw = [&](Frame& frame) {
         if (options.threaded) {
             stage_tracker.set(RenderStage::wait_latency, frame.id);
+            AV_TRACY_ZONE("Render::wait_for_frame");
             renderer.wait_for_frame();
         }
         const bool match_overlay_visible = menus && menus->match_overlay_visible();
@@ -816,11 +471,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
         const bool menu_over = match_overlay_visible || buy_menu_visible || frame.combat_report;
         renderer.set_width_scale(shaped && !menu_over ? applied_hud_stretch(screen) : 1.);
         stage_tracker.set(RenderStage::resize, frame.id);
-        if (!renderer.resize()) {
-            return;
+        {
+            AV_TRACY_ZONE("Render::resize");
+            if (!renderer.resize()) {
+                return;
+            }
         }
         // Do not reveal the map until the server has every player's map-ready acknowledgement.
         if (online && menus && !frame.room_ready) {
+            AV_TRACY_ZONE("Render::connecting_ui");
             stage_tracker.set(RenderStage::ui, frame.id);
             menus->draw_connecting(renderer);
             return;
@@ -828,6 +487,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
         stage_tracker.set(RenderStage::render, frame.id);
         marker(frame, FrameStep::render_submit_start, LatencyMarker::render_submit_start);
         frame.trace.record(FrameStep::render);
+        {
+            AV_TRACY_ZONE("Render::frame");
         const bool profile_gpu = map &&
             (options.profile_passes || (menus && menus->settings().profile_passes));
         if (profile_gpu && !pass_profiler) {
@@ -889,21 +550,24 @@ nlohmann::json run(const Options& options, const Settings& settings,
         scene.reset(renderer.device(), layout.scene_width, layout.scene_height, video.samples, aa == 1);
         video.samples = 1;
         const av::agents::GroundShadows* agent_shadows = nullptr;
-        if (drill_draw) {
-            agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
-                options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
-        }
-        if (drill_draw) {
-            drill_draw->set_blood_anchors(frame.blood_anchors);
-        }
-        std::optional<std::array<float, 3>> muzzle_view;
-        if (frame.viewmodel && frame.hud.scope == 0) {
-            frame.viewmodel->prepare(frame.weapon);
-            muzzle_view = frame.viewmodel->muzzle_view_position();
-        }
-        if (drill_draw && !frame.tracers.empty()) {
-            drill_draw->resolve_tracers(frame.tracers, frame.map_camera,
-                                        frame.weapon.fov_horizontal, muzzle_view);
+        {
+            AV_TRACY_ZONE("Render::prepare");
+            if (drill_draw) {
+                agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
+                    options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
+            }
+            if (drill_draw) {
+                drill_draw->set_blood_anchors(frame.blood_anchors);
+            }
+            std::optional<std::array<float, 3>> muzzle_view;
+            if (frame.viewmodel && frame.hud.scope == 0) {
+                frame.viewmodel->prepare(frame.weapon);
+                muzzle_view = frame.viewmodel->muzzle_view_position();
+            }
+            if (drill_draw && !frame.tracers.empty()) {
+                drill_draw->resolve_tracers(frame.tracers, frame.map_camera,
+                                            frame.weapon.fov_horizontal, muzzle_view);
+            }
         }
         if (drill && drill_draw && !agent_world_fx_tried) {
             agent_world_fx_tried = true;
@@ -912,6 +576,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
             } catch (const std::exception& e) {
                 av::log(av::LogLevel::warning, std::string("agent world fx off: ") + e.what());
             }
+        }
+        auto& orbs = frame.abilities.iso.orbs;
+        if (!agent_world_fx) {
+            std::erase_if(orbs, [&](const auto& orb) { return orb.until <= frame.drill_tick; });
         }
         const float background[] = {0.035f, 0.047f, 0.060f, 1.0f};
         const auto draw_shapes = [&](ID3D11RenderTargetView* target,
@@ -927,46 +595,80 @@ nlohmann::json run(const Options& options, const Settings& settings,
                              frame.flash_rules ? *frame.flash_rules : empty_flash, frame.blind,
                              frame.bursts, video.anisotropy, video.ssao, map != nullptr,
                              frame.blood_impacts, frame.effects_epoch,
-                             {}, 0, frame.clouds, frame.iso_orbs,
+                             frame.head_wall_lines ? std::span<const HeadWallLine>{*frame.head_wall_lines}
+                                                   : std::span<const HeadWallLine>{},
+                             frame.player_floor, frame.clouds,
+                             agent_world_fx ? std::span<const av::sim::IsoOrb>{} : std::span<const av::sim::IsoOrb>{orbs},
                              frame.agent_seconds, frame.ropes);
             // Reyna, Iso and Raze ability effects and the Counter Raze rocket, from the openVaim port.
             if (drill && agent_world_fx) {
-                const auto special = drill->round().special();
                 agent_world_fx->draw(renderer.context(), target,
                                      depth ? depth : drill_draw->arena_depth(), w, h,
                                      frame.map_camera, frame.drill_seconds,
-                                     static_cast<std::int64_t>(drill->round().tick()),
-                                     drill->round().ability_state(), drill->round().bots(),
-                                     &special);
+                                     frame.drill_tick, frame.abilities, frame.living_bots,
+                                     &frame.special);
             }
         };
-        if (map) {
-            map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
-                                   layout.scene_height, frame.map_camera, map_environment,
-                                   video, options.pvs && video.map_culling, -1,
-                                   drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
-                                   agent_shadows, pass_profiler.get());
-        } else if (drill_draw) {
-            renderer.clear(background);
-            renderer.context()->ClearRenderTargetView(scene.target(), background);
-            draw_shapes(scene.target(), nullptr, layout.scene_width, layout.scene_height);
-        } else {
-            renderer.clear(background);
-            renderer.context()->ClearRenderTargetView(scene.target(), background);
-            renderer.draw_reference(frame.yaw, frame.pitch, settings.fov_16_9, scene.target(),
-                                    layout.scene_width, layout.scene_height);
+        {
+            AV_TRACY_ZONE("Render::scene");
+            if (map) {
+                map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
+                                       layout.scene_height, frame.map_camera, map_environment,
+                                       video, options.pvs && video.map_culling, -1,
+                                       drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
+                                       agent_shadows, pass_profiler.get());
+            } else if (drill_draw) {
+                renderer.clear(background);
+                renderer.context()->ClearRenderTargetView(scene.target(), background);
+                draw_shapes(scene.target(), nullptr, layout.scene_width, layout.scene_height);
+            } else {
+                renderer.clear(background);
+                renderer.context()->ClearRenderTargetView(scene.target(), background);
+                renderer.draw_reference(frame.yaw, frame.pitch, settings.fov_16_9, scene.target(),
+                                        layout.scene_width, layout.scene_height);
+            }
+            // Flash particles before the gun, skipping the ones behind walls (web Lm.apply).
+            if (drill && drill_draw && frame.flash_rules && !frame.flash_throws.empty()) {
+                drill_draw->draw_flash_particles(
+                    renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
+                    frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
+                    frame.nearsight, [&](av::sim::Vec3 from, av::sim::Vec3 to) {
+                        return drill->flash_blocked(from, to);
+                    });
+            }
         }
-        // Flash particles before the gun, skipping the ones behind walls (web Lm.apply).
-        if (drill && drill_draw && frame.flash_rules && !frame.flash_throws.empty()) {
-            const av::sim::ProjectileWorld* sight = drill->camera_world();
-            drill_draw->draw_flash_particles(
-                renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
-                frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
-                frame.nearsight, [sight](av::sim::Vec3 from, av::sim::Vec3 to) {
-                    return sight && !sight->sight_clear(from, to);
-                });
+#ifdef AIMVAL_FRAME_WARP
+        if (benchmark_warp) {
+            auto target = frame.map_camera;
+            target.yaw += 0.035f;
+            frame.benchmark_sample_ns = av::monotonic_ns();
+            if (!frame_warp.ready(renderer.device()) ||
+                !frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                                  frame.map_camera, target)) {
+                throw std::runtime_error("Frame Warp benchmark: " + frame_warp.error());
+            }
+            ++benchmark_warped;
+        } else if (map && scene.samples() == 1 && frame.frame_warp_sensitivity != 0 && !menu_over &&
+            !frame.observing && !frame.death_age && frame.fade == 0 && window.focused() &&
+            frame_warp.ready(renderer.device())) {
+            late_input = input.drain(true);
+            if (late_input.dx || late_input.dy) {
+                constexpr double radians = std::numbers::pi / 180;
+                av::ViewAngles late_view;
+                late_view.yaw = frame.map_camera.yaw / radians;
+                late_view.pitch = frame.map_camera.pitch / radians;
+                late_view.apply_look(late_input, frame.frame_warp_sensitivity,
+                                     settings.pitch_limit, 1, frame.frame_warp_invert);
+                auto target = frame.map_camera;
+                target.yaw = static_cast<float>(late_view.yaw * radians);
+                target.pitch = static_cast<float>(late_view.pitch * radians);
+                frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                                 frame.map_camera, target);
+            }
         }
+#endif
         if (frame.viewmodel && frame.hud.scope == 0) {
+            AV_TRACY_ZONE("Render::viewmodel");
             gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
             weapon.world_camera = frame.map_camera;
@@ -979,13 +681,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                   layout.scene_height, weapon);
             gpu_pass_end();
         }
-        gpu_pass(av::MapPass::finish);
         // Black bars: the world and the HUD draw into the game frame only, which is then
         // placed between the bars; the window keeps the menus and the performance counter.
         const bool barred = game_frame.Width < float(renderer.width()) ||
                             game_frame.Height < float(renderer.height());
         ID3D11RenderTargetView* hud_target = renderer.target();
         unsigned hud_w = renderer.width(), hud_h = renderer.height();
+        {
+            AV_TRACY_ZONE("Render::finish");
+            gpu_pass(av::MapPass::finish);
         if (barred) {
             const auto fw = static_cast<UINT>(game_frame.Width);
             const auto fh = static_cast<UINT>(game_frame.Height);
@@ -1006,9 +710,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
             hud_w = fw;
             hud_h = fh;
         }
-        scene.finish(renderer.context(), hud_target, frame.fade);
-        gpu_pass_end();
-        gpu_pass(av::MapPass::ui);
+            scene.finish(renderer.context(), hud_target, frame.fade);
+            gpu_pass_end();
+        }
+        {
+            AV_TRACY_ZONE("Render::ui");
+            gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
         // Whiteout covers the scene and viewmodel. The HUD stays legible above it.
         if (drill_draw && frame.flash_rules && !frame.combat_report && frame.fade == 0 &&
@@ -1057,10 +764,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
         overlay.draw(renderer, latency, results.last_frame_ms, frame.dx, frame.dy,
                      frame.network_stats, frame.damage_angle, frame_meter,
                      frame.ingame_hud.active, pass_profiler ? &live_pass_timings : nullptr);
-        if (match_overlay_visible) {
-            menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
-        } else if (buy_menu_visible) {
-            menus->draw_buy_menu(renderer, settings.fov_16_9, latency.available());
+            if (match_overlay_visible) {
+                menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
+            } else if (buy_menu_visible) {
+                menus->draw_buy_menu(renderer, settings.fov_16_9, latency.available());
+            }
         }
         if (options.death_shot && !death_captured && frame.death_age) {
             if (std::getenv("AIMVAL_TEST_DEATH_SEQ")) {
@@ -1085,6 +793,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 death_captured = true;
             }
         }
+        if (frame.log_smoke) {
+            std::fputs(frame.smoke_text.c_str(), smoke_log.get());
+            std::fflush(smoke_log.get());
+        }
         if (solo && options.output && !captured && frame.room_ready && frame.network_stats.rtt_ms
             && (!options.buy_menu || (buy_menu_visible && ++buy_menu_frames > 4))) {
             const bool knife_kill = melee_test && std::ranges::any_of(frame.ingame_hud.killfeed,
@@ -1099,8 +811,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 std::filesystem::rename(temporary, *options.output);
                 captured = true;
                 if (smoke_log) {
-                    std::fprintf(smoke_log, "CAPTURE\n%s", smoke_now.c_str());
-                    std::fflush(smoke_log);
+                    std::fprintf(smoke_log.get(), "CAPTURE\n%s", frame.smoke_text.c_str());
+                    std::fflush(smoke_log.get());
                 }
             }
         }
@@ -1184,11 +896,25 @@ nlohmann::json run(const Options& options, const Settings& settings,
             pass_profiler->collect(renderer.context(), false);
             if (results.frames % 30 == 0) live_pass_timings = pass_timings(*pass_profiler, results);
         }
+        } // Render::frame
         marker(frame, FrameStep::render_submit_end, LatencyMarker::render_submit_end);
         marker(frame, FrameStep::present_start, LatencyMarker::present_start);
         frame.trace.record(FrameStep::present);
         stage_tracker.set(RenderStage::present, frame.id);
-        const bool visible = renderer.present(options.vsync);
+#ifdef AIMVAL_FRAME_WARP
+        if (warp_benchmark && frame.id > 30 && !frame_dump) {
+            benchmark_submit_ms.push_back((av::monotonic_ns() - frame.benchmark_sample_ns) / 1e6);
+            if (frame.id < benchmark_camera_offsets.size()) {
+                benchmark_camera_offsets[frame.id] =
+                    (frame.benchmark_sample_ns - frame.benchmark_sim_start_ns) / 1e6;
+            }
+        }
+#endif
+        bool visible = false;
+        {
+            AV_TRACY_ZONE("Render::present");
+            visible = renderer.present(options.vsync);
+        }
         stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
         if (visible && !frame.room_status.empty()) {
@@ -1201,10 +927,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     (av::monotonic_ns() - frame.buy_requested_at) / 1e6));
             }
             peak_visible_bots = std::max(peak_visible_bots, frame.visible_bots);
-            results.add(frame, options.threaded,
+            results.add(frame.id, frame.trace, options.threaded,
                         options.smoke || options.latency_report || options.play_test,
                         pass_profiler != nullptr);
-            if (options.play_test && !options.smoke) {
+            if (drill_idle_test && !signaled_play && map && !loaded_map.empty() &&
+                loaded_map == expected_drill_map && map_stats.drawn > 0 &&
+                results.frames > 0) {
+                signaled_play = true;
+                write_play_ready_signal(loaded_map, map_stats.drawn, results.frames,
+                                        frame.drill_seconds);
+            }
+            if (options.play_test && !options.smoke && !drill_idle_test) {
                 if (!signaled_impact && !frame.decals.empty() && !frame.tracers.empty()) {
                     signaled_impact = true;
                     test_signal("impact");
@@ -1264,9 +997,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
             }
         }
+        if (options.threaded) {
+            AV_TRACY_FRAME_MARK_NAMED("Render");
+        }
     };
 
-    std::optional<RenderThread> render_thread;
+    std::optional<RenderThread<Frame>> render_thread;
     const auto start_render_thread = [&](std::uint64_t previous) {
         render_thread.emplace(settings.lag, draw, previous, &window, &stage_tracker);
     };
@@ -1281,6 +1017,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
     const auto update_audio_volume = [&] {
         if (audio) {
             audio->set_volume(player_settings().volume, menus ? menus->ui_prefs().sfx_volume : 1.0f);
+            audio->set_hrtf(player_settings().hrtf);
         }
     };
     audio.emplace(root, playback);
@@ -1420,6 +1157,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
             [&](int slot) { return drill->viewmodel_weapon(slot); });
         drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
         drill->set_inspect_clips(inspect_clip_flags());
+        if (audio) warm_weapon_audio();
     };
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
         const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
@@ -1732,6 +1470,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     }
                     first_game_frame = true;
                 } else if (drill) {
+                    // Saving a loadout can change the error text drawn by the buy menu.
+                    stop_render_thread();
                     bool bought = true;
                     if (armor) {
                         bought = drill->buy_armor(item);
@@ -1751,6 +1491,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (bought && !armor) {
                         dismiss_buy_menu(0);
                     }
+                    if (options.threaded) start_render_thread(id - 1);
                 }
             }
             const auto request = menus->poll_match_overlay();
@@ -1915,7 +1656,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 discord_link->set(discord::describe(place, discord_start));
             }
         }
-        const bool focused = window.focused();
+        const bool focused = warp_benchmark || window.focused();
         const bool minimized = IsIconic(window.handle());
         const bool menu_open = menus && menus->open();
         const bool match_overlay = menus && menus->match_overlay_open();
@@ -2065,7 +1806,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                            renderer.context(), renderer.target());
                     break;
                 }
-                (void)renderer.present(false);
+                // Settings and imports run here with the gameplay render thread stopped.
+                const auto display = options.window;
+                const auto reflex = options.reflex;
+                options.apply_video_edits(menus->settings(), GetSystemMetrics(SM_CMONITORS));
+                cap = options.cap_fps.value_or(cap);
+                if (options.reflex != reflex) pacing_configured = false;
+                (void)renderer.present(options.vsync);
+                if (display.monitor != options.window.monitor || display.borderless != options.window.borderless)
+                    window.set_display(options.window);
             }
             if (options.play_test && drill && drill->result().complete && !options.smoke) {
                 if (!results_started) {
@@ -2243,6 +1992,33 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                                std::move(command), options.online.lobby);
                 }
             }
+            if (menus->quick_host) {
+                const auto before_status = menus->quick_host->status_text();
+                const auto had_invite = menus->quick_host_has_invite();
+                menus->quick_host->poll();
+                if (menus->quick_host->state() == QuickHostSession::State::failed) {
+                    menus->error(menus->quick_host->error());
+                    menus->cancel_quick_host();
+                } else if (menus->quick_host->ready_to_connect() && !connecting.valid()) {
+                    auto conn = menus->quick_host->take_connection();
+                    menus->duel_opponent_color = menus->quick_host->opponent_color();
+                    menus->room_request = {conn.code, conn.map, conn.mode, {}, conn.weapon, {}, {},
+                                           menus->quick_host->opponent_name()};
+                    menus->quick_host.reset();
+                    menus->connecting = true;
+                    menus->connecting_map = conn.map;
+                    menus->loading_step = 0;
+                    menus->loading_fill = -1;
+                    menus->error({});
+                    menus->draw_connecting(renderer);
+                    connect_started = av::monotonic_ns();
+                    connecting = std::async(std::launch::async,
+                        [c = std::move(conn)]() mutable { return std::move(c); });
+                } else if (menus->quick_host->status_text() != before_status ||
+                           menus->quick_host_has_invite() != had_invite) {
+                    if (menus->using_rml()) menus->refresh_duel_panel();
+                }
+            }
             if (action == MenuAction::connect && !connecting.valid()) {
                 menus->connecting = true;
                 menus->connecting_map = menus->room_request.map;
@@ -2267,9 +2043,10 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                       std::future_status::ready) {
                 try {
                     auto connection = connecting.get();
-                    if (!connection.token.expires || connection.local) {
+                    if (!connection.token.expires || connection.local || connection.quick_peer) {
                         const std::wstring map_id(connection.map.begin(), connection.map.end());
                         const auto pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
+                        stop_render_thread();
                         drill.reset();
                         if (audio) audio->stop_ambience();
                         audio.reset();
@@ -2335,7 +2112,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         warm_weapon_audio();
                         (void)audio->start_ambience(connection.map);
                         // A cold map can outlast the short join token.
-                        if (!connection.local) {
+                        if (!connection.local && !connection.quick_peer) {
                             connecting = std::async(std::launch::async, renew_room_token, root,
                                                     std::move(connection), options.online.lobby);
                             continue;
@@ -2399,6 +2176,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                         menus->loading_fill = -1;
                         menus->draw_loading(renderer);
                         const auto chosen = menus->selected();
+                        expected_drill_map = chosen.map;
                         const auto launch = menus->drill_launch_config();
                         const auto effective_weapon_utf8 = !launch.start_weapon.empty()
                             ? launch.start_weapon : chosen.weapon;
@@ -2473,6 +2251,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     if (action == MenuAction::start) {
                         menus->close_buy_menu();
                         const auto chosen = menus->selected();
+                        expected_drill_map = chosen.map;
                         const auto launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
                         DrillLaunchOptions session_launch{
@@ -2557,22 +2336,47 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 continue;
             }
         } else if (!pace_online && !minimized) {
+            AV_TRACY_ZONE("Main::wait_for_frame");
             renderer.wait_for_frame();
         }
         frame.trace.record(FrameStep::sleep);
-        latency.sleep();
+        {
+            AV_TRACY_ZONE("Latency::sleep");
+            latency.sleep();
+        }
         if (render_thread && !pace_online) {
             render_thread->begin(id);
         }
         marker(frame, FrameStep::simulation_start, LatencyMarker::simulation_start);
+#ifdef AIMVAL_FRAME_WARP
+        if (warp_benchmark) frame.benchmark_sim_start_ns = av::monotonic_ns();
+#endif
         frame.trace.record(FrameStep::pump_messages);
-        if (!window.pump_messages()) {
-            break;
+        {
+            AV_TRACY_ZONE("Window::pump_messages");
+            if (!window.pump_messages()) {
+                break;
+            }
         }
+        // The window pump leaves WM_INPUT queued, so the drain below is the first read of this
+        // frame's mouse reports. Reflex INPUT_SAMPLE belongs just ahead of that read.
+        marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
         frame.trace.record(FrameStep::drain);
         input.set_smooth_aim(player_settings().smooth_aim);
-        input.set_buffered(player_settings().raw_input_buffer);
-        const auto& raw = input.drain(options.capture && !ui_overlay);
+        input.set_standard_retrieval(standard_raw_input);
+        const auto drain_input = [&]() -> const av::InputSample& {
+            AV_TRACY_ZONE("Input::drain");
+            return input.drain(options.capture && !ui_overlay);
+        };
+#ifdef AIMVAL_FRAME_WARP
+        auto raw = drain_input();
+        if (options.capture && window.focused() && !ui_overlay) {
+            raw.prepend(late_input);
+        }
+        late_input = {};
+#else
+        const auto& raw = drain_input();
+#endif
         av::InputSample switch_sample;
         if (options.switch_test && drill && switch_stage < switch_stages.size()) {
             const auto& stage = switch_stages[switch_stage];
@@ -2602,7 +2406,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
         }
         auto scripted = options.play_test && !options.switch_test &&
                               !options.play_test_fixed_step && !options.perf_idle && !options.auto_walk
-            && buy_script.empty()
+            && buy_script.empty() && !drill_idle_test
             ? drill->scripted_input(menus->settings(), settings) : av::InputSample{};
         if (options.death_shot && options.play_test) {
             const auto& fire_keys = menus->settings().binds.at("fire");
@@ -2647,11 +2451,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 }
             }
         }
-        // Perf sweep: a fixed look pattern by frame index, the same for every run and config.
+        // Index the sweep by submission order. The render worker owns the visible frame count.
         av::InputSample sweep_sample;
         if (options.perf_sweep) {
             constexpr double tau = 6.283185307179586;
-            const double phase = tau * static_cast<double>(results.frames);
+            const double phase = tau * static_cast<double>(id - 1);
             sweep_sample.dx = std::llround(7.0 * std::cos(phase / 600.0));
             sweep_sample.dy = std::llround(2.0 * std::cos(phase / 900.0));
         }
@@ -2659,7 +2463,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
             : options.perf_sweep ? sweep_sample
             : options.switch_test ? switch_sample
             : options.play_test ? scripted : raw;
-        marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
+#ifdef AIMVAL_FRAME_WARP
+        if (warp_benchmark) frame.benchmark_sample_ns = av::monotonic_ns();
+#endif
         const bool suppress_escape = awaiting_escape_release;
         const bool tabHeld = online && window.focused() && (GetAsyncKeyState(VK_TAB) & 0x8000);
         if (!tabHeld) dismissedRoster = false;
@@ -2955,12 +2761,22 @@ nlohmann::json run(const Options& options, const Settings& settings,
         if (free_camera) {
             free_camera->step(game_input, frame.yaw, frame.pitch);
             frame.map_camera = free_camera->camera();
+#ifdef AIMVAL_FRAME_WARP
+            if (warp_benchmark) {
+                frame.map_camera.fov_16_9 = 42.f;
+                frame.map_camera.yaw = benchmark_yaw + 0.09f * std::sin(float(frame.id) / 18.f);
+                if (benchmark_warp || benchmark_source) frame.map_camera.yaw -= 0.035f;
+                if (frame_dump && frame.id > 30) frame.dump_index = unsigned(frame.id - 31);
+            }
+#endif
         }
         frame.dx = sample.dx;
         frame.dy = sample.dy;
         frame.trace.record(FrameStep::advance);
         bool fired = false;
         std::optional<SessionPresentation> presentation;
+        {
+            AV_TRACY_ZONE("Sim::frame");
         const bool left_handed = options.weapon_view.left_handed ||
             (menus ? menus->settings().left_handed
                    : options.player && options.player->left_handed);
@@ -2971,13 +2787,17 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 const auto switch_start = av::monotonic_ns();
                 const int previous_slot = drill->active_slot();
                 const bool fast_test = options.play_test && !options.smoke && !options.auto_walk &&
+                                       !drill_idle_test &&
                                        now - round_started > 2'500'000'000;
                 const auto elapsed = frame_dump ? dump_step
                     : options.play_test_fixed_step || options.switch_test
                     ? av::sim::tick_seconds
                     : fast_test ? .1
                     : std::min(.1, static_cast<double>(now - previous_frame_time) / 1e9);
-                drill->advance(elapsed, audio ? &*audio : nullptr);
+                {
+                    AV_TRACY_ZONE("Drill::advance");
+                    drill->advance(elapsed, audio ? &*audio : nullptr);
+                }
                 log_inspect_test(drill->weapon_view(), drill->active_weapon());
                 fired = drill->fired();
                 if (options.switch_test && previous_slot != drill->active_slot()) {
@@ -3009,9 +2829,12 @@ nlohmann::json run(const Options& options, const Settings& settings,
             const auto throws = drill->flash_throws();
             frame.flash_throws.assign(throws.begin(), throws.end());
             const auto xray_id = drill->next_bot_xray_id(presentation->hud.bot_order);
-            const auto& cloud = drill->round().ability_state().cloudburst;
+            frame.abilities = drill->round().ability_state();
+            frame.special = drill->round().special();
+            const auto& cloud = frame.abilities.cloudburst;
             const auto& cloud_rules = drill->round().cloudburst_rules();
             const auto cloud_tick = static_cast<std::int64_t>(drill->round().tick());
+            frame.drill_tick = cloud_tick;
             if (cloud.phase == 2) {
                 const double age = (cloud_tick - cloud.since + alpha) * av::sim::tick_seconds;
                 const auto f = av::map_forward(frame.map_camera.yaw, frame.map_camera.pitch);
@@ -3033,12 +2856,11 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 frame.clouds.push_back({zone.position, cloud_rules.radius * scale, seconds,
                                         tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
             }
-            for (const auto& orb : drill->round().ability_state().iso.orbs) {
-                if (!agent_world_fx && orb.until > static_cast<std::int64_t>(drill->round().tick())) {
-                    frame.iso_orbs.push_back(orb);
-                }
-            }
+            frame.living_bots.reserve(drill->bots().size());
             for (const auto& bot : drill->bots()) {
+                if (bot.alive) {
+                    frame.living_bots.push_back({bot.id, bot.position + bot.offset, bot.isoShield});
+                }
                 const auto dead_age = bot.deathTick && *bot.deathTick >= bot.bornTick && !bot.alive
                     ? std::optional<double>((drill->round().tick() - *bot.deathTick) * av::sim::tick_seconds)
                     : std::nullopt;
@@ -3114,12 +2936,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
             // Reset held combat keys once before accepting movement under the overlay.
             const bool allow_input = movement_overlay ? was_overlay
                 : restore_movement || (options.capture && window.focused() && !suppress_game_input);
-            fired = online->step(movement_overlay || restore_movement ? movement : game_input,
-                menus->settings(), settings,
-                frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                seen, allow_input ||
-                    inspect_test_active || !melee_test_sample.edges.empty(),
-                audio ? &*audio : nullptr);
+            {
+                AV_TRACY_ZONE("Online::step");
+                fired = online->step(movement_overlay || restore_movement ? movement : game_input,
+                    menus->settings(), settings,
+                    frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
+                    seen, allow_input ||
+                        inspect_test_active || !melee_test_sample.edges.empty(),
+                    audio ? &*audio : nullptr);
+            }
             log_inspect_test(online->weapon_view(), online->start_weapon());
             frame.drill_seconds = online->seconds();
             frame.agent_seconds = online->render_seconds(online->alpha());
@@ -3174,6 +2999,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 if (!frame.observing)
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                 online->set_inspect_clips(inspect_clip_flags());
+                if (audio) warm_weapon_audio();
             }
             if (staged_online_map && online->map() == staged_online_name) {
                 stop_render_thread();
@@ -3316,7 +3142,6 @@ nlohmann::json run(const Options& options, const Settings& settings,
             if (snapshot.duel) {
                 // Scene smokes (AV19). Stand-in sphere with the real radius and timing.
                 const double smoke_tick = static_cast<double>(snapshot.tick) + alpha;
-                smoke_now.clear();
                 for (const auto& smoke : snapshot.duel->smokes) {
                     const auto* kind = online->smoke_table().find(smoke.agent);
                     if (!kind) continue;
@@ -3330,11 +3155,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                                       static_cast<unsigned>(snapshot.tick), size_t(smoke.agent),
                                       smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
                                       smoke.position[2] / 1000.0, age, phase);
-                        smoke_now += line;
-                        if (snapshot.tick % 32 == 0) {
-                            std::fputs(line, smoke_log);
-                            std::fflush(smoke_log);
-                        }
+                        frame.smoke_text += line;
+                        frame.log_smoke = snapshot.tick % 32 == 0;
                     }
                     double scale = 1;
                     if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);
@@ -3417,6 +3239,13 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     agent.firing = remote->weapon.slot != 0 &&
                         remote->weapon.fireAge <= av::net::fireAgeBias + av::net::tickRate / 10;
                     agent.reloading = remote->weapon.reload > 0;
+                    if (agent.reloading) {
+                        const double reload_dur = online->weapon_reload_seconds(remote_weapon);
+                        agent.reload_seconds = reload_dur > 0.0
+                            ? static_cast<float>(std::max(
+                                0.0, reload_dur - remote->weapon.reload * av::sim::tick_seconds))
+                            : -1.f;
+                    }
                     agent.equipping = remote->weapon.equip > 0;
                     // A Duel has one target, so a confirmed hit means this agent was hit.
                     agent.hit = presentation && presentation->crosshair.hit;
@@ -3676,6 +3505,8 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 : age;
 
             av::InputSample look_sample = game_input;
+            const auto test_dx = look_sample.dx;
+            const auto test_dy = look_sample.dy;
             if (options.death_shot && !suppress_game_input && !started) {
                 if (const char* dx = std::getenv("AIMVAL_TEST_DEATH_DX")) {
                     look_sample.dx += std::strtoll(dx, nullptr, 10);
@@ -3684,6 +3515,7 @@ nlohmann::json run(const Options& options, const Settings& settings,
                     look_sample.dy += std::strtoll(dy, nullptr, 10);
                 }
             }
+            if (look_sample.dx != test_dx || look_sample.dy != test_dy) look_sample.events.clear();
             death_look.apply_look(look_sample,
                 settings.yaw_per_count * player_settings().sensitivity,
                 settings.pitch_limit, 1.0, player_settings().invert_mouse_y);
@@ -3911,16 +3743,28 @@ nlohmann::json run(const Options& options, const Settings& settings,
                 agent ? agent->position.z : 0.f);
         }
         if (walking && frame_dump && dumped_frames < 600) frame.dump_index = dumped_frames++;
+        } // Sim::frame
         frame.trace.record(FrameStep::fire);
         if (fired) {
             marker(frame, FrameStep::trigger_flash, LatencyMarker::trigger_flash);
         }
         marker(frame, FrameStep::simulation_end, LatencyMarker::simulation_end);
+#ifdef AIMVAL_FRAME_WARP
+        if (!render_thread && options.capture && !suppress_game_input && !options.play_test &&
+            !options.switch_test && !options.perf_sweep && !player_settings().smooth_aim &&
+            player_settings().frame_warp &&
+            std::abs(frame.map_camera.fov_16_9 - settings.fov_16_9) < 0.01) {
+            frame.frame_warp_sensitivity = settings.yaw_per_count *
+                (free_camera ? settings.sens : player_settings().sensitivity);
+            frame.frame_warp_invert = !free_camera && player_settings().invert_mouse_y;
+        }
+#endif
         if (render_thread) {
             render_thread->submit(std::move(frame));
         } else {
             draw(frame);
         }
+        AV_TRACY_FRAME_MARK();
         ++id;
         if (death_captured && !options.play_test) break;
         if (presentation && presentation->result && presentation->result->stats.complete &&
@@ -3946,7 +3790,21 @@ nlohmann::json run(const Options& options, const Settings& settings,
     if (duel_smoke && (!duel_smoke_ready || duel_smoke_image.is_null() || !online)) {
         throw std::runtime_error("Installed Duel smoke ended before the fight");
     }
-    auto report = make_report(results, options, settings, latency, renderer, cap);
+    auto report = make_report(results, options, settings, latency, renderer, cap, input);
+#ifdef AIMVAL_FRAME_WARP
+    if (warp_benchmark) {
+        const auto driver = latency.stats(benchmark_camera_offsets);
+        std::ranges::sort(benchmark_submit_ms);
+        report["frame_warp_benchmark"] = {
+            {"mode", benchmark_mode}, {"warped_frames", benchmark_warped},
+            {"samples", benchmark_submit_ms.size()},
+            {"camera_to_gpu_samples", driver.camera_frames},
+            {"camera_to_gpu_ms", driver.camera_to_gpu_ms},
+            {"camera_sample_to_present_call_p50_ms", benchmark_submit_ms.empty() ? 0.0 :
+                benchmark_submit_ms[benchmark_submit_ms.size() / 2]},
+        };
+    }
+#endif
     if (pass_profiler) report["passTimings"] = pass_timings(*pass_profiler, results);
     if (duel_smoke) report["duel_image"] = std::move(duel_smoke_image);
     const bool device_open = audio && audio->mixer.playback_device_open();
@@ -4005,7 +3863,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
                            {"flashes_faced", result.flashesFaced},
                            {"flashes_blinded", result.flashesBlinded},
                            {"flash_blind_seconds", result.flashBlindSeconds},
-                           {"complete", result.complete}, {"record_saved", record_saved},
+                           {"complete", result.complete}, {"player_died", result.playerDied},
+                           {"duration", drill->drill_file().doc.rules.duration},
+                           {"record_saved", record_saved},
                            {"volume", menus->settings().volume}, {"scene_size", scene_size},
                            {"viewmodel_skin", drill_skin.id},
                            {"viewmodel_pack", drill_skin.pack.generic_string()},

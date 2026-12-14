@@ -29,6 +29,7 @@ class Window {
 public:
     explicit Window(const WindowOptions& options);
     ~Window();
+    void set_display(const WindowOptions& options);
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 

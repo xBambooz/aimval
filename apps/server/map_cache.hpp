@@ -30,6 +30,7 @@ public:
     [[nodiscard]] std::unique_ptr<net::RoomSimulation> create(std::string_view map,
                                                                std::string_view mode);
     void poll_scenes();
+    void preload_rules();
     void prepare_arena(const net::ArenaConfig& arena);
     bool refresh_scenes(std::string_view map);
     [[nodiscard]] std::vector<RejectedScene> rejected_scenes() const;

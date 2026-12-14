@@ -9,6 +9,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+#include <cstdlib>
+#include <string_view>
+
 namespace aimval {
 
 enum class MapMode { none, free_camera, shot, bench, verify_pvs };
@@ -99,6 +103,59 @@ struct Options {
         bool reflex{};
     } video_overrides;
 
+    [[nodiscard]] static bool env_flag_true(const char* value) noexcept
+    {
+        if (!value || !*value) return false;
+        const std::string_view view(value);
+        return view != "0" && view != "false" && view != "FALSE";
+    }
+
+    // Opt-in real-time unscripted drill measurement via AIMVAL_TEST_DRILL_IDLE=1.
+    [[nodiscard]] bool drill_idle_measurement(bool env_enabled) const noexcept
+    {
+        return env_enabled && play_test.has_value() && !smoke && !perf_idle &&
+               !switch_test && !auto_walk.has_value() && !play_test_fixed_step;
+    }
+
+    [[nodiscard]] bool drill_idle_measurement() const noexcept
+    {
+        return drill_idle_measurement(env_flag_true(std::getenv("AIMVAL_TEST_DRILL_IDLE")));
+    }
+
+    // Fail closed unless the exited drill was a live, incomplete, non-dead timed run.
+    [[nodiscard]] static bool valid_drill_idle_report(const nlohmann::json& report)
+    {
+        if (!report.is_object()) return false;
+        if (!report.contains("marker_order_ok") || !report["marker_order_ok"].is_boolean() ||
+            !report["marker_order_ok"].get<bool>()) {
+            return false;
+        }
+        if (!report.contains("frames") || !report["frames"].is_number_unsigned() ||
+            report["frames"].get<std::uint64_t>() == 0) {
+            return false;
+        }
+        if (!report.contains("map_batches") || !report["map_batches"].is_object()) {
+            return false;
+        }
+        const auto& batches = report["map_batches"];
+        if (!batches.contains("drawn") || !batches["drawn"].is_number_unsigned() ||
+            batches["drawn"].get<unsigned>() == 0u) {
+            return false;
+        }
+        if (!report.contains("drill") || !report["drill"].is_object()) return false;
+        const auto& drill = report["drill"];
+        if (!drill.contains("duration") || !drill["duration"].is_number() ||
+            !drill.contains("time") || !drill["time"].is_number() ||
+            !drill.contains("complete") || !drill["complete"].is_boolean() ||
+            !drill.contains("player_died") || !drill["player_died"].is_boolean()) {
+            return false;
+        }
+        const double duration = drill["duration"].get<double>();
+        const double elapsed = drill["time"].get<double>();
+        return duration > 0.0 && elapsed > 0.0 && elapsed < duration &&
+               !drill["complete"].get<bool>() && !drill["player_died"].get<bool>();
+    }
+
     void select_capture_monitor()
     {
         if (video_overrides.monitor) return;
@@ -106,6 +163,21 @@ struct Options {
         // on a single display and need no visible placement.
         if (window.hidden) window.monitor = 1;
         else window.monitor.reset();
+    }
+
+    // Keep launch overrides until the player edits that particular setting.
+    void apply_video_edits(const PlayerSettings& next, int monitor_count)
+    {
+        auto& previous = *player;
+        if (previous.monitor != next.monitor) {
+            previous.monitor = next.monitor;
+            window.monitor = next.monitor <= monitor_count ? next.monitor : 1;
+        }
+        if (previous.borderless != next.borderless) window.borderless = previous.borderless = next.borderless;
+        if (previous.threaded != next.threaded) threaded = previous.threaded = next.threaded;
+        if (previous.cap != next.cap) cap_fps = static_cast<unsigned>(previous.cap = next.cap);
+        if (previous.reflex != next.reflex) reflex = static_cast<av::ReflexMode>(previous.reflex = next.reflex);
+        if (previous.vsync != next.vsync) vsync = previous.vsync = next.vsync;
     }
 
     void apply_saved_video(const PlayerSettings& saved, int monitor_count)
@@ -144,7 +216,7 @@ struct Settings {
     DuelCapturePose duel_capture_pose;
 };
 
-nlohmann::json run(const Options& options, const Settings& settings,
+nlohmann::json run(Options options, const Settings& settings,
                    const nlohmann::json& binds);
 
 }

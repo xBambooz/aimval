@@ -3,7 +3,6 @@ find_package(ZLIB REQUIRED)
 
 add_executable(aimval_tests
     core_tests.cpp
-    discord_presence_tests.cpp
     minimap_tests.cpp
     rope_visual_tests.cpp
     weapon_wheel_tests.cpp
@@ -48,6 +47,8 @@ if(MSVC)
 endif()
 target_include_directories(aimval_tests PRIVATE ../../engine/sim/src ../client)
 if(NOT AIMVAL_HEADLESS)
+    set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS AV_TEST_RENDERER)
+    target_sources(aimval_tests PRIVATE discord_presence_tests.cpp)
     target_sources(aimval_tests PRIVATE ui_rml_tests.cpp)
     target_link_libraries(aimval_tests PRIVATE av_ui)
     target_sources(aimval_tests PRIVATE
@@ -75,6 +76,7 @@ if(NOT AIMVAL_HEADLESS)
         server_tests.cpp
         ../server/map_cache.cpp
         render_free_camera_tests.cpp
+        alloc_probe_tests.cpp
         render_pvs_tests.cpp
         render_agent_tests.cpp
         render_agent_combat_tests.cpp
@@ -95,10 +97,27 @@ if(NOT AIMVAL_HEADLESS)
         ../client/raze_vfx.cpp raze_vfx_tests.cpp
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
-    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp ../client/online_session.cpp
+    find_package(LibJuice CONFIG REQUIRED)
+    target_link_libraries(aimval_tests PRIVATE LibJuice::LibJuice)
+    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp quick_host_tests.cpp
+        ../client/online_session.cpp ../client/quick_host_process.cpp ../client/quick_host_session.cpp
         ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
         ../client/duel_announcer.cpp)
-    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp)
+    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp wintrust crypt32 advapi32)
+    target_compile_definitions(aimval_tests PRIVATE AV_QUICK_HOST_VERSION="${AV_QUICK_HOST_VERSION}")
+    add_custom_target(aimval_tests_copy_quick_host
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "$<TARGET_FILE_DIR:aimval_quick_host>"
+            "$<TARGET_FILE_DIR:aimval_tests>"
+        DEPENDS aimval_quick_host
+        VERBATIM
+    )
+    target_include_directories(aimval_tests PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
+    add_dependencies(aimval_tests quick_host_digest aimval_tests_copy_quick_host)
+    if(AIMVAL_ALLOC_PROBE)
+        target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
+        target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)
+    endif()
 endif()
 target_compile_definitions(aimval_tests PRIVATE
     AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}"
@@ -107,6 +126,9 @@ target_compile_definitions(aimval_tests PRIVATE
     AV_UPSTREAM_DIR="${PROJECT_SOURCE_DIR}/.upstream/open-aim"
 )
 add_test(NAME aimval_tests COMMAND aimval_tests --duration)
+add_test(NAME aimval_net_movement_snapshot_property
+    COMMAND aimval_tests "--test-case=Movement snapshot property round trips")
+set_tests_properties(aimval_net_movement_snapshot_property PROPERTIES LABELS slow)
 add_test(NAME aimval_playlist_fixture COMMAND aimval_tests "--test-case=Playlist capture fixture")
 set_tests_properties(aimval_tests aimval_playlist_fixture PROPERTIES RESOURCE_LOCK playlist_fixture)
 if(NOT AIMVAL_HEADLESS)
@@ -153,8 +175,18 @@ set_tests_properties(aimval_net_simulator PROPERTIES WORKING_DIRECTORY "${PROJEC
 
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 add_test(NAME aimval_rust_net_codec_tests
-    COMMAND "${CARGO_EXECUTABLE}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
+    COMMAND "${CARGO_EXECUTABLE}" test --locked --manifest-path "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
 set_tests_properties(aimval_rust_net_codec_tests PROPERTIES TIMEOUT 60)
+
+# Both platforms replay the same checked-in traces. A validation build must
+# fail when the map or drill data needed to exercise those traces is missing.
+option(AIMVAL_REQUIRE_REPLAYS "Treat missing replay fixtures as failures" OFF)
+get_property(registered_tests DIRECTORY PROPERTY TESTS)
+list(FILTER registered_tests INCLUDE REGEX "^aimval_(trace_.*|shot_.*|drill_traces|ability_traces|net_simulator)$")
+set_property(TEST ${registered_tests} APPEND PROPERTY LABELS replay)
+if(AIMVAL_REQUIRE_REPLAYS)
+    set_property(TEST ${registered_tests} PROPERTY SKIP_RETURN_CODE)
+endif()
 
 if(AIMVAL_HEADLESS)
     return()

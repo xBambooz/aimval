@@ -221,16 +221,8 @@ void PlayerScreens::update_import_wizard()
         }
         body += std::format("<p class='es-muted vi-note'>{}</p>",
                             t("Other settings keep their current values."));
-        if (preview.next.vsync != menus_.startup_settings_.vsync) {
-            body += std::format("<p class='es-amber vi-note'>{}</p>",
-                                t("VSync applies after you restart AimVal."));
-        }
         body += button("vi-apply", "Apply", "es-primary vi-apply",
                        !preview.diffs.empty() || !preview.profiles.empty());
-    }
-    if (import_.restart_pending) {
-        body += std::format("<p class='es-amber vi-note'>{}</p>",
-                            t("Restart AimVal to apply VSync."));
     }
     if (!import_.status.empty()) {
         body += std::format("<p class='es-red-2 vi-note{}'>{}</p>",
@@ -331,15 +323,12 @@ void PlayerScreens::handle_import_event(Rml::Event& event)
     import_.dirty = true;
 }
 
-// Upstream reloads after Apply and Undo, which closes the panel. AimVal applies in
-// place, and stays open only to show a pending restart.
 void PlayerScreens::finish_import()
 {
     import_.files.clear();
     import_.preview.reset();
     update_ = true;
-    import_.restart_pending = menus_.settings_.vsync != menus_.startup_settings_.vsync;
-    import_.closing = !import_.restart_pending;
+    import_.closing = true;
 }
 
 }

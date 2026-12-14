@@ -9,6 +9,7 @@
     "glm",
     { "name": "imgui", "features": ["dx11-binding", "win32-binding"], "platform": "windows" },
     { "name": "libavif", "features": ["dav1d"], "platform": "windows" },
+    { "name": "libdatachannel", "default-features": false, "platform": "windows" },
     { "name": "libwebp", "platform": "windows" },
     "meshoptimizer",
     { "name": "miniaudio", "platform": "windows" },
@@ -21,5 +22,13 @@
     { "name": "xxhash", "platform": "windows" },
     "zlib",
     { "name": "zstd", "platform": "windows" }
-  ]
+  ],
+  "features": {
+    "tracy": {
+      "description": "Enable optional Tracy CPU profiling",
+      "dependencies": [
+        { "name": "tracy", "platform": "windows" }
+      ]
+    }
+  }
 }

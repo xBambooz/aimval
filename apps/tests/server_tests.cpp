@@ -2,12 +2,14 @@
 
 #include "../server/map_cache.hpp"
 #include "../server/status.hpp"
+#include "../server/tick_profile.hpp"
 #include "av/core/rng.hpp"
 #include "av/net/duel_bot.hpp"
 #include "av/net/rooms.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <thread>
 
 namespace {
@@ -47,6 +49,53 @@ TEST_CASE("server ticks retain their absolute deadlines after overruns")
     CHECK(health.maximum == 8ms);
     CHECK(health.total == 10'700ms);
     CHECK(schedule.take_health().ticks == 0);
+}
+
+TEST_CASE("server ticks distinguish late starts from work stalls and recover on absolute deadlines")
+{
+    const auto epoch = FakeClock::time_point(123ms);
+    constexpr auto period = av::server::TickScheduler<FakeClock>::period;
+    REQUIRE(period == 7'812'500ns);
+
+    const auto runScenario = [&](std::chrono::nanoseconds firstStartOffset,
+                                 std::chrono::nanoseconds firstWork) {
+        av::server::TickScheduler<FakeClock> schedule(epoch);
+        auto cursor = epoch + firstStartOffset;
+        for (int i = 0; i < 5; ++i) {
+            const auto deadline = epoch + period * i;
+            REQUIRE(schedule.deadline() == deadline);
+            const auto started = cursor > deadline ? cursor : deadline;
+            const auto work = i == 0 ? firstWork : 500us;
+            cursor = started + work;
+            schedule.finish(started, cursor);
+        }
+        CHECK(schedule.tick() == 5);
+        CHECK(schedule.deadline() == epoch + period * 5);
+        const auto health = schedule.take_health();
+
+        const auto boundaryStart = schedule.deadline();
+        schedule.finish(boundaryStart, epoch + period * 6);
+        CHECK(schedule.tick() == 6);
+        CHECK(schedule.deadline() == epoch + period * 6);
+        const auto boundaryHealth = schedule.take_health();
+        CHECK(boundaryHealth.ticks == 1);
+        CHECK(boundaryHealth.late == 0);
+        CHECK(boundaryHealth.total == period);
+        CHECK(boundaryHealth.maximum == period);
+        return health;
+    };
+
+    const auto lateStart = runScenario(25ms, 500us);
+    CHECK(lateStart.ticks == 5);
+    CHECK(lateStart.late == 3);
+    CHECK(lateStart.total == 2500us);
+    CHECK(lateStart.maximum == 500us);
+
+    const auto workStall = runScenario(0ms, 25ms);
+    CHECK(workStall.ticks == 5);
+    CHECK(workStall.late == 3);
+    CHECK(workStall.total == 27ms);
+    CHECK(workStall.maximum == 25ms);
 }
 
 TEST_CASE("server status JSON exposes the version, tick and room counts")
@@ -174,6 +223,8 @@ TEST_CASE("Room creation with empty rulesets folder returns RoomError::rulesetMi
     std::error_code ignored;
     fs::remove_all(dir, ignored);
     fs::create_directories(dir);
+    av::server::MapCache maps(dir, false, 1, false, {}, dir, dir);
+    CHECK_THROWS_AS(maps.preload_rules(), av::net::RulesetMissing);
 
     const auto secret = av::net::random_secret();
     av::net::Rooms rooms(4, secret, [&](std::string_view, std::string_view)
@@ -329,6 +380,90 @@ TEST_CASE("Solo bot room ends after no-human timeout, releases map, and listRoom
     REQUIRE(st.contains("rejectedScenes"));
     CHECK(st.at("rejectedScenes").size() == 1);
     CHECK(st.dump().size() <= av::net::maxDatagram);
+}
+
+TEST_CASE("TickPhaseProfile is a no-op when disabled and attributes phases when enabled")
+{
+    av::server::TickPhaseProfile disabled(false);
+    disabled.record(av::server::TickPhase::admin, 5ms);
+    disabled.finish_tick(5ms, true);
+    CHECK(disabled.ticks() == 0);
+
+    av::server::TickPhaseProfile enabled(true);
+    enabled.record(av::server::TickPhase::console, 10us);
+    enabled.record(av::server::TickPhase::gameNet, 20us);
+    enabled.record(av::server::TickPhase::admin, 300us);
+    enabled.record(av::server::TickPhase::mapPoll, 5us);
+    enabled.record(av::server::TickPhase::roomStep, 70us);
+    enabled.record(av::server::TickPhase::report, 2us);
+    enabled.finish_tick(407us, false);
+
+    enabled.record(av::server::TickPhase::roomStep, 130us);
+    enabled.finish_tick(130us, true);
+
+    CHECK(enabled.ticks() == 2);
+    CHECK(enabled.late() == 1);
+    CHECK(enabled.phase(av::server::TickPhase::roomStep).total == 200us);
+    CHECK(enabled.phase(av::server::TickPhase::roomStep).maximum == 130us);
+    CHECK(enabled.phase(av::server::TickPhase::admin).maximum == 300us);
+
+    std::ostringstream out;
+    enabled.report(out);
+    const auto text = out.str();
+    CHECK(text.find("Tick phase profile: 2 ticks, late 1") != std::string::npos);
+    CHECK(text.find("admin 150.00 us (max 300.00 us)") != std::string::npos);
+    CHECK(text.find("roomStep 100.00 us (max 130.00 us)") != std::string::npos);
+}
+
+TEST_CASE("StatusCache reuses per-tick output and receive_datagrams_budgeted defers excess packets")
+{
+    av::server::StatusCache cache;
+    int builds = 0;
+    const auto build = [&] {
+        ++builds;
+        return std::string("{\"tick\":") + std::to_string(builds) + "}";
+    };
+    CHECK(cache.get(10, build) == "{\"tick\":1}");
+    CHECK(cache.get(10, build) == "{\"tick\":1}");
+    CHECK(builds == 1);
+    CHECK(cache.get(11, build) == "{\"tick\":2}");
+    CHECK(builds == 2);
+    cache.invalidate();
+    CHECK(cache.get(11, build) == "{\"tick\":3}");
+    CHECK(builds == 3);
+
+    av::net::UdpSocket server;
+    server.bind(0, true);
+    av::net::UdpSocket client;
+    const auto endpoint = av::net::UdpSocket::resolve("127.0.0.1", server.port());
+    REQUIRE(client.send(endpoint, "one"));
+    REQUIRE(client.send(endpoint, "two"));
+    REQUIRE(client.send(endpoint, "three"));
+
+    std::vector<std::string> firstTick;
+    std::vector<std::string> secondTick;
+    const auto deadline = std::chrono::steady_clock::now() + 1s;
+    while (firstTick.empty() && std::chrono::steady_clock::now() < deadline) {
+        av::server::receive_datagrams_budgeted(server, 8,
+            [&] { return firstTick.empty(); },
+            [&](av::net::UdpEndpoint, std::string_view packet) {
+                firstTick.emplace_back(packet);
+            });
+        if (firstTick.empty()) std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE(firstTick.size() == 1);
+    CHECK(firstTick[0] == "one");
+
+    while (secondTick.size() < 2 && std::chrono::steady_clock::now() < deadline) {
+        av::server::receive_datagrams(server, 8,
+            [&](av::net::UdpEndpoint, std::string_view packet) {
+                secondTick.emplace_back(packet);
+            });
+        if (secondTick.size() < 2) std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE(secondTick.size() == 2);
+    CHECK(secondTick[0] == "two");
+    CHECK(secondTick[1] == "three");
 }
 
 } // namespace

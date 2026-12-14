@@ -22,6 +22,7 @@
 namespace aimval {
 
 struct LocalDuel;
+class QuickPeer;
 
 struct RoomConnection {
     std::string code, map, mode, weapon;
@@ -33,7 +34,81 @@ struct RoomConnection {
     bool bot{};
     std::wstring lobby;
     std::string bot_rank;
+    std::shared_ptr<QuickPeer> quick_peer;
 };
+
+class QuickPeer {
+public:
+    QuickPeer();
+    ~QuickPeer();
+    QuickPeer(const QuickPeer&) = delete;
+    QuickPeer& operator=(const QuickPeer&) = delete;
+
+    static constexpr std::size_t maxPacketBytes = 2048;
+    static constexpr std::size_t maxQueueDepth = 256;
+    static constexpr std::size_t maxPacketsPerSecond = 512;
+
+    [[nodiscard]] bool send_packet(std::string_view bytes);
+    [[nodiscard]] bool send_token(const av::net::RoomToken& token);
+    void drain_packets(std::vector<std::string>& out);
+    [[nodiscard]] std::optional<av::net::RoomToken> take_guest_token();
+    [[nodiscard]] bool is_open() const;
+    [[nodiscard]] bool is_closed() const;
+    [[nodiscard]] std::size_t dropped_packets() const;
+    [[nodiscard]] std::uint32_t child_process_id() const;
+    void close();
+
+    struct Impl;
+private:
+    friend class QuickHostSession;
+    std::unique_ptr<Impl> impl_;
+};
+
+class QuickHostSession {
+public:
+    enum class Role { host, guest };
+    enum class State { idle, hosting, joining, connecting, connected, failed, closed };
+
+    QuickHostSession();
+    ~QuickHostSession();
+    QuickHostSession(const QuickHostSession&) = delete;
+    QuickHostSession& operator=(const QuickHostSession&) = delete;
+
+    void start_host(const std::filesystem::path& root, RoomRequest request,
+                    std::string name, int color, std::wstring_view lobby_override,
+                    bool relay_only = false);
+    void start_join(const std::filesystem::path& root, std::string invite,
+                    std::string name, int color, std::wstring_view lobby_override,
+                    bool relay_only = false);
+    void poll();
+    void cancel();
+
+    [[nodiscard]] State state() const;
+    [[nodiscard]] Role role() const;
+    [[nodiscard]] bool relay_only() const;
+    [[nodiscard]] const std::string& invite() const;
+    [[nodiscard]] std::string invite_link() const;
+    [[nodiscard]] const std::string& status_text() const;
+    [[nodiscard]] const std::string& error() const;
+    [[nodiscard]] const std::string& map() const;
+    [[nodiscard]] const std::string& weapon() const;
+    [[nodiscard]] const std::string& opponent_name() const;
+    [[nodiscard]] int opponent_color() const;
+    [[nodiscard]] bool ready_to_connect() const;
+    [[nodiscard]] RoomConnection take_connection();
+
+    struct Impl;
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+[[nodiscard]] bool valid_quick_invite(std::string_view value);
+[[nodiscard]] std::string parse_quick_invite(std::string_view value);
+[[nodiscard]] RoomConnection connect_quick_local_duel(
+    const std::filesystem::path& root, std::string map, std::string weapon,
+    std::shared_ptr<QuickPeer> peer, av::net::RoomToken& guest_token_out,
+    std::shared_ptr<av::net::MovementMap> terrain = {},
+    std::optional<std::uint32_t> seed = std::nullopt);
 
 [[nodiscard]] nlohmann::json duel_lobby_request(const std::filesystem::path& root,
                                                 const nlohmann::json& command,
@@ -112,6 +187,7 @@ public:
     [[nodiscard]] std::string_view slot_weapon(int slot) const;
     [[nodiscard]] std::string_view remote_start_weapon() const { return remote_primary_weapon_; }
     [[nodiscard]] std::string_view remote_slot_weapon(int slot) const;
+    [[nodiscard]] double weapon_reload_seconds(std::string_view id) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
     void set_own_name(std::string name) { own_name_ = std::move(name); }
     [[nodiscard]] std::string own_label() const { return own_name_.empty() ? "Player" : own_name_; }
@@ -147,7 +223,7 @@ public:
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
     [[nodiscard]] int reserve() const { return loadout_.weapon().reserveAmmo; }
-    [[nodiscard]] bool preview() const { return bool(connection_.local); }
+    [[nodiscard]] bool preview() const { return bool(connection_.local) && !connection_.quick_peer; }
     [[nodiscard]] bool minimap_enemy_visible() const { return enemy_visible_on_minimap_; }
     [[nodiscard]] std::optional<av::sim::DuelSessionSummary> take_summary()
     {
@@ -352,6 +428,16 @@ private:
     double melee_inspect_start_{-1};
     bool melee_inspect_queued_ = false;
     bool jump_{}, click_{}, reload_{}, alternate_{}, walk_held_{}, crouch_held_{};
+    // Ordered look for one step(): motion with the zoom it arrived under, and fire presses.
+    struct LookStep {
+        std::int64_t dx;
+        std::int64_t dy;
+        int zoom;
+        bool click;
+    };
+    std::vector<LookStep> look_steps_;
+    // Yaw and pitch in degrees at the fire press that set click_.
+    std::optional<std::pair<double, double>> click_view_;
     bool crouch_last_pressed_{}, crouch_toggled_{};
     bool kayo_arms_{true};
     float capture_fire_seconds_{-1.f};
