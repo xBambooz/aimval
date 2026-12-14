@@ -894,3 +894,16 @@ TEST_CASE("NRG inspired duel profiles load as distinct selectable bot ids")
     CHECK(skuba.tapShare > mada.tapShare);
     CHECK_FALSE(duel_bot_rank("nrg-unknown"));
 }
+
+TEST_CASE("Duel bot shot verification allows finite corrections without perfect tracking")
+{
+    const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/bot-ranks.json";
+    const auto skuba = BotProfile::load(path, "nrg-skuba");
+    const auto zekken = BotProfile::load(path, "nrg-zekken");
+    CHECK(skuba.verificationSeconds > zekken.verificationSeconds);
+    CHECK(skuba.verified_shot(.3, 0, 8));
+    CHECK_FALSE(skuba.verified_shot(.5, 0, 30));
+    CHECK(skuba.verified_shot(10, skuba.verificationSeconds, 30));
+    CHECK(zekken.verified_shot(.5, 0, 30));
+    CHECK_FALSE(zekken.verified_shot(10, 0, 30));
+}
