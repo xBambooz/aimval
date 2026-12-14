@@ -1095,7 +1095,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             }
         }
     }
-    if (audio) audio->set_announcer_volume(player.announcer_volume);
+    if (audio) {
+        audio->set_announcer_volume(player.announcer_volume);
+        audio->set_hrtf(player.hrtf);
+    }
     combat_feedback(audio);
     shot_effects_.expire(seconds());
     const auto active_remote = remote_view();

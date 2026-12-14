@@ -12,7 +12,7 @@
     "enemy_fire_linear_falloff": false,
     "reference_falloff": false,
     "directional_gunfire": false,
-    "enemy_fire_spatial": false,
+    "enemy_fire_spatial": true,
     "direction_angle_deg": 45,
     "direction_gain": { "toward": 1.0, "beside": 0.8, "away": 0.62 }
   },
