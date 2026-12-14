@@ -271,6 +271,11 @@ OnlineSession::OnlineSession(RoomConnection connection, const std::filesystem::p
     client_.set_weapon_reconcile([this](const auto& snapshot, const auto& player) {
         reconcile_weapon(snapshot, player);
     });
+    // Smooth Duel corrections and opponent motion through latency spikes,
+    // packet loss and delayed snapshot bursts.
+    client_.set_correction_mode(av::net::CorrectionMode::blend);
+    client_.set_remote_smoothing(true);
+    client_.set_adaptive_remote_buffer(true);
     if (const auto file = root / "data/render/hit-fx.json"; std::filesystem::is_regular_file(file)) {
         shot_effects_.configure(av::read_json(file).at("headshot"));
     }
