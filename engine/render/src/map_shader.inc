@@ -149,8 +149,8 @@ float3 mapped_normal(Pixel input, float3 normal, float2 uv, float3 bump) {
     // and when a texture uses KHR_texture_transform or a different UV set.
     float3 dx = ddx(input.world), dy = ddy(input.world);
     float2 tx = ddx(uv), ty = ddy(uv);
-    float3 tangent = cross(dy, normal) * tx.x + cross(normal, dx) * ty.x;
-    float3 bitangent = cross(dy, normal) * tx.y + cross(normal, dx) * ty.y;
+    float3 tangent = cross(normal, dy) * tx.x + cross(dx, normal) * ty.x;
+    float3 bitangent = cross(normal, dy) * tx.y + cross(dx, normal) * ty.y;
     float size = max(dot(tangent, tangent), dot(bitangent, bitangent));
     return size > 1e-16
         ? normalize((tangent * bump.x + bitangent * bump.y) * rsqrt(size) + normal * bump.z)
@@ -258,7 +258,7 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 toEye = eye.xyz - input.world;
     float3 view = toEye * rsqrt(max(dot(toEye, toEye), 1e-8));
     float ndv = saturate(dot(normal, view));
-    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, normal) :
+    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) :
         skyLight.rgb * (.5 + .5 * normal.y);
     float3 rgb = diffuseColor * (light * ao / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
@@ -419,7 +419,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         if (flags.x & 32) {
             bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));
         }
-        bump.xy *= surface.z;
+        bump.xy *= surface.z * .25;
         normal = valorant
             ? surface_normal(input, geometric, uv, bump, maps[1].scaleOffset.xy, maps[1].rotationUv.xyz)
             : mapped_normal(input, geometric, uv, bump);
@@ -435,7 +435,7 @@ float4 shade(Pixel input, bool front, bool masked) {
             : layerColor.Sample(linearWrap, uv).rgb, blend);
         float3 bump = layerNormal.Sample(linearWrap, uv).xyz * 2 - 1;
         if (valorant) {
-            bump.xy *= surface.z;
+            bump.xy *= surface.z * .25;
         }
         float3 layer = valorant
             ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))

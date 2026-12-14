@@ -314,6 +314,17 @@ void compact_textures(assets::Scene& scene)
                 used.insert(slot->texture);
             }
         }
+        const auto extras = json::parse(material.extras, nullptr, false);
+        if (extras.is_object() && extras.contains("aimvalVisual") &&
+            extras.at("aimvalVisual").is_object()) {
+            const auto& visual = extras.at("aimvalVisual");
+            for (const auto& [key, slot] : assets::visual_slots) {
+                (void)slot;
+                if (visual.contains(key) && visual.at(key).is_number_unsigned()) {
+                    used.insert(visual.at(key).get<std::uint32_t>());
+                }
+            }
+        }
     }
     if (used.size() == scene.textures.size()) {
         return;
@@ -333,6 +344,21 @@ void compact_textures(assets::Scene& scene)
             if (slot->texture != assets::no_index) {
                 slot->texture = remap[slot->texture];
             }
+        }
+        auto extras = json::parse(material.extras, nullptr, false);
+        if (extras.is_object() && extras.contains("aimvalVisual") &&
+            extras.at("aimvalVisual").is_object()) {
+            auto& visual = extras.at("aimvalVisual");
+            for (const auto& [key, slot] : assets::visual_slots) {
+                (void)slot;
+                if (visual.contains(key) && visual.at(key).is_number_unsigned()) {
+                    const auto index = visual.at(key).get<std::uint32_t>();
+                    if (index < remap.size() && remap[index] != assets::no_index) {
+                        visual[key] = remap[index];
+                    }
+                }
+            }
+            material.extras = extras.dump();
         }
     }
 }

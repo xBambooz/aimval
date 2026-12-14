@@ -1265,3 +1265,15 @@ TEST_CASE("Wall murals outrank opaque overlays and the salt finish separates woo
         }
     }
 }
+
+TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and geometric bake")
+{
+    const auto shader = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "engine/render/src/map_shader.inc";
+    std::ifstream input(shader);
+    REQUIRE(input.is_open());
+    const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    CHECK(source.find("cross(normal, dy) * tx.x + cross(dx, normal) * ty.x") != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, normal)") == std::string::npos);
+    CHECK(source.find("bump.xy *= surface.z * .25;") != std::string::npos);
+}
