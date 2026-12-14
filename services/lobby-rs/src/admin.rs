@@ -18,6 +18,11 @@ const RANKS: &[&str] = &[
     "ascendant",
     "immortal",
     "radiant",
+    "nrg-ethan",
+    "nrg-mada",
+    "nrg-skuba",
+    "nrg-eeiu",
+    "nrg-zekken",
 ];
 
 type HmacSha256 = Hmac<Sha256>;
@@ -781,4 +786,14 @@ mod tests {
         assert_ne!(&tok1[32..64], &tok2[32..64]);
         assert_ne!(&tok1[32..64], seat);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pro_opponents_are_valid_only_in_duels() {
+    for id in ["nrg-ethan", "nrg-mada", "nrg-skuba", "nrg-eeiu", "nrg-zekken"] {
+        assert!(valid_room_bot("duels", Some(id)));
+        assert!(!valid_room_bot("pvp", Some(id)));
+    }
+    assert!(!valid_room_bot("duels", Some("nrg-unknown")));
 }

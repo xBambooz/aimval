@@ -93,6 +93,9 @@ inline constexpr std::array<std::string_view, 14> duel_bot_labels{
     "Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascendant", "Immortal", "Radiant",
     "NRG Ethan (inspired)", "NRG mada (inspired)", "NRG skuba (inspired)",
     "NRG eeiu (inspired)", "NRG zekken (inspired)"};
+// Put pro opponents first in the presentation only; persisted indices remain stable.
+inline constexpr std::array<std::size_t, 14> duel_bot_display_order{
+    9, 10, 11, 12, 13, 0, 1, 2, 3, 4, 5, 6, 7, 8};
 inline std::string_view duel_bot_label(std::string_view id)
 {
     for (std::size_t i = 0; i < duel_bot_ids.size(); ++i)
