@@ -176,6 +176,17 @@ Rig::Rig(const std::filesystem::path& file)
     }
     for (const auto bone : animated_) {
         require(bone < parents_.size(), "Invalid animated agent bone");
+        const std::string_view bname = names[bone];
+        const bool lower = bname == "Skeleton" || bname == "Root" || bname == "Splitter" ||
+            bname == "IK_RootTarget" || bname == "Pelvis" || bname == "L_Hip" ||
+            bname == "L_Knee" || bname == "L_Knee_Ndl" || bname == "L_Foot" ||
+            bname == "L_Toe" || bname == "L_IK_FootTarget" || bname == "L_Foot_IKpv_IUE" ||
+            bname == "R_Hip" || bname == "R_Knee" || bname == "R_Knee_Ndl" ||
+            bname == "R_Foot" || bname == "R_Toe" || bname == "R_IK_FootTarget" ||
+            bname == "R_Foot_IKpv_IUE";
+        if (!lower) {
+            upper_body_.push_back(bone);
+        }
     }
     const auto neck = parents_[head_];
     require(neck >= 0 && parents_[neck] >= 0, "Invalid agent neck hierarchy");
@@ -218,16 +229,17 @@ Rig::Rig(const std::filesystem::path& file)
     for (auto& matrix : inverse_bind_) {
         matrix = glm::inverse(matrix);
     }
+    const auto field_bytes = [&](const json& obj, const char* key,
+                                 std::vector<std::byte>& decoded) -> Bytes {
+        const auto& value = obj.at(key);
+        if (value.is_array()) return part(model_bytes_, value);
+        decoded = base64(value.get<std::string>());
+        return decoded;
+    };
     for (const auto& [name, base] : description.at("bases").items()) {
         // openVaim 1.5.0 stores base poses as [offset, length] parts of models.bin like tracks.
         std::vector<std::byte> decoded_t, decoded_q;
-        const auto field = [&](const char* key, std::vector<std::byte>& decoded) -> Bytes {
-            const auto& value = base.at(key);
-            if (value.is_array()) return part(model_bytes_, value);
-            decoded = base64(value.get<std::string>());
-            return decoded;
-        };
-        auto pose = joints(field("t", decoded_t), field("q", decoded_q));
+        auto pose = joints(field_bytes(base, "t", decoded_t), field_bytes(base, "q", decoded_q));
         require(pose.size() == animated_.size(), "Invalid agent base pose size");
         bases_.emplace(name, std::move(pose));
     }
@@ -236,7 +248,9 @@ Rig::Rig(const std::filesystem::path& file)
         for (const auto bone : moving) {
             require(bone < animated_.size(), "Invalid agent track bone");
         }
-        auto samples = joints(part(model_bytes_, track.at("t")), part(model_bytes_, track.at("q")));
+        std::vector<std::byte> decoded_t, decoded_q;
+        auto samples = joints(field_bytes(track, "t", decoded_t),
+                              field_bytes(track, "q", decoded_q));
         tracks_.emplace(name, Track{std::move(moving), std::move(samples)});
     }
     for (const auto& [name, clip] : description.at("clips").items()) {
@@ -246,7 +260,8 @@ Rig::Rig(const std::filesystem::path& file)
         require(!track || track->frames.size() == std::size_t(frames) * track->moving.size(),
                 "Invalid agent track size");
         clips_.emplace(name, Clip{frames, clip.at("duration"), clip.at("ground"),
-                                  &bases_.at(clip.at("base").get<std::string>()), track});
+                                  &bases_.at(clip.at("base").get<std::string>()), track,
+                                  clip.value("once", false)});
     }
     fallback_ = {{"phoenix", description.at("phoenix")}, {"bot", description.at("bot")}};
 }
@@ -508,6 +523,24 @@ std::string Rig::clip_for_hold(std::string_view base, std::string_view hold, boo
 bool Rig::has_hold(std::string_view hold) const
 {
     return clips_.contains("stand:" + std::string(hold));
+}
+
+bool Rig::has_clip(std::string_view name) const
+{
+    return clips_.contains(name);
+}
+
+Pose Rig::overlay_upper(Pose base, std::string_view clip_name, double seconds) const
+{
+    const auto found = clips_.find(clip_name);
+    if (found == clips_.end()) {
+        return base;
+    }
+    const auto upper = sample(found->second, seconds);
+    for (const auto bone : upper_body_) {
+        base.joints[bone] = upper.joints[bone];
+    }
+    return base;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 48529-48543) @f74986c
