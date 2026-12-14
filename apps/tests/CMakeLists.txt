@@ -76,6 +76,7 @@ if(NOT AIMVAL_HEADLESS)
         server_tests.cpp
         ../server/map_cache.cpp
         render_free_camera_tests.cpp
+        alloc_probe_tests.cpp
         render_pvs_tests.cpp
         render_agent_tests.cpp
         render_agent_combat_tests.cpp
@@ -100,6 +101,10 @@ if(NOT AIMVAL_HEADLESS)
         ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
         ../client/duel_announcer.cpp)
     target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp)
+    if(AIMVAL_ALLOC_PROBE)
+        target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
+        target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)
+    endif()
 endif()
 target_compile_definitions(aimval_tests PRIVATE
     AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}"
