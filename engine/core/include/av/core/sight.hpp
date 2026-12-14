@@ -63,9 +63,12 @@ struct Route {
     std::string normal_texture;
     std::string emissive_texture;  // skin emissive map, empty when the device has none
     std::string orm_texture;
-    std::string reticle_texture;   // Kuronami's own lens reticle mask
+    std::string reticle_texture;   // Kuronami's and Primordium's lens reticle mask
     std::string ring_texture;      // Mystbloom's soft ADS ring mask on the Lens bone
     std::string projector_texture; // Gaia's crystal reticle and wing projector mask
+    std::string fire_texture;      // Primordium's fire noise texture
+    std::string smoke_texture;     // Primordium's smoke noise texture
+    std::string flow_texture;      // Primordium's flow distortion texture
     bool mesh_visible{};           // upstream DXHU7cEs.js:182 device mesh rule
     bool reticle{};                // upstream DXHU7cEs.js:33 red dot fallback rule
     float mount_z{};               // upstream DXHU7cEs.js:35 rail offset in centimetres
@@ -271,6 +274,12 @@ struct Route {
     if (out.device == Device::kuronami) {
         out.reticle_texture = out.manifest + "-reticle.png";
     }
+    if (out.device == Device::primordium) {
+        out.reticle_texture = out.manifest + "-reticle.png";
+        out.fire_texture = out.manifest + "-fire.png";
+        out.smoke_texture = out.manifest + "-smoke.png";
+        out.flow_texture = out.manifest + "-flow.png";
+    }
     // app/site/next/js/DXHU7cEs.js:182 and :33.
     out.mesh_visible = skin_device(out.device) ? true
         : has_ads_graph ? skin.empty()
@@ -371,7 +380,8 @@ struct DevicePack {
     for (const auto* texture : {&route.body_texture, &route.normal_texture,
                                 &route.orm_texture, &route.emissive_texture,
                                 &route.reticle_texture, &route.ring_texture,
-                                &route.projector_texture}) {
+                                &route.projector_texture, &route.fire_texture,
+                                &route.smoke_texture, &route.flow_texture}) {
         if (!texture->empty()) {
             files.push_back(*texture);
         }
