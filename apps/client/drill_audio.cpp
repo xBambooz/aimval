@@ -146,6 +146,16 @@ void DrillAudio::set_announcer_volume(float volume)
     }
 }
 
+void DrillAudio::set_hrtf(bool enabled)
+{
+    if (enabled == hrtf_) return;
+    hrtf_ = enabled;
+    mixer.hrtf(enabled);
+    if (trace_enabled_) {
+        trace(std::format("hrtf={}", enabled));
+    }
+}
+
 bool DrillAudio::announcer(std::string_view event)
 {
     const bool started = bank_.play_announcer(mixer, event, 1.f);
@@ -190,6 +200,7 @@ void DrillAudio::reset_equip() noexcept
     equipped_ = false;
     step_time_ = 0;
     reload_ = 0;
+    reload_cooldown_tick_ = -1;
     melee_tick_ = -1;
     mixer.stop(av::audio::VoiceGroup::action);
     mixer.stop(av::audio::VoiceGroup::remote_action);
@@ -539,9 +550,16 @@ void DrillAudio::step(const av::sim::PlayerState& player, const av::sim::Movemen
         mixer.stop(av::audio::VoiceGroup::action);
         gun_inspecting_ = false;
     }
+    if (swapped) {
+        reload_ = 0;
+        reload_cooldown_tick_ = -1;
+    }
     const auto reload = gun.reloadEndTick;
-    if (reload && reload != reload_) {
-        emit(Cue::reload, weapon);
+    if (reload && !reload_) {
+        if (reload_cooldown_tick_ < 0 || gun.tick >= reload_cooldown_tick_) {
+            emit(Cue::reload, weapon);
+            reload_cooldown_tick_ = gun.tick + 16;
+        }
     } else if (!reload && reload_ && !swapped &&
                gun.tick < reload_ - static_cast<std::int64_t>(definition.reloadSeconds * .06 / av::sim::tick_seconds)) {
         mixer.stop(av::audio::VoiceGroup::action);
@@ -579,6 +597,7 @@ void DrillAudio::step(const av::sim::PlayerState& player, const av::sim::Movemen
     while (shots_ < shots) {
         if (gun_inspecting_) mixer.stop(av::audio::VoiceGroup::action);
         gun_inspecting_ = false;
+        reload_cooldown_tick_ = -1;
         if (!ability_weapon) emit(alternate ? Cue::alternate : Cue::fire, weapon);
         ++shots_;
     }

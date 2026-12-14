@@ -22,6 +22,8 @@ public:
     ~Mixer();
     void volume(float gain);
     void channel_gains(float effects, float announcer);
+    void hrtf(bool enabled);
+    [[nodiscard]] bool hrtf() const noexcept;
     void listener(glm::vec3 position, glm::vec3 direction);
     bool preload(const std::filesystem::path& path);
     bool play(const std::filesystem::path& path, float gain = 1, float pitch = 1,

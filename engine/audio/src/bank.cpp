@@ -393,6 +393,7 @@ Bank::Bank(const std::filesystem::path& root)
             line.event = event;
             line.source = entry.value("event", std::string{});
             line.clip = "media/lobby/" + event + ".wav";
+            line.volume = std::clamp(entry.value("volume", 1.f), 0.f, 1.f);
             ui_lines_.push_back(std::move(line));
         }
     }
@@ -489,12 +490,13 @@ Bank::Bank(const std::filesystem::path& root)
         const auto timelines = read_json(*path);
         for (auto [name, output] : {std::pair{"reload", &primordium_reload_},
                                     std::pair{"inspect", &primordium_inspect_}}) {
+        const float row_gain = std::string_view(name) == "reload" ? .2f : 1.f;
         for (const auto& row : timelines.at(name)) {
             auto& variants = output->emplace_back();
             const auto delay = static_cast<unsigned>(std::lround(row.at("at").get<double>() * 1000));
             for (const auto& file : row.at("files")) {
                 variants.push_back({"aim-audio/primordium-vandal/" + file.get<std::string>(),
-                                    1, delay});
+                                    row_gain, delay});
             }
         }
         }
@@ -973,7 +975,7 @@ bool Bank::play_ui(Mixer& mixer, std::string_view event, float volume)
     if (!line) return false;
     const auto path = resolve(line->clip);
     if (!path) return false;
-    return mixer.play(*path, ui_gain_ * std::clamp(volume, 0.f, 1.f), 1, {},
+    return mixer.play(*path, ui_gain_ * line->volume * std::clamp(volume, 0.f, 1.f), 1, {},
                       VoiceGroup::feedback);
 }
 
@@ -1184,17 +1186,12 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
     if (weapon == "bandit") {
         return emit_variants(bandit_fire, true);
     }
-    // Upstream Dc2Dm9E6.js:3-11 @ 91eb5be (__aimPlayBotWeapon): a bot Vandal plays the
-    // default-weapons clip, every other bot weapon its base clip.
-    if (cue == Cue::enemy && weapon == "vandal" && emit({vandal_fallback, gain}, pitch)) {
-        return true;
-    }
     for (std::string_view path : base_fire) {
         if (path.substr(6, path.find('.') - 6) == weapon && emit({std::string(path), gain}, pitch)) {
             return true;
         }
     }
-    return weapon == "vandal" && cue != Cue::enemy && emit({vandal_fallback, gain}, pitch);
+    return weapon == "vandal" && emit({vandal_fallback, gain}, pitch);
 }
 
 }
