@@ -1009,7 +1009,7 @@ TEST_CASE("Audio bank plays Warden and Bandit fire variants offline")
     }
 }
 
-TEST_CASE("Enemy fire plays the upstream bot clips")
+TEST_CASE("Enemy fire plays crisp weapon clips with spatial direction and distance")
 {
     if (!have_upstream()) return;
     using av::audio::Cue;
@@ -1017,9 +1017,10 @@ TEST_CASE("Enemy fire plays the upstream bot clips")
     Mixer mixer;
     const glm::vec3 source{0, 0, -10};
     const av::audio::SpatialMix mix{.5f, 1};
-    // Upstream Dc2Dm9E6.js:3-11 @ 91eb5be: a bot Vandal plays default-weapons/vandal.ogg.
+    // Remote Vandal plays the crisp base clip, falling back to default-weapons/vandal.ogg only if missing.
     REQUIRE(bank.play(mixer, Cue::enemy, "vandal", {}, 1, source, mix));
-    CHECK(bank.last_clip().path == "aim-audio/default-weapons/vandal.ogg");
+    CHECK(bank.last_clip().path == "media/vandal.rgT5EY0P.ogg");
+    CHECK(bank.last_clip().spatial);
     CHECK(bank.last_clip().gain == doctest::Approx(.5f * .7f * .5f));
     CHECK(bank.last_clip().pitch >= .97f);
     CHECK(bank.last_clip().pitch <= 1.03f);
@@ -1033,7 +1034,7 @@ TEST_CASE("Enemy fire plays the upstream bot clips")
     CHECK(bank.last_clip().path == "media/vandal.rgT5EY0P.ogg");
 }
 
-TEST_CASE("Remote voices keep the far ear audible and enemy fire plays centered")
+TEST_CASE("Remote voices keep the far ear audible and enemy fire retains direction")
 {
     const auto path = test::root / "build/validation/enemy-pan.wav";
     fs::create_directories(path.parent_path());
@@ -1067,15 +1068,14 @@ TEST_CASE("Remote voices keep the far ear audible and enemy fire plays centered"
     fs::remove(path);
 
     if (!have_upstream()) return;
-    // Upstream OkAdunfX.js:72 @ 91eb5be: playEnemyFire connects straight to the master bus.
     av::audio::Bank bank(test::root);
     Mixer mixer;
     mixer.listener({}, {0, 0, -1});
     REQUIRE(bank.play(mixer, av::audio::Cue::enemy, "vandal", {}, 1, glm::vec3(6, 0, 0)));
-    CHECK_FALSE(bank.last_clip().spatial);
+    CHECK(bank.last_clip().spatial);
     const auto shot = render(mixer);
     REQUIRE(shot[1] > 0);
-    CHECK(shot[0] == doctest::Approx(shot[1]));
+    CHECK(shot[1] > shot[0]);
 }
 
 TEST_CASE("Naru Kami melee audio selects melee-naru-kami pack and kunai variants by event form")
@@ -1610,4 +1610,141 @@ TEST_CASE("Audio bus limiter passes quiet mixes and keeps loud mixes under full 
     CHECK(loud > .9f);
     CHECK(loud < 1.f);
     fs::remove(path);
+}
+
+TEST_CASE("Headphone HRTF spatializes world sounds with ITD, ILD, front/back and elevation while preserving 1P and UI")
+{
+    const auto path = test::root / "build/validation/hrtf-test.wav";
+    fs::create_directories(path.parent_path());
+    // Broadband impulse + 6 kHz tone so both ITD and high-frequency pinna cues are measurable.
+    std::vector<float> signal(Mixer::sample_rate * Mixer::channels / 2, 0.f);
+    for (std::size_t frame = 0; frame < signal.size() / Mixer::channels; ++frame) {
+        const float env = frame == 128 ? 0.5f : 0.f;
+        const float hf = 0.2f * std::sin(6.2831853f * 6000.f * float(frame) / Mixer::sample_rate);
+        const float lf = 0.2f * std::sin(6.2831853f * 400.f * float(frame) / Mixer::sample_rate);
+        signal[frame * 2] = signal[frame * 2 + 1] = env + hf + lf;
+    }
+    REQUIRE(av::audio::write_wave(path, signal));
+
+    const auto render_pos = [&](bool hrtf, glm::vec3 pos,
+                                std::optional<av::audio::VoiceGroup> group = {}) {
+        Mixer mixer;
+        mixer.hrtf(hrtf);
+        mixer.listener({}, {0, 0, -1});
+        if (group) {
+            REQUIRE(mixer.play(path, 1, 1, std::nullopt, *group));
+        } else {
+            REQUIRE(mixer.play(path, 1, 1, pos, av::audio::VoiceGroup::general));
+        }
+        std::vector<float> out(Mixer::sample_rate * Mixer::channels / 4);
+        REQUIRE(mixer.render(out));
+        return out;
+    };
+    const auto stats = [](const std::vector<float>& out) {
+        double e_l = 0, e_r = 0, hf = 0;
+        std::size_t peak_l = 0, peak_r = 0;
+        float max_l = 0, max_r = 0;
+        for (std::size_t i = 0; i < out.size() / 2; ++i) {
+            const float l = out[i * 2];
+            const float r = out[i * 2 + 1];
+            e_l += std::abs(l);
+            e_r += std::abs(r);
+            if (std::abs(l) > max_l) { max_l = std::abs(l); peak_l = i; }
+            if (std::abs(r) > max_r) { max_r = std::abs(r); peak_r = i; }
+            if (i > 0) {
+                hf += std::abs(l - out[(i - 1) * 2]) + std::abs(r - out[(i - 1) * 2 + 1]);
+            }
+        }
+        struct S { double e_l, e_r, hf; std::size_t peak_l, peak_r; };
+        return S{e_l, e_r, hf, peak_l, peak_r};
+    };
+
+    // HRTF ON: right source has right ear louder and arriving earlier (ITD + ILD).
+    const auto right = stats(render_pos(true, {6, 0, 0}));
+    CHECK(right.e_r > right.e_l);
+    CHECK(right.peak_r < right.peak_l);
+    const auto attack = render_pos(true, {6, 0, 0});
+    const auto onset = [&](std::size_t ear) {
+        while (ear < attack.size() && std::abs(attack[ear]) < .001f) ear += 2;
+        return ear / 2;
+    };
+    REQUIRE(onset(0) < attack.size() / 2);
+    CHECK(onset(0) >= onset(1) + 30);
+
+    // HRTF ON: left source has left ear louder and arriving earlier.
+    const auto left = stats(render_pos(true, {-6, 0, 0}));
+    CHECK(left.e_l > left.e_r);
+    CHECK(left.peak_l < left.peak_r);
+
+    // HRTF ON: front is brighter (more HF) than behind; above is brighter than below.
+    const auto front = stats(render_pos(true, {0, 0, -6}));
+    const auto back = stats(render_pos(true, {0, 0, 6}));
+    CHECK(front.hf > back.hf);
+    const auto above = stats(render_pos(true, {0, 6, -1}));
+    const auto below = stats(render_pos(true, {0, -6, -1}));
+    CHECK(above.hf > below.hf);
+
+    // Stereo fallback (HRTF OFF): front and back are identical, no ITD.
+    const auto fb_off_front = stats(render_pos(false, {0, 0, -6}));
+    const auto fb_off_back = stats(render_pos(false, {0, 0, 6}));
+    CHECK(fb_off_front.hf == doctest::Approx(fb_off_back.hf));
+
+    // 1P and UI voices are preserved identically with HRTF ON vs OFF.
+    const auto local_off = render_pos(false, {}, av::audio::VoiceGroup::local_player);
+    const auto local_on = render_pos(true, {}, av::audio::VoiceGroup::local_player);
+    CHECK(stats(local_off).e_l == doctest::Approx(stats(local_on).e_l));
+    CHECK(stats(local_off).e_r == doctest::Approx(stats(local_on).e_r));
+    const auto ui_off = render_pos(false, {}, av::audio::VoiceGroup::feedback);
+    const auto ui_on = render_pos(true, {}, av::audio::VoiceGroup::feedback);
+    CHECK(stats(ui_off).e_l == doctest::Approx(stats(ui_on).e_l));
+    fs::remove(path);
+}
+
+TEST_CASE("Reload debounces reconciliation jitter")
+{
+    aimval::DrillAudio audio(test::root, false);
+    av::sim::PlayerState player{};
+    player.grounded = true;
+    av::sim::MovementPose pose{};
+    av::sim::WeaponDefinition def{};
+    def.id = "vandal";
+    def.runSpeed = 5.4;
+    def.reloadSeconds = 2.5;
+    av::sim::WeaponState gun{};
+    gun.tick = 100;
+    gun.reloadEndTick = 419;
+    audio.step(player, pose, def, gun, 0);
+    const auto initial = audio.requested[static_cast<unsigned>(av::audio::Cue::reload)];
+    CHECK(initial == 1);
+    // Reconciliation shifts reloadEndTick by 1 tick: must not re-trigger reload.
+    gun.tick = 101;
+    gun.reloadEndTick = 420;
+    audio.step(player, pose, def, gun, 0);
+    CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 1);
+    // An action voice must survive a single missed tick, then stop on a real cancel.
+    const auto path = test::root / "build/validation/reload-probe.wav";
+    fs::create_directories(path.parent_path());
+    const std::vector<float> tone(8192, .25f);
+    REQUIRE(av::audio::write_wave(path, tone));
+    audio.mixer.stop();
+    // Keep the offline graph rendering silence after the action voice stops.
+    REQUIRE(audio.mixer.play(path, 0, 1, {}, av::audio::VoiceGroup::ambience, 0, true));
+    REQUIRE(audio.mixer.play(path, 1, 1, {}, av::audio::VoiceGroup::action));
+    gun.tick = 102;
+    gun.reloadEndTick = 0;
+    audio.step(player, pose, def, gun, 0);
+    gun.tick = 103;
+    gun.reloadEndTick = 420;
+    audio.step(player, pose, def, gun, 0);
+    CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 1);
+    std::array<float, 1024> samples{};
+    REQUIRE(audio.mixer.render(samples));
+    CHECK(*std::ranges::max_element(samples) > .1f);
+    gun.reloadEndTick = 0;
+    for (gun.tick = 104; gun.tick <= 105; ++gun.tick) audio.step(player, pose, def, gun, 0);
+    REQUIRE(audio.mixer.render(samples));
+    CHECK(*std::ranges::max_element(samples) == 0.f);
+    gun.reloadEndTick = 425;
+    audio.step(player, pose, def, gun, 0);
+    CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::reload)] == 2);
 }

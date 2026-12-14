@@ -139,6 +139,7 @@ struct PlayerSettings {
     HeadshotEffect headshot_effect{HeadshotEffect::flash};
     float volume{1};
     float announcer_volume{1};
+    bool hrtf{false};
     int rank{};
     std::string duel_map{"ascent"};
     std::string duel_weapon{"vandal"};
