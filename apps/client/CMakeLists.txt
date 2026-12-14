@@ -8,8 +8,9 @@ target_sources(aimval PRIVATE ingame_hud.cpp ability_screen_fx.cpp)
 target_link_libraries(aimval PRIVATE av_assets)
 target_sources(aimval PRIVATE drill_audio.cpp)
 target_link_libraries(aimval PRIVATE av_audio)
-target_sources(aimval PRIVATE online_session.cpp duel_announcer.cpp)
-target_link_libraries(aimval PRIVATE av_net winhttp)
+target_sources(aimval PRIVATE online_session.cpp quick_host_process.cpp quick_host_session.cpp duel_announcer.cpp)
+target_link_libraries(aimval PRIVATE av_net winhttp wintrust crypt32 advapi32)
+target_compile_definitions(aimval PRIVATE AV_QUICK_HOST_VERSION="${AV_QUICK_HOST_VERSION}")
 target_link_libraries(aimval PRIVATE windowscodecs ole32 d3dcompiler)
 
 set(AIMVAL_NGX_SDK "$ENV{AIMVAL_NGX_SDK}" CACHE PATH "NGX SDK for the experimental Frame Warp build")
@@ -80,4 +81,12 @@ add_custom_command(TARGET aimval_data POST_BUILD
         "$<TARGET_FILE_DIR:aimval>/data/ui/screens"
     VERBATIM
 )
-add_dependencies(aimval aimval_data)
+add_custom_target(aimval_copy_quick_host
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "$<TARGET_FILE_DIR:aimval_quick_host>"
+        "$<TARGET_FILE_DIR:aimval>"
+    DEPENDS aimval_quick_host
+    VERBATIM
+)
+target_include_directories(aimval PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
+add_dependencies(aimval quick_host_digest aimval_data aimval_copy_quick_host)
