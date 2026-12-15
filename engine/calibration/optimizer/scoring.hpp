@@ -153,6 +153,7 @@ inline double utility(double x,double scale) { return 1.0/(1.0+x/scale); }
 struct Block {
     std::uint64_t pair_id{}, seed{};
     std::string context; // frozen equivalent rifle/ruleset/schedule/context fingerprint
+    std::string profile_id; // local controller-validated identity, never uploaded
     Evidence evidence{Evidence::unavailable};
     bool physical{}, capture_complete{}, final_block{};
     std::vector<Observation> attempts;
@@ -223,7 +224,7 @@ inline Summary score(const Block& b,const Policy& p) {
                     (a.cue_time&&*a.shot_time<*a.cue_time)));
         }
         out.missing+=missing;
-        if(!a.valid||a.invalid!=InvalidReason::none||missing||accident||overlap) { ++out.rejected; continue; }
+        if(!a.valid||a.invalid!=InvalidReason::none||missing||accident||overlap||(!s.expects_shot&&a.shot_time)) { ++out.rejected; continue; }
         completed.insert(a.slot); ++g.valid; ++out.valid;
         out.measurements.push_back(r);
         out.analog_available+=nonnegative(a.analog_depth_um);
@@ -244,7 +245,7 @@ inline Summary score(const Block& b,const Policy& p) {
     out.failure_rate=double(out.rejected)/out.attempts;
     out.missing_rate=double(out.missing)/out.attempts;
     out.accidental_rate=double(out.accidental)/out.attempts;
-    if(completed.size()!=slots.size()) return out;
+    if(completed.size()!=slots.size()||control_attempts<2) return out;
     std::array<unsigned,6> n{};
     for(const auto& [key,g]:groups) {
         if(!g.valid) return out;
@@ -313,18 +314,21 @@ struct TransferPair {
     double baseline{}, candidate{};
     Evidence evidence{Evidence::unavailable};
     bool physical{}, complete{};
+    std::string baseline_profile_id,candidate_profile_id;
 };
 inline bool same_context(const MapContext& a,const MapContext& b) {
     return a.map_id==b.map_id&&a.scenario_id==b.scenario_id&&a.bot_policy==b.bot_policy&&
         a.loadout_id==b.loadout_id&&a.seed==b.seed&&a.difficulty==b.difficulty&&a.spawn_order==b.spawn_order;
 }
 inline bool physical_evidence(Evidence e) { return e==Evidence::manual_self_report||e==Evidence::native_verified; }
-inline bool transfer_ok(std::span<const TransferPair> pairs,const Policy& p,Evidence evidence) {
+inline bool transfer_ok(std::span<const TransferPair> pairs,const Policy& p,Evidence evidence,
+                        const std::string& baseline_id,const std::string& candidate_id) {
     if(pairs.size()<p.min_pairs) return false;
     std::set<std::uint64_t> ids; std::vector<double> d;
     for(const auto& t:pairs) {
         if(!t.pair_id||!ids.insert(t.pair_id).second||!t.complete||!t.physical||
            t.evidence!=evidence||!physical_evidence(t.evidence)||
+           t.baseline_profile_id!=baseline_id||t.candidate_profile_id!=candidate_id||
            !same_context(t.baseline_context,t.candidate_context)||t.baseline_context.map_id.empty()||
            t.baseline_context.scenario_id.empty()||t.baseline_context.bot_policy.empty()||
            t.baseline_context.loadout_id.empty()||t.seed!=t.baseline_context.seed||
@@ -343,11 +347,15 @@ inline Comparison compare(std::span<const Paired> pairs,const Policy& p,
     Evidence required=mode==Mode::manual?Evidence::manual_self_report:Evidence::native_verified;
     std::set<std::uint64_t> ids;
     std::vector<double> d,bases;
+    const auto& baseline_id=pairs.front().baseline.profile_id;
+    const auto& candidate_id=pairs.front().candidate.profile_id;
+    if(baseline_id.empty()||candidate_id.empty()||baseline_id==candidate_id) return c;
     c.reliability_pass=true;
     for(const auto& pair:pairs) {
         const auto& b=pair.baseline; const auto& a=pair.candidate;
         if(!b.pair_id||b.pair_id!=a.pair_id||!ids.insert(b.pair_id).second||
-           b.seed!=a.seed||b.context!=a.context||b.evidence!=required||a.evidence!=required||
+           b.seed!=a.seed||b.context!=a.context||
+           b.profile_id!=baseline_id||a.profile_id!=candidate_id||b.evidence!=required||a.evidence!=required||
            !b.physical||!a.physical||!b.final_block||!a.final_block) return {};
         auto bs=score(b,p),as=score(a,p);
         if(!bs.complete||!as.complete) return {};
@@ -361,7 +369,8 @@ inline Comparison compare(std::span<const Paired> pairs,const Policy& p,
     c.interval=bootstrap(d,p);
     auto [lo,hi]=std::minmax_element(bases.begin(),bases.end());
     c.drift_pass=*hi-*lo<=p.max_drift;
-    c.transfer_pass=transfer_ok(map,p,required)&&transfer_ok(freestyle,p,required);
+    c.transfer_pass=transfer_ok(map,p,required,baseline_id,candidate_id)&&
+        transfer_ok(freestyle,p,required,baseline_id,candidate_id);
     if(!c.drift_pass||!c.reliability_pass) return c;
     if(c.interval->upper < -p.min_delta) c.outcome=Outcome::baseline_wins;
     else if(c.transfer_pass&&c.interval->lower>p.min_delta) c.outcome=Outcome::recommend_candidate;
