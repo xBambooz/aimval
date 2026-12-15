@@ -42,9 +42,10 @@ struct JobMetrics {
 struct JobRange {
     std::size_t begin{}, end{}, index{}, lane{};
     std::span<std::byte> scratch;
-    std::stop_token frame_stop, pool_stop;
+    std::stop_token frame_stop;
+    const std::atomic<bool>* pool_stop{};
     [[nodiscard]] bool stop_requested() const noexcept {
-        return frame_stop.stop_requested() || pool_stop.stop_requested();
+        return frame_stop.stop_requested() || (pool_stop && pool_stop->load(std::memory_order_acquire));
     }
 };
 
@@ -121,7 +122,7 @@ public:
                             std::stop_token frame_stop = {}) {
         if (in_callback_) throw std::logic_error("nested render job dispatch");
         std::unique_lock owner(admission_);
-        if (stop_.stop_requested()) throw std::logic_error("render job pool stopped");
+        if (stopping_.load(std::memory_order_acquire)) throw std::logic_error("render job pool stopped");
         Group group;
         auto wrapper = [&fn](const JobRange& range) { fn(range); };
         using Wrapper = decltype(wrapper);
@@ -131,7 +132,7 @@ public:
         };
         group.frame_stop = frame_stop;
         if (!items) {
-            group.metrics.cancelled = frame_stop.stop_requested() || stop_.stop_requested();
+            group.metrics.cancelled = frame_stop.stop_requested() || stopping_.load(std::memory_order_acquire);
             return group.metrics;
         }
 
@@ -153,7 +154,7 @@ public:
             bool queued = false;
             {
                 std::lock_guard lock(queue_mutex_);
-                if (!stop_.stop_requested() && size_ < queue_.size()) {
+                if (!stopping_.load(std::memory_order_acquire) && size_ < queue_.size()) {
                     queue_[(head_ + size_) % queue_.size()] = job;
                     ++size_;
                     // Queue lock -> group lock only; execute never locks queue.
@@ -175,7 +176,7 @@ public:
         std::unique_lock lock(group.mutex);
         group.done.wait(lock, [&] { return group.remaining == 0; });
         group.metrics.wait_ns = ns(Clock::now() - waiting);
-        group.metrics.cancelled = frame_stop.stop_requested() || stop_.stop_requested();
+        group.metrics.cancelled = frame_stop.stop_requested() || stopping_.load(std::memory_order_acquire);
         if (group.error) std::rethrow_exception(group.error);
         return group.metrics;
     }
@@ -189,9 +190,7 @@ public:
         std::lock_guard lifecycle(lifecycle_);
         {
             std::lock_guard lock(queue_mutex_);
-            // No callbacks are registered on this private token by the pool.
-            // User callbacks must not register stop_callbacks on pool_stop.
-            stop_.request_stop();
+            stopping_.store(true, std::memory_order_release);
         }
         ready_.notify_all();
         for (auto& thread : workers_) if (thread.joinable()) thread.join();
@@ -216,7 +215,7 @@ private:
             Job job;
             {
                 std::unique_lock lock(queue_mutex_);
-                ready_.wait(lock, [&] { return size_ || stop_.stop_requested(); });
+                ready_.wait(lock, [&] { return size_ || stopping_.load(std::memory_order_acquire); });
                 if (!size_) return;
                 job = pop_locked();
             }
@@ -228,7 +227,7 @@ private:
         Group& group = *job.group;
         const auto start = Clock::now();
         JobRange range{job.begin, job.end, job.index, lane,
-                       lanes_[lane].scratch, group.frame_stop, stop_.get_token()};
+                       lanes_[lane].scratch, group.frame_stop, &stopping_};
         const bool skip = range.stop_requested();
         std::exception_ptr error;
         if (!skip) {
@@ -256,7 +255,7 @@ private:
     std::vector<std::thread> workers_;
     std::mutex queue_mutex_, admission_, lifecycle_;
     std::condition_variable ready_;
-    std::stop_source stop_;
+    std::atomic<bool> stopping_{false};
     std::size_t head_{}, size_{};
 };
 } // namespace av::render_mt
