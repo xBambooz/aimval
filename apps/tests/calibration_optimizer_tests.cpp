@@ -24,8 +24,7 @@ static Policy policy() {
             p.slots.push_back({unsigned(p.slots.size()+1),k,b,shoot,k==CueKind::diagonal?Action::right:Action::unbound});
         }
     };
-    pair(CueKind::reversal,Action::left,Action::right,3,false);
-    pair(CueKind::reversal,Action::left,Action::right,3,true);
+    for(unsigned i=0;i<6;++i) pair(CueKind::reversal,Action::left,Action::right,1,i%2!=0);
     for(auto k:{CueKind::release_stop,CueKind::micro_peek,CueKind::wide_peek})
         pair(k,Action::left,Action::right,1);
     pair(CueKind::forward_backward,Action::forward,Action::backward,1,false);
@@ -51,6 +50,11 @@ static Block block(const Policy& p,unsigned latency,std::uint64_t id=1) {
         x.overshoot_m=.05; x.hit=true; x.analog_depth_um=100.;
         b.attempts.push_back(x);
     }
+    for(unsigned i=0;i<2;++i) {
+        Observation control; control.slot=0; control.cue_id=2000+i;
+        control.valid=true; control.invalid=InvalidReason::none;
+        b.attempts.push_back(control);
+    }
     return b;
 }
 int main() {
@@ -68,7 +72,7 @@ int main() {
     Observation rest; rest.slot=0; rest.cue_id=999; rest.invalid=InvalidReason::accidental_input;
     control.attempts.insert(control.attempts.begin(),rest);
     check(score(control,p).complete&&!score(control,p).reliable,"control failure veto");
-    auto mismatched=b; mismatched.attempts.back().secondary=Action::left;
+    auto mismatched=b; mismatched.attempts.at(p.slots.size()-1).secondary=Action::left;
     check(!score(mismatched,p).complete,"changed diagonal rejected");
     auto noanalog=b;
     for(auto& x:noanalog.attempts) { x.analog_depth_um.reset(); x.hit=false; }
@@ -103,9 +107,10 @@ int main() {
     std::vector<TransferPair> map,free;
     for(unsigned i=1;i<=3;++i) {
         auto base=block(p,70,i),candidate=block(p,30,i);
+        base.profile_id="baseline"; candidate.profile_id="candidate";
         pairs.push_back({base,candidate});
         MapContext context{"map","scenario","bot","rifle",i,1,1};
-        map.push_back({i,i,context,context,.5,.55,Evidence::manual_self_report,true,true});
+        map.push_back({i,i,context,context,.5,.55,Evidence::manual_self_report,true,true,"baseline","candidate"});
         free.push_back(map.back());
     }
     check(compare(pairs,p,map,free,Mode::manual).outcome==Outcome::inconclusive,
@@ -125,19 +130,19 @@ int main() {
           "missing map transfer blocks");
     auto worse=map; for(auto& t:worse) t.candidate=0;
     check(!compare(pairs,p,worse,free,Mode::manual).transfer_pass,"worse transfer veto");
-    auto tie=pairs; for(auto& pair:tie) pair.candidate=pair.baseline;
+    auto tie=pairs; for(auto& pair:tie) { pair.candidate=pair.baseline; pair.candidate.profile_id="candidate"; }
     check(compare(tie,p,map,free,Mode::manual).outcome==Outcome::inconclusive,"tie no change");
     auto asym=pairs;
     for(auto& pair:asym) {
         for(auto& x:pair.candidate.attempts) {
-            if(p.slots.at(x.slot-1).direction!=Action::left) continue;
+            if(!x.slot||p.slots.at(x.slot-1).direction!=Action::left) continue;
             *x.window.entry+=90'000'000; *x.window.exit+=90'000'000;
             if(x.shot_time) *x.shot_time+=90'000'000;
         }
     }
     check(!compare(asym,p,map,free,Mode::manual).reliability_pass,"directional tail veto");
     auto drift=pairs; drift[0].baseline=block(p,250,1);
-    drift[0].baseline.evidence=Evidence::manual_self_report; drift[0].baseline.physical=true;
+    drift[0].baseline.evidence=Evidence::manual_self_report; drift[0].baseline.physical=true; drift[0].baseline.profile_id="baseline";
     check(!compare(drift,p,map,free,Mode::manual).drift_pass,"drift gate");
     auto unmatched=pairs; ++unmatched[0].candidate.seed;
     check(!compare(unmatched,p,map,free,Mode::manual).interval,"unmatched block blocked");
