@@ -272,3 +272,8 @@ else()
     target_compile_options(aimval_spatial_lighting_probe_test PRIVATE -UNDEBUG)
 endif()
 add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting_probe_test)
+
+# Calibration bootstrap: dependency-free contracts smoke, no runtime activation.
+add_executable(aimval_calibration_contracts_smoke calibration_contracts_smoke.cpp)
+target_include_directories(aimval_calibration_contracts_smoke PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/include")
+add_test(NAME aimval_calibration_contracts_smoke COMMAND aimval_calibration_contracts_smoke)
