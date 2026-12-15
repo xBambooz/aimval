@@ -277,3 +277,6 @@ add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting
 add_executable(aimval_calibration_contracts_smoke calibration_contracts_smoke.cpp)
 target_include_directories(aimval_calibration_contracts_smoke PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/include")
 add_test(NAME aimval_calibration_contracts_smoke COMMAND aimval_calibration_contracts_smoke)
+
+# Replay/headless presets build aimval_tests explicitly; build this smoke alongside it.
+add_dependencies(aimval_tests aimval_calibration_contracts_smoke)
