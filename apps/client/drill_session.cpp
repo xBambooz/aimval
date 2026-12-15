@@ -812,7 +812,12 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     bool zoom2_down = false;
     const bool zoom2_bound = scope_zoom_key_bound(player);
     bool inspect_down = false;
-    for (const auto& edge : sample.edges) {
+    // The wheel is reported apart from key edges. A notch presses the code the
+    // keybind editor stores so a wheel bind behaves like any other key.
+    std::vector<av::KeyEdge> edges = sample.edges;
+    const unsigned wheel = wheel_key(sample.wheel);
+    if (wheel != 0) edges.push_back({wheel, true, 0});
+    for (const auto& edge : edges) {
         if (edge.key >= held_.size()) {
             continue;
         }
@@ -853,7 +858,10 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
             }
         }
     }
-    const auto scroll = scroll_action(sample.wheel, player.scroll_jump, player.scroll_cycle);
+    if (wheel != 0) held_.reset(wheel);
+    const bool wheel_jump = wheel != 0 && bound("jump", wheel);
+    const auto scroll = scroll_action(sample.wheel, player.scroll_jump,
+                                      player.scroll_cycle && !wheel_jump);
     jump_ |= scroll.jump;
     if (scroll.cycle != 0) {
         const int from = pending_slot_.value_or(active_slot());
