@@ -72,9 +72,9 @@ inline std::string quota_text(Quotas a, Quotas b) {
 struct Preview {
     Page page{Page::hub};
     std::string device, capabilities, backup, restore, current, notice, phase, trial, quota, invalid,
-        instructions, baseline, chosen, metrics, uncertainty, provenance, coverage;
+        instructions, baseline, chosen, metrics, uncertainty, provenance, coverage, cue, rest, block_label, error;
     bool keyboard_locked{true}, sensitivity_locked{true}, may_extend{}, may_apply{}, may_compare{},
-        may_pause{}, may_abort{}, may_history{}, may_undo{}, manual_partial{};
+        may_pause{}, may_abort{}, may_history{}, may_undo{}, may_start_compare{}, manual_partial{};
 };
 inline Page page_for(const SessionView& v, Page idle) {
     switch(v.state) {
@@ -100,7 +100,22 @@ inline std::string metrics_text(const Metrics& m) {
         std::to_string(m.rejected_movements) + " | Missing: " + std::to_string(m.missing_samples) +
         " | Dropped: " + std::to_string(m.dropped_samples);
 }
-inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixture=false) {
+// Versioned supplemental presentation proposal; no inferred cue or countdown from v1 ABI.
+struct FixtureCue {
+    CueKind kind{CueKind::rest};
+    Action direction{Action::unbound};
+    std::optional<unsigned> remaining_rest_seconds;
+};
+inline std::string cue_label(CueKind k,Action a) {
+    const char* direction=a==Action::left?"Left":a==Action::right?"Right":a==Action::forward?"Forward":a==Action::backward?"Backward":"Direction unavailable";
+    const char* task=k==CueKind::reversal?"Reverse":k==CueKind::release_stop?"Release and stop":
+        k==CueKind::micro_peek?"Micro peek":k==CueKind::wide_peek?"Wide peek":
+        k==CueKind::forward_backward?"Forward/backward":k==CueKind::diagonal?"Diagonal":
+        k==CueKind::rest?"Rest":"Freestyle";
+    return std::string(task)+" — "+direction;
+}
+inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixture=false,
+                       std::optional<FixtureCue> fixture_cue={}) {
     Preview p; p.page=page_for(v,idle); p.keyboard_locked=!mock_fixture;
     p.device=mode(v.mode); p.backup=status(v.backup); p.restore=status(v.restore);
     p.notice=mock_fixture?"MOCK PREVIEW — no real device, results or hardware writes":
@@ -130,7 +145,15 @@ inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixt
         v.state==SessionState::extend_offer?"Inconclusive — optional bounded extension":"Guided physical movement";
     p.trial=std::to_string(std::min(v.completed_trials,normal_trial_limit+extension_block_limit))+
         " completed / 15 standard (up to 3 extra only by consent)";
-    p.quota=quota_text(v.completed_quotas,v.target_quotas);
+    p.quota=quota_text(v.completed_quotas,v.target_quotas)+" | Total "+count(v.valid_movements,v.quota);
+    p.cue="Awaiting verified cue — live bridge unavailable";
+    p.rest="Rest / adaptation countdown unavailable";
+    p.block_label=v.state==SessionState::practice?"Unscored practice":
+        "Blind block "+std::to_string(std::min(v.completed_trials,normal_trial_limit+extension_block_limit-1)+1);
+    if(mock_fixture&&fixture_cue&&p.page==Page::gameplay) {
+        p.cue=cue_label(fixture_cue->kind,fixture_cue->direction);
+        if(fixture_cue->remaining_rest_seconds) p.rest="Rest: "+std::to_string(*fixture_cue->remaining_rest_seconds)+" s (fixture)";
+    }
     p.invalid=std::to_string(v.invalid_attempts)+" invalid attempts";
     // Free-form controller instructions are never shown in automatic mode.
     if (p.manual_partial && (v.state==SessionState::testing || v.state==SessionState::practice ||
@@ -218,10 +241,23 @@ class MockUi {
 public:
     Page idle{Page::hub};
     Setup setup;
+    std::optional<FixtureCue> fixture_cue;
+    Status last_action{Status::ok};
     explicit MockUi(MockController& c):c_(c){}
-    Preview view() const { return project(c_.view(),idle,true); }
+    Preview view() const {
+        auto p=project(c_.view(),idle,true,fixture_cue);
+        p.may_start_compare=p.page==Page::compare&&p.may_compare&&setup.compare_a.has_value()&&setup.compare_b.has_value();
+        if(last_action!=Status::ok) p.error="Action blocked: "+status(last_action);
+        return p;
+    }
     Status navigate(Page p) {
-        if(c_.value.state!=SessionState::disabled) return Status::denied;
+        if(c_.value.state!=SessionState::disabled) {
+            if((c_.value.state==SessionState::completed||c_.value.state==SessionState::results||
+                c_.value.state==SessionState::aborted)&&restored(c_.value)&&p==Page::dashboard) {
+                c_.value.state=SessionState::disabled;c_.value.current_profile.reset();
+                c_.value.profile_preview.reset();c_.value.revealed_result.reset();c_.value.outcome=Outcome::pending;
+            } else return Status::denied;
+        }
         if(p!=Page::hub&&p!=Page::dashboard&&p!=Page::setup&&p!=Page::compare&&p!=Page::history) return Status::denied;
         if(p==Page::compare&&!view().may_compare) return Status::denied;
         if(p==Page::history&&!view().may_history) return Status::denied;
