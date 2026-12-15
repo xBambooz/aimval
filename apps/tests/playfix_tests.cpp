@@ -2,6 +2,7 @@
 #include "../client/drill_draw.hpp"
 #include "../client/ingame_hud.hpp"
 #include "../client/map_session.hpp"
+#include "../client/scroll_input.hpp"
 #include "../../game/screens/match_overlay.hpp"
 
 #include "av/audio/bank.hpp"
@@ -496,6 +497,64 @@ TEST_CASE("Playfix drill session switches on bind edges, gates fire and cues onc
     session.advance(tick_seconds, &audio);
     CHECK(session.active_slot() == static_cast<int>(DrillWeaponSlot::secondary));
     CHECK(audio.equip_cues == 4);
+}
+
+TEST_CASE("Playfix wheel bind jumps from a drill and does not cycle")
+{
+    DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    player.binds["jump"] = nlohmann::json::array({wheel_down_key});
+    player.scroll_cycle = true;
+    Settings settings{};
+    constexpr double frame = 1.0 / 240.0;
+    const auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) session.advance(frame, nullptr);
+    };
+    const auto peak_after = [&](int wheel) {
+        av::InputSample sample;
+        sample.wheel = wheel;
+        session.apply_input(sample, player, settings);
+        float peak = session.local_feet()[1];
+        for (int i = 0; i < 120; ++i) {
+            session.advance(frame, nullptr);
+            peak = std::max(peak, session.local_feet()[1]);
+        }
+        frames(360);
+        return peak;
+    };
+    frames(120);
+    const float ground = session.local_feet()[1];
+    const int slot = session.active_slot();
+
+    CHECK(peak_after(-1) > ground + .15f);
+    CHECK(session.active_slot() == slot);
+
+    // Wheel up is outside this bind, so the player stays on the ground.
+    player.scroll_cycle = false;
+    CHECK(peak_after(1) < ground + .02f);
+}
+
+TEST_CASE("Playfix scroll jump setting jumps from a drill")
+{
+    DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    player.scroll_jump = 2;
+    Settings settings{};
+    constexpr double frame = 1.0 / 240.0;
+    for (int i = 0; i < 120; ++i) session.advance(frame, nullptr);
+    const float ground = session.local_feet()[1];
+
+    av::InputSample wheel_down;
+    wheel_down.wheel = -1;
+    session.apply_input(wheel_down, player, settings);
+    float peak = ground;
+    for (int i = 0; i < 120; ++i) {
+        session.advance(frame, nullptr);
+        peak = std::max(peak, session.local_feet()[1]);
+    }
+    CHECK(peak > ground + .15f);
 }
 
 TEST_CASE("Playfix drill viewmodel packs resolve the Classic and the melee knife")
