@@ -9,6 +9,7 @@
         <h1>CALIBRATION</h1><span id="cal-notice">Development preview — offline only, native route disabled.</span>
         <button action="cal-back" id="cal-back" class="es-control" disabled="disabled">Back</button>
     </div>
+    <div id="cal-error" class="es-red-2"></div>
     <div class="cal-content">
         <div id="cal-hub" class="cal-page">
             <h2>Improve your movement</h2>
@@ -65,7 +66,7 @@
         <div id="cal-gameplay" class="cal-page cal-hidden">
             <h2 id="cal-phase">Guided physical movement</h2>
             <div class="cal-card es-panel es-line es-red-top">
-                <h3 id="cal-cue">Awaiting cue (not connected)</h3><p id="cal-trial">0 / 15 standard blocks</p>
+                <h3 id="cal-cue">Awaiting cue (not connected)</h3><p id="cal-block">Blind block</p><p id="cal-trial">0 / 15 standard blocks</p>
                 <p id="cal-quota">Valid movements unavailable</p><p id="cal-invalid">Invalid attempts unavailable</p>
                 <p id="cal-instructions">Candidate values and scores hidden.</p>
                 <p id="cal-rest">Rest / adaptation countdown unavailable</p>
@@ -103,7 +104,7 @@
             <h2>Blind A/B comparison</h2><div class="cal-card es-panel es-line">
                 <p>Compare two compatible shared WASD profiles using equalized seeded tests and the same rifle. Manual setup is partially blind. No automatic optimizer or silent apply.</p>
                 <p id="cal-compare-values">No verified profiles selected</p>
-                <button id="cal-compare-begin" class="es-primary" disabled="disabled">Start A/B (profile seam pending)</button>
+                <button id="cal-compare-begin" action="cal-compare-begin" class="es-primary" disabled="disabled">Start A/B (profile seam pending)</button>
             </div>
         </div>
         <div id="cal-history" class="cal-page cal-hidden">
