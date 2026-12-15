@@ -34,6 +34,9 @@ struct Prediction {
     Evidence evidence{Evidence::unavailable};
     std::vector<Edge> edges;
     TimeNs largest_gap_ns{};
+    // Poll-gap resolution bound only; excludes firmware/transport latency.
+    Micrometers depth_uncertainty_um{};
+    std::array<TimeNs,4> first_arrival{}, last_arrival{};
 };
 struct Agreement {
     unsigned matched{}, false_edges{}, missed{};
@@ -69,7 +72,7 @@ inline bool valid_context(const Context& c) {
         c.session && c.device && !c.provenance.empty() &&
         c.travel>0 && c.top>=0 && c.bottom>=0 &&
         std::int64_t(c.top)+c.bottom<c.travel && c.quantum>0 && c.noise>=0 &&
-        c.static_hysteresis>=0 && c.max_gap_ns && c.match_ns &&
+        c.static_hysteresis>=0 && std::int64_t(c.noise)*2+c.quantum<c.travel && c.max_gap_ns && c.match_ns &&
         c.minimum_edges && c.max_p95_ns<=c.match_ns &&
         c.min_precision>0 && c.min_precision<=1 && c.min_recall>0 && c.min_recall<=1 &&
         c.capture.fault==Fault::none && !c.capture.dropped && !c.capture.missing &&
@@ -155,6 +158,10 @@ inline Prediction predict(const Context& c, MovementProfile profile,
         if (!st.seen || st.last==st.first || st.first-samples.front().arrival_ns>c.max_gap_ns ||
             last-st.last>c.max_gap_ns) return fail(Block::low_fidelity);
     }
+    for (unsigned k=0;k<states.size();++k) {
+        out.first_arrival[k]=states[k].first;out.last_arrival[k]=states[k].last;
+    }
+    out.depth_uncertainty_um=static_cast<Micrometers>(std::int64_t(c.noise)*2+c.quantum);
     out.block=Block::none;out.evidence=Evidence::synthetic;
     return out;
 }
@@ -171,6 +178,7 @@ inline Agreement compare(const Context& c,const Prediction& prediction,
         auto k=index(e.key);
         if (!k || e.action!=action(*k) || e.session_id!=c.session ||
             e.session_device_id!=c.device || e.missing || held[*k]==e.down ||
+            e.arrival_ns<prediction.first_arrival[*k] || e.arrival_ns>prediction.last_arrival[*k] ||
             (seen && (e.arrival_ns<last || e.sequence<=seq))) return a;
         held[*k]=e.down;seen=true;last=e.arrival_ns;seq=e.sequence;
         r[*k].push_back({e.key,e.down,e.arrival_ns,e.sequence});
