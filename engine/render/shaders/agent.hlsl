@@ -81,7 +81,8 @@ static const float outlineRamp[32] = {
     250, 223, 195, 168, 141, 114, 87, 60, 32, 5, 0, 0, 0, 0, 0, 0
 };
 
-float4 ps(Pixel input) : SV_TARGET {
+#include "phase06_lighting.hlsli"
+float4 agent_body(Pixel input, bool candidate) {
     float4 albedoSample = albedo.Sample(atlas, input.uv);
     float3 base = albedoSample.rgb;
     float3 packed = orm.Sample(atlas, input.uv).rgb;
@@ -135,7 +136,8 @@ float4 ps(Pixel input) : SV_TARGET {
     float3 reflection = reflected.y >= 0
         ? lerp(horizon, environmentSky.rgb, pow(reflected.y, .45))
         : horizon * (1 - saturate(-reflected.y * 1.6));
-    float sunAngle = acos(clamp(dot(reflected, sunDirection.xyz), -1, 1));
+    float sunCosine = clamp(dot(reflected, sunDirection.xyz), -1, 1);
+    float sunAngle = candidate ? phase06_sun_angle(sunCosine) : acos(sunCosine);
     float broad = saturate(1 - sunAngle / (.55 + roughness));
     float tight = saturate(1 - sunAngle / (.12 + roughness));
     reflection += environmentSun.rgb * mapVisibility * (1.4 * broad * broad + 8 * tight * tight) *
@@ -176,6 +178,11 @@ float4 ps(Pixel input) : SV_TARGET {
     }
     return float4(srgb(color), 1);
 }
+
+// Production entry remains unchanged in selection and material semantics.
+float4 ps(Pixel input) : SV_TARGET { return agent_body(input, false); }
+// Separate compile/capture target; not selected by the renderer.
+float4 ps_low_candidate(Pixel input) : SV_TARGET { return agent_body(input, true); }
 
 float4 ps_face(Pixel input) : SV_TARGET {
     // The stock face is projected into 0..1; the local visor mesh UV1 runs outside it.
