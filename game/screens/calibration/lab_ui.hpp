@@ -108,7 +108,7 @@ inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixt
     p.capabilities="No device capabilities available";
     if (v.capabilities) {
         const auto& c=*v.capabilities;
-        p.device += " | VID/PID " + std::to_string(c.vid) + "/" + std::to_string(c.pid) +
+        p.device += " | Exact model unavailable in v1 view | VID/PID " + std::to_string(c.vid) + "/" + std::to_string(c.pid) +
             " | Firmware " + (c.firmware.empty()?"Unknown":c.firmware) +
             " | Transport " + (c.transport.empty()?"Unknown":c.transport);
         p.capabilities="AP "+support(c.ap.support)+" | RT "+support(c.rt_enable.support)+
@@ -138,7 +138,9 @@ inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixt
         p.instructions="Manual mode: settings visible in vendor software; scores and ranking hidden.";
     else p.instructions="Follow the physical cue. Settings and ranking hidden during automatic trials.";
     p.may_pause=mock_fixture&&(v.state==SessionState::practice||v.state==SessionState::testing||v.state==SessionState::map_validation);
-    p.may_abort=mock_fixture&&v.state!=SessionState::disabled&&v.state!=SessionState::completed&&v.state!=SessionState::aborted;
+    p.may_abort=mock_fixture&&(v.state==SessionState::setup||v.state==SessionState::backup||
+        v.state==SessionState::practice||v.state==SessionState::testing||v.state==SessionState::map_validation||
+        v.state==SessionState::extend_offer);
     p.may_extend=mock_fixture&&v.state==SessionState::extend_offer&&v.outcome==Outcome::inconclusive&&v.may_extend;
     p.may_compare=mock_fixture&&v.may_compare&&(idle_device||reveal(v));
     p.may_history=mock_fixture&&v.history_available&&(idle_device||reveal(v));
@@ -184,7 +186,13 @@ public:
         value.may_extend=false; value.state=yes?SessionState::testing:SessionState::restore; return Status::ok;
     }
     Status compare() override { return Status::denied; }
-    Status start_compare(const MovementProfile&,const MovementProfile&,Rifle,const Consent&) override { return Status::denied; }
+    Status start_compare(const MovementProfile& a,const MovementProfile& b,Rifle rifle,const Consent& c) override {
+        if(value.state!=SessionState::disabled||!value.may_compare||!c.local_capture||
+            !a.ap_um||!b.ap_um||!a.rt_enabled||!b.rt_enabled||effective_profile(a)==effective_profile(b))
+            return Status::denied;
+        value.state=SessionState::practice;value.rifle=rifle;value.restore=Status::unavailable;
+        return Status::ok;
+    }
     Status pause(bool yes) override {
         if(!project(value,Page::hub,true).may_pause) return Status::denied;
         value.paused=yes; return Status::ok;
@@ -198,6 +206,7 @@ public:
 struct Setup {
     Rifle rifle{Rifle::vandal};
     bool offline{}, local_capture{}, backup_ack{}, conflict_ack{}, history{}, aggregate_preview{};
+    std::optional<MovementProfile> compare_a,compare_b;
     Consent consent() const {
         Consent c; c.local_capture=local_capture; c.local_history=history;
         // Aggregate preview is distinct from upload or device permission.
@@ -224,6 +233,14 @@ public:
             (c_.value.capabilities&&c_.value.capabilities->opposing_key_features!=ConflictState::clear))
             return Status::denied;
         TrialPlan t; t.rifle=setup.rifle; return c_.start(t,setup.consent());
+    }
+    Status start_compare() {
+        if(idle!=Page::compare||!setup.offline||!setup.local_capture||!setup.backup_ack||
+            !setup.conflict_ack||!setup.compare_a||!setup.compare_b||
+            c_.value.opposing_key_features!=ConflictState::clear||
+            (c_.value.capabilities&&c_.value.capabilities->opposing_key_features!=ConflictState::clear))
+            return Status::denied;
+        return c_.start_compare(*setup.compare_a,*setup.compare_b,setup.rifle,setup.consent());
     }
     Status pause(bool v){return c_.pause(v);}
     Status cancel(){return c_.abort();}
