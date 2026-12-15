@@ -4,7 +4,9 @@ Status: partial / independent implementation; portable policy test passed; nativ
 Base SHA: 499e5a4701badafd328c35d5468c4203f8889f2d (verified again immediately before branch creation).
 Implementation/test head: dac84f2dacceeecc872e858452ea8cca2de52cac.
 Branch: render-mt/07-deferred-recording; target: proper-multithreaded-rendering.
-Final head and PR link recorded in PR metadata; no self-merge.
+PR: [#82](https://github.com/xBambooz/aimval/pull/82) (draft).
+Head at PR creation: bfb718ee1f908768d6a393dc365f0790164b5869.
+Final note-only head recorded in PR metadata; no self-merge.
 
 ## Dependency and ownership
 
