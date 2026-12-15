@@ -55,7 +55,7 @@
                 <label><input type="checkbox" id="cal-save-history" disabled="disabled"/> Save local history</label>
                 <label><input type="checkbox" id="cal-aggregate" disabled="disabled"/> Optional anonymous aggregate preview (off by default)</label>
                 <p>Upload unavailable: endpoint and privacy review pending. No raw traces or identifying payloads. If enabled in the future, transport may expose IP addresses; previously aggregated data may not be retractable.</p><p id="cal-aggregate-bytes"></p>
-                <button id="cal-aggregate-preview" class="es-control" disabled="disabled">Preview payload (unavailable)</button>
+                <button id="cal-aggregate-preview" action="cal-aggregate-preview" class="es-control" disabled="disabled">Preview payload (unavailable)</button>
                 <button id="cal-aggregate-revoke" action="cal-revoke" class="es-control" disabled="disabled">Revoke preview</button>
                 <label>Preferred rifle <select id="cal-rifle" disabled="disabled"><option value="vandal">Vandal</option><option value="phantom">Phantom</option></select></label>
             </div>
@@ -109,11 +109,11 @@
         </div>
         <div id="cal-history" class="cal-page cal-hidden">
             <h2>Local session history</h2><div class="cal-card es-panel es-line">
-                <p id="cal-history-list">History not connected; records not loaded.</p><p id="cal-history-error">No history status available.</p><p id="cal-history-detail">Details unavailable.</p><p id="cal-history-export-preview"></p>
-                <button id="cal-history-details" class="es-control" disabled="disabled">View details</button>
-                <button id="cal-history-export" class="es-control" disabled="disabled">Export locally</button>
-                <button id="cal-history-delete" class="es-control" disabled="disabled">Delete selected session</button>
-                <button id="cal-history-clear" class="es-control" disabled="disabled">Delete all</button>
+                <p id="cal-history-list">History not connected; records not loaded.</p><p id="cal-history-error">No history status available.</p><label>Session <select id="cal-history-choice" disabled="disabled"><option value="">Select record</option></select></label><label><input type="checkbox" id="cal-delete-confirm" disabled="disabled"/> Confirm local deletion</label><p id="cal-history-detail">Details unavailable.</p><p id="cal-history-export-preview"></p>
+                <button id="cal-history-details" action="cal-history-details" class="es-control" disabled="disabled">View details</button>
+                <button id="cal-history-export" action="cal-history-export" class="es-control" disabled="disabled">Export locally</button>
+                <button id="cal-history-delete" action="cal-history-delete" class="es-control" disabled="disabled">Delete selected session</button>
+                <button id="cal-history-clear" action="cal-history-clear" class="es-control" disabled="disabled">Delete all</button>
                 <p>Exported copies remain under your control. No recalibration reminders.</p>
             </div>
         </div>
