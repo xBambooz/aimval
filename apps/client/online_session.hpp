@@ -338,6 +338,10 @@ private:
     av::vm::AimSway aim_spring_;
     av::vm::LandingCameraShake land_shake_;
     av::vm::HitRollShake hit_roll_;
+    // The active tag arrived with a snapshot before its HitEvent did; that event must not re-arm
+    // a tagged landing shake already played for the same tag.
+    bool tag_active_{};
+    bool tag_event_pending_{};
     std::optional<double> last_spring_yaw_, last_spring_pitch_;
     std::array<int, 2> auto_move_{};
     std::uint32_t auto_buttons_{};

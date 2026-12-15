@@ -1082,13 +1082,15 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 {"grounded", round_.player().grounded},
             }.dump() << '\n';
         }
+        const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
         if (!previous_.grounded && round_.player().grounded) {
-            land_shake_.trigger(static_cast<float>(std::max(0.0, -previous_.velocity.y)));
-            if (av::sim::tag_scale(round_.player()) < 1.0) {
-                hit_roll_.on_land_tagged(static_cast<float>(std::max(0.0, -previous_.velocity.y)),
-                                         hit_roll_.next_phase());
+            const auto land_speed = static_cast<float>(std::max(0.0, -previous_.velocity.y));
+            land_shake_.trigger(land_speed);
+            if (tagged) {
+                hit_roll_.on_land_tagged(land_speed, hit_roll_.next_phase());
             }
         }
+        hit_roll_.note_tag(tagged);
         if (const auto pellets = round_.pellets(); !pellets.empty()) {
             shot_effects_.add(pellets, round_.player().view, result().time, false, round_.bots(),
                               weapon().id, weapon().id == loadout_.active_weapon()
@@ -1141,6 +1143,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 shot_effects_.add_remote(*shot.trace, result().time, shot.id, weapon);
             }
             if (!shot.hit || shot.damage <= 0) continue;
+            if (shot.healthAfter > 0) hit_roll_.on_tag_hit();
             shot_effects_.damage_from(shot.origin, result().time);
             {
                 const auto bot = std::ranges::find(round_.bots(), shot.id, &DrillBot::id);
