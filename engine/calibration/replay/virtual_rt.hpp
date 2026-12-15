@@ -46,6 +46,7 @@ struct Candidate {
     Prediction prediction;
     // Only explicit synthetic target-edge fixtures supply a virtual score.
     std::optional<double> virtual_prior;
+    std::size_t predicted_edge_count{};
 };
 struct Grid {
     Block block{Block::missing_context};
@@ -227,12 +228,15 @@ inline Grid evaluate(const Context& c,const MovementProfile& baseline,
         profile=effective_profile(profile);
         if (std::any_of(out.candidates.begin(),out.candidates.end(),
             [&](const Candidate& x){return x.profile==profile;})) continue;
-        Candidate candidate{profile,predict(c,profile,samples),{}};
+        Candidate candidate{profile,predict(c,profile,samples),{},0};
         if (!synthetic_targets.empty() && candidate.prediction.block==Block::none) {
             auto a=compare(c,candidate.prediction,synthetic_targets);
             if (a.precision && a.recall && *a.precision+*a.recall>0)
                 candidate.virtual_prior=2*(*a.precision)*(*a.recall)/(*a.precision+*a.recall);
         }
+        candidate.predicted_edge_count=candidate.prediction.edges.size();
+        // Retain summaries only: O(samples + candidates), not a trace per candidate.
+        std::vector<Edge>{}.swap(candidate.prediction.edges);
         out.candidates.push_back(std::move(candidate));
     }
     // Real ranking is intentionally neutral even when illustrative scores exist.
