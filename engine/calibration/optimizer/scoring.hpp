@@ -29,6 +29,8 @@ struct Observation {
     std::optional<double> reversal_ms, stopping_distance_m, overshoot_m;
     std::optional<bool> hit, shot_eligible; // actual sim predicate at first intended shot
     std::optional<double> analog_depth_um; // diagnostic only
+    Action direction{Action::unbound}, secondary{Action::unbound};
+    CueKind kind{CueKind::rest};
 };
 struct Raw {
     std::optional<double> cue_to_entry_ms, edge_to_entry_ms, window_ms, shot_from_center_ms,
@@ -65,6 +67,7 @@ struct Slot {
     CueKind kind{CueKind::rest};
     Action direction{Action::unbound};
     bool expects_shot{};
+    Action secondary{Action::unbound}; // diagonal schedule must be frozen
     bool operator==(const Slot&) const = default;
 };
 struct Policy {
@@ -91,14 +94,26 @@ inline bool valid_policy(const Policy& p) {
         if(!fraction(v)) return false;
     if(!finite(p.tail_margin_ms)||p.tail_margin_ms<0||p.min_delta>1) return false;
     std::set<unsigned> ids;
-    std::map<std::pair<CueKind,Action>,unsigned> counts;
+    std::map<std::pair<CueKind,Action>,unsigned> counts, shot_counts;
+    unsigned diag_left=0,diag_right=0,diag_forward=0,diag_backward=0;
     std::array<unsigned,3> quota{};
     bool shot=false;
     for(auto s:p.slots) {
         if(!s.id || !ids.insert(s.id).second || s.direction==Action::unbound) return false;
+        if(s.kind==CueKind::diagonal) {
+            bool lateral=s.direction==Action::left||s.direction==Action::right;
+            bool secondary_lateral=s.secondary==Action::left||s.secondary==Action::right;
+            if(s.secondary==Action::unbound||lateral==secondary_lateral) return false;
+        } else if(s.secondary!=Action::unbound) return false;
         if(reversal(s.kind)) ++quota[0]; else if(peek(s.kind)) ++quota[1];
         else if(ws(s.kind)) ++quota[2]; else return false;
-        ++counts[{s.kind,s.direction}]; shot|=s.expects_shot;
+        if(s.kind==CueKind::diagonal) {
+            diag_left+=s.secondary==Action::left; diag_right+=s.secondary==Action::right;
+            diag_forward+=s.secondary==Action::forward; diag_backward+=s.secondary==Action::backward;
+        }
+        ++counts[{s.kind,s.direction}];
+        if(s.expects_shot) ++shot_counts[{s.kind,s.direction}];
+        shot|=s.expects_shot;
     }
     for(auto [key,n]:counts) {
         auto [kind,d]=key;
@@ -111,9 +126,9 @@ inline bool valid_policy(const Policy& p) {
             default: return false;
         }
         auto it=counts.find({kind,opposite});
-        if(it==counts.end()||it->second!=n) return false;
+        if(it==counts.end()||it->second!=n||shot_counts[key]!=shot_counts[{kind,opposite}]) return false;
     }
-    return shot && quota[0]>=12 && quota[1]>=6 && quota[2]>=4 &&
+    return shot && diag_left==diag_right && diag_forward==diag_backward && quota[0]>=12 && quota[1]>=6 && quota[2]>=4 &&
         counts.contains({CueKind::reversal,Action::left}) &&
         counts.contains({CueKind::micro_peek,Action::left}) &&
         counts.contains({CueKind::wide_peek,Action::left}) &&
@@ -168,12 +183,28 @@ inline Summary score(const Block& b,const Policy& p) {
     std::set<std::uint64_t> cue_ids;
     std::map<std::pair<CueKind,Action>,Group> groups;
     std::vector<double> latencies;
+    unsigned control_attempts=0, control_failures=0;
     for(const auto& a:b.attempts) {
         if(a.warmup) continue;
+        if(!a.cue_id||!cue_ids.insert(a.cue_id).second) return {};
+        if(a.slot==0) { // Agent 04 rest/travel controls: no quota credit
+            ++out.attempts; ++control_attempts;
+            bool accident=a.accidental_press||a.accidental_release||a.invalid==InvalidReason::accidental_input;
+            bool overlap=a.overlap||a.invalid==InvalidReason::overlap;
+            out.accidental+=accident; out.overlaps+=overlap;
+            out.missing+=a.invalid==InvalidReason::missing_data;
+            out.missed+=a.invalid==InvalidReason::missed_cue;
+            if(!a.valid||a.invalid!=InvalidReason::none||accident||overlap||a.shot_time||a.expects_shot) {
+                ++out.rejected; ++control_failures;
+            }
+            continue;
+        }
         auto it=slots.find(a.slot);
-        if(it==slots.end()||!a.cue_id||!cue_ids.insert(a.cue_id).second||
+        if(it==slots.end()||
            completed.contains(a.slot)||a.expects_shot!=it->second.expects_shot) return {};
-        auto s=it->second; auto& g=groups[{s.kind,s.direction}];
+        auto s=it->second;
+        if(a.direction!=s.direction||a.kind!=s.kind||a.secondary!=s.secondary) return {};
+        auto& g=groups[{s.kind,s.direction}];
         ++out.attempts; ++g.attempts;
         bool accident=a.accidental_press||a.accidental_release||a.invalid==InvalidReason::accidental_input;
         bool overlap=a.overlap||a.invalid==InvalidReason::overlap;
@@ -226,6 +257,9 @@ inline Summary score(const Block& b,const Policy& p) {
         add(4,double(g.valid)/g.attempts);
         if(peek(key.first)) add(5,g.peek_sum/g.valid);
     }
+    if(control_attempts) {
+        out.components[4]+=1.-double(control_failures)/control_attempts; ++n[4];
+    }
     for(unsigned i=0;i<6;++i) {
         if(!n[i]) return out;
         out.components[i]/=n[i];
@@ -235,7 +269,8 @@ inline Summary score(const Block& b,const Policy& p) {
     out.median_ms=median(latencies); out.mad_ms=mad(latencies); out.p90_ms=quantile(latencies,.9);
     out.complete=true;
     out.reliable=out.failure_rate<=p.max_failure&&out.missing_rate<=p.max_missing&&
-        out.accidental_rate<=p.max_accidental;
+        out.accidental_rate<=p.max_accidental&&
+        (!control_attempts||double(control_failures)/control_attempts<=p.max_failure);
     for(const auto& [key,rate]:out.directional_failure) {
         (void)key; out.reliable &= rate<=p.max_failure;
     }
