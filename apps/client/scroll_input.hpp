@@ -4,6 +4,16 @@
 
 namespace aimval {
 
+// The keybind editor and the VALORANT import store the wheel as these codes.
+inline constexpr unsigned wheel_up_key = 255;
+inline constexpr unsigned wheel_down_key = 256;
+
+// The key a wheel notch presses, or 0 when the wheel did not move.
+inline unsigned wheel_key(int wheel)
+{
+    return wheel > 0 ? wheel_up_key : wheel < 0 ? wheel_down_key : 0;
+}
+
 struct ScrollAction {
     bool jump{};
     // +1 cycles to the next slot (wheel down), -1 to the previous one, 0 none.
