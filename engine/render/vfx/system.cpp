@@ -66,6 +66,8 @@ struct Constants {
     glm::vec4 mote_offset;
     glm::vec4 ramp_control;
     glm::vec4 post_mask; // xyz: 1 multiplies that layer into alpha after the LUT; w: vertex RGB
+    glm::vec4 layer_channel; // per-layer texture channel selector (0 r, 1 g, 2 b, 3 a)
+    glm::vec4 ramp_range;    // x LUT_Min, y LUT_Max
 };
 
 struct PostConstants {
@@ -752,6 +754,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                          effect.color.gradient_offset, effect.color.gradient_v};
         cb.color_extra = {effect.color.saturation, effect.color.saturation_multiplier,
                           effect.color.ramp_floor ? 1.f : 0.f, effect.vertex_color ? 1.f : 0.f};
+        cb.ramp_range = {effect.color.ramp_range.x, effect.color.ramp_range.y, 0.f, 0.f};
         // The camera sits at the view origin looking down -Z.
         const auto to_bone = glm::inverse(glm::mat3(world));
         cb.camera = {glm::normalize(to_bone * glm::vec3{0, 0, -1}), effect.color.glow_intensity};
@@ -768,6 +771,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             cb.layer_op[static_cast<int>(i)] = layer.multiply ? 1.f : 0.f;
             cb.layer_flags[static_cast<int>(i)] = layer.center ? 1.f : 0.f;
             cb.layer_srgb[static_cast<int>(i)] = layer.srgb ? 1.f : 0.f;
+            cb.layer_channel[static_cast<int>(i)] = static_cast<float>(layer.channel);
             cb.layer_polar[static_cast<int>(i)] = layer.polar ? 1.f : 0.f;
             cb.layer_clamp[static_cast<int>(i)] = layer.clip ? 2.f : layer.clamp ? 1.f : 0.f;
             cb.layer_bias[static_cast<int>(i)] = layer.bias;

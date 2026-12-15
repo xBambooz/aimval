@@ -71,6 +71,10 @@ ColorSpec color(const json& spec, std::string_view chroma)
     result.saturation = read(value, "saturation", 0.f);
     result.saturation_multiplier = read(value, "saturationMultiplier", 1.f);
     result.ramp_floor = read(value, "rampFloor", true);
+    if (value.contains("rampRange")) {
+        const auto range = value.at("rampRange").get<std::array<float, 2>>();
+        result.ramp_range = {range[0], range[1]};
+    }
     result.ramp_layer = read(value, "rampLayer", -1);
     result.ramp_along_mesh = read(value, "rampAlongMesh", false);
     result.ramp_age_scroll = read(value, "rampAgeScroll", 0.f);
@@ -106,6 +110,18 @@ Layer layer(const json& spec)
     result.clip = read(spec, "clip", false);
     result.center = read(spec, "center", true);
     result.srgb = read(spec, "srgb", false);
+    const auto channel = read(spec, "channel", std::string("r"));
+    if (channel == "r") {
+        result.channel = 0;
+    } else if (channel == "g") {
+        result.channel = 1;
+    } else if (channel == "b") {
+        result.channel = 2;
+    } else if (channel == "a") {
+        result.channel = 3;
+    } else {
+        throw std::runtime_error("VFX layer channel must be r, g, b or a");
+    }
     result.polar = read(spec, "polar", false);
     result.wave_x = vec3(spec, "waveX", {0, 0, 0});
     result.wave_y = vec3(spec, "waveY", {0, 0, 0});

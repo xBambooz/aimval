@@ -62,6 +62,9 @@ struct ColorSpec {
     // Subtract the ramp's left-edge color so the transparent tail carries no color. Riot's godray
     // material samples the ramp directly, which is what `ramp_floor: false` asks for.
     bool ramp_floor{true};
+    // LUT input remap: u = saturate(lerp(min, max, pow(brightness, exponent))), matching UE's
+    // LUT_Min / LUT_Max color ramp parameters. [0, 1] preserves the plain ramp lookup.
+    glm::vec2 ramp_range{0, 1};
     int ramp_layer{-1}; // Independent brightness texture, excluded from opacity.
     bool ramp_along_mesh{};
     float ramp_age_scroll{};
@@ -84,6 +87,7 @@ struct Layer {
     bool clip{false};   // zero outside [0, 1], like Blender Image Texture CLIP addressing
     bool center{true};  // scale about (0.5, 0.5); false is VALORANT's Scale Center = false
     bool srgb{false};   // linearize the sample, like a Texture2D whose SRGB is true in Unreal
+    int channel{0};     // sample channel: 0 r, 1 g, 2 b, 3 a
     bool polar{false};  // convert UVs with Unreal's UVPolar before layer_uv
     glm::vec3 wave_x{0};  // period, speed, amplitude for UV.x sine distortion
     glm::vec3 wave_y{0};  // period, speed, amplitude for UV.y sine distortion

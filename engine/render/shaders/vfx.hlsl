@@ -35,6 +35,8 @@ cbuffer Effect : register(b0) {
     float4 mote_offset;  // sine, cosine and rise (local centimeters)
     float4 ramp_control; // brightness layer (one-based), mesh V, age scroll, wrap brightness
     float4 post_mask;    // xyz: 1 multiplies that layer into alpha after the LUT, w: vertex RGB
+    float4 layer_channel; // per-layer texture channel selector (0 r, 1 g, 2 b, 3 a)
+    float4 ramp_range;    // x LUT_Min, y LUT_Max
 };
 Texture2D layer0 : register(t0);
 Texture2D layer1 : register(t1);
@@ -155,21 +157,32 @@ float2 polar_uv(float2 uv) {
     return float2(frac(atan2(d.y, d.x) / 6.28318531), length(d));
 }
 
+float pick_channel(float4 value, float channel) {
+    int c = (int)channel;
+    return c <= 0 ? value.r : c == 1 ? value.g : c == 2 ? value.b : value.a;
+}
+
 float mask(int i, float2 uv, float2 ddx_uv, float2 ddy_uv, bool use_grad) {
     float2 p = layer_uv(uv, i);
     float a = 0;
     float b = 0;
+    const float channel = layer_channel[i];
     if (use_grad) {
-        a = i == 0 ? layer0.SampleGrad(wrap, p, ddx_uv, ddy_uv).r
-          : i == 1 ? layer1.SampleGrad(wrap, p, ddx_uv, ddy_uv).r
-                   : layer2.SampleGrad(wrap, p, ddx_uv, ddy_uv).r;
-        b = i == 0 ? layer0.SampleGrad(clamped, p, ddx_uv, ddy_uv).r
-          : i == 1 ? layer1.SampleGrad(clamped, p, ddx_uv, ddy_uv).r
-                   : layer2.SampleGrad(clamped, p, ddx_uv, ddy_uv).r;
+        float4 sa = i == 0 ? layer0.SampleGrad(wrap, p, ddx_uv, ddy_uv)
+                   : i == 1 ? layer1.SampleGrad(wrap, p, ddx_uv, ddy_uv)
+                            : layer2.SampleGrad(wrap, p, ddx_uv, ddy_uv);
+        float4 sb = i == 0 ? layer0.SampleGrad(clamped, p, ddx_uv, ddy_uv)
+                   : i == 1 ? layer1.SampleGrad(clamped, p, ddx_uv, ddy_uv)
+                            : layer2.SampleGrad(clamped, p, ddx_uv, ddy_uv);
+        a = pick_channel(sa, channel);
+        b = pick_channel(sb, channel);
     } else {
-        a = i == 0 ? layer0.Sample(wrap, p).r : i == 1 ? layer1.Sample(wrap, p).r : layer2.Sample(wrap, p).r;
-        b = i == 0 ? layer0.Sample(clamped, p).r : i == 1 ? layer1.Sample(clamped, p).r
-            : layer2.Sample(clamped, p).r;
+        float4 sa = i == 0 ? layer0.Sample(wrap, p) : i == 1 ? layer1.Sample(wrap, p)
+                                                             : layer2.Sample(wrap, p);
+        float4 sb = i == 0 ? layer0.Sample(clamped, p) : i == 1 ? layer1.Sample(clamped, p)
+                                                                 : layer2.Sample(clamped, p);
+        a = pick_channel(sa, channel);
+        b = pick_channel(sb, channel);
     }
     float clamp_mode = layer_clamp[i];
     float value = lerp(a, b, saturate(clamp_mode));
@@ -324,7 +337,8 @@ float4 ps_main(Pixel i) : SV_Target {
                 brightness = frac(brightness + ramp_control.z);
             }
         }
-        float3 ramp_color = ramp.Sample(clamped, float2(pow(brightness, color_info.x), .5)).rgb;
+        float ramp_u = saturate(lerp(ramp_range.x, ramp_range.y, pow(brightness, color_info.x)));
+        float3 ramp_color = ramp.Sample(clamped, float2(ramp_u, .5)).rgb;
         if (color_extra.z > .5) {
             // The ramp images keep a dark but nonzero left edge. Subtract it so the transparent
             // tail adds no color and the LUT floor is zero.

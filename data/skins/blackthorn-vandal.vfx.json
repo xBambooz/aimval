@@ -1,0 +1,4192 @@
+{
+  "skin": "blackthorn-vandal",
+  "muzzleFlash": "skin",
+  "idleBones": [],
+  "bloom": {
+    "threshold": 1,
+    "strength": 0.5,
+    "smoothness": 0.1,
+    "size": 0.5
+  },
+  "levels": {
+    "base": [],
+    "vfx": [
+      "idle-wisp-leftmost",
+      "idle-wisp-left",
+      "idle-wisp-middle",
+      "idle-wisp-right",
+      "idle-gunmask",
+      "idle-core-glow",
+      "equip-vines-a",
+      "equip-vines-b",
+      "equip-vines-c",
+      "equip-vines-d",
+      "equip-start-wisp-a",
+      "equip-start-wisp-b",
+      "equip-start-wisp-c",
+      "equip-petals-trail",
+      "equip-petals-linger-a",
+      "equip-petals-linger-b",
+      "equip-petals-linger-c",
+      "fire-core-muzzle",
+      "fire-hline",
+      "fire-sline-upper",
+      "fire-sline-lower",
+      "fire-flare",
+      "inspect-smoke",
+      "inspect-wisp-a",
+      "inspect-wisp-b",
+      "inspect-wisp-c",
+      "inspect-wisp-d",
+      "inspect-wisp-e",
+      "inspect-petals-a",
+      "inspect-petals-b",
+      "inspect-petals-c",
+      "inspect-petals-d",
+      "inspect-petals-e",
+      "reload-vine-a",
+      "reload-vine-b",
+      "reload-vine-c",
+      "reload-vine-d",
+      "reload-wisp-a",
+      "reload-wisp-b",
+      "reload-wisp-c",
+      "reload-petals",
+      "reload-debris",
+      "ads-reticle",
+      "ads-reticle-glow"
+    ]
+  },
+  "effects": {
+    "idle-wisp-leftmost": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_Idle_LeftRibbon1_SM",
+      "location": [
+        -0.5,
+        0,
+        -0.5
+      ],
+      "rotation": [
+        0,
+        0,
+        -90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "idle"
+      ],
+      "alpha": 0.95,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-grad-orm.png",
+          "channel": "r",
+          "scroll": [
+            -0.02,
+            0
+          ]
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-spiky2-orm.png",
+          "channel": "r",
+          "scale": [
+            0.3,
+            1
+          ],
+          "scroll": [
+            0,
+            0.03
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            0.4
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.8,
+            1.8,
+            1.8
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            0.4
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.8,
+            1.8,
+            1.8
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            0.4
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.8,
+            1.8,
+            1.8
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            0.4
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.8,
+            1.8,
+            1.8
+          ]
+        }
+      },
+      "exponent": 0.8
+    },
+    "idle-wisp-left": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_Idle_LeftRibbon_SM",
+      "location": [
+        0,
+        -0.6,
+        -0.2
+      ],
+      "rotation": [
+        0,
+        0,
+        -90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "idle"
+      ],
+      "alpha": 0.95,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-falloff-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-spiky-orm.png",
+          "channel": "r",
+          "scale": [
+            0.4,
+            0.6
+          ],
+          "scroll": [
+            -0.03,
+            0
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        }
+      },
+      "exponent": 0.8
+    },
+    "idle-wisp-middle": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_Idle_MiddleRibbon_SM",
+      "location": [
+        -2.5,
+        -1,
+        -1
+      ],
+      "rotation": [
+        0,
+        0,
+        -90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "idle"
+      ],
+      "alpha": 0.95,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-falloff-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-spiky-orm.png",
+          "channel": "r",
+          "scale": [
+            0.4,
+            0.8
+          ],
+          "scroll": [
+            -0.03,
+            0
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.15,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.15,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.15,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.15,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        }
+      },
+      "exponent": 0.8
+    },
+    "idle-wisp-right": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_Idle_RightRibbon_SM",
+      "location": [
+        0,
+        0,
+        -2.2
+      ],
+      "rotation": [
+        0,
+        0,
+        -90
+      ],
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "idle"
+      ],
+      "alpha": 0.95,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-falloff-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-ribbon-spiky-orm.png",
+          "channel": "r",
+          "scale": [
+            0.4,
+            0.6
+          ],
+          "scroll": [
+            -0.03,
+            0
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            0.38
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.9,
+            1.9,
+            1.9
+          ]
+        }
+      },
+      "exponent": 0.8
+    },
+    "idle-gunmask": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Idle_GunMeshGlow_SM",
+      "rotation": [
+        0,
+        0,
+        -90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "idle"
+      ],
+      "alpha": 1,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-gun-glow-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "idle-core-glow": {
+      "type": "sprite",
+      "bone": "Root",
+      "location": [
+        11,
+        1,
+        11
+      ],
+      "extent": [
+        8,
+        8
+      ],
+      "on": [
+        "idle"
+      ],
+      "alpha": 0.4,
+      "additive": true,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-glow-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.5,
+            2.5,
+            2.5
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.5,
+            2.5,
+            2.5
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.5,
+            2.5,
+            2.5
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            0.5
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.5,
+            2.5,
+            2.5
+          ]
+        }
+      }
+    },
+    "equip-vines-a": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_VinesA_SM",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0.1,
+      "lifetime": 1.2,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.72,
+          1.2
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "equip-vines-b": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_VinesB_SM",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0,
+      "lifetime": 1.5,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.8999999999999999,
+          1.5
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "equip-vines-c": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_VinesC_SM",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0,
+      "lifetime": 1.7,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          1.02,
+          1.7
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "equip-vines-d": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_VinesD_SM",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0.25,
+      "lifetime": 1.5,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.8999999999999999,
+          1.5
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "equip-start-wisp-a": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_StartWisp1_SM",
+      "location": [
+        2,
+        -2,
+        8
+      ],
+      "rotation": [
+        79.2,
+        90,
+        -36
+      ],
+      "size": [
+        0.3,
+        0.3,
+        1
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0,
+      "lifetime": 1.5,
+      "alpha": 0.95,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.8250000000000001,
+          1.5
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "equip-start-wisp-b": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_StartWisp1_SM",
+      "location": [
+        -5,
+        -2,
+        15
+      ],
+      "rotation": [
+        -79.2,
+        90,
+        0
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0,
+      "lifetime": 1,
+      "alpha": 0.7,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.55,
+          1
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "equip-start-wisp-c": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_StartWisp1_SM",
+      "location": [
+        5,
+        2,
+        12
+      ],
+      "rotation": [
+        90,
+        90,
+        3.6
+      ],
+      "size": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "on": [
+        "equip"
+      ],
+      "delay": 0,
+      "lifetime": 1,
+      "alpha": 0.7,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.55,
+          1
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.06
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "equip-petals-trail": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "Root",
+      "location": [
+        18,
+        4,
+        10
+      ],
+      "delay": 0.2,
+      "lifetime": 1,
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "equip"
+      ]
+    },
+    "equip-petals-linger-a": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        20,
+        20,
+        -8
+      ],
+      "delay": 0.5,
+      "lifetime": 0.8,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "equip"
+      ],
+      "arms": true
+    },
+    "equip-petals-linger-b": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        40,
+        18,
+        -3
+      ],
+      "delay": 0.8,
+      "lifetime": 0.7,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "equip"
+      ],
+      "arms": true
+    },
+    "equip-petals-linger-c": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        70,
+        12,
+        -5
+      ],
+      "delay": 1,
+      "lifetime": 0.6,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "equip"
+      ],
+      "arms": true
+    },
+    "fire-core-muzzle": {
+      "type": "sprite",
+      "bone": "Muzzle",
+      "location": [
+        0,
+        0.5,
+        0
+      ],
+      "axis": "x",
+      "extent": [
+        8,
+        8
+      ],
+      "pivot": 0.5,
+      "on": [
+        "fire"
+      ],
+      "lifetime": 0.06,
+      "fadeWithLife": false,
+      "alpha": 1,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-core-muzzle-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-core-muzzle-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            1,
+            0
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.4,
+            2.4,
+            2.4
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            1,
+            0
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.4,
+            2.4,
+            2.4
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            1,
+            0
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.4,
+            2.4,
+            2.4
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            1,
+            0
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.4,
+            2.4,
+            2.4
+          ],
+          "rampLayer": 0
+        }
+      }
+    },
+    "fire-hline": {
+      "type": "sprite",
+      "bone": "Muzzle",
+      "location": [
+        -1,
+        0,
+        -0.4
+      ],
+      "axis": "x",
+      "extent": [
+        17,
+        11
+      ],
+      "pivot": 0.5,
+      "on": [
+        "fire"
+      ],
+      "lifetime": 0.05,
+      "fadeWithLife": false,
+      "alpha": 1,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-hline-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.4,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.4,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.4,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.4,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        }
+      }
+    },
+    "fire-sline-upper": {
+      "type": "sprite",
+      "bone": "Muzzle",
+      "location": [
+        -1,
+        0,
+        0.9
+      ],
+      "axis": "x",
+      "extent": [
+        9,
+        7
+      ],
+      "pivot": 0.5,
+      "on": [
+        "fire"
+      ],
+      "lifetime": 0.05,
+      "fadeWithLife": false,
+      "alpha": 1,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-sline-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        }
+      }
+    },
+    "fire-sline-lower": {
+      "type": "sprite",
+      "bone": "Muzzle",
+      "location": [
+        -1,
+        0,
+        -1.9
+      ],
+      "axis": "x",
+      "extent": [
+        9,
+        7
+      ],
+      "pivot": 0.5,
+      "on": [
+        "fire"
+      ],
+      "lifetime": 0.05,
+      "fadeWithLife": false,
+      "alpha": 1,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-sline-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        }
+      }
+    },
+    "fire-flare": {
+      "type": "sprite",
+      "bone": "Muzzle",
+      "location": [
+        -1,
+        0,
+        -0.4
+      ],
+      "axis": "x",
+      "extent": [
+        3,
+        12
+      ],
+      "pivot": 0.5,
+      "on": [
+        "fire"
+      ],
+      "lifetime": 0.06,
+      "fadeWithLife": false,
+      "alpha": 0.75,
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-flare-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            -0.2,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            -0.2,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            -0.2,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            -0.2,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "inspect-smoke": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Inspect_GunBody_3_SM",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        -90,
+        0,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "lifetime": 4.2,
+      "delay": 0,
+      "alpha": 0.85,
+      "fade": {
+        "in": [
+          0.2,
+          0.75
+        ],
+        "out": [
+          3.25,
+          3.7
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-insp-smoke-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.04,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-insp-lut-standard.png",
+          "rampRange": [
+            0,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-insp-lut-gold.png",
+          "rampRange": [
+            0,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-insp-lut-blue.png",
+          "rampRange": [
+            0,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-insp-lut-purple.png",
+          "rampRange": [
+            0,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "inspect-wisp-a": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Insp_Ribbon1_SM",
+      "location": [
+        -4,
+        -2,
+        18
+      ],
+      "rotation": [
+        -90,
+        -104.4,
+        0
+      ],
+      "size": [
+        2,
+        1.5,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "delay": 0.3,
+      "lifetime": 1.8,
+      "alpha": 0.9,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.9900000000000001,
+          1.8
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "inspect-wisp-b": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Insp_Ribbon2_SM",
+      "location": [
+        25,
+        6,
+        8
+      ],
+      "rotation": [
+        97.2,
+        97.2,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "delay": 0.4,
+      "lifetime": 2,
+      "alpha": 0.9,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          1.1,
+          2
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "inspect-wisp-c": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_Ribbon3_SM",
+      "location": [
+        40,
+        -15,
+        5
+      ],
+      "rotation": [
+        90,
+        -97.2,
+        0
+      ],
+      "size": [
+        1,
+        1.3,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "delay": 0,
+      "lifetime": 2.5,
+      "alpha": 0.5,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          1.375,
+          2.5
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "inspect-wisp-d": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_Ribbon3_SM",
+      "location": [
+        25,
+        9.4,
+        8
+      ],
+      "rotation": [
+        97.2,
+        97.2,
+        0
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "delay": 0.47,
+      "lifetime": 1.9,
+      "alpha": 0.9,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          1.045,
+          1.9
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.16
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "inspect-wisp-e": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Insp_Ribbon1_SM",
+      "location": [
+        15,
+        9,
+        11
+      ],
+      "rotation": [
+        -97.2,
+        -93.6,
+        0
+      ],
+      "size": [
+        1.5,
+        1,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "delay": 2.3,
+      "lifetime": 0.5,
+      "alpha": 0.7,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.275,
+          0.5
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "inspect-petals-a": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        20,
+        19,
+        -12
+      ],
+      "delay": 0.2,
+      "lifetime": 1,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "inspect"
+      ],
+      "arms": true
+    },
+    "inspect-petals-b": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        30,
+        10,
+        -5
+      ],
+      "delay": 0.4,
+      "lifetime": 1,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "inspect"
+      ],
+      "arms": true
+    },
+    "inspect-petals-c": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        30,
+        3,
+        -8
+      ],
+      "delay": 0.4,
+      "lifetime": 1.5,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "inspect"
+      ],
+      "arms": true
+    },
+    "inspect-petals-d": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        50,
+        -30,
+        2
+      ],
+      "delay": 0.6,
+      "lifetime": 2,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "inspect"
+      ],
+      "arms": true
+    },
+    "inspect-petals-e": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        30,
+        -12,
+        3
+      ],
+      "delay": 2,
+      "lifetime": 1.5,
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "inspect"
+      ],
+      "arms": true
+    },
+    "reload-vine-a": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Reload_MagVine6_SM",
+      "location": [
+        -3,
+        -3,
+        0
+      ],
+      "rotation": [
+        176.4,
+        -172.8,
+        90
+      ],
+      "size": [
+        0.92,
+        0.92,
+        0.92
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 0.2,
+      "lifetime": 1,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.6,
+          1
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "reload-vine-b": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Reload_MagVine5_SM",
+      "location": [
+        -1,
+        0,
+        -5
+      ],
+      "rotation": [
+        180,
+        -180,
+        90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 0.35,
+      "lifetime": 1,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.6,
+          1
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "reload-vine-c": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Reload_MagVine2_SM",
+      "location": [
+        27.5,
+        1.5,
+        -8
+      ],
+      "rotation": [
+        180,
+        -172.8,
+        90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 1.35,
+      "lifetime": 0.4,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.24,
+          0.4
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "reload-vine-d": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Reload_MagVine3_SM",
+      "location": [
+        27.5,
+        1.5,
+        -8
+      ],
+      "rotation": [
+        180,
+        -180,
+        90
+      ],
+      "size": [
+        1,
+        1,
+        1
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 1.45,
+      "lifetime": 0.6,
+      "alpha": 1.1,
+      "fade": {
+        "in": [
+          0,
+          0.12
+        ],
+        "out": [
+          0.36,
+          0.6
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-reveal-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.05,
+            0.02
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.1,
+            1.2
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2.2,
+            2.2,
+            2.2
+          ]
+        }
+      }
+    },
+    "reload-wisp-a": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Reload_MagScatter_SM",
+      "location": [
+        27,
+        6,
+        7
+      ],
+      "rotation": [
+        72,
+        -18,
+        0
+      ],
+      "size": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 0.9,
+      "lifetime": 0.9,
+      "alpha": 0.9,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.49500000000000005,
+          0.9
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.6
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.6
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.6
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.6
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "reload-wisp-b": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_Ribbon5_SM",
+      "location": [
+        21,
+        0,
+        7
+      ],
+      "rotation": [
+        115.2,
+        0,
+        0
+      ],
+      "size": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 0.88,
+      "lifetime": 0.7,
+      "alpha": 0.9,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.385,
+          0.7
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "reload-wisp-c": {
+      "type": "mesh",
+      "bone": "Root",
+      "mesh": "Rose_AK_Equip_Ribbon5_SM",
+      "location": [
+        24,
+        0,
+        3.4
+      ],
+      "rotation": [
+        115.2,
+        0,
+        90
+      ],
+      "size": [
+        0.5,
+        0.2,
+        0.25
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 0.98,
+      "lifetime": 0.7,
+      "alpha": 0.9,
+      "fade": {
+        "in": [
+          0,
+          0.08
+        ],
+        "out": [
+          0.385,
+          0.7
+        ]
+      },
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-equip-ribbon-orm.png",
+          "channel": "r",
+          "scroll": [
+            0.2,
+            0.05
+          ]
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0,
+            0.12
+          ],
+          "rampFloor": false,
+          "rgb": [
+            3,
+            3,
+            3
+          ]
+        }
+      }
+    },
+    "reload-petals": {
+      "type": "mesh",
+      "mesh": "Rose_AK_MFlash_Petals_SM",
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "r"
+        },
+        {
+          "texture": "blackthorn-vandal-vfx-petals-orm.png",
+          "channel": "g",
+          "afterLut": true
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.2,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ],
+          "rampLayer": 0
+        }
+      },
+      "alpha": 1,
+      "bone": "VFX_Camera",
+      "location": [
+        40,
+        18,
+        -7
+      ],
+      "delay": 1.3,
+      "lifetime": 1.2,
+      "size": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "on": [
+        "reload"
+      ],
+      "arms": true
+    },
+    "reload-debris": {
+      "type": "sprite",
+      "bone": "Root",
+      "location": [
+        30,
+        0,
+        -20
+      ],
+      "extent": [
+        2.5,
+        2.5
+      ],
+      "on": [
+        "reload"
+      ],
+      "delay": 0.75,
+      "lifetime": 1,
+      "alpha": 0.7,
+      "flipbook": [
+        4,
+        4
+      ],
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-debris-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-lut-standard.png",
+          "rampRange": [
+            0.8,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.5,
+            1.5,
+            1.5
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-lut-gold.png",
+          "rampRange": [
+            0.8,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.5,
+            1.5,
+            1.5
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-lut-blue.png",
+          "rampRange": [
+            0.8,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.5,
+            1.5,
+            1.5
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-lut-purple.png",
+          "rampRange": [
+            0.8,
+            1
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1.5,
+            1.5,
+            1.5
+          ]
+        }
+      }
+    },
+    "ads-reticle": {
+      "type": "sprite",
+      "bone": "Reflex",
+      "location": [
+        0,
+        0,
+        1.1
+      ],
+      "extent": [
+        4.6,
+        4.6
+      ],
+      "on": [
+        "ads"
+      ],
+      "alpha": 1,
+      "scaleCurve": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0.86
+        ]
+      ],
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-reticle-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-standard.png",
+          "rampRange": [
+            0.8,
+            0.8
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-gold.png",
+          "rampRange": [
+            0.8,
+            0.8
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-blue.png",
+          "rampRange": [
+            0.8,
+            0.8
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-purple.png",
+          "rampRange": [
+            0.8,
+            0.8
+          ],
+          "rampFloor": false,
+          "rgb": [
+            2,
+            2,
+            2
+          ]
+        }
+      }
+    },
+    "ads-reticle-glow": {
+      "type": "sprite",
+      "bone": "Reflex",
+      "location": [
+        0,
+        0,
+        1.1
+      ],
+      "extent": [
+        5.4,
+        5.4
+      ],
+      "on": [
+        "ads"
+      ],
+      "alpha": 0.55,
+      "additive": true,
+      "scaleCurve": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0.86
+        ]
+      ],
+      "layers": [
+        {
+          "texture": "blackthorn-vandal-vfx-reticle-glow-orm.png",
+          "channel": "r"
+        }
+      ],
+      "color": {
+        "standard": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-standard.png",
+          "rampRange": [
+            0.7,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1,
+            1,
+            1
+          ]
+        },
+        "gold": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-gold.png",
+          "rampRange": [
+            0.7,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1,
+            1,
+            1
+          ]
+        },
+        "blue": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-blue.png",
+          "rampRange": [
+            0.7,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1,
+            1,
+            1
+          ]
+        },
+        "purple": {
+          "lut": "blackthorn-vandal-vfx-ads-lut-purple.png",
+          "rampRange": [
+            0.7,
+            0.7
+          ],
+          "rampFloor": false,
+          "rgb": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  }
+}

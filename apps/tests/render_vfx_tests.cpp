@@ -925,3 +925,49 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
     CHECK(tinted.r > .1f);
     CHECK(tinted.g < tinted.r * .6f);
 }
+
+TEST_CASE("vfx layer channel and ramp range parse and validate")
+{
+    auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam"] },
+      "effects": {
+        "beam": { "type": "sprite", "bone": "Root", "on": ["idle"],
+                  "layers": [ { "texture": "a.png", "channel": "g" },
+                              { "texture": "b.png", "channel": "a", "afterLut": true } ],
+                  "color": { "rgb": [1, 1, 1], "lut": "ramp.png", "rampRange": [0.2, 1.0] } }
+      } })");
+    const auto parsed = av::vfx::parse_descriptor(document, "standard");
+    REQUIRE(parsed.effects.size() == 1);
+    const auto& effect = parsed.effects[0];
+    REQUIRE(effect.layers.size() == 2);
+    CHECK(effect.layers[0].channel == 1);
+    CHECK(effect.layers[1].channel == 3);
+    CHECK(effect.color.ramp_range.x == doctest::Approx(0.2f));
+    CHECK(effect.color.ramp_range.y == doctest::Approx(1.0f));
+
+    // Defaults keep every existing descriptor on the red channel and full [0, 1] ramp.
+    auto stock = sample();
+    const auto plain = av::vfx::parse_descriptor(stock, "standard");
+    for (const auto& e : plain.effects) {
+        CHECK(e.color.ramp_range == glm::vec2{0, 1});
+        for (const auto& l : e.layers) {
+            CHECK(l.channel == 0);
+        }
+    }
+    document["effects"]["beam"]["layers"][0]["channel"] = "x";
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("Blackthorn Vandal descriptor parses for all four chromas")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto registry = av::read_json(root / "data/skins/registry.json");
+    const auto skinEntry = av::vfx::find_skin(registry, "blackthorn-vandal-standard");
+    REQUIRE(skinEntry.has_value());
+    CHECK(skinEntry->family == "blackthorn-vandal");
+    const auto document = av::read_json(root / skinEntry->vfx);
+    for (const auto chroma : {"standard", "gold", "blue", "purple"}) {
+        const auto descriptor = av::vfx::parse_descriptor(document, chroma);
+        CHECK(descriptor.skin == "blackthorn-vandal");
+    }
+}

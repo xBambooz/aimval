@@ -214,6 +214,83 @@
       }
     },
     {
+      "family": "blackthorn-vandal",
+      "weapon": "vandal",
+      "name": "Blackthorn Vandal",
+      "media": "blackthorn-vandal",
+      "vfx": "data/skins/blackthorn-vandal.vfx.json",
+      "audio": {
+        "fire": "fire",
+        "fireVariants": 5,
+        "fireGain": 0.8,
+        "killExtension": ".mp3",
+        "killGain": 0.65,
+        "actions": {
+          "equip": [
+            {"at": 26, "gain": 0.5, "clips": ["reload-move-a1.wav", "reload-move-a2.wav", "reload-move-a3.wav"]},
+            {"at": 50, "gain": 0.5, "clips": ["equip-elem-a1.wav", "equip-elem-a2.wav", "equip-elem-a3.wav"]},
+            {"at": 63, "gain": 0.5, "clips": ["equip-elem-b1.wav", "equip-elem-b2.wav", "equip-elem-b3.wav"]},
+            {"at": 318, "gain": 0.5, "clips": ["reload-bolt-grab1.wav", "reload-bolt-grab2.wav", "reload-bolt-grab3.wav"]},
+            {"at": 403, "gain": 0.5, "clips": ["reload-bolt-back1.wav", "reload-bolt-back2.wav", "reload-bolt-back3.wav"]},
+            {"at": 555, "gain": 0.5, "clips": ["equip-elem-c1.wav", "equip-elem-c2.wav", "equip-elem-c3.wav"]},
+            {"at": 670, "gain": 0.5, "clips": ["reload-bolt-fwd1.wav", "reload-bolt-fwd2.wav", "reload-bolt-fwd3.wav"]},
+            {"at": 997, "gain": 0.5, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]}
+          ],
+          "inspect": [
+            {"at": 39, "gain": 0.5, "clips": ["inspect-move-a1.wav"]},
+            {"at": 52, "gain": 0.5, "clips": ["inspect-elem-a1.wav", "inspect-elem-a2.wav", "inspect-elem-a3.wav"]},
+            {"at": 473, "gain": 0.5, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]},
+            {"at": 762, "gain": 0.5, "clips": ["inspect-elem-b1.wav", "inspect-elem-b2.wav", "inspect-elem-b3.wav"]},
+            {"at": 1636, "gain": 0.5, "clips": ["inspect-move-b1.wav"]},
+            {"at": 2291, "gain": 0.5, "clips": ["inspect-elem-c1.wav", "inspect-elem-c2.wav", "inspect-elem-c3.wav"]},
+            {"at": 3038, "gain": 0.5, "clips": ["inspect-elem-d1.wav", "inspect-elem-d2.wav"]},
+            {"at": 3199, "gain": 0.5, "clips": ["inspect-move-c1.wav"]},
+            {"at": 3488, "gain": 0.5, "clips": ["inspect-move-d1.wav"]}
+          ],
+          "reload": [
+            {"at": 24, "gain": 0.35, "clips": ["reload-elem-a1.wav", "reload-elem-a2.wav", "reload-elem-a3.wav"]},
+            {"at": 33, "gain": 0.35, "clips": ["reload-move-a1.wav", "reload-move-a2.wav", "reload-move-a3.wav"]},
+            {"at": 344, "gain": 0.35, "clips": ["reload-magout1.wav", "reload-magout2.wav", "reload-magout3.wav"]},
+            {"at": 1006, "gain": 0.35, "clips": ["reload-elem-b1.wav", "reload-elem-b2.wav", "reload-elem-b3.wav"]},
+            {"at": 1090, "gain": 0.35, "clips": ["reload-magin-vines1.wav", "reload-magin-vines2.wav", "reload-magin-vines3.wav"]},
+            {"at": 1178, "gain": 0.35, "clips": ["reload-magin-start1.wav", "reload-magin-start2.wav", "reload-magin-start3.wav"]},
+            {"at": 1262, "gain": 0.35, "clips": ["reload-magin-end1.wav", "reload-magin-end2.wav", "reload-magin-end3.wav"]},
+            {"at": 1587, "gain": 0.35, "clips": ["reload-elem-c1.wav", "reload-elem-c2.wav", "reload-elem-c3.wav"]},
+            {"at": 1646, "gain": 0.35, "clips": ["reload-bolt-back1.wav", "reload-bolt-back2.wav", "reload-bolt-back3.wav"]},
+            {"at": 1672, "gain": 0.35, "clips": ["reload-bolt-grab1.wav", "reload-bolt-grab2.wav", "reload-bolt-grab3.wav"]},
+            {"at": 2023, "gain": 0.35, "clips": ["reload-bolt-fwd1.wav", "reload-bolt-fwd2.wav", "reload-bolt-fwd3.wav"]},
+            {"at": 2487, "gain": 0.35, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]}
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "blackthorn-vandal-standard",
+          "label": "Standard",
+          "swatch": "#a9061b",
+          "chroma": "standard"
+        },
+        {
+          "id": "blackthorn-vandal-gold",
+          "label": "Variant 1 Gold",
+          "swatch": "#fe892a",
+          "chroma": "gold"
+        },
+        {
+          "id": "blackthorn-vandal-blue",
+          "label": "Variant 2 Blue",
+          "swatch": "#3cc7a7",
+          "chroma": "blue"
+        },
+        {
+          "id": "blackthorn-vandal-purple",
+          "label": "Variant 3 Purple Shear",
+          "swatch": "#b569fe",
+          "chroma": "purple"
+        }
+      ]
+    },
+    {
       "family": "singularity-sheriff",
       "weapon": "sheriff",
       "name": "Singularity Sheriff",
