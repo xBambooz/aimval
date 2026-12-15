@@ -273,20 +273,44 @@ const assets::Texture* find_image(const assets::Pack& pack, const std::string& n
 
 std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata)
 {
-    if (metadata.is_null() || !metadata.contains("atlases")) {
+    if (!metadata.is_object() || !metadata.contains("atlases") ||
+        !metadata.at("atlases").is_object()) {
         return {};
     }
     const auto& atlases = metadata.at("atlases");
     std::vector<Atlas> result(atlases.size());
+    for (auto& atlas : result) {
+        atlas.fallback_reason = "missing_atlas_metadata";
+    }
     for (const auto& [id, atlas] : atlases.items()) {
-        auto& dest = result.at(std::stoul(id));
-        dest = {find_image(pack, atlas.at("irr").get<std::string>()),
-                find_image(pack, atlas.at("sh").get<std::string>()),
-                atlas.value("K", metadata.at("K").get<float>()),
-                metadata.at("shRange").get<float>(), metadata.at("shL0").get<float>(),
-                metadata.value("encoding", "") == "packed-exponent-alpha-v1"};
-        if (!dest.irradiance || !dest.sh) {
-            throw std::runtime_error("Incomplete lightmap atlas " + id);
+        // Legacy packs use dense decimal atlas IDs. Never remap sparse or malformed IDs.
+        if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos) continue;
+        std::size_t index{};
+        try { index = std::stoul(id); }
+        catch (const std::exception&) { continue; }
+        if (index >= result.size() || std::to_string(index) != id) continue;
+        auto& dest = result[index];
+        try {
+            dest = {find_image(pack, atlas.at("irr").get<std::string>()),
+                    find_image(pack, atlas.at("sh").get<std::string>()),
+                    atlas.contains("K") ? atlas.at("K").get<float>() : metadata.at("K").get<float>(),
+                    metadata.at("shRange").get<float>(),
+                    metadata.at("shL0").get<float>(),
+                    metadata.value("encoding", "") == "packed-exponent-alpha-v1"};
+            if (!dest.irradiance || !dest.sh) {
+                dest.fallback_reason = "missing_atlas_texture";
+            } else if (!std::isfinite(dest.k) || dest.k <= 0 ||
+                       !std::isfinite(dest.range) || dest.range < 0 ||
+                       !std::isfinite(dest.l0) || dest.l0 <= 0) {
+                dest.fallback_reason = "invalid_atlas_coefficients";
+            } else if (dest.irradiance->mips.empty() || dest.sh->mips.empty() ||
+                       !dest.irradiance->mips.front().width || !dest.irradiance->mips.front().height ||
+                       !dest.sh->mips.front().width || !dest.sh->mips.front().height) {
+                dest.fallback_reason = "invalid_atlas_dimensions";
+            }
+        } catch (const json::exception&) {
+            dest = {};
+            dest.fallback_reason = "invalid_atlas_metadata";
         }
     }
     return result;

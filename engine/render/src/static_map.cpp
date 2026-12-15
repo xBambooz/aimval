@@ -740,6 +740,7 @@ struct ProbeAtlas {
     float range{};
     float l0{1.0f};
     bool packed{};
+    const char* fallback_reason{};
     std::vector<unsigned char> irradiance;
     std::vector<unsigned char> sh;
 };
@@ -980,9 +981,16 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     }
     const auto atlases = read_atlases(pack, lightmap);
     for (const auto& atlas : atlases) {
+        ProbeAtlas probe;
+        probe.fallback_reason = atlas.fallback_reason;
+        if (atlas.fallback_reason) {
+            baked_textures.emplace_back();
+            probe_atlases.push_back(std::move(probe));
+            log(LogLevel::warning, std::string("Lightmap atlas fallback: ") + atlas.fallback_reason);
+            continue;
+        }
         baked_textures.push_back({upload(dev, *atlas.irradiance, true),
                                   upload(dev, *atlas.sh, false)});
-        ProbeAtlas probe;
         probe.k = atlas.k;
         probe.range = atlas.range;
         probe.l0 = atlas.l0;
@@ -1036,7 +1044,9 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         if (is_new) {
             const auto source = batch.material < pack.scene.materials.size() ?
                 pack.scene.materials[batch.material] : assets::Material{};
-            const Atlas* atlas = batch.atlas < 0 ? nullptr : &atlases.at(batch.atlas);
+            const Atlas* atlas = batch.atlas >= 0 &&
+                static_cast<std::size_t>(batch.atlas) < atlases.size() &&
+                !atlases[batch.atlas].fallback_reason ? &atlases[batch.atlas] : nullptr;
             std::array<ID3D11ShaderResourceView*, 2> baked{};
             if (atlas) {
                 const auto& views = baked_textures.at(batch.atlas);
@@ -2538,6 +2548,12 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                                 {"triangles", batch.count / 3},
                                 {"behind_triangles", behind},
                                 {"crossing_triangles", crossing}};
+            item["lightmap_atlas"] = batch.atlas;
+            const char* fallback = batch.atlas < 0 ? "unassociated_or_unlit_legacy" :
+                static_cast<std::size_t>(batch.atlas) >= m.probe_atlases.size() ? "atlas_index_out_of_range" :
+                m.probe_atlases[batch.atlas].fallback_reason;
+            item["lightmap_bound"] = fallback == nullptr;
+            item["lightmap_fallback_reason"] = fallback ? nlohmann::json(fallback) : nlohmann::json(nullptr);
             if (attribution && opaque_seen[index]) {
                 const auto& sample = attribution->per_batch[index];
                 item["alpha_tested"] = m.materials[m.material_index(index)].mask;
