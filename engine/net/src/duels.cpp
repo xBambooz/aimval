@@ -794,11 +794,32 @@ private:
         return spheres;
     }
 
+    // Each side spawns on its primary area or one of its extra areas, drawn fresh every round.
+    // A side that moves needs new peek waypoints, which depend on both spawn centres.
+    void pick_spawns()
+    {
+        bool moved = false;
+        for (auto& side : scene_.sides) {
+            std::uniform_int_distribution<std::size_t> pick(0, side.alts.size());
+            const auto choice = side.alts.empty() ? 0 : pick(random_);
+            if (choice > 0) {
+                DuelSide chosen = std::move(side.alts[choice - 1]);
+                side = std::move(chosen);
+                moved = true;
+            }
+            side.alts.clear();
+        }
+        if (!moved) return;
+        for (auto& side : scene_.sides) side.peek = (side.low + side.high) * 0.5;
+        find_duel_peeks(std::span(&scene_, 1), *map_.movement, movement_);
+    }
+
     void begin_round()
     {
         refresh_deck();
         const auto selected = std::ranges::find(list_->scenes, deck_.back(), &DuelSetup::id);
         scene_ = *selected;
+        pick_spawns();
         setup_ = static_cast<std::uint16_t>(selected - list_->scenes.begin());
         used_.insert(std::move(deck_.back()));
         deck_.pop_back();
