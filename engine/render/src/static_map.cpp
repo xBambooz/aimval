@@ -30,8 +30,11 @@
 #include <cstring>
 #include <cmath>
 #include <fstream>
+#include <future>
+#include <mutex>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
@@ -812,6 +815,7 @@ std::array<float, 4> sample_probe_atlas(const ProbeAtlas& atlas,
 
 struct StaticMap::Impl {
     Impl(ID3D11Device* dev, const std::filesystem::path& path, const MapSky& sky);
+    ~Impl();
     MaterialDraw material(const assets::Material& source, const Atlas* atlas,
                           const std::array<ID3D11ShaderResourceView*, 2>& baked, bool terrain,
                           bool authored_visual = false);
@@ -896,7 +900,9 @@ struct StaticMap::Impl {
     std::vector<assets::TextureFormat> texture_formats;
     std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 2>> baked_textures;
     SpatialLightingIndex spatial_index;
-    std::unique_ptr<sim::CollisionWorld> spatial_occluders;
+    mutable std::unique_ptr<sim::CollisionWorld> spatial_occluders;
+    mutable std::once_flag spatial_occluders_once;
+    mutable std::future<std::unique_ptr<sim::CollisionWorld>> spatial_occluders_future;
     // Render-thread-only first-person cache; exact coordinates avoid crossing a thin wall.
     mutable std::optional<ViewmodelLighting> cached_ambient;
     mutable Float3 cached_ambient_eye{};
@@ -978,6 +984,39 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
                                positions.size() * sizeof(positions[0]), positions.data());
     }
     batches = geometry.batches;
+#if !AV_COMPETITIVE_LOW_LEGACY_LIGHTING
+    if (!lightmap.is_null()) {
+        std::vector<sim::Triangle> spatial_triangles;
+        for (const auto& batch : geometry.batches) {
+            if (batch.material >= pack.scene.materials.size() ||
+                pack.scene.materials[batch.material].alpha_mode != assets::AlphaMode::opaque)
+                continue;
+            if (batch.start > geometry.indices.size() ||
+                batch.count > geometry.indices.size() - batch.start) continue;
+            for (unsigned i = 0; i + 2 < batch.count; i += 3) {
+                const std::array<unsigned, 3> ids{geometry.indices[batch.start + i],
+                    geometry.indices[batch.start + i + 1], geometry.indices[batch.start + i + 2]};
+                if (std::any_of(ids.begin(), ids.end(), [&](unsigned n) {
+                    return n >= geometry.vertices.size() ||
+                        !spatial_finite(geometry.vertices[n].surface.position);
+                })) continue;
+                sim::Triangle tri{};
+                for (unsigned k = 0; k < 3; ++k) {
+                    const auto& p = geometry.vertices[ids[k]].surface.position;
+                    tri[k] = {p[0], p[1], p[2]};
+                }
+                spatial_triangles.push_back(tri);
+            }
+        }
+        if (!spatial_triangles.empty()) {
+            spatial_occluders_future = std::async(std::launch::async,
+                [](std::vector<sim::Triangle> tris) {
+                    return std::make_unique<sim::CollisionWorld>(
+                        std::span<const sim::Triangle>(tris));
+                }, std::move(spatial_triangles));
+        }
+    }
+#endif
     if (const char* dump = std::getenv("AIMVAL_BATCH_DUMP"); dump && *dump) {
         audit_geometry = geometry;
     }
@@ -1150,11 +1189,17 @@ void StaticMap::Impl::build_probe(const Geometry& geometry, const assets::Scene&
     }
 }
 
+StaticMap::Impl::~Impl()
+{
+    if (spatial_occluders_future.valid()) {
+        spatial_occluders_future.wait();
+    }
+}
+
 void StaticMap::Impl::build_spatial_probe(const Geometry& geometry, const assets::Scene& scene)
 {
     if (probe_atlases.empty()) return;
     std::vector<int> atlas_by_vertex(geometry.vertices.size(), -1);
-    std::vector<sim::Triangle> triangles;
     for (const auto& batch : geometry.batches) {
         // No alpha-tested or blended material is treated as a solid occluder.
         if (batch.material >= scene.materials.size() ||
@@ -1162,6 +1207,8 @@ void StaticMap::Impl::build_spatial_probe(const Geometry& geometry, const assets
             continue;
         if (batch.start > geometry.indices.size() ||
             batch.count > geometry.indices.size() - batch.start) continue;
+        if (batch.atlas < 0 || std::size_t(batch.atlas) >= probe_atlases.size() ||
+            probe_atlases[std::size_t(batch.atlas)].fallback_reason) continue;
         for (unsigned i = 0; i + 2 < batch.count; i += 3) {
             const std::array<unsigned, 3> ids{geometry.indices[batch.start+i],
                 geometry.indices[batch.start+i+1], geometry.indices[batch.start+i+2]};
@@ -1169,18 +1216,11 @@ void StaticMap::Impl::build_spatial_probe(const Geometry& geometry, const assets
                 return n >= geometry.vertices.size() ||
                     !spatial_finite(geometry.vertices[n].surface.position);
             })) continue;
-            sim::Triangle tri{};
             for (unsigned k = 0; k < 3; ++k) {
-                const auto& p = geometry.vertices[ids[k]].surface.position;
-                tri[k] = {p[0], p[1], p[2]};
-                if (batch.atlas >= 0 && std::size_t(batch.atlas) < probe_atlases.size() &&
-                    !probe_atlases[std::size_t(batch.atlas)].fallback_reason)
-                    atlas_by_vertex[ids[k]] = batch.atlas;
+                atlas_by_vertex[ids[k]] = batch.atlas;
             }
-            triangles.push_back(tri);
         }
     }
-    if (triangles.empty()) return;
     for (std::size_t i = 0; i < geometry.vertices.size(); ++i) {
         const int a = atlas_by_vertex[i];
         if (a < 0) continue;
@@ -1207,12 +1247,20 @@ void StaticMap::Impl::build_spatial_probe(const Geometry& geometry, const assets
         sample.provenance = SpatialLightingProvenance::baked_surface_approximation;
         spatial_index.add(sample);
     }
-    if (spatial_index.cell_count())
-        spatial_occluders = std::make_unique<sim::CollisionWorld>(std::span<const sim::Triangle>(triangles));
 }
 
 SpatialLightingSample StaticMap::Impl::sample_spatial(const Float3& point) const
 {
+    if (spatial_index.cell_count() == 0) {
+        SpatialLightingSample empty;
+        empty.position = point;
+        return empty;
+    }
+    std::call_once(spatial_occluders_once, [&] {
+        if (spatial_occluders_future.valid()) {
+            spatial_occluders = spatial_occluders_future.get();
+        }
+    });
     if (!spatial_occluders) {
         SpatialLightingSample empty;
         empty.position = point;
