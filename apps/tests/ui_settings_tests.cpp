@@ -1107,3 +1107,45 @@ TEST_CASE("Competitive low profile locks legacy lighting but preserves player pr
     CHECK(s.monitor == 2);
     CHECK(s.cap == 480);
 }
+
+TEST_CASE("Competitive low normalization preserves saved display and gameplay preferences")
+{
+    aimval::PlayerSettings s;
+    s.monitor = 3;
+    s.resolution_width = 2560;
+    s.resolution_height = 1440;
+    s.cap = 480;
+    s.sensitivity = .23;
+    s.network_buffering = 2;
+    s.vsync = true;
+    s.render_scale = .75;
+    s.anisotropic_filtering = 8;
+    s.graphics_preset = aimval::GraphicsPreset::compat;
+    s.few_map_lamps = true;
+    s.map_vfx = false;
+    s.map_vfx_density = 0.f;
+    for (int pass = 0; pass < 2; ++pass) {
+        aimval::enforce_competitive_lighting(s);
+        CHECK(s.graphics_preset == aimval::GraphicsPreset::custom);
+        CHECK_FALSE(s.few_map_lamps);
+        CHECK(s.map_vfx);
+        CHECK(s.map_vfx_density == 1.f);
+        CHECK(s.monitor == 3);
+        CHECK(s.resolution_width == 2560);
+        CHECK(s.resolution_height == 1440);
+        CHECK(s.cap == 480);
+        CHECK(s.sensitivity == .23);
+        CHECK(s.network_buffering == 2);
+        CHECK(s.vsync);
+        CHECK(s.render_scale == .75);
+        CHECK(s.anisotropic_filtering == 8);
+    }
+    aimval::apply_competitive_low_profile(s);
+    CHECK_FALSE(s.vsync);
+    CHECK(s.render_scale == 1.);
+    CHECK(s.anisotropic_filtering == 1);
+    CHECK(s.monitor == 3);
+    CHECK(s.resolution_width == 2560);
+    CHECK(s.resolution_height == 1440);
+    CHECK(s.network_buffering == 2);
+}
