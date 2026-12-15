@@ -232,7 +232,8 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Sun shadows", &settings_.sun_shadows);
             changed |= ImGui::Checkbox("Map culling", &settings_.map_culling);
         }
-            changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
+            if constexpr (legacy_video_controls_enabled)
+                changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim (adds delay)", &settings_.smooth_aim);
 #ifdef AIMVAL_FRAME_WARP
@@ -350,6 +351,8 @@ void Menus::settings_page(double fov, bool reflex_available)
             if (has_import_backup(path_) && button("Undo last import", 244, false)) {
                 try {
                     settings_ = undo_valorant_import(path_, default_settings_);
+                    enforce_competitive_lighting(settings_);
+                    save();
                     preview.reset();
                 } catch (const std::exception& error) {
                     error_ = error.what();
@@ -382,8 +385,10 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
                 if (preview->changed && button("Apply import", 244, true)) {
                     try {
-                        apply_valorant_import(path_, settings_, preview->next);
-                        settings_ = preview->next;
+                        auto next = preview->next;
+                        enforce_competitive_lighting(next);
+                        apply_valorant_import(path_, settings_, next);
+                        settings_ = std::move(next);
                         preview.reset();
                     } catch (const std::exception& error) {
                         error_ = error.what();
