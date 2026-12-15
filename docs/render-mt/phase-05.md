@@ -4,6 +4,7 @@ Status: partial / independent implementation; live parallel activation and nativ
 Base SHA: 499e5a4701badafd328c35d5468c4203f8889f2d.
 Implementation head: 6803d221cf22d4c79395fb44329bc5ad2eeb6683 (before note).
 Branch: render-mt/05-pose-preparation; target: proper-multithreaded-rendering.
+PR: #80 — https://github.com/xBambooz/aimval/pull/80. Initial PR head: b83f07c01632f396020b99c0d73a67f8899c63bc; final note-only head is in PR metadata.
 Phase 00 #75 and Phase 02 #77 were open; their contracts and PRs were reviewed, not copied.
 
 ## Implementation
