@@ -1,5 +1,5 @@
 // Standalone synthetic UI-state fixtures; no RmlUi renderer or physical evidence.
-#include "../../game/screens/calibration/document_binding.hpp"
+#include "../../game/screens/calibration/service_preview.hpp"
 #include <map>
 #include <cstdlib>
 #include <iostream>
@@ -84,5 +84,24 @@ int main(){
     require(ui.view().capabilities.find("Analog Unknown / disabled")!=std::string::npos,"unknown analog visible");
     controller.value.capabilities->analog_read=Support::unsupported;
     require(ui.view().capabilities.find("Analog Unsupported")!=std::string::npos,"unsupported analog distinct");
+    ui.fixture_cue=FixtureCue{CueKind::reversal,Action::left,5};
+    require(ui.view().cue=="Reverse — Left"&&ui.view().rest.find("5 s")!=std::string::npos,"typed fixture cue");
+    ServiceFixture svc;
+    services::Summary row;row.local_id=1;row.unix_seconds=1;row.scoring_version=1;row.ruleset="fixture";
+    row.evidence=Evidence::synthetic;row.phase=Phase::baseline;
+    svc.history.sessions={{row}};svc.selected_history=1;
+    require(svc.details().find("Synthetic fixture")!=std::string::npos,"history evidence label");
+    require(svc.export_selected()==Status::ok&&!svc.export_preview.empty(),"fixture export preview");
+    svc.history.corrupt=1;require(svc.export_selected()==Status::denied,"corrupt history export denied");
+    require(svc.erase_selected()==Status::denied,"delete requires confirmation");
+    svc.delete_confirmed=true;require(svc.erase_selected()==Status::ok&&svc.history.sessions.empty(),"mock deletion");
+    services::AggregatePayload payload;payload.sessions=1;payload.trials=1;
+    svc.aggregate_payload=payload;
+    require(svc.preview_aggregate()==Status::denied,"aggregate off by default");
+    svc.gate.set_consent(true);require(svc.preview_aggregate()==Status::ok&&!svc.aggregate_bytes.empty(),"typed aggregate preview");
+    require(svc.gate.attempt_send()==Status::denied,"aggregate cannot send");
+    svc.revoke();require(svc.aggregate_bytes.empty()&&!svc.gate.opted_in(),"aggregate revoke clears preview");
+    render_services(doc,project(SessionView{},Page::setup,false),svc);
+    require(doc.elements["cal-aggregate"].disabled,"production preview controls locked");
     std::cout<<"Synthetic UI state fixtures passed\n";
 }
