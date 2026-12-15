@@ -272,3 +272,6 @@ else()
     target_compile_options(aimval_spatial_lighting_probe_test PRIVATE -UNDEBUG)
 endif()
 add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting_probe_test)
+
+# Asset-free render multithreading contracts, also in headless builds.
+add_subdirectory(render_mt)
