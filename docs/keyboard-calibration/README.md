@@ -1,6 +1,6 @@
 # Keyboard Calibration — Agent 00 provisional bootstrap
 
-Status: CHECKPOINT 1 SOURCE INTEGRATED; C++ build/test barrier OPEN. See WAVE-2-HANDOFF.md for exact evidence, ownership and restrictions. Checkpoint 0 was released for isolated Wave 1 development. Standalone contract smoke passed; full engine build and hardware release gates remain open. Branch feature/keyboard-calibration-lab. Pinned dev: 499e5a4701badafd328c35d5468c4203f8889f2d. No PR or dev merge. Authoritative DESIGN-CONTRACT.md is checked in alongside this document; all 33 decisions control this branch. This is an isolated interface checkpoint, not a working feature or a release claim. Numerical defaults remain provisional until Agent 08/00 preregistration.
+Status: CHECKPOINT 2 SOURCE INTEGRATED; Wave 3 (09–10) AUTHORIZED for isolated, gated implementation only. Actual C++ build/test barrier OPEN. See WAVE-3-HANDOFF.md for exact evidence, ownership, and coordinator authorization. Branch feature/keyboard-calibration-lab; original dev pin 499e5a4701badafd328c35d5468c4203f8889f2d. No PR or dev merge. DESIGN-CONTRACT.md remains authoritative. No live activation, hardware writes, or aggregate upload. Numerical defaults remain provisional.
 
 ## Source audit (pinned dev)
 - C++20, DX11/RmlUi, av_sim/av_input/av_ui. CMakePresets.json defines dev, dev-fast, linux-server and replay presets. dev requires Windows/MSVC/vcpkg. No full checkout/build in this session (network DNS failure in Linux sandbox); standalone contracts smoke executed separately.
