@@ -1,0 +1,166 @@
+#include "av/render/render_mt/visibility.hpp"
+#if __has_include("av/render/render_mt/render_jobs.hpp")
+#include "av/render/render_mt/render_jobs.hpp"
+#define HAS_PHASE02 1
+#endif
+#if __has_include("av/render/render_mt/contracts.hpp")
+#include "av/render/render_mt/contracts.hpp"
+#define HAS_PHASE00 1
+#endif
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <thread>
+
+using namespace av::render_mt;
+#ifdef HAS_PHASE00
+using Key = FrameKey;
+Key key(unsigned n) { return {n, {1, 2, 3}}; }
+#else
+using Key = unsigned;
+Key key(unsigned n) { return n; }
+#endif
+
+void check(bool valid) { if (!valid) throw std::runtime_error("visibility check failed"); }
+struct Box { std::array<float, 3> center, extent; };
+struct Camera { std::array<float, 3> eye; Box frustum; };
+struct Ops {
+    bool caster_intersects(const Box& a, const Box& b) const {
+        for (int i=0;i<3;++i)
+            if (std::abs(a.center[i]-b.center[i]) > a.extent[i]+b.extent[i]) return false;
+        return true;
+    }
+    bool near_eye(const Box& b,const Camera& c,float r) const {
+        float s=0;
+        for (int i=0;i<3;++i) {
+            float d=std::max(0.f,std::abs(b.center[i]-c.eye[i])-b.extent[i]);
+            s+=d*d;
+        }
+        return s<=r*r;
+    }
+    bool frustum_intersects(const Box& b,const Camera& c) const {
+        return caster_intersects(b,c.frustum);
+    }
+    float distance(const Box& b,const Camera& c) const { return b.center[2]-c.eye[2]; }
+};
+
+// Test-only dispatcher: reverse completion order and genuinely concurrent
+// disjoint ranges; never used by runtime. Phase 02 pool gets its own sweep
+// automatically when its header is present on the integration branch.
+struct ReverseRanges {
+    struct Metrics { bool cancelled; };
+    struct Range {
+        std::size_t begin,end;
+        std::stop_token token;
+        bool stop_requested() const { return token.stop_requested(); }
+    };
+    template<class F> Metrics parallel_for(std::size_t n,F f,std::stop_token token) {
+        std::vector<std::jthread> lanes;
+        for (std::size_t end=n;end;) {
+            auto begin=end>64?end-64:0;
+            lanes.emplace_back([=,&f]{ f(Range{begin,end,token}); });
+            end=begin;
+        }
+        lanes.clear();
+        return {token.stop_requested()};
+    }
+};
+using Batch=VisibilityBatch<Box>;
+using Input=VisibilityInput<Key,Box,Camera>;
+
+void equal(const VisibilityResult<Key>& a,const VisibilityResult<Key>& b) {
+    check(a.complete && b.complete && a.key==b.key);
+    check(a.opaque==b.opaque && a.solid_depth==b.solid_depth &&
+          a.cutout_depth==b.cutout_depth && a.transparent==b.transparent &&
+          a.shadow_all==b.shadow_all && a.shadow_solid==b.shadow_solid &&
+          a.shadow_cutout==b.shadow_cutout);
+    check(a.counts.pvs_hidden==b.counts.pvs_hidden &&
+          a.counts.frustum_hidden==b.counts.frustum_hidden &&
+          a.counts.near_eye==b.counts.near_eye &&
+          a.counts.color_candidates==b.counts.color_candidates &&
+          a.counts.shadow_candidates==b.counts.shadow_candidates);
+}
+Batch batch(float x,float y,float z,std::vector<unsigned> bits,VisibilityMaterial m) {
+    return {{{x,y,z},{1,1,1}},std::move(bits),m,m};
+}
+
+int main() {
+    try {
+        Ops ops;
+        VisibilityWorkspace<Key> serial, parallel;
+        ReverseRanges reverse;
+        std::array<unsigned char,1> mask{1};
+        VisibilityMaterial solid{false,false,true},cutout{false,true,true},blend{true,false,false};
+        std::vector<Batch> batches{
+            batch(0,3,0,{1},solid), // eye-height conservative override, exact radius boundary
+            batch(5,3,0,{1},solid), // PVS hidden, independent shadow
+            batch(5,0,0,{1},solid), // forced extra
+            batch(11,0,0,{0},solid), // frustum edge inclusive
+            batch(12,0,0,{0},solid), // outside frustum
+            batch(3,0,4,{},blend), // no bits
+            batch(3,0,4,{99},cutout), // unknown bit
+            batch(3,0,4,{},blend) // equal transparent depth
+        };
+        Box caster{{0,0,0},{100,100,100}};
+        std::vector<Box> light; for (const auto& b:batches) light.push_back(b.box);
+        Input in{key(1),batches,mask,{{0,0,0},{{0,0,0},{10,10,10}}},2,2,false,true,&caster,light};
+        auto a=serial.serial(in,ops);
+        check(a.complete && a.opaque==std::vector<unsigned>({0,2,3,6}));
+        check(a.solid_depth==std::vector<unsigned>({0,2,3}));
+        check(a.cutout_depth==std::vector<unsigned>({6}));
+        check(a.transparent==std::vector<std::pair<float,unsigned>>({{4,5},{4,7}}));
+        check(a.shadow_all==std::vector<unsigned>({0,1,2,3,4,6}));
+        check(a.counts.pvs_hidden==1 && a.counts.frustum_hidden==1 && a.counts.near_eye==1);
+        equal(a,parallel.parallel(reverse,in,ops));
+        in.extra_batch=4; // forced bypasses PVS, not frustum
+        a=serial.serial(in,ops); check(a.counts.frustum_hidden==1);
+        in.mask={}; a=serial.serial(in,ops);
+        check(a.counts.pvs_hidden==0 && a.counts.near_eye==0);
+        in.visual_enabled=true; batches[6].visual=blend;
+        a=serial.serial(in,ops); check(a.cutout_depth.empty() && a.transparent.size()==3);
+        in.caster_box=&caster; in.light_bounds={};
+        check(!serial.serial(in,ops).complete);
+        in.light_bounds=light;
+        std::stop_source stop; stop.request_stop();
+        check(!parallel.parallel(reverse,in,ops,stop.get_token()).complete);
+        in.batches={}; in.light_bounds={};
+        check(serial.serial(in,ops).complete && serial.serial(in,ops).opaque.empty());
+        std::mt19937 rng(1337);
+        std::uniform_real_distribution<float> pos(-50,50);
+        batches.clear(); light.clear();
+        for (unsigned i=0;i<1024;++i) {
+            batches.push_back(batch(pos(rng),pos(rng),pos(rng),{i%11},i%3==0?blend:i%3==1?cutout:solid));
+            light.push_back(batches.back().box);
+        }
+        serial.reserve(batches.size()); parallel.reserve(batches.size());
+        in.batches=batches; in.light_bounds=light; in.mask=mask;
+#ifdef HAS_PHASE02
+        JobPoolConfig cfg; cfg.workers=3; cfg.inline_threshold=32;
+        RenderJobPool pool(cfg);
+#endif
+        for (unsigned n=0;n<128;++n) {
+            in.key=key(n+2);
+            in.camera.eye={pos(rng),pos(rng),pos(rng)};
+            in.camera.frustum.center=in.camera.eye;
+            in.extra_batch=int(n);
+            in.shadow_requested=n%2==0;
+            in.visual_enabled=n%3==0;
+            a=serial.serial(in,ops);
+            equal(a,parallel.parallel(reverse,in,ops));
+#ifdef HAS_PHASE02
+            equal(a,parallel.parallel(pool,in,ops));
+#endif
+        }
+#ifdef HAS_PHASE00
+        FrameCancellation lifetime(in.key);
+        check(can_publish(lifetime,a.key,in.key));
+        auto stale=in.key; ++stale.generation.map;
+        check(!can_publish(lifetime,a.key,stale));
+        lifetime.cancel(); check(!can_publish(lifetime,a.key,in.key));
+#endif
+        std::cout<<"visibility fixtures passed\n";
+        return 0;
+    } catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
+}
