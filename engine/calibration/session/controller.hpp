@@ -84,6 +84,7 @@ class FixtureSession final : public SessionController {
     bool setup_valid(const TrialPlan& p,const Consent& c) const {
         return c.local_capture && p.version==schema_version && device_.session_device_id!=0 &&
                capability_ok(device_.capabilities) && device_.capabilities.mode!=Mode::benchmark_only &&
+               device_.capabilities.rt_enable.support==Support::supported &&
                p.blind && p.exclude_warmup && !p.scenario_id.empty()&&!p.ruleset_id.empty() &&
                ((p.rifle==Rifle::vandal&&p.weapon_id=="vandal")||(p.rifle==Rifle::phantom&&p.weapon_id=="phantom")) &&
                same_quotas(p.quotas,Quotas{12,6,4}) && p.valid_movement_quota==22 &&
@@ -241,7 +242,7 @@ public:
         return Status::ok;
     }
     Status interrupt(Interrupt reason) {
-        if( step_==FixtureStep::idle||step_==FixtureStep::results||step_==FixtureStep::aborted||
+        if(step_==FixtureStep::idle||step_==FixtureStep::results||step_==FixtureStep::aborted||
            step_==FixtureStep::recovery||step_==FixtureStep::extension_offer) return Status::denied;
         interrupt_=reason;paused_=true;return enter_restore(true); // no stale writes or implicit resume.
     }
