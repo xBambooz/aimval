@@ -262,3 +262,13 @@ add_test(NAME aimval_installer_coexistence
     COMMAND aimval_installer_tests --test-coexistence "$<TARGET_FILE:aimval_import_test>")
 set_tests_properties(aimval_installer_coexistence
     PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE TIMEOUT 15)
+
+# Phase 03 portable sampler gate; no D3D device or asset packs required.
+add_executable(aimval_spatial_lighting_probe_test spatial_lighting_probe_standalone.cpp)
+target_include_directories(aimval_spatial_lighting_probe_test PRIVATE ../../engine/render/include)
+if(MSVC)
+    target_compile_options(aimval_spatial_lighting_probe_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(aimval_spatial_lighting_probe_test PRIVATE -UNDEBUG)
+endif()
+add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting_probe_test)

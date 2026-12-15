@@ -8,6 +8,6 @@ Limitations: 3P agents and 3P weapon sampling not wired yet; the shared StaticMa
 
 Portable synthetic test command:
 `c++ -std=c++20 -O2 -Iengine/render/include apps/tests/spatial_lighting_probe_standalone.cpp -o probe-test && ./probe-test`
-Test uses an ideal visibility callback, not the engine BVH; native two-room BVH and real Ascent/Haven fixtures still required. Test execution not performed on this connector-only checkout.
+Test uses an ideal visibility callback, not the engine BVH; native two-room BVH and real Ascent/Haven fixtures still required. Executed from a Linux sandbox with exact Git blob copies (header 7f0a1616c75654b1b42012ae1bf6de476244387f; test cdab6677eece953bcc783640094064f04c1bb33c): `c++ -std=c++20 -O2 -Wall -Wextra -Werror -I. spatial_lighting_probe_standalone.cpp -o probe-test && ./probe-test` passed. 10,000 repeated two-room/fallback iterations, interpolation check, finite/invalid checks and constant cell count. Process elapsed 0.04 s and max RSS 1536 KB; not a baseline comparison or engine memory measurement. Registered a separate CTest target with assertions enabled even in release. CMake configuration and native tests not run. Active viewmodel and map shaders load from ShaderBytecode::from_library; canonical viewmodel.hlsl is in the shader manifest. No shader ABI changes.
 
 Do not merge before local Windows reviewer verifies compilation, integration with Phase 02/06, shader route, Prelude exclusion, actual wall/doorway tests, stationary and moving cost, and captures.
