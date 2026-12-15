@@ -89,6 +89,4 @@ visual checks, cancellation/lifetime under actual reload, real metrics and
 threshold measurements remain unverified. Existing render_pvs_tests/map verify
 tool not modified; run --verify-pvs with existing assets in Phase 11.
 No FPS, latency or parity claim. No shaders/assets/gameplay/defaults changed.
-PR: see branch comparison at
-https://github.com/xBambooz/aimval/compare/proper-multithreaded-rendering...render-mt/03-parallel-visibility
-(coordinator review; no self-merge).
+PR: [#78](https://github.com/xBambooz/aimval/pull/78) (draft; coordinator review; no self-merge).
