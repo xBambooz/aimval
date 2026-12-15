@@ -809,7 +809,8 @@ void PlayerScreens::update_settings()
         body += toggle_row("vid-vsync", "", "VSync", menus_.settings_.vsync);
         if constexpr (legacy_video_controls_enabled)
             body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
-        body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
+        if constexpr (legacy_video_controls_enabled)
+            body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
         body += toggle_row("vid-smooth-aim", "", "Smooth aim (adds delay)", menus_.settings_.smooth_aim);
         video_choices("Anisotropic Filtering", "vid-af", menus_.settings_.anisotropic_filtering,
@@ -1350,7 +1351,7 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
             action == "vid-map-culling" || action == "vid-valorant-lighting" ||
             action == "vid-skybox" || action == "vid-shadow-cascades" ||
             action == "vid-ssao" || action == "vid-map-vfx" ||
-            action == "vid-agent-shadows") return false;
+            action == "vid-agent-shadows" || action == "vid-profile-passes") return false;
     }
     if (action == "vid-preset" && index >= 0 && index <= 3) {
         constexpr std::array presets{GraphicsPreset::compat, GraphicsPreset::performance,
