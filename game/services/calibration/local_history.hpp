@@ -15,6 +15,7 @@ struct Summary {
     Rifle rifle{Rifle::vandal};
     Evidence evidence{Evidence::unavailable};
     std::string ruleset; // restricted internal token
+    Phase phase{Phase::compare};
     Vendor source{Vendor::generic}; // resolves to static documentation, not user URL
     MovementProfile profile;
     bool asymmetric{}, conclusive{}, physical{};
@@ -32,6 +33,7 @@ inline bool valid_summary(const Summary& s) {
     if(!s.local_id || !s.unix_seconds || !s.scoring_version || !safe_token(s.ruleset) ||
        static_cast<unsigned>(s.mode)>2 || static_cast<unsigned>(s.rifle)>1 ||
        static_cast<unsigned>(s.evidence)>4 || static_cast<unsigned>(s.source)>7 ||
+       static_cast<unsigned>(s.phase)>8 || s.phase==Phase::setup || s.phase==Phase::practice || s.phase==Phase::adaptation ||
        !nonnegative(s.profile) || (s.asymmetric && s.profile!=MovementProfile{}) ||
        (s.score && !std::isfinite(*s.score)) ||
        (s.physical && s.evidence!=Evidence::manual_self_report && s.evidence!=Evidence::native_verified) ||
@@ -44,7 +46,7 @@ inline bool valid_summary(const Summary& s) {
     return true;
 }
 // Each file is one completed session, multiple summarized trial configurations.
-// v1 = same fields without source vendor; v2 adds source. v1 migration in memory.
+// v1 = same fields without source vendor or phase; v2 adds both. v1 migration in memory.
 inline std::string encode_session(const std::vector<Summary>& rows, unsigned version=2) {
     if(rows.empty() || rows.size()>32 || (version!=1 && version!=2)) return {};
     std::ostringstream o; o.imbue(std::locale::classic());
@@ -58,7 +60,7 @@ inline std::string encode_session(const std::vector<Summary>& rows, unsigned ver
         o << s.local_id << ' ' << s.unix_seconds << ' ' << s.scoring_version << ' '
           << static_cast<unsigned>(s.mode) << ' ' << static_cast<unsigned>(s.rifle) << ' '
           << static_cast<unsigned>(s.evidence) << ' ' << std::quoted(s.ruleset) << ' ';
-        if(version==2) o << static_cast<unsigned>(s.source) << ' ';
+        if(version==2) o << static_cast<unsigned>(s.source) << ' ' << static_cast<unsigned>(s.phase) << ' ';
         o << s.asymmetric << ' ' << s.conclusive << ' ' << s.physical << ' ' << s.valid << ' ' << s.invalid << ' ';
         device::put(o,s.profile.ap_um); device::put(o,s.profile.rt_enabled);
         device::put(o,s.profile.rt_press_um); device::put(o,s.profile.rt_release_um);
@@ -80,12 +82,12 @@ inline std::optional<std::vector<Summary>> decode_session(const std::string& byt
     if(!(i>>magic>>version>>count) || magic!="AVH" || (version!=1&&version!=2) || !count || count>32) return {};
     std::vector<Summary> rows;
     for(unsigned n=0;n<count;++n) {
-        Summary s; unsigned mode{}, rifle{}, evidence{}, source{};
+        Summary s; unsigned mode{}, rifle{}, evidence{}, source{}, phase{static_cast<unsigned>(Phase::compare)};
         if(!(i>>s.local_id>>s.unix_seconds>>s.scoring_version>>mode>>rifle>>evidence>>std::quoted(s.ruleset))) return {};
-        if(version==2 && !(i>>source)) return {};
-        if(mode>2||rifle>1||evidence>4||source>7) return {};
+        if(version==2 && !(i>>source>>phase)) return {};
+        if(mode>2||rifle>1||evidence>4||source>7||phase>8) return {};
         s.mode=static_cast<Mode>(mode); s.rifle=static_cast<Rifle>(rifle);
-        s.evidence=static_cast<Evidence>(evidence); s.source=static_cast<Vendor>(source);
+        s.evidence=static_cast<Evidence>(evidence); s.source=static_cast<Vendor>(source); s.phase=static_cast<Phase>(phase);
         if(!(i>>s.asymmetric>>s.conclusive>>s.physical>>s.valid>>s.invalid) ||
             !device::get(i,s.profile.ap_um)||!device::get(i,s.profile.rt_enabled)||
             !device::get(i,s.profile.rt_press_um)||!device::get(i,s.profile.rt_release_um)||
@@ -165,7 +167,7 @@ public:
                    t.plan.phase==Phase::setup) return Status::invalid;
                 Summary s; s.local_id=id; s.unix_seconds=static_cast<std::uint64_t>(sec);
                 s.scoring_version=scoring_version_; s.mode=mode_; s.rifle=t.plan.rifle;
-                s.evidence=t.evidence; s.ruleset=t.plan.ruleset_id; s.source=source_;
+                s.phase=t.plan.phase; s.evidence=t.evidence; s.ruleset=t.plan.ruleset_id; s.source=source_;
                 s.asymmetric=t.asymmetric_baseline; s.conclusive=t.conclusive; s.physical=t.physical_test;
                 if(!s.asymmetric && mode_!=Mode::benchmark_only) s.profile=effective_profile(t.plan.requested);
                 s.valid=t.metrics.valid_movements; s.invalid=t.metrics.rejected_movements;
@@ -202,7 +204,7 @@ public:
         std::vector<TrialResult> out;
         for(const auto& session:query().sessions) for(const auto& s:session) {
             if(out.size()>=limit) return out;
-            TrialResult t; t.plan.rifle=s.rifle; t.plan.ruleset_id=s.ruleset; t.plan.requested=s.profile;
+            TrialResult t; t.plan.rifle=s.rifle; t.plan.phase=s.phase; t.plan.ruleset_id=s.ruleset; t.plan.requested=s.profile;
             t.evidence=s.evidence; t.asymmetric_baseline=s.asymmetric; t.conclusive=s.conclusive;
             t.physical_test=s.physical; t.metrics.valid_movements=s.valid; t.metrics.rejected_movements=s.invalid;
             t.metrics.score=s.score; t.metrics.score_interval=s.interval;
