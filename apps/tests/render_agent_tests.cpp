@@ -3,6 +3,8 @@
 #endif
 
 #include "agents/agent_data.hpp"
+#include "agents/pose_preparation.hpp"
+#include <thread>
 #include "agents/death_clips.hpp"
 #include "agents/agent_renderer.hpp"
 #include "../client/agent_death_presentation.hpp"
@@ -1197,4 +1199,95 @@ TEST_CASE("enemy highlight fresnel stays enabled on dying ragdoll agents")
     CHECK(lit > 50);
     CHECK(changed > 20);
     CHECK(red_bias_highlight > red_bias_plain);
+}
+
+TEST_CASE("render MT resolved actor pose batch preserves legacy matrices and sockets")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("SKIP: native pose parity requires local agent rig.pack");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    struct Key {
+        unsigned frame, generation;
+        bool operator==(const Key&) const = default;
+    };
+    struct Range {
+        std::size_t begin, end;
+        std::stop_token stop;
+        bool stop_requested() const { return stop.stop_requested(); }
+    };
+    struct Metrics { bool cancelled; };
+    const auto dispatch = [](std::size_t n, auto&& fn, std::stop_token stop) {
+        {
+            std::jthread thread([&] { fn(Range{0,n/2,stop}); });
+            fn(Range{n/2,n,stop});
+        }
+        return Metrics{stop.stop_requested()};
+    };
+    std::array<ActorPoseRequest, 6> requests{};
+    const auto stand = rig.clip("stand", true, false);
+    const auto ads = rig.clip("runE", true, true);
+    const auto reload = select_reload_clip(rig, "vandal");
+    const auto equip = select_equip_clip(rig, "vandal", true);
+    for (unsigned i = 0; i < requests.size(); ++i) {
+        auto& x = requests[i];
+        x.id = i + 1;
+        x.born = i + 7;
+        x.available = i != 5;
+        x.pose = rig.blend(rig.pose(stand, 0., 0.f),
+                           rig.pose(ads, .12, .5f), float(i) / 5.f);
+        if (i == 2 && !reload.empty()) x.pose = rig.overlay_upper(x.pose, reload, .12, .6f);
+        if (i == 3 && !equip.empty()) x.pose = rig.overlay_upper(x.pose, equip, .1, .7f);
+        x.position = {float(i), 1.f, -2.f};
+        x.yaw = .1f * i;
+        x.pitch = .08f * i;
+        x.roll = i == 4 ? .6f : 0.f;
+        x.aim_pitch_enabled = i != 4;
+        x.bone_count = max_bones;
+        x.inverse_bind.fill(glm::mat4(1));
+    }
+    ActorPoseBatch<Key> batch(8);
+    const auto compute = [&](const ActorPoseRequest& in, ActorPoseOutput& out) {
+        return compute_actor_pose(&rig, in, out);
+    };
+    const Key key{42, 1};
+    CHECK(batch.prepare(key, requests, dispatch, compute).completed == 5);
+    auto slots = batch.results(key);
+    REQUIRE(slots.size() == requests.size());
+    CHECK_FALSE(slots[5].ready);
+    const auto compare = [](const glm::mat4& a, const glm::mat4& b) {
+        for (unsigned c=0;c<4;++c) for (unsigned r=0;r<4;++r)
+            CHECK(a[c][r] == doctest::Approx(b[c][r]).epsilon(1e-5));
+    };
+    for (unsigned i=0; i<5; ++i) {
+        const auto& x=requests[i];
+        REQUIRE(slots[i].ready);
+        CHECK(slots[i].id == x.id);
+        CHECK(slots[i].born == x.born);
+        const auto model = stage(x.position,x.yaw,x.scale,x.pose.ground,x.roll);
+        std::array<glm::mat4,max_bones> joints{};
+        rig.matrices(x.pose,joints);
+        if (x.aim_pitch_enabled) rig.apply_pitch(joints,x.pitch);
+        rig.align_head(model,joints,x.head);
+        compare(model,slots[i].value.model);
+        for (unsigned j=0;j<max_bones;++j) {
+            compare(joints[j],slots[i].value.joints[j]);
+            compare(joints[j]*x.inverse_bind[j],slots[i].value.palette[j]);
+        }
+        const auto bone=rig.weapon_bone();
+        const glm::vec3 muzzle{1.f,2.f,3.f};
+        const auto expected=glm::vec3(model*joints[bone]*glm::vec4(muzzle,1));
+        const auto actual=pose_world_socket(slots[i].value.model,slots[i].value.joints[bone],muzzle);
+        for (unsigned j=0;j<3;++j) CHECK(actual[j] == doctest::Approx(expected[j]).epsilon(1e-5));
+    }
+    CHECK(batch.results(Key{42,2}).empty());
+    batch.invalidate();
+    CHECK(batch.prepare(Key{43,2}, requests, dispatch,
+        [](const ActorPoseRequest& x, ActorPoseOutput& out) {
+            return compute_actor_pose(nullptr,x,out);
+        }).completed == 0);
 }
