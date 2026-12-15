@@ -1,11 +1,29 @@
 // Standalone synthetic UI-state fixtures; no RmlUi renderer or physical evidence.
-#include "../../game/screens/calibration/lab_ui.hpp"
+#include "../../game/screens/calibration/document_binding.hpp"
+#include <map>
 #include <cstdlib>
 #include <iostream>
 using namespace av::calibration;
 using namespace av::calibration::ui;
 static void require(bool b,const char* m){if(!b){std::cerr<<m<<'\n';std::exit(1);}}
+struct ElementDouble {
+    std::string inner;
+    bool disabled{},hidden{};
+    void SetInnerRML(const std::string& s){inner=s;}
+    void RemoveAttribute(const char*){disabled=false;}
+    void SetAttribute(const char*,const char*){disabled=true;}
+    void SetClass(const char*,bool v){hidden=v;}
+};
+struct DocumentDouble {
+    std::map<std::string,ElementDouble> elements;
+    ElementDouble* GetElementById(const char* id){return &elements[id];}
+};
 int main(){
+    DocumentDouble doc;
+    render(doc,project(SessionView{}));
+    require(doc.elements["cal-keyboard"].disabled&&doc.elements["cal-sensitivity"].disabled,"document locked");
+    require(doc.elements["cal-hub"].hidden==false&&doc.elements["cal-results"].hidden,"one screen visible");
+    require(escape_rml("<&>\"")=="&lt;&amp;&gt;&quot;","untrusted text escaped");
     SessionView v;
     require(project(v).keyboard_locked&&project(v).sensitivity_locked,"runtime locked");
     require(!production_route_enabled&&!lab_enabled&&!aggregate_network_enabled,"release gates");
@@ -51,5 +69,20 @@ int main(){
     controller.value.history_available=true;controller.value.may_compare=true;
     require(ui.navigate(Page::history)==Status::ok&&ui.navigate(Page::compare)==Status::ok,"fixture navigation");
     require(controller.apply({})==Status::denied,"persistence denied");
+    controller.value.opposing_key_features=ConflictState::clear;
+    require(ui.start_compare()==Status::denied,"missing A/B profiles");
+    ui.setup.compare_a=secret; auto other=secret;other.ap_um=1500;ui.setup.compare_b=other;
+    require(ui.start_compare()==Status::ok,"A/B mock practice");
+    render(doc,ui.view(),true);
+    require(doc.elements["cal-gameplay"].hidden==false&&doc.elements["cal-results"].hidden,"gameplay only");
+    require(doc.elements["cal-apply"].disabled&&doc.elements["cal-aggregate-preview"].disabled,"native side effects locked");
+    require(doc.elements["cal-current"].inner.find("1.234")==std::string::npos,"DOM has no hidden candidate");
+    MockActions actions{ui};require(actions.dispatch("cal-apply")==Status::denied,"unrecognized native action denied");
+    controller.value.state=SessionState::extend_offer;controller.value.outcome=Outcome::inconclusive;controller.value.may_extend=true;
+    require(actions.dispatch("cal-extend")==Status::ok&&controller.value.state==SessionState::testing,"explicit extension");
+    controller.value.capabilities=DeviceCapabilities{};
+    require(ui.view().capabilities.find("Analog Unknown / disabled")!=std::string::npos,"unknown analog visible");
+    controller.value.capabilities->analog_read=Support::unsupported;
+    require(ui.view().capabilities.find("Analog Unsupported")!=std::string::npos,"unsupported analog distinct");
     std::cout<<"Synthetic UI state fixtures passed\n";
 }
