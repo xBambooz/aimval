@@ -11,6 +11,7 @@
 #include <set>
 #include <vector>
 #include <limits>
+#include <utility>
 
 namespace av::calibration::optimizer {
 struct Window {
@@ -113,7 +114,12 @@ inline bool valid_policy(const Policy& p) {
         if(it==counts.end()||it->second!=n) return false;
     }
     return shot && quota[0]>=12 && quota[1]>=6 && quota[2]>=4 &&
-        counts.contains({CueKind::forward_backward,Action::forward});
+        counts.contains({CueKind::reversal,Action::left}) &&
+        counts.contains({CueKind::micro_peek,Action::left}) &&
+        counts.contains({CueKind::wide_peek,Action::left}) &&
+        counts.contains({CueKind::release_stop,Action::left}) &&
+        counts.contains({CueKind::forward_backward,Action::forward}) &&
+        (counts.contains({CueKind::diagonal,Action::left}) || counts.contains({CueKind::diagonal,Action::forward}));
 }
 inline double quantile(std::vector<double> xs,double q) {
     if(xs.empty()) return std::numeric_limits<double>::quiet_NaN();
@@ -142,6 +148,8 @@ struct Summary {
     unsigned analog_available{}, hits{}, shots{};
     double score{}, failure_rate{}, missing_rate{}, accidental_rate{}, p90_ms{};
     double median_ms{}, mad_ms{}, eligible_rate{};
+    std::map<std::pair<CueKind,Action>,double> directional_p90_ms;
+    std::map<std::pair<CueKind,Action>,double> directional_failure;
     std::array<double,6> components{};
     std::vector<Raw> measurements;
 };
@@ -193,7 +201,7 @@ inline Summary score(const Block& b,const Policy& p) {
             ++g.shots;
             if(a.shot_time) { ++out.shots; out.hits+=a.hit.value_or(false); }
             if(a.shot_time&&a.shot_eligible==true&&*a.shot_time>=*a.window.entry&&
-               *a.shot_time<=*a.window.exit) {
+               *a.shot_time<*a.window.exit) {
                 ++g.eligible;
                 g.speed_sum+=utility(delta_ms(*a.shot_time,*a.cue_time),p.speed_target_ms);
             }
@@ -209,6 +217,8 @@ inline Summary score(const Block& b,const Policy& p) {
     std::array<unsigned,6> n{};
     for(const auto& [key,g]:groups) {
         if(!g.valid) return out;
+        out.directional_p90_ms[key]=quantile(g.latency,.9);
+        out.directional_failure[key]=1.-double(g.valid)/g.attempts;
         auto add=[&](unsigned i,double x){out.components[i]+=x;++n[i];};
         if(g.shots) { add(0,double(g.eligible)/g.shots); add(1,g.speed_sum/g.shots); }
         add(2,utility(mad(g.latency),p.consistency_scale_ms));
@@ -226,6 +236,9 @@ inline Summary score(const Block& b,const Policy& p) {
     out.complete=true;
     out.reliable=out.failure_rate<=p.max_failure&&out.missing_rate<=p.max_missing&&
         out.accidental_rate<=p.max_accidental;
+    for(const auto& [key,rate]:out.directional_failure) {
+        (void)key; out.reliable &= rate<=p.max_failure;
+    }
     return out;
 }
 struct Paired {
@@ -239,6 +252,7 @@ struct Comparison {
     bool reliability_pass{}, drift_pass{}, transfer_pass{};
 };
 inline Interval bootstrap(const std::vector<double>& values,const Policy& p) {
+    if(values.empty()||!valid_policy(p)) return {};
     std::mt19937_64 rng(p.bootstrap_seed);
     std::vector<double> draws; draws.reserve(p.bootstrap_draws);
     // Rejection mapping is deterministic across standard library implementations.
@@ -303,6 +317,8 @@ inline Comparison compare(std::span<const Paired> pairs,const Policy& p,
         auto bs=score(b,p),as=score(a,p);
         if(!bs.complete||!as.complete) return {};
         c.reliability_pass &= bs.reliable&&as.reliable&&as.p90_ms<=bs.p90_ms+p.tail_margin_ms;
+        for(const auto& [key,tail]:as.directional_p90_ms)
+            c.reliability_pass &= tail<=bs.directional_p90_ms.at(key)+p.tail_margin_ms;
         d.push_back(as.score-bs.score); bases.push_back(bs.score);
     }
     c.pairs=static_cast<unsigned>(d.size());
