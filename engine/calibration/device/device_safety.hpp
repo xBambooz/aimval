@@ -22,6 +22,21 @@ inline bool same_snapshot(const Snapshot& a, const Snapshot& b) {
         a.local_recovery_token == b.local_recovery_token &&
         a.local_integrity_hash == b.local_integrity_hash && a.original_keys == b.original_keys;
 }
+inline bool snapshot_field(const FeatureCapability& f, bool present) {
+    if (f.support == Support::unsupported) return !present;
+    return f.support == Support::supported && f.readable && present;
+}
+inline bool complete_keys(const DeviceCapabilities& c, const std::array<MovementProfile,4>& keys) {
+    for (const auto& k : keys) {
+        if (!k.ap_um || !k.rt_enabled ||
+            !snapshot_field(c.ap,bool(k.ap_um)) ||
+            !snapshot_field(c.rt_enable,bool(k.rt_enabled)) ||
+            !snapshot_field(c.rt_press,bool(k.rt_press_um)) ||
+            !snapshot_field(c.rt_release,bool(k.rt_release_um)) ||
+            !snapshot_field(c.continuous_rt,bool(k.continuous_rt))) return false;
+    }
+    return true;
+}
 inline bool permits(const FeatureCapability& f, bool persistent) {
     return f.support == Support::supported && f.readable && f.writable &&
         (persistent ? f.persistent_write : f.volatile_write);
@@ -175,7 +190,9 @@ public:
             if (load().state != JournalState::empty) return false;
             const auto bytes = encode(r);
             if (!decode(bytes)) return false;
-            const auto tmp = root_ / staging;
+            const auto work = root_ / staging;
+            if (!std::filesystem::create_directory(work)) return false;
+            const auto tmp = work / "record";
             {
                 std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
                 out << bytes; out.flush(); out.close();
@@ -183,6 +200,7 @@ public:
             }
             std::filesystem::create_hard_link(tmp,root_ / pending);
             std::filesystem::remove(tmp);
+            std::filesystem::remove(work);
             const auto check = load();
             return check.record && equal_record(*check.record,r);
         } catch (...) { return false; }
@@ -191,7 +209,12 @@ public:
         try {
             const auto check = load();
             if (!check.record || !equal_record(*check.record,r)) return false;
-            if (std::filesystem::exists(root_ / staging)) std::filesystem::remove(root_ / staging);
+            if (std::filesystem::exists(root_ / staging)) {
+                const auto work = root_ / staging;
+                if (std::filesystem::is_symlink(work) || !std::filesystem::is_directory(work)) return false;
+                std::filesystem::remove(work / "record");
+                if (!std::filesystem::remove(work)) return false;
+            }
             return std::filesystem::remove(root_ / pending);
         } catch (...) { return false; }
     }
@@ -237,7 +260,7 @@ private:
     std::uint64_t session_;
     bool identity(const Device& d) const { return same_identity(d,hardware); }
     Snapshot current() const {
-        return {recovery_token,slot,std::to_string(checksum(unrelated)),keys,true};
+        return {recovery_token,slot,std::to_string(checksum(unrelated)),keys,complete_keys(hardware.capabilities,keys)};
     }
     bool intact(const Snapshot& s) const {
         return s.complete && s.original_slot == slot &&
@@ -312,7 +335,7 @@ public:
         if (!connected) return Status::disconnected;
         if (!identity(d)) return Status::invalid;
         if (journal_.load().state != JournalState::empty) return Status::restore_required;
-        s = current(); return Status::ok;
+        s = current(); return s.complete ? Status::ok : Status::unavailable;
     }
     Status prepare(const Device& d, const MovementProfile& p, PreparedGroup& g) override {
         g = {};
@@ -342,7 +365,7 @@ public:
             if (n == 0 && fault == Fault::partial)
                 return fail_and_restore(d,s,Status::mismatch);
         }
-        if (fault == Fault::mismatch) ++*keys[0].ap_um;
+        if (fault == Fault::mismatch) keys[0].ap_um.reset();
         Readback rb;
         if (readback(d,rb) != Status::ok || !rb.matches(g.canonical) || !intact(s))
             return fail_and_restore(d,s,Status::mismatch);
@@ -352,14 +375,16 @@ public:
         r = {};
         if (!connected) return Status::disconnected;
         if (!identity(d)) return Status::invalid;
-        r.keys = keys; r.complete = true; return Status::ok;
+        r.keys = keys; r.complete = complete_keys(hardware.capabilities,keys);
+        return r.complete ? Status::ok : Status::unavailable;
     }
     Status restore(const Device& d, const Snapshot& s) override {
         if (!connected || !identity(d) || restore_failure) return Status::restore_required;
         const auto j = journal_.load();
         if (j.state == JournalState::empty)
             return same_snapshot(current(),s) ? Status::ok : Status::restore_required;
-        if (!j.record || !same_identity(j.record->identity,d) ||
+        if (!j.record || !complete_keys(hardware.capabilities,s.original_keys) ||
+            !same_identity(j.record->identity,d) ||
             !same_snapshot(j.record->original,s) || !intact(s)) return Status::restore_required;
         keys = s.original_keys;
         if (!same_snapshot(current(),s) || !journal_.clear(*j.record))
