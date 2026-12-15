@@ -3,7 +3,7 @@
 Status: **partial**, independent code implemented; candidate runtime integration blocked.
 Base: `499e5a4701badafd328c35d5468c4203f8889f2d`. Implementation commit: `45ca716e211468d2361c24c46e90aa907c5a95d5`.
 Worker: `render-mt/09-reflex-pacing`; target: `proper-multithreaded-rendering`.
-PR: to be recorded after creation. Final PR head is recorded in GitHub metadata (a commit cannot contain its own SHA).
+PR: [#84](https://github.com/xBambooz/aimval/pull/84) (draft). Final PR head is recorded in GitHub metadata (a commit cannot contain its own SHA).
 
 ## Implemented
 - apps/client/menu_settings.cpp: replace misleading VALORANT / Lowest latency display names with Legacy threaded / Single-threaded; same bool, indices, defaults, and saved keys. Existing CLI aliases remain untouched.
