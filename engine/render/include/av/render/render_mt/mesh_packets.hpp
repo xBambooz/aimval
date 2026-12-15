@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <stop_token>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -31,7 +32,7 @@ std::vector<MeshDescriptor> freeze_map_meshes(const Batches& batches,
     const Indices& normal, const Indices& visual, const Materials& materials,
     std::uint64_t geometry) {
     if (normal.size() != batches.size() || visual.size() != batches.size())
-        return {};
+        throw std::invalid_argument("map packet material table size mismatch");
     std::vector<MeshDescriptor> result;
     result.reserve(batches.size());
     auto material = [&](unsigned i) {

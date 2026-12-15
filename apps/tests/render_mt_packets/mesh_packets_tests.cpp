@@ -2,12 +2,19 @@
 #include <cstdlib>
 #include <iostream>
 #include <numeric>
+#include <limits>
 #include <thread>
 #if __has_include("av/render/render_mt/contracts.hpp")
 #include "av/render/render_mt/contracts.hpp"
+#define AV_PACKET_CONTRACTS 1
 #endif
 #if __has_include("av/render/render_mt/render_jobs.hpp")
 #include "av/render/render_mt/render_jobs.hpp"
+#define AV_PACKET_POOL 1
+#endif
+#if __has_include("av/render/render_mt/visibility.hpp")
+#include "av/render/render_mt/visibility.hpp"
+#define AV_PACKET_VISIBILITY 1
 #endif
 using namespace av::render_mt;
 struct Key { unsigned frame{}, generation{}; bool operator==(const Key&) const = default; };
@@ -38,6 +45,12 @@ int main() {
     std::vector<MeshDescriptor> meshes{
         {0,3,42,solid,solid},{3,6,42,cut,cut},{9,9,42,blend,blend},
         {18,12,42,decal,decal},{30,15,42,blend,blend},{45,3,42,solid,cut}};
+    struct NativeBatchShape { unsigned start, count; };
+    struct NativeMaterialShape { unsigned blend, bias; bool two_sided, mask, cast_shadow; };
+    auto frozen=freeze_map_meshes(std::vector<NativeBatchShape>{{0,3}},
+        std::vector<unsigned>{0},std::vector<unsigned>{1},
+        std::vector<NativeMaterialShape>{{0,2,false,false,true},{0,3,true,true,true}},42);
+    CHECK(frozen.size()==1 && frozen[0].visual.mask && !frozen[0].normal.mask);
     cache.publish(1,0,meshes);
     auto pin=cache.find(1,0);
     meshes[0].count=999; // cache has no mutable alias
@@ -89,6 +102,9 @@ int main() {
     v.opaque.push_back(9999);
     CHECK(!w.serial(cache,key,v,MeshPass::opaque,o).complete);
     v.opaque.pop_back();
+    v.transparent.emplace_back(std::numeric_limits<float>::quiet_NaN(),2);
+    CHECK(!w.serial(cache,key,v,MeshPass::transparent,o).complete);
+    v.transparent.pop_back();
     o.revision=1;
     CHECK(w.serial(cache,key,v,MeshPass::opaque,o).metrics.cache_misses==1);
     o.revision=0;
@@ -103,6 +119,30 @@ int main() {
     TestPool pool;
     auto& big=w.parallel(pool,cache,key,v,MeshPass::opaque,o);
     CHECK(big.complete && big.packets==reference && big.metrics.state_runs==1);
+#if defined(AV_PACKET_POOL)
+    JobPoolConfig cfg;
+    cfg.workers=2; cfg.min_grain=64; cfg.inline_threshold=0;
+    RenderJobPool real_pool(cfg);
+    auto& actual=w.parallel(real_pool,cache,key,v,MeshPass::opaque,o);
+    CHECK(actual.complete && actual.packets==reference);
+#endif
+#if defined(AV_PACKET_CONTRACTS) && defined(AV_PACKET_VISIBILITY)
+    FrameKey frame{9,{1,2,3}};
+    FrameCancellation lifetime(frame);
+    MeshPacketCache<Generation> actual_cache;
+    actual_cache.publish(frame.generation,0,meshes);
+    MeshPacketWorkspace<FrameKey,Generation> actual_workspace;
+    VisibilityResult<FrameKey> actual_visibility;
+    actual_visibility.key=frame;
+    actual_visibility.complete=true;
+    actual_visibility.opaque=v.opaque;
+    const auto& result=actual_workspace.serial(actual_cache,frame,actual_visibility,
+        MeshPass::opaque,o,lifetime.token());
+    CHECK(result.complete && can_publish(lifetime,result.key,frame));
+    CHECK(result.packets==reference);
+    lifetime.cancel();
+    CHECK(!can_publish(lifetime,result.key,frame));
+#endif
     v.opaque.clear();
     CHECK(w.parallel(pool,cache,key,v,MeshPass::opaque,o).complete);
     std::cout << "mesh packet fixtures passed\n";
