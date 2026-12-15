@@ -1,0 +1,292 @@
+{
+  "schemaVersion": 2,
+  "meta": {
+    "id": "calibration-core-arena-v1",
+    "name": "Keyboard calibration measurement arena",
+    "seed": 17,
+    "createdAt": 0
+  },
+  "environment": {
+    "skyColor": "#303c48",
+    "fogNear": 30,
+    "fogFar": 60,
+    "ambientIntensity": 1,
+    "keyLightIntensity": 1,
+    "fogEnabled": false,
+    "map": null
+  },
+  "blocks": [
+    {
+      "id": "floor",
+      "shape": "box",
+      "position": {
+        "x": 0,
+        "y": -0.5,
+        "z": 0
+      },
+      "size": {
+        "x": 40,
+        "y": 1,
+        "z": 40
+      },
+      "rotationY": 0,
+      "color": "#526170",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "backstop",
+      "shape": "box",
+      "position": {
+        "x": 0,
+        "y": 2,
+        "z": -18
+      },
+      "size": {
+        "x": 30,
+        "y": 4,
+        "z": 0.5
+      },
+      "rotationY": 0,
+      "color": "#526170",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "left_boundary",
+      "shape": "box",
+      "position": {
+        "x": -20,
+        "y": 2,
+        "z": 0
+      },
+      "size": {
+        "x": 0.5,
+        "y": 4,
+        "z": 40
+      },
+      "rotationY": 0,
+      "color": "#526170",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "right_boundary",
+      "shape": "box",
+      "position": {
+        "x": 20,
+        "y": 2,
+        "z": 0
+      },
+      "size": {
+        "x": 0.5,
+        "y": 4,
+        "z": 40
+      },
+      "rotationY": 0,
+      "color": "#526170",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "rear_boundary",
+      "shape": "box",
+      "position": {
+        "x": 0,
+        "y": 2,
+        "z": 20
+      },
+      "size": {
+        "x": 40,
+        "y": 4,
+        "z": 0.5
+      },
+      "rotationY": 0,
+      "color": "#526170",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "peek_left",
+      "shape": "box",
+      "position": {
+        "x": -4,
+        "y": 1.5,
+        "z": -5
+      },
+      "size": {
+        "x": 2,
+        "y": 3,
+        "z": 0.5
+      },
+      "rotationY": 0,
+      "color": "#67717e",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "peek_right",
+      "shape": "box",
+      "position": {
+        "x": 4,
+        "y": 1.5,
+        "z": -5
+      },
+      "size": {
+        "x": 2,
+        "y": 3,
+        "z": 0.5
+      },
+      "rotationY": 0,
+      "color": "#67717e",
+      "collidable": true,
+      "bulletCollidable": true
+    },
+    {
+      "id": "center_marker",
+      "shape": "box",
+      "position": {
+        "x": 0,
+        "y": 0.006,
+        "z": 2
+      },
+      "size": {
+        "x": 0.12,
+        "y": 0.01,
+        "z": 1
+      },
+      "rotationY": 0,
+      "color": "#9ba8b5",
+      "collidable": false,
+      "bulletCollidable": false
+    },
+    {
+      "id": "left_marker",
+      "shape": "box",
+      "position": {
+        "x": -2,
+        "y": 0.006,
+        "z": 2
+      },
+      "size": {
+        "x": 0.12,
+        "y": 0.01,
+        "z": 1
+      },
+      "rotationY": 0,
+      "color": "#9ba8b5",
+      "collidable": false,
+      "bulletCollidable": false
+    },
+    {
+      "id": "right_marker",
+      "shape": "box",
+      "position": {
+        "x": 2,
+        "y": 0.006,
+        "z": 2
+      },
+      "size": {
+        "x": 0.12,
+        "y": 0.01,
+        "z": 1
+      },
+      "rotationY": 0,
+      "color": "#9ba8b5",
+      "collidable": false,
+      "bulletCollidable": false
+    }
+  ],
+  "playerSpawn": {
+    "position": {
+      "x": 0,
+      "y": 0,
+      "z": 2
+    },
+    "yaw": 0
+  },
+  "actors": [
+    {
+      "id": "target",
+      "name": "Calibration target",
+      "body": {
+        "shape": "sphere",
+        "headSize": 1,
+        "radius": 0.2
+      },
+      "color": "#ff7848",
+      "health": 1,
+      "behaviors": []
+    }
+  ],
+  "spawners": [
+    {
+      "id": "target-0",
+      "kind": "fixed",
+      "actorTemplateId": "target",
+      "position": {
+        "x": -5,
+        "y": 1.6,
+        "z": -12
+      },
+      "size": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "maxAlive": 1,
+      "spawnDelay": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "target-1",
+      "kind": "fixed",
+      "actorTemplateId": "target",
+      "position": {
+        "x": 0,
+        "y": 1.6,
+        "z": -12
+      },
+      "size": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "maxAlive": 1,
+      "spawnDelay": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "target-2",
+      "kind": "fixed",
+      "actorTemplateId": "target",
+      "position": {
+        "x": 5,
+        "y": 1.6,
+        "z": -12
+      },
+      "size": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "maxAlive": 1,
+      "spawnDelay": [
+        0,
+        0
+      ]
+    }
+  ],
+  "rules": {
+    "duration": 240,
+    "scoring": "clicking",
+    "weapon": "vandal",
+    "playerMovable": true,
+    "fireMode": "single",
+    "abilities": false
+  }
+}

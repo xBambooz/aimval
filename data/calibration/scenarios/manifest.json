@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "status": "proposal_only_not_registered",
+  "offlineOnly": true,
+  "source": {
+    "kind": "original_mit",
+    "upstreamScenarioVerified": false,
+    "upstreamPinnedCommit": "e2f5531ba33e34bb390e385004837c1530881569"
+  },
+  "arena": "data/calibration/scenarios/core-arena-v1.json",
+  "core": {
+    "scenarioId": "calibration-core-arena-v1",
+    "rulesetId": "pending_agent01_and_coordinator",
+    "rifles": [
+      "vandal",
+      "phantom"
+    ],
+    "quotaDefaults": {
+      "reversal": 12,
+      "stopPeek": 6,
+      "wsDiagonal": 4
+    },
+    "settlingSeconds": 7,
+    "unscored": [
+      "rest",
+      "travel_release"
+    ],
+    "contextValidation": [
+      "walking",
+      "crouched",
+      "ads"
+    ],
+    "contextIsNotCalibrationTarget": true,
+    "timeout": "pause_not_success"
+  },
+  "finalistValidation": {
+    "mandatory": [
+      "guided_core",
+      "real_map_freestyle",
+      "standardized_deterministic_bot_duel"
+    ],
+    "mapId": null,
+    "scenarioId": null,
+    "botPolicy": null,
+    "loadoutId": null,
+    "difficulty": null,
+    "spawnOrder": null,
+    "seed": null,
+    "requireIdenticalRifle": true,
+    "requireMatchedContext": true,
+    "enable": false
+  },
+  "nativeActivation": false
+}
