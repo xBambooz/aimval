@@ -56,6 +56,7 @@ public:
     Blinding blinding() const { return Blinding::manual_partial; }
     bool can_reveal() const { return state_ == ManualState::restored && !aborting_; }
     bool can_score() const { return focused_ && state_ == ManualState::testing; }
+    bool can_benchmark() const { return focused_ && state_ == ManualState::benchmark; }
     bool begin(const std::array<MovementProfile,4>& original, bool conflicts_clear,
                bool mapping_confirmed, bool backup_recorded) {
         if (state_ != ManualState::setup || !focused_ || !conflicts_clear || !mapping_confirmed)
@@ -84,7 +85,8 @@ public:
         focused_=value;
         // Expected vendor focus transition is not a trial. Unexpected loss
         // during adaptation/testing invalidates the block and demands restore.
-        if (!value && (state_==ManualState::adaptation || state_==ManualState::testing))
+        if (!value && (state_==ManualState::adaptation || state_==ManualState::testing ||
+            (state_==ManualState::ready && restore_pending())))
             cancel();
     }
     bool confirm(const std::array<MovementProfile,4>& values, bool same_profile,
@@ -104,6 +106,7 @@ public:
         state_=ManualState::ready; return true;
     }
     void finish() {
+        if (state_==ManualState::benchmark) state_=ManualState::restored;
         if (original_ && state_ == ManualState::ready) state_=ManualState::restore;
     }
     void cancel() {
