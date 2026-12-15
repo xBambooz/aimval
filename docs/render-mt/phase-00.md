@@ -4,7 +4,9 @@ Status: implemented (source and test registration); native verification pending.
 Base SHA: 499e5a4701badafd328c35d5468c4203f8889f2d.
 Implementation code head: eb13006822b5d2f1f604982fa0aa8040492fbd22 (before docs).
 Branch: render-mt/00-bootstrap; target: proper-multithreaded-rendering.
-PR: recorded after creation; final head in PR metadata.
+PR: #75 — https://github.com/xBambooz/aimval/pull/75.
+Reviewed initial PR head: 8349eb98ec1f95e62e1ac74ad6cdc339ce42ab48.
+Final note commit changes only this reference; exact final head in PR metadata.
 
 Touched: engine/render/include/av/render/render_mt/{contracts,config,telemetry}.hpp;
 apps/client/{client.hpp,main.cpp}; apps/tests/{CMakeLists.txt,render_mt_contract_tests.cpp,
