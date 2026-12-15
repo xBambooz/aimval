@@ -919,7 +919,16 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
             }
         }
     }
-    const auto scroll = scroll_action(sample.wheel, player.scroll_jump, player.scroll_cycle);
+    // The wheel is reported apart from key edges. A notch presses the code the
+    // keybind editor stores so a wheel bind behaves like any other key.
+    const unsigned wheel = wheel_key(sample.wheel);
+    if (wheel != 0) {
+        on_edge({wheel, true, 0});
+        held_.reset(wheel);
+    }
+    const bool wheel_jump = wheel != 0 && bound("jump", wheel);
+    const auto scroll = scroll_action(sample.wheel, player.scroll_jump,
+                                      player.scroll_cycle && !wheel_jump);
     jump_ |= scroll.jump;
     if (scroll.cycle != 0) {
         const int from = pending_slot_.value_or(active_slot());
