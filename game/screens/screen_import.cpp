@@ -308,12 +308,15 @@ void PlayerScreens::handle_import_event(Rml::Event& event)
                 import_.files.clear();
                 add_import_files(import_.accounts[index].files);
             } else if (action == "vi-apply" && import_.preview) {
-                const auto next = import_.preview->next;
+                auto next = import_.preview->next;
+                enforce_competitive_lighting(next);
                 apply_valorant_import(menus_.path_, settings, next);
-                settings = next;
+                settings = std::move(next);
                 finish_import();
             } else if (action == "vi-undo") {
                 settings = undo_valorant_import(menus_.path_, menus_.default_settings_);
+                enforce_competitive_lighting(settings);
+                menus_.save();
                 finish_import();
             }
         } catch (const std::exception& error) {

@@ -405,9 +405,9 @@ Options parse(int argc, wchar_t** argv)
     if (result.agent_shot && result.map_mode != MapMode::shot) {
         throw std::runtime_error("--agent-shot requires --shot");
     }
-    if (result.shot_size && result.map_mode != MapMode::shot && !result.death_shot &&
-        result.online.solo.map.empty()) {
-        throw std::runtime_error("--shot-size requires --shot, --death-shot or --solo-duel");
+    if (result.shot_size && result.map_mode != MapMode::shot && result.map_mode != MapMode::bench &&
+        !result.death_shot && result.online.solo.map.empty()) {
+        throw std::runtime_error("--shot-size requires --shot, --bench, --death-shot or --solo-duel");
     }
     if (result.viewmodel_state) {
         const bool solo_capture = !result.online.solo.map.empty() && result.output.has_value();
@@ -695,6 +695,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             defaults.sensitivity = settings.sens;
             defaults.cap = static_cast<int>(settings.cap_fps);
             defaults.binds = binds;
+            if constexpr (!aimval::legacy_video_controls_enabled) {
+                aimval::apply_competitive_low_profile(defaults);
+            }
             if (options.menu_capture || options.menu_flow || options.play_test || options.auto_walk || options.death_shot ||
                 ((options.join_code || options.duel_preview) && options.smoke) ||
                 (solo && !options.capture) || !options.online.smoke_role.empty()) {
@@ -712,6 +715,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 } else {
                     options.player = defaults;
                 }
+                // Capture fixtures may change player preferences, but cannot silently
+                // reactivate legacy lighting through an old settings file.
+                aimval::enforce_competitive_lighting(*options.player);
             } else {
                 options.settings_file = aimval::player_settings_path();
                 try {
@@ -727,6 +733,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                             std::string("Player data backup skipped: ") + error.what());
                 }
                 options.player = aimval::load_player_settings(options.settings_file, defaults);
+                aimval::enforce_competitive_lighting(*options.player);
                 options.apply_saved_video(*options.player, GetSystemMetrics(SM_CMONITORS));
                 if (!solo && !options.join_code && !options.duel_preview && !options.smoke &&
                     options.online.smoke_role.empty()) {
