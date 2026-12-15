@@ -1650,6 +1650,7 @@ const char* sight_device_name(av::sight::Device device)
 }
 
 struct Viewmodel::Impl {
+    bool preserve_legacy_ambient{};
     struct EvaluatedPose {
         std::vector<glm::mat4> aw;
         std::vector<glm::mat4> kaw;
@@ -1867,6 +1868,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                       const std::filesystem::path& root, std::string_view id)
     : device(gpu)
 {
+    preserve_legacy_ambient = id.starts_with("prelude-chaos") || id.starts_with("prelude-to-chaos") || id.starts_with("demonstone");
     const bool trace_buy = std::getenv("AIMVAL_TEST_BUY_SCRIPT") != nullptr;
     auto phase_start = trace_buy ? std::chrono::steady_clock::now()
                                  : std::chrono::steady_clock::time_point{};
@@ -3173,6 +3175,13 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         cb.ambient_irradiance = {ml.ambient_irradiance[0], ml.ambient_irradiance[1],
                                  ml.ambient_irradiance[2], ml.ambient_valid ? 1.f : 0.f};
         cb.ambient_sh = {ml.ambient_sh[0], ml.ambient_sh[1], ml.ambient_sh[2], ml.ambient_l0};
+#ifndef AV_COMPETITIVE_LOW_LEGACY_LIGHTING
+        if (!preserve_legacy_ambient) {
+            const auto& p = ml.spatial_ambient;
+            cb.ambient_irradiance = {p.irradiance[0],p.irradiance[1],p.irradiance[2],p.valid ? 1.f : 0.f};
+            cb.ambient_sh = {p.directional[0],p.directional[1],p.directional[2],p.l0};
+        }
+#endif
         for (unsigned i = 0; i < ml.local_count && i < cb.locals.size(); ++i) {
             const auto& src = ml.locals[i];
             cb.locals[i].position_radius = {src.position[0], src.position[1], src.position[2],

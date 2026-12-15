@@ -2,6 +2,7 @@
 
 #include "av/render/d3d11_renderer.hpp"
 #include "av/render/map_profiler.hpp"
+#include "av/render/spatial_lighting.hpp"
 
 #include <array>
 #include <filesystem>
@@ -108,6 +109,7 @@ struct ViewmodelLighting {
     std::array<float, 3> ambient_irradiance{};
     std::array<float, 3> ambient_sh{};
     float ambient_l0{1.0f};
+    SpatialLightingSample spatial_ambient{};
 };
 
 // StaticMap leaves map sun shadow constants (PS b3), textures (t10/t11) and sampler (s7)
@@ -153,6 +155,8 @@ public:
                                     const MapOpaquePass& opaque = {},
                                     const agents::GroundShadows* agent_shadows = nullptr,
                                     MapGpuProfiler* profiler = nullptr);
+    // Immutable scene-local approximation; returns invalid for unsupported/outside samples.
+    [[nodiscard]] SpatialLightingSample spatial_lighting(const std::array<float, 3>& world) const;
     [[nodiscard]] ViewmodelLighting viewmodel_lighting(const MapCamera& camera,
                                                        const MapEnvironment& environment,
                                                        const MapVideo& video) const;
