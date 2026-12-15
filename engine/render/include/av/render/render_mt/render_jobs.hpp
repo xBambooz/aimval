@@ -49,6 +49,16 @@ struct JobRange {
     }
 };
 
+// Phase 00 WorkSample-compatible adapter. Kept templated so Phase 02 can
+// build independently while PR #75 is pending. Phase 01/08 own serialization
+// of the extra counters; do not mislabel task counts as draw counts.
+template<class WorkSample>
+void apply_job_metrics(WorkSample& sample, const JobMetrics& metrics) {
+    sample.cpu_ns = metrics.service_ns;
+    sample.worker_queue_ns = metrics.queue_ns;
+    sample.worker_wait_ns = metrics.wait_ns;
+}
+
 class RenderJobPool {
     using Clock = std::chrono::steady_clock;
     struct Group {
@@ -138,13 +148,13 @@ public:
 
         const bool serial = !config_.workers || items <= config_.inline_threshold;
         // Keep coarse contiguous ranges bounded, including very large inputs.
-        const auto grain = std::max(config_.min_grain, ceil_div(items, config_.max_tasks));
+        const auto grain = (std::max)(config_.min_grain, ceil_div(items, config_.max_tasks));
         const auto count = ceil_div(items, grain);
         group.remaining = count;
         group.metrics.tasks = count;
         std::size_t begin = 0;
         for (std::size_t i = 0; i < count; ++i) {
-            const auto end = begin + std::min(grain, items - begin);
+            const auto end = begin + (std::min)(grain, items - begin);
             Job job{&group, begin, end, i, Clock::now()};
             begin = end;
             if (serial) {
@@ -160,7 +170,7 @@ public:
                     // Queue lock -> group lock only; execute never locks queue.
                     std::lock_guard stats(group.mutex);
                     group.metrics.peak_queue_depth =
-                        std::max(group.metrics.peak_queue_depth, static_cast<std::uint64_t>(size_));
+                        (std::max)(group.metrics.peak_queue_depth, static_cast<std::uint64_t>(size_));
                     queued = true;
                 }
             }
