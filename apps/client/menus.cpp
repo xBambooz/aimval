@@ -245,6 +245,8 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
       ui_prefs_(load_ui_preferences(ui_prefs_path_)), screen_(initial),
       settings_tab_(initial_tab), use_rml_(use_rml && !has_imgui_preference(path_))
 {
+    enforce_competitive_lighting(settings_);
+    enforce_competitive_lighting(default_settings_);
     duel_own_color = std::clamp(settings_.duel_color, 0, 7);
     duel_name = settings_.duel_name;
     const auto data = av::executable_folder() / "data";
@@ -456,6 +458,7 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 
 void Menus::save()
 {
+    enforce_competitive_lighting(settings_);
     if (!path_.empty()) {
         try {
             save_player_settings(path_, settings_);

@@ -246,6 +246,40 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
     }
 }
 
+// Production UI cannot select the legacy openVaim lighting controls. Keep the
+// underlying fields and old preset code for developer rollback.
+inline constexpr bool legacy_video_controls_enabled = false;
+
+// Candidate profile: preserve authored map textures/VFX and baked lighting.
+// Values are provisional until the Windows visual regression gate passes.
+inline void enforce_competitive_lighting(PlayerSettings& s) noexcept
+{
+    if constexpr (!legacy_video_controls_enabled) {
+        s.valorant_lighting = true;
+        s.skybox = false; // Original background, not Autumn Field.
+        s.shadow_cascades = false;
+        s.ssao = false;
+        s.few_map_lamps = false; // Do not discard authored lights by camera distance.
+        s.flat_map_textures = false;
+        s.map_culling = true;
+        s.sun_shadows = false;
+        s.map_vfx = true;
+        s.map_vfx_density = 1.f;
+        s.agent_shadows = 0;
+        s.graphics_preset = GraphicsPreset::custom;
+        s.compat_prev.reset();
+    }
+}
+
+inline void apply_competitive_low_profile(PlayerSettings& s) noexcept
+{
+    enforce_competitive_lighting(s);
+    s.anti_aliasing = 0;
+    s.anisotropic_filtering = 1;
+    s.render_scale = 1.;
+    s.vsync = false;
+}
+
 inline constexpr int network_buffering_ticks(int mode)
 {
     if (mode == 1) return 2;
