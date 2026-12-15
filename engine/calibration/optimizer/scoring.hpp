@@ -75,7 +75,8 @@ struct Policy {
     std::vector<Slot> slots; // identical across paired blocks
     double speed_target_ms{}, consistency_scale_ms{}, reversal_target_ms{}, peek_target_m{};
     double min_delta{}, max_missing{}, max_accidental{}, max_failure{}, tail_margin_ms{},
-        max_drift{}, transfer_margin{}, confidence{};
+        max_drift{}, transfer_margin{}, confidence{},
+        failure_margin{}, accidental_margin{};
     unsigned min_pairs{}, bootstrap_draws{};
     std::uint64_t bootstrap_seed{};
     bool preregistered{};
@@ -90,7 +91,7 @@ inline bool valid_policy(const Policy& p) {
         return false;
     for(double v:{p.speed_target_ms,p.consistency_scale_ms,p.reversal_target_ms,p.peek_target_m,p.min_delta})
         if(!finite(v)||v<=0) return false;
-    for(double v:{p.max_missing,p.max_accidental,p.max_failure,p.max_drift,p.transfer_margin})
+    for(double v:{p.max_missing,p.max_accidental,p.max_failure,p.max_drift,p.transfer_margin,p.failure_margin,p.accidental_margin})
         if(!fraction(v)) return false;
     if(!finite(p.tail_margin_ms)||p.tail_margin_ms<0||p.min_delta>1) return false;
     std::set<unsigned> ids;
@@ -161,7 +162,7 @@ struct Block {
 struct Summary {
     bool complete{}, reliable{};
     unsigned valid{}, attempts{}, rejected{}, missing{}, accidental{}, missed{}, overlaps{};
-    unsigned analog_available{}, hits{}, shots{};
+    unsigned analog_available{}, hits{}, shots{}, consistency_strata{};
     double score{}, failure_rate{}, missing_rate{}, accidental_rate{}, p90_ms{};
     double median_ms{}, mad_ms{}, eligible_rate{};
     std::map<std::pair<CueKind,Action>,double> directional_p90_ms;
@@ -253,7 +254,9 @@ inline Summary score(const Block& b,const Policy& p) {
         out.directional_failure[key]=1.-double(g.valid)/g.attempts;
         auto add=[&](unsigned i,double x){out.components[i]+=x;++n[i];};
         if(g.shots) { add(0,double(g.eligible)/g.shots); add(1,g.speed_sum/g.shots); }
-        add(2,utility(mad(g.latency),p.consistency_scale_ms));
+        if(g.latency.size()>=2) {
+            add(2,utility(mad(g.latency),p.consistency_scale_ms)); ++out.consistency_strata;
+        }
         if(reversal(key.first)) add(3,g.reversal_sum/g.valid);
         add(4,double(g.valid)/g.attempts);
         if(peek(key.first)) add(5,g.peek_sum/g.valid);
@@ -324,9 +327,9 @@ inline bool physical_evidence(Evidence e) { return e==Evidence::manual_self_repo
 inline bool transfer_ok(std::span<const TransferPair> pairs,const Policy& p,Evidence evidence,
                         const std::string& baseline_id,const std::string& candidate_id) {
     if(pairs.size()<p.min_pairs) return false;
-    std::set<std::uint64_t> ids; std::vector<double> d;
+    std::set<std::uint64_t> ids,seeds; std::vector<double> d;
     for(const auto& t:pairs) {
-        if(!t.pair_id||!ids.insert(t.pair_id).second||!t.complete||!t.physical||
+        if(!t.pair_id||!ids.insert(t.pair_id).second||!seeds.insert(t.seed).second||!t.complete||!t.physical||
            t.evidence!=evidence||!physical_evidence(t.evidence)||
            t.baseline_profile_id!=baseline_id||t.candidate_profile_id!=candidate_id||
            !same_context(t.baseline_context,t.candidate_context)||t.baseline_context.map_id.empty()||
@@ -345,7 +348,7 @@ inline Comparison compare(std::span<const Paired> pairs,const Policy& p,
     if(mode==Mode::benchmark_only) { c.outcome=Outcome::benchmark_only; return c; }
     if(pairs.size()<p.min_pairs) return c;
     Evidence required=mode==Mode::manual?Evidence::manual_self_report:Evidence::native_verified;
-    std::set<std::uint64_t> ids;
+    std::set<std::uint64_t> ids,seeds;
     std::vector<double> d,bases;
     const auto& baseline_id=pairs.front().baseline.profile_id;
     const auto& candidate_id=pairs.front().candidate.profile_id;
@@ -354,14 +357,17 @@ inline Comparison compare(std::span<const Paired> pairs,const Policy& p,
     for(const auto& pair:pairs) {
         const auto& b=pair.baseline; const auto& a=pair.candidate;
         if(!b.pair_id||b.pair_id!=a.pair_id||!ids.insert(b.pair_id).second||
-           b.seed!=a.seed||b.context!=a.context||
+           b.seed!=a.seed||!seeds.insert(b.seed).second||b.context!=a.context||
            b.profile_id!=baseline_id||a.profile_id!=candidate_id||b.evidence!=required||a.evidence!=required||
            !b.physical||!a.physical||!b.final_block||!a.final_block) return {};
         auto bs=score(b,p),as=score(a,p);
         if(!bs.complete||!as.complete) return {};
-        c.reliability_pass &= bs.reliable&&as.reliable&&as.p90_ms<=bs.p90_ms+p.tail_margin_ms;
+        c.reliability_pass &= bs.reliable&&as.reliable&&as.p90_ms<=bs.p90_ms+p.tail_margin_ms&&
+            as.failure_rate<=bs.failure_rate+p.failure_margin&&
+            as.accidental_rate<=bs.accidental_rate+p.accidental_margin;
         for(const auto& [key,tail]:as.directional_p90_ms)
-            c.reliability_pass &= tail<=bs.directional_p90_ms.at(key)+p.tail_margin_ms;
+            c.reliability_pass &= tail<=bs.directional_p90_ms.at(key)+p.tail_margin_ms&&
+                as.directional_failure.at(key)<=bs.directional_failure.at(key)+p.failure_margin;
         d.push_back(as.score-bs.score); bases.push_back(bs.score);
     }
     c.pairs=static_cast<unsigned>(d.size());
