@@ -1,16 +1,22 @@
 #pragma once
-// Agent 00 provisional contracts; not a frozen worker checkpoint.
+// Agent 00 v2 product contract; schema v1. Worker-facing ABI; runtime disabled.
 #include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace av::calibration {
 inline constexpr unsigned schema_version = 1;
 inline constexpr bool lab_enabled = false;
 inline constexpr unsigned normal_trial_limit = 15;
+inline constexpr unsigned extension_block_limit = 3;
+inline constexpr unsigned baseline_blocks = 2, broad_blocks = 4, adaptive_blocks = 6, finalist_blocks = 3;
+inline constexpr std::array<unsigned, 3> initial_core_quotas{12, 6, 4};
+inline constexpr std::array<unsigned, 6> proposed_score_weights{25, 20, 15, 15, 15, 10};
+inline constexpr bool aggregate_network_enabled = false;
 inline constexpr unsigned max_input_samples = 65536;
 inline constexpr unsigned max_sim_samples = 16384;
 using TimeNs = std::uint64_t;
@@ -24,7 +30,14 @@ enum class Mode { benchmark_only, manual, wooting_verified };
 enum class Status { unavailable, ok, denied, invalid, disconnected, mismatch, restore_required };
 enum class DepthKind { unavailable, normalized, measured_um };
 enum class Accuracy { unknown, eligible, ineligible };
-enum class Phase { setup, practice, baseline, adaptation, candidate, map_validation, compare };
+enum class Phase { setup, practice, baseline, adaptation, candidate, finalist, map_validation, freestyle, compare };
+enum class Rifle { vandal, phantom };
+enum class CueKind { reversal, release_stop, micro_peek, wide_peek, forward_backward, diagonal, rest, freestyle };
+enum class InvalidReason { none, missed_cue, accidental_input, overlap, missing_data, timeout, focus_loss, disconnect, wrong_context };
+enum class Outcome { pending, recommend_candidate, baseline_wins, inconclusive, benchmark_only };
+enum class Blinding { automatic_full, manual_partial, none };
+enum class PersistMode { new_slot, explicit_overwrite };
+enum class ConflictState { unknown, clear, active };
 enum class SessionState { disabled, setup, backup, practice, testing, restore, extend_offer,
                           map_validation, results, completed, aborted, recovery_required };
 
@@ -35,6 +48,13 @@ struct MovementProfile {
     std::optional<bool> continuous_rt;
     bool operator==(const MovementProfile&) const = default;
 };
+// Canonical candidate comparison only. Never use to restore original values.
+[[nodiscard]] inline MovementProfile effective_profile(MovementProfile p) {
+    if (p.rt_enabled == false) {
+        p.rt_press_um.reset(); p.rt_release_um.reset(); p.continuous_rt.reset();
+    }
+    return p;
+}
 struct FeatureCapability {
     Support support{Support::unknown};
     bool readable{}, writable{}, volatile_write{}, persistent_write{};
@@ -46,13 +66,16 @@ struct DeviceCapabilities {
     std::string firmware, transport, provenance;
     Mode mode{Mode::benchmark_only};
     FeatureCapability ap, rt_enable, rt_press, rt_release, continuous_rt;
-    Support split_rt{Support::unknown};
+    Support split_rt{Support::unknown}, analog_read{Support::unknown}, separate_slot{Support::unknown}, rollback{Support::unknown};
+    ConflictState opposing_key_features{ConflictState::unknown};
+    bool physical_wasd_mapping_verified{};
     std::optional<unsigned> measured_report_hz, advertised_report_hz;
 };
 struct Snapshot {
     // Opaque adapter recovery token, local-only. Full original state, not a candidate.
     std::string local_recovery_token;
     std::optional<unsigned> original_slot;
+    std::string local_integrity_hash; // validates unrelated fields and original slot
     std::array<MovementProfile, 4> original_keys;
     bool complete{};
 };
@@ -65,7 +88,9 @@ struct Readback {
     bool complete{};
     [[nodiscard]] bool matches(const MovementProfile& expected) const {
         if (!complete) return false;
-        for (const auto& key : keys) if (key != expected) return false;
+        if (!expected.ap_um || !expected.rt_enabled) return false;
+        for (const auto& key : keys)
+            if (effective_profile(key) != effective_profile(expected)) return false;
         return true;
     }
 };
@@ -76,6 +101,7 @@ struct Device {
 struct InputSample {
     TimeNs arrival_ns{};
     std::optional<TimeNs> sample_ns; // only if provenance supports it
+    std::optional<std::uint64_t> cue_id;
     std::uint64_t session_id{}, session_device_id{}, sequence{};
     Key key{Key::w};
     Action action{Action::unbound};
@@ -91,15 +117,19 @@ struct DigitalEdge {
     Key key{Key::w};
     Action action{Action::unbound};
     bool down{}, missing{true};
+    std::optional<std::uint64_t> cue_id;
 };
 struct SimSample {
     TimeNs consumed_ns{};
     std::uint64_t tick{}, session_id{};
     double velocity_x_mps{}, velocity_z_mps{}, horizontal_speed_mps{};
+    double desired_x{}, desired_z{}; // dimensionless signed input axes
+    std::optional<double> reference_speed_mps;
+    std::optional<std::uint64_t> cue_id;
     Accuracy accuracy{Accuracy::unknown};
     std::string weapon_id;
     unsigned stance{};
-    bool ads{}, airborne{}, tagged{}, missing{true};
+    bool ads{}, airborne{}, tagged{}, crouched{}, walking{}, missing{true};
     std::optional<double> movement_error_deg, recoil_deg;
 };
 struct ShotEvent {
@@ -108,7 +138,10 @@ struct ShotEvent {
     std::optional<std::uint64_t> cue_id, target_id;
     bool hit{}, intended_shot{};
 };
-struct Cue { std::uint64_t id{}; TimeNs offset_ns{}; Action action{Action::unbound}; };
+struct Cue { std::uint64_t id{}; TimeNs offset_ns{}; Action action{Action::unbound}; CueKind kind{CueKind::rest}; };
+struct CueAttempt { std::uint64_t cue_id{}; InvalidReason invalid{InvalidReason::none}; bool valid{}, warmup{}; };
+struct Quotas { unsigned reversal{}, stop_peek{}, ws_diagonal{}; };
+struct MapContext { std::string map_id, scenario_id, bot_policy, loadout_id; std::uint64_t seed{}; unsigned difficulty{}, spawn_order{}; };
 struct TrialPlan {
     unsigned version{schema_version};
     std::uint64_t seed{};
@@ -117,6 +150,9 @@ struct TrialPlan {
     MovementProfile requested;
     std::optional<MovementProfile> baseline;
     std::string weapon_id, scenario_id, ruleset_id;
+    Rifle rifle{Rifle::vandal};
+    Quotas quotas;
+    std::optional<MapContext> validation;
     unsigned valid_movement_quota{}; // zero = unset; cannot score
     bool blind{true}, exclude_warmup{true};
 };
@@ -126,6 +162,8 @@ struct Metrics {
     std::optional<double> cue_to_edge_ms, edge_to_consume_ms, eligible_entry_ms,
         eligible_window_ms, full_stop_ms, hit_rate, consistency_ms, score;
     std::optional<Interval> score_interval;
+    std::optional<double> eligible_shot_rate, stopping_distance_m, overshoot_m, accidental_input_rate, p90_stop_ms;
+    Quotas completed_quotas;
 };
 struct TrialResult {
     unsigned version{schema_version};
@@ -134,26 +172,35 @@ struct TrialResult {
     Metrics metrics;
     Evidence evidence{Evidence::unavailable};
     bool conclusive{};
+    bool physical_test{}, asymmetric_baseline{}, coverage_complete{};
+    std::vector<CueAttempt> attempts;
+    std::optional<Metrics> freestyle_metrics, map_duel_metrics;
 };
 struct DecisionPolicy {
     unsigned valid_movement_quota{};
+    Quotas quotas;
+    unsigned scoring_version{}; // zero = unfrozen; scored sessions blocked
+    unsigned maximum_extension_blocks{extension_block_limit};
     std::optional<double> minimum_score_delta, maximum_missing_fraction, confidence_level;
     // Coordinator and optimizer must freeze values before any scored sessions.
 };
 struct Consent {
-    bool local_capture{}, volatile_write{}, persistent_write{}, anonymous_aggregate{};
+    bool local_capture{}, volatile_write{}, persistent_write{}, anonymous_aggregate{}, local_history{}, explicit_overwrite{};
 };
-struct AggregateConsent { unsigned version{schema_version}; bool opted_in{}; };
+struct AggregateConsent { unsigned version{schema_version}; bool opted_in{}, preview_confirmed{}; };
 struct AggregateSummary {
     unsigned version{schema_version};
-    unsigned session_count{};
+    unsigned session_count{}, trial_count{};
+    unsigned coarse_model_bucket{}, firmware_bucket{}, ap_bin{}, rt_press_bin{}, rt_release_bin{};
     std::optional<double> mean_score_delta;
     // No raw traces, device/session IDs, account IDs, or firmware serials.
 };
 struct ProPreset {
     std::string display_name, source_url, source_date, compatibility_note;
+    std::string model, firmware, environment, source_type, sponsorship, transformation_note;
+    Evidence evidence{Evidence::unavailable};
     MovementProfile profile;
-    bool verified{};
+    bool verified{}, compatible{}, historical{};
 };
 struct SessionView {
     SessionState state{SessionState::disabled};
@@ -162,7 +209,15 @@ struct SessionView {
     Status backup{Status::unavailable}, restore{Status::unavailable};
     unsigned completed_trials{}, valid_movements{}, quota{};
     std::string weapon_id, validation_map, manual_instructions;
-    bool blind{true}, may_extend{}, may_compare{}, may_apply{}, history_available{};
+    Rifle rifle{Rifle::vandal};
+    Blinding blinding{Blinding::automatic_full};
+    Outcome outcome{Outcome::pending};
+    ConflictState opposing_key_features{ConflictState::unknown};
+    std::optional<MovementProfile> current_profile; // suppress during blinded testing
+    std::optional<MovementProfile> profile_preview; // results only
+    Quotas completed_quotas, target_quotas;
+    unsigned invalid_attempts{};
+    bool blind{true}, may_extend{}, may_compare{}, may_apply{}, history_available{}, paused{}, asymmetric_baseline{};
     std::optional<TrialResult> revealed_result;
 };
 struct DeviceAdapter {
@@ -174,6 +229,7 @@ struct DeviceAdapter {
     virtual Status readback(const Device&, Readback&) = 0;
     virtual Status restore(const Device&, const Snapshot&) = 0;
     virtual Status persist_new_slot(const Device&, const PreparedGroup&, const Snapshot&, const Consent&) = 0;
+    virtual Status persist_overwrite(const Device&, const PreparedGroup&, const Snapshot&, const Consent&) = 0;
     virtual Status poll_analog(const Device&, std::span<InputSample>, unsigned& written) = 0;
 };
 struct ReplayPredictor {
@@ -195,6 +251,7 @@ struct HistoryStore {
     virtual Status append(const TrialResult&) = 0;
     virtual std::vector<TrialResult> recent(unsigned limit) = 0;
     virtual Status erase_all() = 0;
+    virtual Status export_local(std::string_view destination) = 0;
 };
 struct ProPresetCatalog {
     virtual ~ProPresetCatalog() = default;
@@ -207,12 +264,14 @@ struct SessionController {
     virtual Status confirm_manual(const MovementProfile&) = 0;
     virtual Status extend(bool) = 0;
     virtual Status compare() = 0;
+    virtual Status start_compare(const MovementProfile&, const MovementProfile&, Rifle, const Consent&) = 0;
+    virtual Status pause(bool) = 0;
     virtual Status apply(const Consent&) = 0;
     virtual Status abort() = 0;
 };
 struct HubCard { const char* title; const char* route; bool available; };
 inline constexpr std::array hub_cards{
     HubCard{"Keyboard Calibration", "calibration/keyboard", lab_enabled},
-    HubCard{"Sensitivity Finder", "calibration/sensitivity", false}
+    HubCard{"Sensitivity Finder — Coming Soon", "", false}
 };
 } // namespace av::calibration
