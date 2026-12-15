@@ -1,5 +1,6 @@
 #include "engine/calibration/device/device_safety.hpp"
 #include <cstdlib>
+#include <chrono>
 #include <iostream>
 
 using namespace av::calibration;
@@ -83,6 +84,7 @@ int main() {
     CHECK(a.enumerate().empty() && journal.load().state == JournalState::pending);
     CHECK(a.recover(d) == Status::restore_required);
     a.connected = true;
+    CHECK(a.apply_volatile(d,g,s,yes) == Status::restore_required);
     auto other = d; other.session_device_id++;
     CHECK(a.recover(other) == Status::restore_required);
     a.hardware.capabilities.firmware = "synthetic-v2";
@@ -110,6 +112,9 @@ int main() {
     journal.refuse_clear = false;
     CHECK(a.recover(d) == Status::ok);
     // Capability flags are checked independently, not by model family.
+    a.hardware.capabilities.rt_release.readable = false;
+    CHECK(a.read_snapshot(d,bad) == Status::unavailable && !bad.complete);
+    a.hardware.capabilities.rt_release.readable = true;
     a.hardware.capabilities.ap.volatile_write = false;
     CHECK(a.prepare(d,candidate(),g) == Status::invalid);
     a.hardware.capabilities.ap.volatile_write = true;
@@ -159,7 +164,7 @@ int main() {
     CHECK(manual.restore(d,s) == Status::unavailable); // not hardware verified
     // Re-open file journal and recover from the exact record across instances.
     // A private directory is created exclusively; never remove pre-existing data.
-    auto root = std::filesystem::temp_directory_path() / "aimval-calibration-device-test";
+    auto root = std::filesystem::temp_directory_path() / ("aimval-calibration-device-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(std::filesystem::create_directory(root));
     FileJournal file(root);
     RecoveryRecord record{99,d,s};
