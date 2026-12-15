@@ -2610,7 +2610,8 @@ TEST_CASE("A later Duel scene keeps the gun in hand, so aim opens at once")
     CHECK(snapshot.duel->phase == DuelPhase::freeze);
     for (int i = 0; i < 4; ++i) tick();
     CHECK(duel.weapon_view(1).equip_seconds < .2f); // The first scene equips, as a drill does.
-    for (int i = 0; i < 192; ++i) tick();
+    // Stop at the first fight tick: the calibrated bot can win the round within a second.
+    for (int i = 0; i < 192 && snapshot.duel->phase != DuelPhase::fight; ++i) tick();
     REQUIRE(snapshot.duel->phase == DuelPhase::fight);
     key("skipVote", true);
     key("skipVote", false);
