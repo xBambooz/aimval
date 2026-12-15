@@ -18,17 +18,18 @@ static Policy policy() {
     p.max_failure=.2; p.tail_margin_ms=5; p.max_drift=.05;
     p.transfer_margin=.05; p.confidence=.95; p.min_pairs=3;
     p.bootstrap_draws=1000; p.bootstrap_seed=42;
-    auto pair=[&](CueKind k,Action a,Action b,unsigned n) {
+    auto pair=[&](CueKind k,Action a,Action b,unsigned n,bool shoot=true) {
         for(unsigned i=0;i<n;++i) {
-            p.slots.push_back({unsigned(p.slots.size()+1),k,a,true});
-            p.slots.push_back({unsigned(p.slots.size()+1),k,b,true});
+            p.slots.push_back({unsigned(p.slots.size()+1),k,a,shoot,k==CueKind::diagonal?Action::left:Action::unbound});
+            p.slots.push_back({unsigned(p.slots.size()+1),k,b,shoot,k==CueKind::diagonal?Action::right:Action::unbound});
         }
     };
-    pair(CueKind::reversal,Action::left,Action::right,6);
+    pair(CueKind::reversal,Action::left,Action::right,3,false);
+    pair(CueKind::reversal,Action::left,Action::right,3,true);
     for(auto k:{CueKind::release_stop,CueKind::micro_peek,CueKind::wide_peek})
         pair(k,Action::left,Action::right,1);
-    pair(CueKind::forward_backward,Action::forward,Action::backward,1);
-    pair(CueKind::diagonal,Action::left,Action::right,1);
+    pair(CueKind::forward_backward,Action::forward,Action::backward,1,false);
+    pair(CueKind::diagonal,Action::forward,Action::backward,1,false);
     return p;
 }
 static Block block(const Policy& p,unsigned latency,std::uint64_t id=1) {
@@ -38,11 +39,12 @@ static Block block(const Policy& p,unsigned latency,std::uint64_t id=1) {
         Observation x;
         x.slot=s.id; x.cue_id=s.id; x.invalid=InvalidReason::none;
         x.valid=true; x.expects_shot=s.expects_shot;
+        x.kind=s.kind; x.direction=s.direction; x.secondary=s.secondary;
         x.cue_time=TimeNs(s.id)*1'000'000'000;
         x.edge_time=*x.cue_time+10'000'000;
         x.window.entry=*x.edge_time+TimeNs(latency)*1'000'000;
         x.window.exit=*x.window.entry+40'000'000;
-        x.shot_time=*x.window.entry+10'000'000;
+        if(s.expects_shot) x.shot_time=*x.window.entry+10'000'000;
         x.shot_eligible=true; x.signed_velocity_mps=0.1;
         x.movement_error_deg=.1; x.weapon_base_error_deg=.2;
         x.reversal_ms=double(latency); x.stopping_distance_m=.05;
@@ -61,16 +63,22 @@ int main() {
     check(sb.measurements.front().cue_to_entry_ms==40&&
           sb.measurements.front().edge_to_entry_ms==30&&
           sb.measurements.front().window_ms==40&&
-          sb.measurements.front().shot_from_center_ms==-10,"raw times");
+          sb.measurements.at(6).shot_from_center_ms==-10,"raw times");
+    auto control=b;
+    Observation rest; rest.slot=0; rest.cue_id=999; rest.invalid=InvalidReason::accidental_input;
+    control.attempts.insert(control.attempts.begin(),rest);
+    check(score(control,p).complete&&!score(control,p).reliable,"control failure veto");
+    auto mismatched=b; mismatched.attempts.back().secondary=Action::left;
+    check(!score(mismatched,p).complete,"changed diagonal rejected");
     auto noanalog=b;
     for(auto& x:noanalog.attempts) { x.analog_depth_um.reset(); x.hit=false; }
     check(score(noanalog,p).score==sb.score&&score(noanalog,p).analog_available==0,
           "analog and mouse hit do not change digital score");
     auto noShot=b;
-    noShot.attempts.front().shot_time.reset();
+    noShot.attempts.at(6).shot_time.reset();
     check(score(noShot,p).score<sb.score,"missing shot does not reward waiting");
     auto late=b;
-    late.attempts.front().shot_time=late.attempts.front().window.exit;
+    late.attempts.at(6).shot_time=late.attempts.at(6).window.exit;
     check(score(late,p).score<sb.score,"exit boundary ineligible");
     auto bad=b; bad.attempts.front().window.censored=true;
     check(!score(bad,p).complete,"missing window blocks completeness");
@@ -124,7 +132,7 @@ int main() {
         for(auto& x:pair.candidate.attempts) {
             if(p.slots.at(x.slot-1).direction!=Action::left) continue;
             *x.window.entry+=90'000'000; *x.window.exit+=90'000'000;
-            *x.shot_time+=90'000'000;
+            if(x.shot_time) *x.shot_time+=90'000'000;
         }
     }
     check(!compare(asym,p,map,free,Mode::manual).reliability_pass,"directional tail veto");
