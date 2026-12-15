@@ -37,7 +37,9 @@ struct FixtureSummary {
     bool coverage_complete{},asymmetric_baseline{},compare{};
     Outcome outcome{Outcome::inconclusive};
     Evidence evidence{Evidence::synthetic};
+    std::optional<double> baseline_score_drift; // absolute difference, fixture only; no threshold frozen.
 };
+enum class Interrupt { focus_loss, device_error, quality_loss, sleep, conflict, fatigue, timeout, consent_revoked };
 
 // Public production gate. Only this disabled controller may be exposed until 00/11
 // implement the authenticated device and scoring seams. FixtureSession is test-only.
@@ -64,11 +66,12 @@ class FixtureSession final : public SessionController {
     std::optional<Scheduler> schedule_;
     std::optional<Block> block_;
     std::optional<TrialPlan> plan_;
-    std::optional<TrialResult> core_, last_;
+    std::optional<TrialResult> core_;
     std::optional<Metrics> map_;
     std::optional<std::pair<MovementProfile,MovementProfile>> comparison_;
     Status restored_{Status::unavailable};
     bool aborting_{},extension_pending_{},manual_confirmed_{},paused_{};
+    std::optional<Interrupt> interrupt_;
     unsigned valid_{},invalid_{};
     Quotas completed_quotas_;
     Status enter_restore(bool aborting) {
@@ -134,7 +137,7 @@ class FixtureSession final : public SessionController {
     Status finish_block() {
         if(!core_||!schedule_->record(core_->metrics.score)) return enter_restore(true);
         // Do not publish per-candidate score through the frozen view.
-        last_=std::move(core_); core_.reset(); return next_block();
+        core_.reset(); return next_block();
     }
 public:
     explicit FixtureSession(Device device,TrialPlan compare_template={})
@@ -237,11 +240,13 @@ public:
         extension_pending_=true;step_=FixtureStep::snapshot;restored_=Status::unavailable;
         return Status::ok;
     }
-    Status pause(bool value) override {
-        if(!value || step_==FixtureStep::idle||step_==FixtureStep::results||step_==FixtureStep::aborted||
+    Status interrupt(Interrupt reason) {
+        if( step_==FixtureStep::idle||step_==FixtureStep::results||step_==FixtureStep::aborted||
            step_==FixtureStep::recovery||step_==FixtureStep::extension_offer) return Status::denied;
-        paused_=true;return enter_restore(true); // no stale writes or implicit resume.
+        interrupt_=reason;paused_=true;return enter_restore(true); // no stale writes or implicit resume.
     }
+    std::optional<Interrupt> fixture_interrupt() const {return interrupt_;}
+    Status pause(bool value) override {return value?interrupt(Interrupt::focus_loss):Status::denied;}
     Status abort() override {
         if(step_==FixtureStep::recovery) return Status::restore_required;
         if(step_==FixtureStep::aborted) return Status::ok;
@@ -252,8 +257,12 @@ public:
     Status apply(const Consent&) override {return Status::denied;} // no actual recommendation or persistence.
     std::optional<FixtureSummary> fixture_summary() const {
         if((step_!=FixtureStep::results&&step_!=FixtureStep::extension_offer)||restored_!=Status::ok||!schedule_) return {};
+        std::optional<double> first, drift;
+        for(const auto& o:schedule_->observations()) if(o.block.stage==Stage::baseline&&o.synthetic_score) {
+            if(!first) first=o.synthetic_score; else drift=std::abs(*first-*o.synthetic_score);
+        }
         return FixtureSummary{schedule_->completed(),schedule_->distinct_candidates(),schedule_->coverage_complete(),
-                              !uniform_original(*original_),comparison_.has_value(),Outcome::inconclusive,Evidence::synthetic};
+                              !uniform_original(*original_),comparison_.has_value(),Outcome::inconclusive,Evidence::synthetic,drift};
     }
     SessionView view() const override {
         SessionView v;
