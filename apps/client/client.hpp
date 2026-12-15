@@ -5,6 +5,7 @@
 #include "av/latency/latency.hpp"
 #include "av/platform/window.hpp"
 #include "av/render/static_map.hpp"
+#include "av/render/render_mt/config.hpp"
 #include "viewmodel/viewmodel.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,6 +25,8 @@ struct Options {
     std::optional<unsigned> cap_fps;
     bool capture{true};
     bool threaded{true};
+    // Session-only experimental request; never persisted in player settings.
+    std::optional<av::render_mt::Config> render_mt_request;
     bool stretched{};
     bool vsync{};
     bool smoke{};
