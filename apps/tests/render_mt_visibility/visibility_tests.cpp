@@ -67,6 +67,14 @@ struct ReverseRanges {
         return {token.stop_requested()};
     }
 };
+struct CancelAfterFirstRange {
+    std::stop_source source;
+    template<class F> ReverseRanges::Metrics parallel_for(std::size_t n,F f,std::stop_token token) {
+        f(ReverseRanges::Range{0,std::min<std::size_t>(n,1),token});
+        source.request_stop();
+        return {true};
+    }
+};
 using Batch=VisibilityBatch<Box>;
 using Input=VisibilityInput<Key,Box,Camera>;
 
@@ -123,6 +131,14 @@ int main() {
         in.caster_box=&caster; in.light_bounds={};
         check(!serial.serial(in,ops).complete);
         in.light_bounds=light;
+        CancelAfterFirstRange interrupted;
+        const auto& cancelled=parallel.parallel(interrupted,in,ops,interrupted.source.get_token());
+        check(!cancelled.complete && cancelled.opaque.empty() && cancelled.shadow_all.empty());
+        Box narrow{{0,3,0},{1,1,1}};
+        in.caster_box=&narrow;
+        a=serial.serial(in,ops);
+        check(a.shadow_all==std::vector<unsigned>({0}));
+        in.caster_box=&caster;
         std::stop_source stop; stop.request_stop();
         check(!parallel.parallel(reverse,in,ops,stop.get_token()).complete);
         in.batches={}; in.light_bounds={};
