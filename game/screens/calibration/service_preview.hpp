@@ -33,7 +33,7 @@ struct ServiceFixture {
     std::optional<services::AggregatePayload> aggregate_payload;
     services::AggregateGate gate;
     std::string aggregate_bytes, history_notice, export_preview;
-    bool delete_confirmed{};
+    bool delete_confirmed{}, details_open{};
     std::string history_list() const {
         std::string out;
         for(const auto& group:history.sessions) {
@@ -90,6 +90,20 @@ struct ServiceFixture {
     }
     void revoke() {gate.revoke();aggregate_bytes.clear();}
 };
+inline Status service_action(const Preview& p,ServiceFixture& s,std::string_view action) {
+    if(p.keyboard_locked) return Status::denied;
+    if(p.page==Page::setup) {
+        if(action=="cal-aggregate-preview") return s.preview_aggregate();
+        if(action=="cal-revoke"){s.revoke();return Status::ok;}
+    }
+    if(p.page==Page::history) {
+        if(action=="cal-history-details"&&s.selected()){s.details_open=!s.details_open;return Status::ok;}
+        if(action=="cal-history-export") return s.export_selected();
+        if(action=="cal-history-delete") return s.erase_selected();
+        if(action=="cal-history-clear") return s.erase_all();
+    }
+    return Status::denied;
+}
 template<class Document> void render_services(Document& doc,const Preview& p,const ServiceFixture& s) {
     const bool fixture=!p.keyboard_locked;
     const bool history=fixture&&p.page==Page::history;
@@ -98,9 +112,19 @@ template<class Document> void render_services(Document& doc,const Preview& p,con
     text(doc,"cal-presets",dashboard?preset_text(s.presets):"No sourced presets loaded");
     text(doc,"cal-history-list",history?s.history_list():"History not connected");
     text(doc,"cal-history-error",history?s.history_errors():"No history status available");
-    text(doc,"cal-history-detail",history?s.details():"Details unavailable");
+    text(doc,"cal-history-detail",history&&s.details_open?s.details():"Details unavailable");
     text(doc,"cal-history-export-preview",history?s.export_preview:"");
     text(doc,"cal-aggregate-bytes",setup?s.aggregate_bytes:"");
+    if(auto* e=doc.GetElementById("cal-history-choice")) {
+        std::string options="<option value=\"\">Select record</option>";
+        if(history) for(const auto& group:s.history.sessions) if(!group.empty()) {
+            const auto id=std::to_string(group.front().local_id);
+            options+="<option value=\""+id+"\""+(s.selected_history==group.front().local_id?" selected=\"selected\"":"")+">Session "+id+"</option>";
+        }
+        e->SetInnerRML(options);
+    }
+    enabled(doc,"cal-history-choice",history&&!s.history.sessions.empty());
+    enabled(doc,"cal-delete-confirm",history);
     enabled(doc,"cal-history-details",history&&s.selected());
     enabled(doc,"cal-history-export",history&&s.selected()&&!s.history.io_error&&!s.history.corrupt);
     enabled(doc,"cal-history-delete",history&&s.selected()&&s.delete_confirmed);
