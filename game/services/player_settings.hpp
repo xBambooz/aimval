@@ -246,17 +246,22 @@ inline void apply_graphics_preset(PlayerSettings& settings, GraphicsPreset prese
     }
 }
 
+// Developer-only compile-time rollback switch (0 = Competitive Low active, 1 = legacy controls).
+#ifndef AV_COMPETITIVE_LOW_LEGACY_LIGHTING
+#define AV_COMPETITIVE_LOW_LEGACY_LIGHTING 0
+#endif
+
 // Production UI cannot select the legacy openVaim lighting controls. Keep the
 // underlying fields and old preset code for developer rollback.
-inline constexpr bool legacy_video_controls_enabled = false;
+inline constexpr bool legacy_video_controls_enabled = (AV_COMPETITIVE_LOW_LEGACY_LIGHTING != 0);
 
-// Candidate profile: preserve authored map textures/VFX and baked lighting.
+// Candidate profile: preserve authored map textures, VFX, per-map original skybox and baked lighting.
 // Values are provisional until the Windows visual regression gate passes.
 inline void enforce_competitive_lighting(PlayerSettings& s) noexcept
 {
     if constexpr (!legacy_video_controls_enabled) {
         s.valorant_lighting = true;
-        s.skybox = false; // Original background, not Autumn Field.
+        s.skybox = true; // Enables per-map Valorant skybox from data/map-skyboxes.json.
         s.shadow_cascades = false;
         s.ssao = false;
         s.few_map_lamps = false; // Do not discard authored lights by camera distance.
@@ -266,6 +271,7 @@ inline void enforce_competitive_lighting(PlayerSettings& s) noexcept
         s.map_vfx = true;
         s.map_vfx_density = 1.f;
         s.agent_shadows = 0;
+        s.profile_passes = false;
         s.graphics_preset = GraphicsPreset::custom;
         s.compat_prev.reset();
     }
