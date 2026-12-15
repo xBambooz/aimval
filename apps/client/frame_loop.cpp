@@ -302,7 +302,7 @@ nlohmann::json run(Options options, const Settings& settings,
         const auto data = root / "data";
         const auto pose = map_poses(data, options.map, settings.fov_16_9).front();
         map = std::make_unique<av::StaticMap>(renderer.device(), map_pack(root, options.map),
-                                              map_sky(root));
+                                              map_sky(root, options.map));
         loaded_map.clear();
         for (const wchar_t ch : options.map) loaded_map.push_back(static_cast<char>(ch));
         free_camera.emplace(data, binds, pose.camera);
@@ -515,19 +515,34 @@ nlohmann::json run(Options options, const Settings& settings,
         if (menus) {
             video.samples = av::aa_samples(aa);
             video.anisotropy = menus->settings().anisotropic_filtering;
-            video.valorant_lighting |= menus->settings().valorant_lighting;
-            video.skybox = video.skybox && menus->settings().skybox;
-            video.shadows &= split_effect.sun_shadows;
-            video.shadow_cascades &= menus->settings().shadow_cascades;
-            video.ssao &= menus->settings().ssao;
-            video.map_vfx &= menus->settings().map_vfx;
-            video.map_vfx_density = menus->settings().map_vfx_density;
-            video.point_lamps = split_effect.point_lamps;
-            video.spot_lamps = split_effect.spot_lamps;
-            video.flat_textures = split_effect.flat_textures;
-            video.map_culling = split_effect.map_culling;
-            agent_shadow_mode = static_cast<av::AgentShadowMode>(
-                std::clamp(menus->settings().agent_shadows, 0, 1));
+            if constexpr (!legacy_video_controls_enabled) {
+                video.valorant_lighting = true;
+                video.skybox = true;
+                video.shadows = false;
+                video.shadow_cascades = false;
+                video.ssao = false;
+                video.map_vfx = true;
+                video.map_vfx_density = 1.f;
+                video.point_lamps = 10;
+                video.spot_lamps = 4;
+                video.flat_textures = false;
+                video.map_culling = true;
+                agent_shadow_mode = av::AgentShadowMode::off;
+            } else {
+                video.valorant_lighting |= menus->settings().valorant_lighting;
+                video.skybox = video.skybox && menus->settings().skybox;
+                video.shadows &= split_effect.sun_shadows;
+                video.shadow_cascades &= menus->settings().shadow_cascades;
+                video.ssao &= menus->settings().ssao;
+                video.map_vfx &= menus->settings().map_vfx;
+                video.map_vfx_density = menus->settings().map_vfx_density;
+                video.point_lamps = split_effect.point_lamps;
+                video.spot_lamps = split_effect.spot_lamps;
+                video.flat_textures = split_effect.flat_textures;
+                video.map_culling = split_effect.map_culling;
+                agent_shadow_mode = static_cast<av::AgentShadowMode>(
+                    std::clamp(menus->settings().agent_shadows, 0, 1));
+            }
         }
         auto layout = render_scale_layout(renderer.width(), renderer.height(),
             menus ? menus->settings().render_scale : render_scale_default);
@@ -554,8 +569,11 @@ nlohmann::json run(Options options, const Settings& settings,
         {
             AV_TRACY_ZONE("Render::prepare");
             if (drill_draw) {
+                const auto effective_agent_shadows = (menus && !legacy_video_controls_enabled)
+                    ? agent_shadow_mode
+                    : options.agent_shadows.value_or(agent_shadow_mode);
                 agent_shadows = &drill_draw->prepare_agent_shadows(renderer.context(),
-                    options.agent_shadows.value_or(agent_shadow_mode), frame.agents, frame.map_camera);
+                    effective_agent_shadows, frame.agents, frame.map_camera);
             }
             if (drill_draw) {
                 drill_draw->set_blood_anchors(frame.blood_anchors);
@@ -611,9 +629,11 @@ nlohmann::json run(Options options, const Settings& settings,
         {
             AV_TRACY_ZONE("Render::scene");
             if (map) {
+                const bool use_pvs = (menus && !legacy_video_controls_enabled)
+                    ? true : (options.pvs && video.map_culling);
                 map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
                                        layout.scene_height, frame.map_camera, map_environment,
-                                       video, options.pvs && video.map_culling, -1,
+                                       video, use_pvs, -1,
                                        drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
                                        agent_shadows, pass_profiler.get());
             } else if (drill_draw) {
@@ -2031,7 +2051,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     map_preload_name = hinted_map;
                     map_preload = std::async(std::launch::async, [&, map_id] {
                         return std::make_unique<av::StaticMap>(renderer.device(),
-                            map_pack(root, map_id), map_sky(root));
+                            map_pack(root, map_id), map_sky(root, map_id));
                     });
                 }
                 connecting = std::async(std::launch::async, connect_room, root, menus->room_request,
@@ -2078,7 +2098,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             }
                             if (!map || loaded_map != connection.map) {
                                 map = std::make_unique<av::StaticMap>(renderer.device(),
-                                    map_pack(root, map_id), map_sky(root));
+                                    map_pack(root, map_id), map_sky(root, map_id));
                                 loaded_map = connection.map;
                             }
                             if (!drill_draw) drill_draw.emplace(renderer.device(), root);
@@ -2202,7 +2222,7 @@ nlohmann::json run(Options options, const Settings& settings,
                                 const auto pose = map_poses(root / "data", map_id,
                                                             settings.fov_16_9).front();
                                 map = std::make_unique<av::StaticMap>(renderer.device(),
-                                    map_pack(root, map_id), map_sky(root));
+                                    map_pack(root, map_id), map_sky(root, map_id));
                                 loaded_map.clear();
                                 for (const wchar_t ch : map_id) loaded_map.push_back(static_cast<char>(ch));
                                 map_environment = pose.environment;
@@ -3038,7 +3058,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             terrain = load_online_terrain(root, staged_online_name);
                             staged_online_pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
                             staged_online_map = std::make_unique<av::StaticMap>(renderer.device(),
-                                map_pack(root, map_id), map_sky(root));
+                                map_pack(root, map_id), map_sky(root, map_id));
                         }, [&] {
                             const auto update = av::monotonic_ns();
                             online->step({}, menus->settings(), settings,

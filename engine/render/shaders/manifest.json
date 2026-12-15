@@ -75,6 +75,7 @@
           }
         },
         { "entry": "ps", "profile": "ps_5_0" },
+        { "entry": "ps_low_candidate", "profile": "ps_5_0" },
         { "entry": "ps_face", "profile": "ps_5_0" },
         { "entry": "ps_xray", "profile": "ps_5_0" }
       ]
@@ -237,6 +238,7 @@
           }
         },
         { "entry": "ps_main", "profile": "ps_5_0" },
+        { "entry": "ps_low_candidate", "profile": "ps_5_0" },
         { "entry": "ps_emissive", "profile": "ps_5_0" },
         { "entry": "ps_ads_ring", "profile": "ps_5_0" },
         { "entry": "ps_gaia_sight", "profile": "ps_5_0" },

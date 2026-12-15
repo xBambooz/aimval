@@ -1,3 +1,4 @@
+#include "color_pipeline.hlsli"
 #include "ground_shadow.hlsli"
 #include "ssao.hlsli"
 #include "sun_shadow.hlsli"
@@ -133,6 +134,7 @@ float3 baked_diffuse(float2 uv, float3 worldNormal) {
 }
 
 // openVaim app/site/next/js/BiMsX6Xn.js:2201-2221,4164 (f74986c), ACES and cL.
+#if AV_COLOR_LEGACY
 float3 aces(float3 color) {
     color = mul(float3x3(.59719, .35458, .04823, .07600, .90834, .01566,
                         .02840, .13383, .83777), color / .6);
@@ -141,11 +143,18 @@ float3 aces(float3 color) {
     return saturate(mul(float3x3(1.60475, -.53108, -.07367, -.10208, 1.10813, -.00605,
                                  -.00327, -.07276, 1.07602), a / b));
 }
+#else
+float3 aces(float3 color) { return av_color_aces(color); }
+#endif
 
+#if AV_COLOR_LEGACY
 float3 srgb(float3 rgb) {
     return lerp(rgb * 12.92, 1.055 * pow(max(rgb, 0), 1 / 2.4) - .055,
                 step(.0031308, rgb));
 }
+#else
+float3 srgb(float3 rgb) { return av_color_encode(rgb); }
+#endif
 
 float3 mapped_normal(Pixel input, float3 normal, float2 uv, float3 bump) {
     // Derivatives preserve the tangent frame when glTF did not supply tangents
@@ -361,7 +370,11 @@ float3 apply_map_fog(float3 rgb, float depth) {
         float thickness = max(0, depth - fogParams.x) * fogParams.z;
         factor = (1 - exp(-thickness * thickness)) * fogParams.w;
     }
+#if AV_COLOR_LEGACY
     return lerp(rgb, fog.rgb, factor);
+#else
+    return av_color_fog_encoded(rgb, fog.rgb, factor);
+#endif
 }
 
 float4 shade(Pixel input, bool front, bool masked) {

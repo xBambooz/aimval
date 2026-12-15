@@ -1,7 +1,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include "av/render/static_map.hpp"
+#include "av/sim/collision.hpp"
 #include "av/render/upload_context.hpp"
+
+#ifndef AV_COMPETITIVE_LOW_LEGACY_LIGHTING
+#define AV_COMPETITIVE_LOW_LEGACY_LIGHTING 0
+#endif
 #include "av/render/scene_target.hpp"
 
 #include "av/assets/image.hpp"
@@ -740,6 +745,7 @@ struct ProbeAtlas {
     float range{};
     float l0{1.0f};
     bool packed{};
+    const char* fallback_reason{};
     std::vector<unsigned char> irradiance;
     std::vector<unsigned char> sh;
 };
@@ -821,6 +827,8 @@ struct StaticMap::Impl {
     void bind_depth_stream(ID3D11DeviceContext* context) const;
     void bind_full_stream(ID3D11DeviceContext* context) const;
     void build_probe(const Geometry& geometry, const assets::Scene& scene);
+    void build_spatial_probe(const Geometry& geometry, const assets::Scene& scene);
+    SpatialLightingSample sample_spatial(const Float3& point) const;
     bool sample_probe(const Float3& eye, ViewmodelLighting& out) const;
     void fullscreen(ID3D11DeviceContext* context, ID3D11PixelShader* ps,
                     ID3D11ShaderResourceView* image) const;
@@ -887,6 +895,11 @@ struct StaticMap::Impl {
     std::vector<MaterialTexture> textures;
     std::vector<assets::TextureFormat> texture_formats;
     std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 2>> baked_textures;
+    SpatialLightingIndex spatial_index;
+    std::unique_ptr<sim::CollisionWorld> spatial_occluders;
+    // Render-thread-only first-person cache; exact coordinates avoid crossing a thin wall.
+    mutable std::optional<ViewmodelLighting> cached_ambient;
+    mutable Float3 cached_ambient_eye{};
     std::vector<ProbeAtlas> probe_atlases;
     std::vector<ProbeVertex> probe_vertices;
     std::unordered_map<ProbeCell, std::vector<unsigned>, ProbeCellHash> probe_grid;
@@ -980,9 +993,16 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     }
     const auto atlases = read_atlases(pack, lightmap);
     for (const auto& atlas : atlases) {
+        ProbeAtlas probe;
+        probe.fallback_reason = atlas.fallback_reason;
+        if (atlas.fallback_reason) {
+            baked_textures.emplace_back();
+            probe_atlases.push_back(std::move(probe));
+            log(LogLevel::warning, std::string("Lightmap atlas fallback: ") + atlas.fallback_reason);
+            continue;
+        }
         baked_textures.push_back({upload(dev, *atlas.irradiance, true),
                                   upload(dev, *atlas.sh, false)});
-        ProbeAtlas probe;
         probe.k = atlas.k;
         probe.range = atlas.range;
         probe.l0 = atlas.l0;
@@ -1011,6 +1031,9 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         probe_atlases.push_back(std::move(probe));
     }
     build_probe(geometry, pack.scene);
+#if !AV_COMPETITIVE_LOW_LEGACY_LIGHTING
+    build_spatial_probe(geometry, pack.scene);
+#endif
     const auto grass = find_image(pack, id + ".layer-grass.png");
     const auto grass_normal = find_image(pack, id + ".layer-cnormal.png");
     if (grass && grass_normal) {
@@ -1036,7 +1059,9 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         if (is_new) {
             const auto source = batch.material < pack.scene.materials.size() ?
                 pack.scene.materials[batch.material] : assets::Material{};
-            const Atlas* atlas = batch.atlas < 0 ? nullptr : &atlases.at(batch.atlas);
+            const Atlas* atlas = batch.atlas >= 0 &&
+                static_cast<std::size_t>(batch.atlas) < atlases.size() &&
+                !atlases[batch.atlas].fallback_reason ? &atlases[batch.atlas] : nullptr;
             std::array<ID3D11ShaderResourceView*, 2> baked{};
             if (atlas) {
                 const auto& views = baked_textures.at(batch.atlas);
@@ -1123,6 +1148,84 @@ void StaticMap::Impl::build_probe(const Geometry& geometry, const assets::Scene&
         const auto& p = vertex.surface.position;
         probe_grid[{cell(p[0]), cell(p[1]), cell(p[2])}].push_back(index);
     }
+}
+
+void StaticMap::Impl::build_spatial_probe(const Geometry& geometry, const assets::Scene& scene)
+{
+    if (probe_atlases.empty()) return;
+    std::vector<int> atlas_by_vertex(geometry.vertices.size(), -1);
+    std::vector<sim::Triangle> triangles;
+    for (const auto& batch : geometry.batches) {
+        // No alpha-tested or blended material is treated as a solid occluder.
+        if (batch.material >= scene.materials.size() ||
+            scene.materials[batch.material].alpha_mode != assets::AlphaMode::opaque)
+            continue;
+        if (batch.start > geometry.indices.size() ||
+            batch.count > geometry.indices.size() - batch.start) continue;
+        for (unsigned i = 0; i + 2 < batch.count; i += 3) {
+            const std::array<unsigned, 3> ids{geometry.indices[batch.start+i],
+                geometry.indices[batch.start+i+1], geometry.indices[batch.start+i+2]};
+            if (std::any_of(ids.begin(), ids.end(), [&](unsigned n) {
+                return n >= geometry.vertices.size() ||
+                    !spatial_finite(geometry.vertices[n].surface.position);
+            })) continue;
+            sim::Triangle tri{};
+            for (unsigned k = 0; k < 3; ++k) {
+                const auto& p = geometry.vertices[ids[k]].surface.position;
+                tri[k] = {p[0], p[1], p[2]};
+                if (batch.atlas >= 0 && std::size_t(batch.atlas) < probe_atlases.size() &&
+                    !probe_atlases[std::size_t(batch.atlas)].fallback_reason)
+                    atlas_by_vertex[ids[k]] = batch.atlas;
+            }
+            triangles.push_back(tri);
+        }
+    }
+    if (triangles.empty()) return;
+    for (std::size_t i = 0; i < geometry.vertices.size(); ++i) {
+        const int a = atlas_by_vertex[i];
+        if (a < 0) continue;
+        const auto& atlas = probe_atlases[std::size_t(a)];
+        const auto& vertex = geometry.vertices[i];
+        const auto& uv = vertex.light_uv;
+        if (atlas.fallback_reason || !atlas.width || !atlas.height ||
+            atlas.irradiance.empty() || atlas.sh.empty() ||
+            !std::isfinite(uv[0]) || !std::isfinite(uv[1]) ||
+            uv[0] < 0 || uv[0] > 1 || uv[1] < 0 || uv[1] > 1) continue;
+        const auto irr = sample_probe_atlas(atlas, atlas.irradiance, uv[0], uv[1], true);
+        const auto sh = sample_probe_atlas(atlas, atlas.sh, uv[0], uv[1], false);
+        const float exponent = atlas.packed ? std::floor(irr[3] * 255.f + .5f) - 255.f : 0.f;
+        const float scale = atlas.k * std::exp2(exponent);
+        SpatialLightingSample sample;
+        sample.position = vertex.surface.position;
+        for (unsigned c = 0; c < 3; ++c) {
+            sample.irradiance[c] = irr[c] * scale;
+            sample.directional[c] = sh[c] * 2.f * atlas.range - atlas.range;
+        }
+        sample.l0 = atlas.l0;
+        sample.valid = true;
+        sample.confidence = 1.f;
+        sample.provenance = SpatialLightingProvenance::baked_surface_approximation;
+        spatial_index.add(sample);
+    }
+    if (spatial_index.cell_count())
+        spatial_occluders = std::make_unique<sim::CollisionWorld>(std::span<const sim::Triangle>(triangles));
+}
+
+SpatialLightingSample StaticMap::Impl::sample_spatial(const Float3& point) const
+{
+    if (!spatial_occluders) {
+        SpatialLightingSample empty;
+        empty.position = point;
+        return empty;
+    }
+    return spatial_index.sample(point, [&](const Float3& a, const Float3& b) {
+        const sim::Vec3 origin{a[0], a[1], a[2]};
+        const sim::Vec3 delta{double(b[0]) - a[0], double(b[1]) - a[1], double(b[2]) - a[2]};
+        const double distance = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+        // Endpoint is itself a surface; ignore only a sub-millimetre endpoint tolerance.
+        if (distance <= .0001) return true;
+        return !spatial_occluders->ray_blocked(origin, delta / distance, distance - .0001);
+    });
 }
 
 bool StaticMap::Impl::sample_probe(const Float3& eye, ViewmodelLighting& out) const
@@ -2538,6 +2641,12 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                                 {"triangles", batch.count / 3},
                                 {"behind_triangles", behind},
                                 {"crossing_triangles", crossing}};
+            item["lightmap_atlas"] = batch.atlas;
+            const char* fallback = batch.atlas < 0 ? "unassociated_or_unlit_legacy" :
+                static_cast<std::size_t>(batch.atlas) >= m.probe_atlases.size() ? "atlas_index_out_of_range" :
+                m.probe_atlases[batch.atlas].fallback_reason;
+            item["lightmap_bound"] = fallback == nullptr;
+            item["lightmap_fallback_reason"] = fallback ? nlohmann::json(fallback) : nlohmann::json(nullptr);
             if (attribution && opaque_seen[index]) {
                 const auto& sample = attribution->per_batch[index];
                 item["alpha_tested"] = m.materials[m.material_index(index)].mask;
@@ -2608,6 +2717,11 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     return stats;
 }
 
+SpatialLightingSample StaticMap::spatial_lighting(const std::array<float, 3>& world) const
+{
+    return impl_->sample_spatial(world);
+}
+
 ViewmodelLighting StaticMap::viewmodel_lighting(const MapCamera& camera,
                                                 const MapEnvironment& environment,
                                                 const MapVideo& video) const
@@ -2652,7 +2766,20 @@ ViewmodelLighting StaticMap::viewmodel_lighting(const MapCamera& camera,
         dst.direction = to_view_vec(light->direction, false);
         dst.inner_cos = light->inner;
     }
-    m.sample_probe(camera.eye, result);
+    if (!m.cached_ambient || m.cached_ambient_eye != camera.eye) {
+        ViewmodelLighting ambient;
+        // Preserve the original probe for the explicitly excluded skin and rollback.
+        m.sample_probe(camera.eye, ambient);
+        ambient.spatial_ambient = m.sample_spatial(camera.eye);
+        m.cached_ambient_eye = camera.eye;
+        m.cached_ambient = ambient;
+    }
+    const auto& ambient = *m.cached_ambient;
+    result.ambient_valid = ambient.ambient_valid;
+    result.ambient_irradiance = ambient.ambient_irradiance;
+    result.ambient_sh = ambient.ambient_sh;
+    result.ambient_l0 = ambient.ambient_l0;
+    result.spatial_ambient = ambient.spatial_ambient;
     return result;
 }
 
