@@ -1,0 +1,11 @@
+id,published_date,patch,source_type,confidence,url,claim,current_validity
+r1,2020-05-12,0.50,riot,historical_primary,https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-0-50/,Walk accuracy changed from 0.6 to 0.8 degrees,unverified
+r2,2021-02-02,2.02,riot,historical_primary,https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-2-02/,Rifle movement accuracy tuning,unverified
+r3,2021-06-22,3.0,riot,historical_primary,https://playvalorant.com/en-gb/news/game-updates/valorant-patch-notes-3-0/,Weapon deadzone threshold changed 30 to 27.5 percent,unverified
+r4,2024-11-19,9.10,riot,historical_primary,https://playvalorant.com/en-gb/news/game-updates/valorant-patch-notes-9-10/,Rifle walk inaccuracy 2 to 3 and run 5 to 6,unverified
+r5,2025-10-14,11.08,riot,historical_primary,https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-11-08/,Combat and gunplay tuning,unverified
+r6,2026-10-27,13.09,riot,historical_primary,https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-1309/,Haste movement versus combat stim fire equip reload recovery,unverified
+r7,2026-11-10,13.10,riot,historical_primary,https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-13-10/,Replay mode and assist changes,not_threshold_evidence
+r8,2026-12-01,13.11,riot,latest_us_patch_found,https://playvalorant.com/en-US/news/game-updates/valorant-patch-notes-13-11/,Warden and security changes,not_threshold_evidence
+r9,,,riot,primary_technical,https://www.riotgames.com/en/news/valorants-128-tick-servers/,128 Hz server tick target,not_input_cadence_evidence
+r10,2026-06-04,,vendor,commercial_guidance,https://wooting.io/post/wooting-valorant-guide-in-game-benefits-settings-and-pro-profiles/,Published TenZ profile includes Rappy Snappy,not_verified_current_wasd_values

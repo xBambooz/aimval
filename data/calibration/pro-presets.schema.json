@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AimVal pro preset evidence catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "units",
+    "accessed_date",
+    "selection_policy",
+    "rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "units": {
+      "const": "integer micrometers"
+    },
+    "accessed_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "selection_policy": {
+      "type": "string"
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "player",
+          "brand",
+          "model",
+          "url",
+          "source_type",
+          "source_date",
+          "accessed_date",
+          "record_kind",
+          "confidence",
+          "context",
+          "sponsorship",
+          "firmware",
+          "switch",
+          "profile_current_verified",
+          "shared_wasd_verified",
+          "competitive_validity_verified",
+          "competitive_evidence_url",
+          "competitive_review_date",
+          "profile",
+          "socd",
+          "top_deadzone_um",
+          "bottom_deadzone_um",
+          "polling_hz",
+          "monitor_refresh_hz",
+          "fps",
+          "latency_ms",
+          "binds",
+          "stance",
+          "transformation_notice",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "player": {
+            "type": "string",
+            "minLength": 1
+          },
+          "brand": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accessed_date": {
+            "type": "string",
+            "minLength": 1
+          },
+          "record_kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confidence": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {
+            "enum": [
+              "home",
+              "LAN",
+              "unknown"
+            ]
+          },
+          "sponsorship": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "firmware": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "switch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile_current_verified": {
+            "type": "boolean"
+          },
+          "shared_wasd_verified": {
+            "type": "boolean"
+          },
+          "competitive_validity_verified": {
+            "type": "boolean"
+          },
+          "competitive_evidence_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "competitive_review_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ap_um",
+              "rt_enabled",
+              "rt_press_um",
+              "rt_release_um",
+              "continuous_rt"
+            ],
+            "properties": {
+              "ap_um": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "rt_enabled": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "rt_press_um": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "rt_release_um": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "continuous_rt": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
+          "socd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "top_deadzone_um": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "bottom_deadzone_um": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "polling_hz": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "monitor_refresh_hz": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "fps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "latency_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "binds": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "stance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transformation_notice": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
