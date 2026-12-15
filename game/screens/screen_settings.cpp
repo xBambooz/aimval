@@ -694,6 +694,10 @@ void PlayerScreens::update_settings()
         };
 
         // port: app/video-settings.js:8-48 and app/site/next/js/BiMsX6Xn.js:19 @ 91eb5be
+        body += "<div class='st-row'>" + video_label("Graphics profile") +
+                "<div class='st-seg'><button action='vid-competitive-low' class='es-control'>" +
+                t("Apply VALORANT Competitive Low") + "</button></div></div>";
+        if constexpr (legacy_video_controls_enabled) {
         const auto active_preset = effective_graphics_preset(menus_.settings_);
         body += "<div class='st-row'>" +
                 video_label("Graphics preset",
@@ -713,6 +717,7 @@ void PlayerScreens::update_settings()
         }
         body += "</div></div>";
 
+        }
         // port: app/interface-mode.js:11-56 and app/video-settings.js:23 @ 91eb5be
         body += std::format(
             "<div class='st-row'>{}<div class='st-seg'>"
@@ -793,19 +798,24 @@ void PlayerScreens::update_settings()
                                  "1280x1024"},
                       std::array{0, 1, 2, 3, 4, 5});
         // openVaim 1.5.0 potato-split-v1 (app/video-settings.js:24-43, 123-145).
+        if constexpr (legacy_video_controls_enabled) {
         video_choices("Map lamps", "vid-lamps", menus_.settings_.few_map_lamps ? 1 : 0,
                       std::array{"All", "2 nearest"}, std::array{0, 1});
         video_choices("Map textures", "vid-map-textures",
                       menus_.settings_.flat_map_textures ? 1 : 0,
                       std::array{"Normal", "Flat"}, std::array{0, 1});
         body += toggle_row("vid-sun-shadows", "", "Sun shadows", menus_.settings_.sun_shadows);
+        }
         body += toggle_row("vid-vsync", "", "VSync", menus_.settings_.vsync);
-        body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
-        body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
+        if constexpr (legacy_video_controls_enabled)
+            body += toggle_row("vid-map-culling", "", "Map culling", menus_.settings_.map_culling);
+        if constexpr (legacy_video_controls_enabled)
+            body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
         body += toggle_row("vid-smooth-aim", "", "Smooth aim (adds delay)", menus_.settings_.smooth_aim);
         video_choices("Anisotropic Filtering", "vid-af", menus_.settings_.anisotropic_filtering,
                       std::array{"Off", "2x", "4x", "8x", "16x"}, std::array{1, 2, 4, 8, 16});
+        if constexpr (legacy_video_controls_enabled) {
         body += toggle_row("vid-shadow-cascades", "", "Cascaded sun shadows",
                            menus_.settings_.shadow_cascades);
         body += toggle_row("vid-ssao", "", "Ambient occlusion", menus_.settings_.ssao);
@@ -819,6 +829,7 @@ void PlayerScreens::update_settings()
         video_choices("Agent shadows", "vid-agent-shadows", menus_.settings_.agent_shadows,
                       std::array{"Off", "Blob"}, std::array{0, 1});
 
+        }
         const int monitor_count = std::max(1, GetSystemMetrics(SM_CMONITORS));
         body += "<div class='st-row'>" +
                 video_label("Monitor") +
@@ -980,11 +991,13 @@ void PlayerScreens::update_settings()
                       std::array{"Flash", "Blood", "Sparks"}, std::array{0, 1, 2});
         body += toggle_row("vid-kayo-arms", "", "KAY/O arms in Duels",
                            menus_.settings_.kayo_arms);
+        if constexpr (legacy_video_controls_enabled) {
         body += toggle_row("vid-valorant-lighting", "", "Valorant lighting",
                            menus_.settings_.valorant_lighting);
         // port: app/video-settings.js:101-105 @91eb5be.
         video_choices("Sky background", "vid-skybox", menus_.settings_.skybox ? 1 : 0,
                       std::array{"Original", "Autumn Field"}, std::array{0, 1});
+        }
         body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>", t("Stats"));
         body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Network buffering") + "</span><div class='st-seg'>";
@@ -1327,6 +1340,19 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save_menu_backend();
         return true;
     }
+    if (action == "vid-competitive-low") {
+        apply_competitive_low_profile(s);
+        menus_.save();
+        return true;
+    }
+    if constexpr (!legacy_video_controls_enabled) {
+        if (action == "vid-preset" || action == "vid-lamps" ||
+            action == "vid-map-textures" || action == "vid-sun-shadows" ||
+            action == "vid-map-culling" || action == "vid-valorant-lighting" ||
+            action == "vid-skybox" || action == "vid-shadow-cascades" ||
+            action == "vid-ssao" || action == "vid-map-vfx" ||
+            action == "vid-agent-shadows" || action == "vid-profile-passes") return false;
+    }
     if (action == "vid-preset" && index >= 0 && index <= 3) {
         constexpr std::array presets{GraphicsPreset::compat, GraphicsPreset::performance,
                                      GraphicsPreset::balanced, GraphicsPreset::quality};
@@ -1630,6 +1656,7 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
         return;
     }
     if (field == "vid-map-vfx-density") {
+        if constexpr (!legacy_video_controls_enabled) return;
         double value{};
         if (parse_double(raw, value)) {
             const float density = static_cast<float>(std::clamp(value, 0.0, 1.0));

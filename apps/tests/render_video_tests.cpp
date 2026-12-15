@@ -10,6 +10,9 @@
 #include "../../engine/render/src/map_pvs.hpp"
 #include "../../engine/render/src/map_vfx.hpp"
 #include "../../engine/render/src/shadow_cascades.hpp"
+#include "../../engine/render/shader_bytecode.hpp"
+#include "av/render/spatial_lighting.hpp"
+#include "av/sim/collision.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1336,4 +1339,84 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     const auto base = source.find(scale);
     REQUIRE(base != std::string::npos);
     CHECK(source.find(scale, base + scale.size()) != std::string::npos);
+}
+
+TEST_CASE("Phase 02 invalid lightmap atlas falls back explicitly without crashing")
+{
+    auto pack = map_fixture("phase02-invalid-atlas");
+    pack.scene.nodes.front().name = "panel#1";
+    pack.blobs.erase(pack.blobs.begin());
+    fixture_blob(pack, "phase02-invalid-atlas", "lightmaps.json", R"({
+        "inst":{"1":{"a":0,"cs":[1,1],"cb":[0,0]}},
+        "atlases":{"0":{"irr":"missing-irr.png","sh":"missing-sh.png"}},
+        "K":2,"shRange":1,"shL0":1
+    })");
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / "phase02-invalid-atlas.pack";
+    std::filesystem::create_directories(path.parent_path());
+    assets::write_pack(path, pack);
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    av::StaticMap map(device.Get(), path);
+    constexpr unsigned size = 16;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    av::MapVideo video;
+    CHECK(map.draw(context.Get(), target.Get(), size, size, {}, {}, video, false).drawn == 1);
+}
+
+TEST_CASE("Phase 03 spatial lighting with CollisionWorld BVH blocks light bleed across an opaque wall")
+{
+    // Wall plane at x = 0 spanning y in [-2, 4], z in [-2, 2].
+    const std::array<av::sim::Triangle, 2> wall{{
+        {{{0, -2, -2}, {0, 4, -2}, {0, 4, 2}}},
+        {{{0, -2, -2}, {0, 4, 2}, {0, -2, 2}}},
+    }};
+    av::sim::CollisionWorld occluders(wall);
+    av::SpatialLightingIndex index;
+    auto add_sample = [&](std::array<float, 3> pos, std::array<float, 3> irr) {
+        av::SpatialLightingSample s;
+        s.position = pos;
+        s.irradiance = irr;
+        s.l0 = 1.f;
+        s.confidence = 1.f;
+        s.valid = true;
+        s.provenance = av::SpatialLightingProvenance::baked_surface_approximation;
+        index.add(s);
+    };
+    add_sample({-1.f, 1.f, 0.f}, {1.f, 0.f, 0.f});
+    add_sample({1.f, 1.f, 0.f}, {0.f, 0.f, 1.f});
+    auto visible = [&](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        const av::sim::Vec3 origin{a[0], a[1], a[2]};
+        const av::sim::Vec3 delta{double(b[0]) - a[0], double(b[1]) - a[1], double(b[2]) - a[2]};
+        const double dist = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+        if (dist <= 0.0001) return true;
+        return !occluders.ray_blocked(origin, delta / dist, dist - 0.0001);
+    };
+    const auto left = index.sample({-0.1f, 1.f, 0.f}, visible);
+    const auto right = index.sample({0.1f, 1.f, 0.f}, visible);
+    REQUIRE(left.valid);
+    REQUIRE(right.valid);
+    CHECK(left.irradiance[0] > 0.99f);
+    CHECK(left.irradiance[2] < 0.01f);
+    CHECK(right.irradiance[2] > 0.99f);
+    CHECK(right.irradiance[0] < 0.01f);
+}
+
+TEST_CASE("Phase 04 and 06 shader library compiles production and candidate entries")
+{
+    auto agent_lib = av::ShaderBytecode::from_library("agent");
+    auto viewmodel_lib = av::ShaderBytecode::from_library("viewmodel");
+    auto map_lib = av::ShaderBytecode::from_library("static_map");
+    CHECK(static_cast<bool>(agent_lib.get("ps", "ps_5_0")));
+    CHECK(static_cast<bool>(agent_lib.get("ps_low_candidate", "ps_5_0")));
+    CHECK(static_cast<bool>(viewmodel_lib.get("ps_main", "ps_5_0")));
+    CHECK(static_cast<bool>(viewmodel_lib.get("ps_low_candidate", "ps_5_0")));
+    CHECK(static_cast<bool>(map_lib.get("map_ps", "ps_5_0")));
 }

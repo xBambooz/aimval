@@ -1,3 +1,4 @@
+#include "color_pipeline.hlsli"
 struct ViewmodelLocalLight {
     float4 positionRadius;
     float4 color;
@@ -81,10 +82,14 @@ Pixel vs_main(Vertex v) {
     return o;
 }
 
+#if AV_COLOR_LEGACY
 float3 srgb(float3 color) {
     return lerp(12.92 * color, 1.055 * pow(max(color, 0), 1.0 / 2.4) - .055,
                 step(.0031308, color));
 }
+#else
+float3 srgb(float3 color) { return av_color_encode(color); }
+#endif
 
 float3 sample_normal(Pixel i) {
     float3 n = normalize(i.n);
@@ -114,6 +119,7 @@ float3 blend_iridescence_grad(float3 n, float3 view_pos) {
     return iridescenceGradient.Sample(clampedSampler, float2(u, .5)).rgb;
 }
 
+#if AV_COLOR_LEGACY
 float3 aces(float3 color) {
     color = mul(float3x3(.59719, .35458, .04823, .07600, .90834, .01566,
                         .02840, .13383, .83777), color / .6);
@@ -122,6 +128,9 @@ float3 aces(float3 color) {
     return saturate(mul(float3x3(1.60475, -.53108, -.07367, -.10208, 1.10813, -.00605,
                                  -.00327, -.07276, 1.07602), a / b));
 }
+#else
+float3 aces(float3 color) { return av_color_aces(color); }
+#endif
 
 float3 env_brdf_approx(float3 f0, float roughness, float ndv) {
     float4 r = roughness * float4(-1, -.0275, -.572, .022) +
@@ -131,8 +140,9 @@ float3 env_brdf_approx(float3 f0, float roughness, float ndv) {
     return max(0, f0 * ab.x + ab.y);
 }
 
+#include "phase06_lighting.hlsli"
 float3 ggx_light(float3 normal, float3 view, float3 direction, float ndv,
-                 float roughness, float3 f0, float3 diffuseColor) {
+                 float roughness, float3 f0, float3 diffuseColor, bool candidate) {
     static const float pi = 3.14159265;
     float ndl = saturate(dot(normal, direction));
     float3 halfAngle = view + direction;
@@ -145,7 +155,7 @@ float3 ggx_light(float3 normal, float3 view, float3 direction, float ndv,
     float distribution = a2 / (pi * d * d);
     float k = (roughness + 1) * (roughness + 1) / 8;
     float visibility = .25 / (lerp(k, 1, ndv) * lerp(k, 1, ndl));
-    float3 fresnel = lerp(f0, 1, pow(1 - vdh, 5));
+    float3 fresnel = lerp(f0, 1, candidate ? phase06_pow5(1 - vdh) : pow(1 - vdh, 5));
     return ndl * (diffuseColor * (1 - fresnel) / pi + distribution * visibility * fresnel);
 }
 
@@ -247,7 +257,7 @@ float3 kuronami_water(float3 base, float3 aem, float2 uv) {
 }
 
 // Skin body pass.
-float4 ps_main(Pixel i) : SV_Target {
+float4 weapon_body(Pixel i, bool candidate) {
     if (skinMode.z > 0.5) {
         // Three.js MeshBasicMaterial with toneMapped false and no map: the authored color
         // is shown directly and ignores scene lighting, shadows, and environment probes.
@@ -395,7 +405,7 @@ float4 ps_main(Pixel i) : SV_Target {
         }
         float3 ambientLight = ambientIrradiance.w > .5 ? bakedAmbient : hemiSky;
         float3 rgb = diffuseColor * (ambientLight * orm.r / pi);
-        rgb += ggx_light(n, v, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
+        rgb += ggx_light(n, v, sunDirection.xyz, ndv, roughness, f0, diffuseColor, candidate) *
                sunColor.rgb * shadow;
         [loop] for (uint idx = 0; idx < (uint)lightingFlags.y; ++idx) {
             ViewmodelLocalLight local = locals[idx];
@@ -409,14 +419,16 @@ float4 ps_main(Pixel i) : SV_Target {
                 float cone = dot(direction, local.directionOuter.xyz);
                 attenuation *= smoothstep(local.directionOuter.w, local.inner.x, cone);
             }
-            rgb += ggx_light(n, v, direction, ndv, roughness, f0, diffuseColor) *
+            rgb += ggx_light(n, v, direction, ndv, roughness, f0, diffuseColor, candidate) *
                    local.color.rgb * attenuation;
         }
         float3 reflection = reflect(-v, n);
         float reflY = dot(reflection, skyUp.xyz);
         float sky = lerp(.55, 1, saturate(reflY));
         float ground = lerp(.55, .24, saturate(-reflY));
-        float sunRefl = pow(saturate(dot(reflection, sunDirection.xyz)), lerp(16, 2, roughness));
+        float sunCosine = saturate(dot(reflection, sunDirection.xyz));
+        float sunRefl = candidate ? phase06_sun_lobe(sunCosine, roughness)
+                                  : pow(sunCosine, lerp(16, 2, roughness));
         float3 specSky = skyLight.rgb * max(1.0, .65 / skyLum);
         float3 envLight = specSky * (reflY >= 0 ? sky : ground) +
                           sunColor.rgb * (.10 * sunRefl * shadow);
@@ -471,7 +483,8 @@ float4 ps_main(Pixel i) : SV_Target {
     float d = a2 / (3.14159265 * denom * denom);
     float k = (roughness + 1) * (roughness + 1) * .125;
     float3 f0 = lerp(float3(.04, .04, .04), color.rgb, metalness);
-    float3 f = f0 + (1 - f0) * pow(1 - saturate(dot(v, h)), 5);
+    float oneMinusVh = 1 - saturate(dot(v, h));
+    float3 f = f0 + (1 - f0) * (candidate ? phase06_pow5(oneMinusVh) : pow(oneMinusVh, 5));
     float3 spec = f * d / max(.001, 4 * lerp(nl, 1, k) * lerp(nv, 1, k));
     float3 illumination = .52 * orm.r + .96 * nl * float3(1, .89, .745)
         + .32 * saturate(dot(n, normalize(float3(-.8, .2, -.6)))) * float3(.323, .468, .687);
@@ -508,6 +521,10 @@ float4 ps_main(Pixel i) : SV_Target {
     }
     return float4(srgb(lit), alpha_out);
 }
+
+float4 ps_main(Pixel i) : SV_Target { return weapon_body(i, false); }
+// No skin, hand, or effect is automatically routed to this capture candidate.
+float4 ps_low_candidate(Pixel i) : SV_Target { return weapon_body(i, true); }
 
 float4 ps_emissive(Pixel i) : SV_Target {
     float4 color = colorMap.Sample(materialSampler, i.uv) * tint;

@@ -271,6 +271,7 @@ json pass_table(const std::vector<av::MapPassSample>& samples)
 
 json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<MapPose>& poses,
                const av::MapVideo& video, bool pvs, bool hold_poses,
+               unsigned width, unsigned height,
                av::AllocDelta* out_warmup_alloc = nullptr,
                std::vector<av::AllocDelta>* out_run_allocs = nullptr)
 {
@@ -286,7 +287,7 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
         // Hold each view long enough to measure steady-state rendering between camera cuts.
         const auto index = hold_poses ? i * poses.size() / frames : i;
         const auto& pose = poses[index % poses.size()];
-        return map.draw(context, output.target.Get(), default_width, default_height, pose.camera,
+        return map.draw(context, output.target.Get(), width, height, pose.camera,
                         pose.environment, video, pvs, -1, {}, nullptr, &profiler);
     };
     const auto alloc_warmup_before = av::take_alloc_snapshot();
@@ -362,7 +363,7 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
                         {"triangles_per_frame", double(counts.triangles) / frames},
                         {"shadow_passes_per_frame", double(counts.shadow_passes) / frames}});
     }
-    return {{"width", default_width}, {"height", default_height}, {"samples", video.samples},
+    return {{"width", width}, {"height", height}, {"samples", video.samples},
             {"render_scale", video.scale}, {"pvs", pvs}, {"reflex", "off"},
             {"shadows", video.shadows}, {"shadow_cascades", video.shadow_cascades},
             {"ssao", video.ssao}, {"cache_far_shadow", video.cache_far_shadow},
@@ -573,7 +574,7 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
         av::AllocDelta warmup_alloc{};
         std::vector<av::AllocDelta> run_allocs;
         auto report = benchmark(output, map, poses, options.map_video, options.pvs,
-                                options.hold_bench_poses,
+                                options.hold_bench_poses, width, height,
                                 av::alloc_probe_enabled() ? &warmup_alloc : nullptr,
                                 av::alloc_probe_enabled() ? &run_allocs : nullptr);
         report["map"] = label;

@@ -4,6 +4,8 @@
 #include "crouch_toggle.hpp"
 #include "scroll_input.hpp"
 #include "valorant_import.hpp"
+#include "valorant_preview.hpp"
+#include "map_session.hpp"
 #include "av/core/json.hpp"
 #include "av/platform/window.hpp"
 
@@ -1081,4 +1083,286 @@ TEST_CASE("buy menu consumes Escape and the configured buy binding")
     CHECK(buy_menu_key(true, binds, 'F', false) == BuyMenuKey::pass);
     CHECK(buy_menu_key(false, binds, escape, false) == BuyMenuKey::pass);
     CHECK(buy_menu_key(false, binds, 'B', false) == BuyMenuKey::pass);
+}
+
+TEST_CASE("Competitive low profile locks legacy lighting but preserves player preferences")
+{
+    aimval::PlayerSettings s;
+    s.sensitivity = .23;
+    s.monitor = 2;
+    s.cap = 480;
+    s.anti_aliasing = 3;
+    s.flat_map_textures = true;
+    s.ssao = true;
+    s.skybox = false;
+    s.profile_passes = true;
+    aimval::enforce_competitive_lighting(s);
+    CHECK(s.valorant_lighting);
+    CHECK(s.skybox);
+    CHECK_FALSE(s.ssao);
+    CHECK_FALSE(s.flat_map_textures);
+    CHECK_FALSE(s.profile_passes);
+    CHECK(s.map_vfx);
+    CHECK(s.map_culling);
+    CHECK(s.anti_aliasing == 3);
+    aimval::apply_competitive_low_profile(s);
+    CHECK(s.anti_aliasing == 0);
+    CHECK(s.anisotropic_filtering == 1);
+    CHECK(s.render_scale == 1.);
+    CHECK(s.sensitivity == .23);
+    CHECK(s.monitor == 2);
+    CHECK(s.cap == 480);
+}
+
+TEST_CASE("Competitive low normalization preserves saved display, input, crosshair, binds and network preferences")
+{
+    aimval::PlayerSettings s;
+    s.monitor = 3;
+    s.resolution_width = 2560;
+    s.resolution_height = 1440;
+    s.aspect_method = "valorant";
+    s.screen_scaling = "fit";
+    s.borderless = false;
+    s.cap = 480;
+    s.limit_fps_background = false;
+    s.max_fps_background = 60;
+    s.reflex = 2;
+    s.sensitivity = .23;
+    s.ads = .85;
+    s.scope = .9;
+    s.dpi = 1600;
+    s.network_buffering = 2;
+    s.crosshair = {{"color", "#00ffff"}};
+    s.binds = {{"jump", {0x20, 256}}};
+    s.vsync = true;
+    s.render_scale = .75;
+    s.anisotropic_filtering = 8;
+    s.graphics_preset = aimval::GraphicsPreset::compat;
+    s.few_map_lamps = true;
+    s.map_vfx = false;
+    s.map_vfx_density = 0.f;
+    s.skybox = false;
+    s.profile_passes = true;
+    s.agent_shadows = 1;
+    s.sun_shadows = true;
+    s.shadow_cascades = true;
+    for (int pass = 0; pass < 2; ++pass) {
+        aimval::enforce_competitive_lighting(s);
+        CHECK(s.valorant_lighting);
+        CHECK(s.skybox);
+        CHECK_FALSE(s.shadow_cascades);
+        CHECK_FALSE(s.ssao);
+        CHECK_FALSE(s.sun_shadows);
+        CHECK_FALSE(s.few_map_lamps);
+        CHECK_FALSE(s.flat_map_textures);
+        CHECK_FALSE(s.profile_passes);
+        CHECK(s.map_culling);
+        CHECK(s.map_vfx);
+        CHECK(s.map_vfx_density == 1.f);
+        CHECK(s.agent_shadows == 0);
+        CHECK(s.graphics_preset == aimval::GraphicsPreset::custom);
+        CHECK_FALSE(s.compat_prev.has_value());
+        CHECK(s.monitor == 3);
+        CHECK(s.resolution_width == 2560);
+        CHECK(s.resolution_height == 1440);
+        CHECK(s.aspect_method == "valorant");
+        CHECK(s.screen_scaling == "fit");
+        CHECK_FALSE(s.borderless);
+        CHECK(s.cap == 480);
+        CHECK_FALSE(s.limit_fps_background);
+        CHECK(s.max_fps_background == 60);
+        CHECK(s.reflex == 2);
+        CHECK(s.sensitivity == .23);
+        CHECK(s.ads == .85);
+        CHECK(s.scope == .9);
+        CHECK(s.dpi == 1600);
+        CHECK(s.network_buffering == 2);
+        CHECK(s.crosshair == nlohmann::json{{"color", "#00ffff"}});
+        CHECK(s.binds == nlohmann::json{{"jump", {0x20, 256}}});
+        CHECK(s.vsync);
+        CHECK(s.render_scale == .75);
+        CHECK(s.anisotropic_filtering == 8);
+    }
+    aimval::apply_competitive_low_profile(s);
+    CHECK_FALSE(s.vsync);
+    CHECK(s.render_scale == 1.);
+    CHECK(s.anisotropic_filtering == 1);
+    CHECK(s.anti_aliasing == 0);
+    CHECK(s.monitor == 3);
+    CHECK(s.resolution_width == 2560);
+    CHECK(s.resolution_height == 1440);
+    CHECK(s.aspect_method == "valorant");
+    CHECK(s.screen_scaling == "fit");
+    CHECK_FALSE(s.borderless);
+    CHECK(s.cap == 480);
+    CHECK_FALSE(s.limit_fps_background);
+    CHECK(s.max_fps_background == 60);
+    CHECK(s.reflex == 2);
+    CHECK(s.sensitivity == .23);
+    CHECK(s.ads == .85);
+    CHECK(s.scope == .9);
+    CHECK(s.dpi == 1600);
+    CHECK(s.network_buffering == 2);
+    CHECK(s.crosshair == nlohmann::json{{"color", "#00ffff"}});
+    CHECK(s.binds == nlohmann::json{{"jump", {0x20, 256}}});
+}
+
+namespace {
+
+void check_competitive_low_locked(const PlayerSettings& s)
+{
+    CHECK(s.valorant_lighting);
+    CHECK(s.skybox);
+    CHECK_FALSE(s.shadow_cascades);
+    CHECK_FALSE(s.ssao);
+    CHECK_FALSE(s.few_map_lamps);
+    CHECK_FALSE(s.flat_map_textures);
+    CHECK(s.map_culling);
+    CHECK_FALSE(s.sun_shadows);
+    CHECK(s.map_vfx);
+    CHECK(s.map_vfx_density == 1.f);
+    CHECK(s.agent_shadows == 0);
+    CHECK_FALSE(s.profile_passes);
+    CHECK(s.graphics_preset == GraphicsPreset::custom);
+    CHECK_FALSE(s.compat_prev.has_value());
+}
+
+}
+
+TEST_CASE("Competitive low legacy settings migration persists invariants and preferences")
+{
+    const auto path = fs::path(AV_TEST_SCRATCH) / "competitive-low-migration/settings.json";
+    fs::remove_all(path.parent_path());
+    fs::create_directories(path.parent_path());
+    std::ofstream(path) << R"({
+        "potato": true,
+        "skybox": false,
+        "aim-sky-background-v1": "original",
+        "valorant_lighting": false,
+        "monitor": 3,
+        "cap": 480,
+        "sensitivity": 0.23,
+        "network_buffering": 2,
+        "crosshair": {"color": "#00ffff", "innerLength": 4},
+        "binds": {"jump": [32, 256]},
+        "video": {
+            "resolution": "2560x1440",
+            "ssao": true,
+            "sun_shadows": true,
+            "shadow_cascades": true,
+            "profile_passes": true,
+            "map_lamps": "few",
+            "map_textures": "flat",
+            "map_vfx": false,
+            "map_vfx_density": 0.0,
+            "agent_shadows": "blob"
+        }
+    })";
+    PlayerSettings defaults;
+    defaults.binds = {{"jump", {32}}};
+    auto settings = load_player_settings(path, defaults);
+    CHECK_FALSE(settings.valorant_lighting);
+    CHECK_FALSE(settings.skybox);
+    CHECK(settings.ssao);
+    CHECK(settings.few_map_lamps);
+    CHECK(settings.flat_map_textures);
+    CHECK(settings.map_vfx_density == 0.f);
+    CHECK(settings.agent_shadows == 1);
+    enforce_competitive_lighting(settings);
+    save_player_settings(path, settings);
+    const auto reloaded = load_player_settings(path, defaults);
+    check_competitive_low_locked(reloaded);
+    CHECK(reloaded.monitor == 3);
+    CHECK(reloaded.resolution_width == 2560);
+    CHECK(reloaded.resolution_height == 1440);
+    CHECK(reloaded.cap == 480);
+    CHECK(reloaded.sensitivity == doctest::Approx(.23));
+    CHECK(reloaded.network_buffering == 2);
+    CHECK(reloaded.crosshair == nlohmann::json{{"color", "#00ffff"}, {"innerLength", 4}});
+    CHECK(reloaded.binds == nlohmann::json{{"jump", {32, 256}}});
+}
+
+TEST_CASE("Competitive low blocks legacy lighting through VALORANT import and undo")
+{
+    const auto root = fs::path(AV_TEST_SCRATCH) / "competitive-low-import";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const auto path = root / "settings.json";
+    const auto riot = root / "RiotUserSettings.ini";
+    std::ofstream(riot, std::ios::binary)
+        << "[Settings]\n"
+           "EAresFloatSettingName::MouseSensitivity=0.39\n"
+           "EAresBoolSettingName::InvertMouse=True\n";
+    PlayerSettings defaults;
+    defaults.binds = {{"jump", {32}}};
+    PlayerSettings legacy;
+    legacy.monitor = 3;
+    legacy.resolution_width = 2560;
+    legacy.resolution_height = 1440;
+    legacy.cap = 480;
+    legacy.sensitivity = .23;
+    legacy.network_buffering = 2;
+    legacy.crosshair = {{"color", "#00ffff"}};
+    legacy.binds = {{"jump", {32, 256}}};
+    legacy.valorant_lighting = false;
+    legacy.skybox = false;
+    legacy.ssao = true;
+    legacy.sun_shadows = true;
+    legacy.shadow_cascades = true;
+    legacy.profile_passes = true;
+    legacy.few_map_lamps = true;
+    legacy.flat_map_textures = true;
+    legacy.map_vfx = false;
+    legacy.map_vfx_density = 0.f;
+    legacy.agent_shadows = 1;
+    save_player_settings(path, legacy);
+
+    const auto current = load_player_settings(path, defaults);
+    REQUIRE_FALSE(current.valorant_lighting);
+    const auto parsed = read_valorant({riot});
+    auto imported = parsed.apply(current, 0);
+    CHECK_FALSE(imported.valorant_lighting);
+    enforce_competitive_lighting(imported);
+    check_competitive_low_locked(imported);
+    CHECK(imported.sensitivity == doctest::Approx(.39));
+    CHECK(imported.invert_mouse_y);
+    apply_valorant_import(path, current, imported);
+    const auto after_import = load_player_settings(path, defaults);
+    check_competitive_low_locked(after_import);
+    CHECK(after_import.sensitivity == doctest::Approx(.39));
+    CHECK(after_import.invert_mouse_y);
+    CHECK(after_import.monitor == 3);
+    CHECK(after_import.resolution_width == 2560);
+    CHECK(after_import.resolution_height == 1440);
+    CHECK(after_import.cap == 480);
+    CHECK(after_import.network_buffering == 2);
+    CHECK(after_import.crosshair == nlohmann::json{{"color", "#00ffff"}});
+    CHECK(after_import.binds == nlohmann::json{{"jump", {32, 256}}});
+
+    auto restored = undo_valorant_import(path, defaults);
+    enforce_competitive_lighting(restored);
+    check_competitive_low_locked(restored);
+    save_player_settings(path, restored);
+    const auto after_undo = load_player_settings(path, defaults);
+    check_competitive_low_locked(after_undo);
+    CHECK(after_undo.sensitivity == doctest::Approx(.23));
+    CHECK(after_undo.monitor == 3);
+    CHECK(after_undo.cap == 480);
+    CHECK(after_undo.network_buffering == 2);
+    CHECK(after_undo.binds == nlohmann::json{{"jump", {32, 256}}});
+}
+
+TEST_CASE("Competitive low original skybox uses per-map image without Autumn Field fallback")
+{
+    if (aimval::legacy_video_controls_enabled) {
+        return;
+    }
+    const auto source = fs::path(AV_TEST_SOURCE_ROOT);
+    if (!fs::is_regular_file(source / "assets-local/local/skies/maps/ascent.png")) {
+        return;
+    }
+    const auto ascent = aimval::map_sky(source, L"ascent");
+    REQUIRE_FALSE(ascent.path.empty());
+    CHECK(ascent.path.filename() == L"ascent.png");
+    CHECK(aimval::map_sky(source, L"canyon").path.empty());
 }
