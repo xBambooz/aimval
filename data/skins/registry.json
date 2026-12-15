@@ -226,16 +226,10 @@
         "killExtension": ".mp3",
         "killGain": 0.65,
         "actions": {
-          "equip": [
-            {"at": 26, "gain": 0.5, "clips": ["reload-move-a1.wav", "reload-move-a2.wav", "reload-move-a3.wav"]},
-            {"at": 50, "gain": 0.5, "clips": ["equip-elem-a1.wav", "equip-elem-a2.wav", "equip-elem-a3.wav"]},
-            {"at": 63, "gain": 0.5, "clips": ["equip-elem-b1.wav", "equip-elem-b2.wav", "equip-elem-b3.wav"]},
-            {"at": 318, "gain": 0.5, "clips": ["reload-bolt-grab1.wav", "reload-bolt-grab2.wav", "reload-bolt-grab3.wav"]},
-            {"at": 403, "gain": 0.5, "clips": ["reload-bolt-back1.wav", "reload-bolt-back2.wav", "reload-bolt-back3.wav"]},
-            {"at": 555, "gain": 0.5, "clips": ["equip-elem-c1.wav", "equip-elem-c2.wav", "equip-elem-c3.wav"]},
-            {"at": 670, "gain": 0.5, "clips": ["reload-bolt-fwd1.wav", "reload-bolt-fwd2.wav", "reload-bolt-fwd3.wav"]},
-            {"at": 997, "gain": 0.5, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]}
-          ],
+          "equip": {
+            "gain": 0.5,
+            "clips": ["equip-elem-a1.wav", "equip-elem-a2.wav", "equip-elem-a3.wav"]
+          },
           "inspect": [
             {"at": 39, "gain": 0.5, "clips": ["inspect-move-a1.wav"]},
             {"at": 52, "gain": 0.5, "clips": ["inspect-elem-a1.wav", "inspect-elem-a2.wav", "inspect-elem-a3.wav"]},
