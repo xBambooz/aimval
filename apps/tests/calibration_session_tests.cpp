@@ -145,6 +145,7 @@ void controller_tests() {
     CHECK(c.view().state==SessionState::extend_offer&&c.view().may_extend&&!c.view().may_apply);
     auto summary=c.fixture_summary();CHECK(summary&&summary->completed==15&&summary->distinct_candidates==10&&summary->coverage_complete);
     CHECK(summary->asymmetric_baseline&&summary->outcome==Outcome::inconclusive&&summary->evidence==Evidence::synthetic);
+    CHECK(summary->baseline_score_drift&&std::abs(*summary->baseline_score_drift-.5)<1e-9);
     CHECK(c.extend(true)==Status::ok);blind(c);
     CHECK(c.accept_snapshot(123,s)==Status::ok);
     while(c.fixture_step()==FixtureStep::apply_or_restore) execute_block(c,s);
@@ -176,7 +177,8 @@ void failure_tests() {
         if(stop>=2) CHECK(c.confirm_readback(123,original(s))==Status::ok);
         if(stop>=3) CHECK(c.finish_adaptation()==Status::ok);
         if(stop>=4) CHECK(c.fixture_progress({3,1,1},1)==Status::ok);
-        CHECK(c.pause(true)==Status::restore_required);
+        CHECK(c.interrupt(Interrupt::fatigue)==Status::restore_required);
+        CHECK(c.fixture_interrupt()==Interrupt::fatigue);
         CHECK(c.pause(false)==Status::denied);blind(c);
         CHECK(c.confirm_restoration(999,s,original(s))==Status::restore_required);
         CHECK(c.view().state==SessionState::recovery_required&&!c.fixture_summary());
