@@ -95,3 +95,6 @@ bind counts, performance, allocation and visual/latency parity remain unverified
 Standalone test checks expected synthetic legacy traces; it is not a live map
 trace. Run again after #75/#77/#78 merge for conditional real API fixtures.
 No stage activation, no self-merge.
+
+PR: [#81](https://github.com/xBambooz/aimval/pull/81) (draft; coordinator review).
+Head at PR creation: `0343b5b0372b1b18046625a1773f158079232095`; final note-only head is in PR metadata.
