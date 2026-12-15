@@ -213,6 +213,10 @@ TEST_CASE("Scroll jump modes and weapon cycling split the wheel directions")
     CHECK(scroll_action(1, 3, false).jump);
     CHECK(scroll_action(-1, 3, false).jump);
     CHECK_FALSE(scroll_action(0, 3, true).jump);
+    // A notch presses the code the keybind editor stores for its direction.
+    CHECK(wheel_key(1) == 255);
+    CHECK(wheel_key(-1) == 256);
+    CHECK(wheel_key(0) == 0);
     // Cycling is off by default and never takes a direction already used for jumping.
     CHECK(scroll_action(-1, 0, false).cycle == 0);
     CHECK(scroll_action(-1, 0, true).cycle == 1);

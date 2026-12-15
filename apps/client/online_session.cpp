@@ -647,7 +647,12 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     const auto& current_duel = client_.latest().duel;
     bool inspect_down = false, ads_down = false;
     const bool zoom2_bound = scope_zoom_key_bound(player);
-    for (const auto& edge : sample.edges) {
+    // The wheel is reported apart from key edges. A notch presses the code the
+    // keybind editor stores so a wheel bind behaves like any other key.
+    std::vector<av::KeyEdge> edges = sample.edges;
+    const unsigned wheel = wheel_key(sample.wheel);
+    if (wheel != 0) edges.push_back({wheel, true, 0});
+    for (const auto& edge : edges) {
         if (!active || edge.key >= held_.size()) continue;
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
@@ -717,8 +722,11 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
                 desired_zoom_ = pressed("ads") && desired_zoom_ > 0 ? 1 : 0;
         }
     }
+    if (wheel != 0) held_.reset(wheel);
     if (active) {
-        const auto scroll = scroll_action(sample.wheel, player.scroll_jump, player.scroll_cycle);
+        const bool wheel_jump = wheel != 0 && bound("jump", wheel);
+        const auto scroll = scroll_action(sample.wheel, player.scroll_jump,
+                                          player.scroll_cycle && !wheel_jump);
         jump_ |= scroll.jump;
         if (scroll.cycle != 0) {
             const int from = desired_slot_ ? desired_slot_->slot : active_slot();
