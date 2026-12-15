@@ -96,6 +96,9 @@ def capture(args):
                  "--verify-pvs", "--smoke", "--play-test-fixed-step", "--render-mt"}
     if any(x in forbidden for x in common):
         raise ValueError("use real-time frame-loop args; capture tool owns frames/output/render-mt")
+    if args.candidate_arg and (len(args.candidate_arg) != 2 or
+                               args.candidate_arg[0] != "--render-mt"):
+        raise ValueError("candidate args must be exactly --render-mt MODE:MASK")
     settings_hash = sha(args.settings)
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(schema_version=SCHEMA, kind="native_capture_unverified",

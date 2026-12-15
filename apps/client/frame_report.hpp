@@ -20,7 +20,7 @@ struct Options;
 struct Settings;
 
 // These are wall-clock spans on the thread executing the named section.
- // Missing spans remain null, not zero. No GPU or worker duration is inferred.
+// Missing spans remain null, not zero. No GPU or worker duration is inferred.
 struct BaselineSpans {
     using Metric = std::optional<std::uint64_t>;
     Metric slot_wait_ns, dxgi_wait_ns, queue_wait_ns, prepare_ns, scene_ns,
@@ -45,7 +45,7 @@ private:
 // Written only by the presenting thread. Read the final report after flush.
 struct Results {
     explicit Results(unsigned size, bool baseline_enabled = false)
-        : ring(size), baseline_enabled(baseline_enabled) {
+        : baseline_enabled(baseline_enabled), ring(size) {
         if (baseline_enabled) baseline.reserve(baseline_capacity);
     }
     static constexpr std::size_t baseline_capacity = 65536;
@@ -62,7 +62,7 @@ struct Results {
     bool baseline_previous_visible{};
 
     // Called on the presenting owner after Present/post-Present. Keep an initial
-    // contiguous capture, not an silently overwritten history. Fail comparison if full.
+    // contiguous capture, not a silently overwritten history. Fail comparison if full.
     void capture_baseline(std::uint64_t id, const av::FrameTrace& trace,
                           const BaselineSpans& spans, bool threaded, bool visible)
     {

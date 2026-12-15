@@ -219,6 +219,8 @@ nlohmann::json run(Options options, const Settings& settings,
     const unsigned pass_window = options.profile_passes ? 2400u : 240u;
     const bool baseline_enabled = options.latency_report &&
         Options::env_flag_true(std::getenv("AIMVAL_RENDER_BASELINE"));
+    if (baseline_enabled && (options.frames < 2 || options.frames > Results::baseline_capacity))
+        throw std::runtime_error("AIMVAL_RENDER_BASELINE requires --frames 2..65536");
     Results results(std::max({pass_window, settings.trace_frames}), baseline_enabled);
     results.window = pass_window;
     std::unique_ptr<av::MapGpuProfiler> pass_profiler;
