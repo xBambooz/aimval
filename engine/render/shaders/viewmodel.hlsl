@@ -1,3 +1,4 @@
+#include "color_pipeline.hlsli"
 struct ViewmodelLocalLight {
     float4 positionRadius;
     float4 color;
@@ -81,10 +82,14 @@ Pixel vs_main(Vertex v) {
     return o;
 }
 
+#if AV_COLOR_LEGACY
 float3 srgb(float3 color) {
     return lerp(12.92 * color, 1.055 * pow(max(color, 0), 1.0 / 2.4) - .055,
                 step(.0031308, color));
 }
+#else
+float3 srgb(float3 color) { return av_color_encode(color); }
+#endif
 
 float3 sample_normal(Pixel i) {
     float3 n = normalize(i.n);
@@ -114,6 +119,7 @@ float3 blend_iridescence_grad(float3 n, float3 view_pos) {
     return iridescenceGradient.Sample(clampedSampler, float2(u, .5)).rgb;
 }
 
+#if AV_COLOR_LEGACY
 float3 aces(float3 color) {
     color = mul(float3x3(.59719, .35458, .04823, .07600, .90834, .01566,
                         .02840, .13383, .83777), color / .6);
@@ -122,6 +128,9 @@ float3 aces(float3 color) {
     return saturate(mul(float3x3(1.60475, -.53108, -.07367, -.10208, 1.10813, -.00605,
                                  -.00327, -.07276, 1.07602), a / b));
 }
+#else
+float3 aces(float3 color) { return av_color_aces(color); }
+#endif
 
 float3 env_brdf_approx(float3 f0, float roughness, float ndv) {
     float4 r = roughness * float4(-1, -.0275, -.572, .022) +
