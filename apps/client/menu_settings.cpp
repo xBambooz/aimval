@@ -309,7 +309,7 @@ void Menus::settings_page(double fov, bool reflex_available)
             }
             int pipeline = !settings_.threaded;
             ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("Pipeline", &pipeline, "VALORANT\0Lowest latency\0")) {
+            if (ImGui::Combo("Pipeline", &pipeline, "Legacy threaded\0Single-threaded\0")) {
                 settings_.threaded = pipeline == 0;
                 changed = true;
             }
