@@ -1,4 +1,5 @@
 #include "../../../engine/render/src/map_visibility.hpp"
+#include <array>
 #include <iostream>
 #include <stdexcept>
 
