@@ -1,5 +1,6 @@
 """Aggregate Phase 07 evidence. This is an offline gate, not a capture driver."""
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -76,6 +77,10 @@ def renderdoc(root, item):
     require(capture.suffix.lower()==".rdc" and report["captureSha256"]==sha(capture),
             "capture/report mismatch")
     schema_path = evidence(root,item["schema"])
+    # Pin the reviewed importer schema by Git blob identity.
+    raw = schema_path.read_bytes()
+    require(hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\\0" + raw).hexdigest()
+            == "18dd3f6fbbc65db13bc33c9e09d7740603059b97", "unreviewed replay schema")
     from jsonschema import validate
     validate(report,load_json(schema_path))
     require(report["schemaVersion"]=="1.0.0" and report["renderdocVersion"]=="1.39"
@@ -84,7 +89,8 @@ def renderdoc(root, item):
     require(report["timingStatus"]=="available" and report["draws"] and report["textures"]
             and all(finite(d["gpuSeconds"]) and d["gpuSeconds"]>=0 for d in report["draws"]),
             "native timings/resources absent")
-    require(report["checks"] and item["binding_review"]=="PASS",
+    require(report["checks"] and all(c["status"]=="pass" for c in report["checks"])
+            and item["binding_review"]=="PASS",
             "binding checks or reviewer missing")
     # The upstream schema and operator review remain mandatory; no guessed binding.
     return dict(draws=len(report["draws"]),textures=len(report["textures"]))
@@ -98,6 +104,8 @@ def aggregate(path):
                 for k in ("baseline","candidate")), "exact commit required")
     require(suite["builds"]["baseline"]!=suite["builds"]["candidate"], "same commits")
     require(suite["builds"]["reference"] and suite["reviewer"], "reference/reviewer missing")
+    require(all(suite["assets"][k] and suite["settings"][k] for k in
+                ("reference","baseline","candidate")), "settings/assets absent")
     rows = {}
     def record(key,item,fn):
         require(key not in rows, "duplicate case")
