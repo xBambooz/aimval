@@ -4,7 +4,7 @@ Status: implemented independently; portable tests authored but unexecuted; telem
 Base SHA: 499e5a4701badafd328c35d5468c4203f8889f2d (verified integration head at branch creation).
 Implementation head before this note: b1c95794bcbc9f19ee02f24bdc15c277cc339900.
 Branch: render-mt/02-render-jobs; target: proper-multithreaded-rendering.
-PR: see branch comparison and PR metadata (exact final head recorded there).
+PR: #77 — https://github.com/xBambooz/aimval/pull/77. Initial PR head: 4c43e4923ceaf0e8037205dceead7af41363cdf5; final note-only commit SHA is in PR metadata.
 
 Phase 00 PR #75 was open, not merged. Its contracts and telemetry headers were inspected; no predecessor files or Phase 01 profiling files copied or modified. Baseline existing apps/client/render_thread.hpp is a single frame submission owner, not a worker pool. Loading/upload synchronization is not a worker API.
 
