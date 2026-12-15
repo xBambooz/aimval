@@ -258,6 +258,8 @@ public:
 private:
     Journal& journal_;
     std::uint64_t session_;
+    bool transaction_active_{};
+    std::optional<std::array<MovementProfile,4>> expected_keys_;
     bool identity(const Device& d) const { return same_identity(d,hardware); }
     Snapshot current() const {
         return {recovery_token,slot,std::to_string(checksum(unrelated)),keys,complete_keys(hardware.capabilities,keys)};
@@ -268,16 +270,21 @@ private:
             s.local_integrity_hash == std::to_string(checksum(unrelated));
     }
     Status fail_and_restore(const Device& d, const Snapshot& s, Status reason) {
+        transaction_active_ = false;
+        expected_keys_.reset();
         return restore(d,s) == Status::ok ? reason : Status::restore_required;
     }
     bool can_begin(const Device& d, const Snapshot& s) {
         const auto j = journal_.load();
         if (j.state == JournalState::pending)
-            return j.record && j.record->session == session_ &&
+            return transaction_active_ && expected_keys_ && keys == *expected_keys_ &&
+                j.record && j.record->session == session_ &&
                 same_identity(j.record->identity,d) && same_snapshot(j.record->original,s) &&
                 intact(s);
         if (j.state != JournalState::empty || !same_snapshot(current(),s)) return false;
-        return journal_.begin({session_,d,s});
+        transaction_active_ = journal_.begin({session_,d,s});
+        if (transaction_active_) expected_keys_ = keys;
+        return transaction_active_;
     }
     bool check_group(const PreparedGroup& g, bool persist) const {
         const auto p = prepare_group(hardware.capabilities,g.requested,persist);
@@ -306,6 +313,8 @@ private:
         // Synthetic synchronous write/readback. An outstanding journal blocks
         // activation on storage failure. Native 05 must use a separate durable
         // final-apply state machine for partially-created persistent slots.
+        transaction_active_ = false;
+        expected_keys_.reset();
         if (!journal_.clear({session_,d,s})) {
             if (new_slot) aimval_slot.reset();
             else keys = s.original_keys;
@@ -346,21 +355,30 @@ public:
     }
     Status apply_volatile(const Device& d, const PreparedGroup& g, const Snapshot& s,
                           const Consent& consent) override {
-        if (!connected) return Status::disconnected;
+        if (!connected) {
+            transaction_active_ = false; expected_keys_.reset();
+            return Status::disconnected;
+        }
         if (!identity(d) || !consent.volatile_write) return Status::denied;
         if (!check_group(g,false)) return Status::invalid;
-        if (!can_begin(d,s)) return Status::restore_required;
+        if (!can_begin(d,s)) {
+            transaction_active_ = false;
+            expected_keys_.reset();
+            return Status::restore_required;
+        }
         const auto fault = std::exchange(next_fault,Fault::none);
         if (fault == Fault::failure || fault == Fault::delayed)
             return fail_and_restore(d,s,Status::mismatch);
         if (fault == Fault::slot_conflict) {
-            ++slot; return Status::restore_required;
+            ++slot; transaction_active_ = false; expected_keys_.reset();
+            return Status::restore_required;
         }
         for (std::size_t n=0;n<keys.size();++n) {
             apply_active(keys[n],g.canonical);
             ++volatile_writes;
             if (n == 0 && fault == Fault::unplug) {
-                connected = false; return Status::restore_required;
+                connected = false; transaction_active_ = false; expected_keys_.reset();
+                return Status::restore_required;
             }
             if (n == 0 && fault == Fault::partial)
                 return fail_and_restore(d,s,Status::mismatch);
@@ -369,6 +387,7 @@ public:
         Readback rb;
         if (readback(d,rb) != Status::ok || !rb.matches(g.canonical) || !intact(s))
             return fail_and_restore(d,s,Status::mismatch);
+        expected_keys_ = keys;
         return Status::ok;
     }
     Status readback(const Device& d, Readback& r) override {
@@ -379,6 +398,8 @@ public:
         return r.complete ? Status::ok : Status::unavailable;
     }
     Status restore(const Device& d, const Snapshot& s) override {
+        transaction_active_ = false;
+        expected_keys_.reset();
         if (!connected || !identity(d) || restore_failure) return Status::restore_required;
         const auto j = journal_.load();
         if (j.state == JournalState::empty)
