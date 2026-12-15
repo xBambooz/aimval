@@ -727,6 +727,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                             std::string("Player data backup skipped: ") + error.what());
                 }
                 options.player = aimval::load_player_settings(options.settings_file, defaults);
+                aimval::enforce_competitive_lighting(*options.player);
                 options.apply_saved_video(*options.player, GetSystemMetrics(SM_CMONITORS));
                 if (!solo && !options.join_code && !options.duel_preview && !options.smoke &&
                     options.online.smoke_role.empty()) {

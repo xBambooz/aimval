@@ -1,0 +1,5 @@
+# Competitive Low lighting — draft integration
+
+This is a candidate profile, not a parity claim. The seven workstreams remain: environment shader, lightmap audit, spatial probes, color pipeline, reflections, character/weapon shading, and regression. Current code only wires a settings baseline and locks legacy lighting UI; it intentionally does not guess which baked lights may be removed. Validate original sky selection and shadow defaults against the reference, preserve gameplay-critical VFX and authored textures. The raw settings parser and legacy preset functions remain available for rollback. Native Windows build and all phase gates are required before merge.
+
+Importer review (private repository main 67c4b995): material resolver and typed IR are research-only; permutation identity requires exact platform/static variant/stage/VF/ordinal evidence; native reflection and SM5 emission are limited, not production compatible; preshader layouts unverified; animated pass candidate only synthetic. Reuse offline RenderDoc checks only for AimVal captures. Do not publish private importer exports or raw assets. Never attach to Valorant. Do not modify Prelude to Chaos.

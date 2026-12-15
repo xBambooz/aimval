@@ -1082,3 +1082,28 @@ TEST_CASE("buy menu consumes Escape and the configured buy binding")
     CHECK(buy_menu_key(false, binds, escape, false) == BuyMenuKey::pass);
     CHECK(buy_menu_key(false, binds, 'B', false) == BuyMenuKey::pass);
 }
+
+TEST_CASE("Competitive low profile locks legacy lighting but preserves player preferences")
+{
+    aimval::PlayerSettings s;
+    s.sensitivity = .23;
+    s.monitor = 2;
+    s.cap = 480;
+    s.anti_aliasing = 3;
+    s.flat_map_textures = true;
+    s.ssao = true;
+    aimval::enforce_competitive_lighting(s);
+    CHECK(s.valorant_lighting);
+    CHECK_FALSE(s.ssao);
+    CHECK_FALSE(s.flat_map_textures);
+    CHECK(s.map_vfx);
+    CHECK(s.map_culling);
+    CHECK(s.anti_aliasing == 3);
+    aimval::apply_competitive_low_profile(s);
+    CHECK(s.anti_aliasing == 0);
+    CHECK(s.anisotropic_filtering == 1);
+    CHECK(s.render_scale == 1.);
+    CHECK(s.sensitivity == .23);
+    CHECK(s.monitor == 2);
+    CHECK(s.cap == 480);
+}
