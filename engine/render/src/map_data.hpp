@@ -18,6 +18,7 @@ struct Atlas {
     float range{};
     float l0{};
     bool packed{};
+    const char* fallback_reason{};
 };
 
 struct Batch {

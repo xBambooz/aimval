@@ -300,7 +300,7 @@ if(NOT AIMVAL_HEADLESS)
     target_compile_definitions(av_render PRIVATE
         AV_RENDER_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/engine/render/shaders"
     )
-    target_link_libraries(av_render PRIVATE d3d11 dxgi d3dcompiler)
+    target_link_libraries(av_render PRIVATE d3d11 dxgi d3dcompiler av_sim)
     aimval_module(latency engine/latency av_render av_core)
     add_subdirectory(engine/latency)
     aimval_module(ui engine/ui av_render av_input av_core)

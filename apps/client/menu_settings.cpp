@@ -157,6 +157,11 @@ void Menus::settings_page(double fov, bool reflex_available)
             if (ImGui::Checkbox("RmlUi menus", &use_rml_)) {
                 save_menu_backend();
             }
+            if (ImGui::Button("Apply VALORANT Competitive Low")) {
+                apply_competitive_low_profile(settings_);
+                changed = true;
+            }
+            if constexpr (legacy_video_controls_enabled) {
             const auto active_preset = effective_graphics_preset(settings_);
             int preset_idx = active_preset == GraphicsPreset::compat ? 0
                 : active_preset == GraphicsPreset::performance ? 1
@@ -170,6 +175,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                                              GraphicsPreset::balanced, GraphicsPreset::quality};
                 apply_graphics_preset(settings_, presets[preset_idx]);
                 changed = true;
+            }
             }
             int ui_mode = settings_.interface_mode == InterfaceMode::performance ? 1 : 0;
             ImGui::SetNextItemWidth(260);
@@ -210,6 +216,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                     ImGui::SetTooltip("%s", render_scale_hint(layout.scene_width, layout.scene_height).c_str());
                 }
             }
+        if constexpr (legacy_video_controls_enabled) {
             int lamps = settings_.few_map_lamps ? 1 : 0;
             ImGui::SetNextItemWidth(260);
             if (ImGui::Combo("Map lamps", &lamps, "All\0" "2 nearest\0")) {
@@ -224,7 +231,9 @@ void Menus::settings_page(double fov, bool reflex_available)
             }
             changed |= ImGui::Checkbox("Sun shadows", &settings_.sun_shadows);
             changed |= ImGui::Checkbox("Map culling", &settings_.map_culling);
-            changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
+        }
+            if constexpr (legacy_video_controls_enabled)
+                changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim (adds delay)", &settings_.smooth_aim);
 #ifdef AIMVAL_FRAME_WARP
@@ -250,12 +259,14 @@ void Menus::settings_page(double fov, bool reflex_available)
                 settings_.anisotropic_filtering = filtering_values[filtering];
                 changed = true;
             }
+        if constexpr (legacy_video_controls_enabled) {
             changed |= ImGui::Checkbox("Valorant lighting", &settings_.valorant_lighting);
             int sky = settings_.skybox ? 1 : 0;
             if (ImGui::Combo("Sky background", &sky, "Original\0Autumn Field\0")) {
                 settings_.skybox = sky == 1;
                 changed = true;
             }
+        }
             changed |= ImGui::Checkbox("KAY/O arms in Duels", &settings_.kayo_arms);
             int headshot_fx = settings_.headshot_effect == HeadshotEffect::blood ? 1
                 : settings_.headshot_effect == HeadshotEffect::sparks ? 2 : 0;
@@ -265,6 +276,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                     : headshot_fx == 2 ? HeadshotEffect::sparks : HeadshotEffect::flash;
                 changed = true;
             }
+        if constexpr (legacy_video_controls_enabled) {
             changed |= ImGui::Checkbox("Cascaded sun shadows", &settings_.shadow_cascades);
             changed |= ImGui::Checkbox("Ambient occlusion", &settings_.ssao);
             changed |= ImGui::Checkbox("Map effects", &settings_.map_vfx);
@@ -273,6 +285,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                                           0.0f, 1.0f, "%.2f");
             ImGui::SetNextItemWidth(260);
             changed |= ImGui::Combo("Agent shadows", &settings_.agent_shadows, "Off\0Blob\0");
+        }
             const auto count = GetSystemMetrics(SM_CMONITORS);
             const auto current = std::to_string(settings_.monitor);
             ImGui::SetNextItemWidth(260);
@@ -338,6 +351,8 @@ void Menus::settings_page(double fov, bool reflex_available)
             if (has_import_backup(path_) && button("Undo last import", 244, false)) {
                 try {
                     settings_ = undo_valorant_import(path_, default_settings_);
+                    enforce_competitive_lighting(settings_);
+                    save();
                     preview.reset();
                 } catch (const std::exception& error) {
                     error_ = error.what();
@@ -370,8 +385,10 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
                 if (preview->changed && button("Apply import", 244, true)) {
                     try {
-                        apply_valorant_import(path_, settings_, preview->next);
-                        settings_ = preview->next;
+                        auto next = preview->next;
+                        enforce_competitive_lighting(next);
+                        apply_valorant_import(path_, settings_, next);
+                        settings_ = std::move(next);
                         preview.reset();
                     } catch (const std::exception& error) {
                         error_ = error.what();
