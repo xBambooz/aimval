@@ -183,15 +183,13 @@ RoomConnection connect_room(const std::filesystem::path& root, RoomRequest reque
         return std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - since).count();
     };
-    std::shared_ptr<av::net::MovementMap> terrain;
     Lobby lobby(root, lobby_override);
     lobby.check_protocols();
     const auto lobby_ready = std::chrono::steady_clock::now();
+    av::log(av::LogLevel::info, std::format("Connect: lobby health {:.0f} ms",
+                                             elapsed_ms(connect_started)));
     if (request.code.empty()) {
         if (!av::net::map_assets(request.map)) throw std::runtime_error("Unsupported room map");
-        terrain = load_online_terrain(root, request.map);
-        av::log(av::LogLevel::info, std::format("Connect: terrain load {:.0f} ms",
-                                                 elapsed_ms(lobby_ready)));
         nlohmann::json payload{{"map", request.map}, {"mode", request.mode}};
         if (!request.bot.empty()) payload["bot"] = request.bot;
         if (!request.weapon.empty()) payload["weapon"] = request.weapon;
@@ -218,8 +216,8 @@ RoomConnection connect_room(const std::filesystem::path& root, RoomRequest reque
     if (!request.map.empty() && map != request.map) {
         throw std::runtime_error("Room map changed while loading");
     }
-    if (!terrain) terrain = load_online_terrain(root, map);
-    RoomConnection result{std::move(request.code), map, mode, weapon, {}, {}, std::move(terrain),
+    // Terrain and the visual map load in parallel once the map is known.
+    RoomConnection result{std::move(request.code), map, mode, weapon, {}, {}, {},
                           {}, std::move(request.ticket),
                           join.contains("bot") || !request.bot.empty()};
     if (const auto it = join.find("bot"); it != join.end() && it->is_string())
@@ -235,9 +233,13 @@ namespace {
 RoomConnection exchanged_room_token(const std::filesystem::path& root, RoomConnection connection,
                                     std::wstring_view lobby_override)
 {
+    const auto exchange_started = std::chrono::steady_clock::now();
     Lobby lobby(root, lobby_override);
     lobby.check_protocols();
     const auto join = lobby.post(L"/join", {{"code", connection.code}, {"ticket", connection.ticket}});
+    const auto exchange_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - exchange_started).count();
+    av::log(av::LogLevel::info, std::format("Connect: token exchange {:.0f} ms", exchange_ms));
     if (join.value("mode", connection.mode) != connection.mode ||
         join.value("weapon", connection.weapon) != connection.weapon ||
         join.value("map", connection.map) != connection.map) {

@@ -286,6 +286,7 @@ nlohmann::json run(Options options, const Settings& settings,
     std::uint32_t attempted_online_load = 0;
     std::future<RoomConnection> connecting;
     std::future<std::unique_ptr<av::StaticMap>> map_preload;
+    std::future<std::shared_ptr<av::net::MovementMap>> terrain_load;
     std::string map_preload_name;
     std::optional<std::uint64_t> connect_started;
     std::future<nlohmann::json> party_request;
@@ -2110,6 +2111,30 @@ nlohmann::json run(Options options, const Settings& settings,
                         }
                         const std::wstring map_id(connection.map.begin(), connection.map.end());
                         const auto pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
+                        const auto connect_elapsed_ms = [&](std::uint64_t since) {
+                            return (av::monotonic_ns() - since) / 1'000'000.0;
+                        };
+                        const auto connect_origin = connect_started.value_or(connect_ready_ns);
+                        if (!connection.terrain && !connection.local && !connection.quick_peer) {
+                            const auto map_name = connection.map;
+                            const auto terrain_started = std::chrono::steady_clock::now();
+                            terrain_load = std::async(std::launch::async,
+                                [root, map_name, terrain_started] {
+                                    auto loaded = load_online_terrain(root, map_name);
+                                    av::log(av::LogLevel::info, std::format(
+                                        "Connect: terrain load {:.0f} ms",
+                                        std::chrono::duration<double, std::milli>(
+                                            std::chrono::steady_clock::now() - terrain_started).count()));
+                                    return loaded;
+                                });
+                        }
+                        if (!map_preload.valid() && (!map || loaded_map != connection.map)) {
+                            map_preload_name = connection.map;
+                            map_preload = std::async(std::launch::async, [&, map_id] {
+                                return std::make_unique<av::StaticMap>(renderer.device(),
+                                    map_pack(root, map_id), map_sky(root, map_id));
+                            });
+                        }
                         stop_render_thread();
                         drill.reset();
                         if (audio) audio->stop_ambience();
@@ -2160,6 +2185,12 @@ nlohmann::json run(Options options, const Settings& settings,
                                 [&](int slot) { return loadout.viewmodel_weapon(slot); });
                             warm_buy_viewmodels(preferences);
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
+                            if (terrain_load.valid()) {
+                                connection.terrain = terrain_load.get();
+                                av::log(av::LogLevel::info, std::format(
+                                    "Connect: terrain ready {:.0f} ms after connect start",
+                                    connect_elapsed_ms(connect_origin)));
+                            }
                             av::log(av::LogLevel::info, std::format(
                                 "Connect: map and assets {:.0f} ms after connect start",
                                 (av::monotonic_ns() - waited_from) / 1'000'000.0));
