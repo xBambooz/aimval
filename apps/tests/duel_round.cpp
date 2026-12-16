@@ -2263,7 +2263,7 @@ int diagnose_scene_file_cli(std::string_view map, const std::filesystem::path& f
     return 0;
 }
 
-TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
+TEST_CASE("All 188 draft duel scenes pass C++ spawn validation")
 {
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
     const auto upstream = duel_upstream_dir(root);
@@ -2282,6 +2282,8 @@ TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
     int passed = 0;
     int blocked = 0;
     int peeked = 0;
+    int havenBlocked = 0;
+    int havenPeeked = 0;
     std::vector<std::string> failures;
     for (const auto id : net::duel_map_ids()) {
         const auto draftFile = root / "data/duels" / (std::string(id) + ".draft.json");
@@ -2314,10 +2316,11 @@ TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
                 const auto center = (setup.sides[slot].low + setup.sides[slot].high) * 0.5;
                 const auto other = (setup.sides[1 - slot].low + setup.sides[1 - slot].high) * 0.5;
                 if (net::duel_visible(movement.projectiles, eye(center), eye(other))) continue;
-                ++blocked;
+                const bool haven = id == "triad";
+                ++(haven ? havenBlocked : blocked);
                 if (net::duel_visible(movement.projectiles, eye(setup.sides[slot].peek),
                                       eye(other))) {
-                    ++peeked;
+                    ++(haven ? havenPeeked : peeked);
                 }
             }
         }
@@ -2325,12 +2328,17 @@ TEST_CASE("All 143 draft duel scenes pass C++ spawn validation")
     }
     MESSAGE("Draft scenes passed: ", passed, " / ", total);
     MESSAGE("Draft peeks see the enemy: ", peeked, " / ", blocked);
-    CHECK(total == 143);
+    MESSAGE("Haven peeks see the enemy: ", havenPeeked, " / ", havenBlocked);
+    CHECK(total == 188);
     CHECK(failures.empty());
     CHECK(passed == total);
-    // Most scenes are a short strafe. Keep the computed peek usable for at least 95 percent
-    // of the sides that spawn behind cover.
+    // Most hand-placed scenes are a short strafe. Keep the computed peek usable for at least
+    // 95 percent of the sides that spawn behind cover.
     CHECK(peeked * 20 >= blocked * 19);
+    // Haven comes from the dashboard, where most scenes pair callouts around a corner. A side
+    // with no straight walk to a sight line keeps a zero peek and holds its angle, so only
+    // guard against losing the peeks found when these scenes were imported.
+    CHECK(havenPeeked >= 46);
 }
 
 TEST_CASE("Duel survivor keeps moving through death and result until next freeze")
