@@ -1,12 +1,12 @@
 #include "av/core/calibration_contracts.hpp"
 using namespace av::calibration;
-static_assert(!lab_enabled);
+static_assert(lab_enabled);
 static_assert(normal_trial_limit == 15);
 static_assert(movement_keys.size() == 4);
 static_assert(baseline_blocks + broad_blocks + adaptive_blocks + finalist_blocks == normal_trial_limit);
 static_assert(!aggregate_network_enabled);
 static_assert(initial_core_quotas[0] == 12 && initial_core_quotas[1] == 6 && initial_core_quotas[2] == 4);
-static_assert(!hub_cards[0].available && !hub_cards[1].available);
+static_assert(hub_cards[0].available && !hub_cards[1].available);
 int main() {
     MovementProfile p;
     p.ap_um = 300;

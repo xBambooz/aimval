@@ -10,7 +10,7 @@
 
 namespace av::calibration {
 inline constexpr unsigned schema_version = 1;
-inline constexpr bool lab_enabled = false;
+inline constexpr bool lab_enabled = true;
 inline constexpr unsigned normal_trial_limit = 15;
 inline constexpr unsigned extension_block_limit = 3;
 inline constexpr unsigned baseline_blocks = 2, broad_blocks = 4, adaptive_blocks = 6, finalist_blocks = 3;
