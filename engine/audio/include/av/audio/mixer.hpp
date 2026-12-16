@@ -21,7 +21,7 @@ public:
     explicit Mixer(bool playback = false);
     ~Mixer();
     void volume(float gain);
-    void channel_gains(float effects, float announcer);
+    void channel_gains(float effects, float announcer, float ambience = 1.f);
     void listener(glm::vec3 position, glm::vec3 direction);
     bool preload(const std::filesystem::path& path);
     bool play(const std::filesystem::path& path, float gain = 1, float pitch = 1,

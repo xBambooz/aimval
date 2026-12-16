@@ -783,6 +783,37 @@ TEST_CASE("Map ambience matches extracted clips and stays outside gameplay voice
     fs::remove_all(root);
 }
 
+TEST_CASE("Map ambience volume applies live to the ambience voices")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() /
+        ("aimval-map-ambience-volume-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto wave = root / "assets-local/media/ambience/test-map/bed.wav";
+    fs::create_directories(wave.parent_path());
+    fs::create_directories(root / "data");
+    const std::vector<float> tone(Mixer::sample_rate * Mixer::channels / 4, .2f);
+    REQUIRE(av::audio::write_wave(wave, tone));
+    std::ofstream(root / "data/map-ambience.json")
+        << R"({"maps":{"test-map":{"clips":[{"path":"media/ambience/test-map/bed.wav"}],"emitters":[{"event":"Play_Test_Bed_Loop","mode":"2d","loop":true,"kind":"unknown"}]}}})";
+
+    AssetsOverride override_assets(root / "assets-local");
+    aimval::DrillAudio audio(root, false);
+    REQUIRE(audio.start_ambience("test-map") == 1);
+    const auto peak = [&] {
+        std::array<float, 4096> samples{};
+        REQUIRE(audio.mixer.render(samples));
+        return *std::ranges::max_element(samples);
+    };
+    const auto full = peak();
+    REQUIRE(full > .01f);
+    audio.set_ambience_volume(.5f);
+    CHECK(peak() == doctest::Approx(full * .5f).epsilon(.05));
+    audio.set_ambience_volume(0);
+    CHECK(peak() == doctest::Approx(0).epsilon(.001));
+    fs::remove_all(root);
+}
+
 TEST_CASE("Map ambience manifest starts extracted clips for every map")
 {
     auto root = test::root;
