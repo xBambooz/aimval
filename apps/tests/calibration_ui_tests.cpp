@@ -85,7 +85,7 @@ int main(){
     controller.value.capabilities->analog_read=Support::unsupported;
     require(ui.view().capabilities.find("Analog Unsupported")!=std::string::npos,"unsupported analog distinct");
     ui.fixture_cue=FixtureCue{CueKind::reversal,Action::left,5};
-    require(ui.view().cue=="Reverse — Left"&&ui.view().rest.find("5 s")!=std::string::npos,"typed fixture cue");
+    require(ui.view().cue=="Reverse: Left"&&ui.view().rest.find("5 s")!=std::string::npos,"typed fixture cue");
     ServiceFixture svc;
     services::Summary row;row.local_id=1;row.unix_seconds=1;row.scoring_version=1;row.ruleset="fixture";
     row.evidence=Evidence::synthetic;row.phase=Phase::baseline;

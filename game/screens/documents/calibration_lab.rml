@@ -6,10 +6,11 @@
 </head>
 <body class="calibration-screen es-bg es-text es-head">
     <div class="cal-header es-chrome es-red-bottom">
-        <h1>CALIBRATION</h1><span id="cal-notice">Development preview — offline only, native route disabled.</span>
+        <h1>Calibration</h1>
         <button action="cal-back" id="cal-back" class="es-control" disabled="disabled">Back</button>
     </div>
     <div id="cal-error" class="es-red-2"></div>
+    <div id="cal-notice">Development preview. Offline only, native route disabled.</div>
     <div class="cal-content">
         <div id="cal-hub" class="cal-page">
             <h2>Improve your movement</h2>
@@ -18,7 +19,7 @@
                 <button action="cal-keyboard" id="cal-keyboard" class="es-primary" disabled="disabled">Open keyboard lab (development gate)</button>
             </div>
             <div class="cal-card es-panel es-line">
-                <h3>Sensitivity Finder — Coming Soon</h3><p>Locked. Not implemented.</p>
+                <h3>Sensitivity Finder</h3>
                 <button id="cal-sensitivity" class="es-control" disabled="disabled">Locked</button>
             </div>
         </div>

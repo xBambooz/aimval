@@ -11,10 +11,10 @@ inline std::string preset_text(const std::vector<ProPreset>& presets) {
     std::string out;
     for(const auto& p:presets) {
         if(!out.empty()) out+=" | ";
-        out+=p.display_name+" — "+(p.source_date.empty()?"Date unknown":p.source_date)+
-            " — "+(p.source_url.empty()?"Source unknown":p.source_url)+
-            " — "+(p.verified&&p.compatible?"Reported compatible":"Browse only / unverified or incompatible")+
-            " — "+p.compatibility_note+" — "+p.transformation_note+" — "+profile(p.profile);
+        out+=p.display_name+" | "+(p.source_date.empty()?"Date unknown":p.source_date)+
+            " | "+(p.source_url.empty()?"Source unknown":p.source_url)+
+            " | "+(p.verified&&p.compatible?"Reported compatible":"Browse only / unverified or incompatible")+
+            " | "+p.compatibility_note+" | "+p.transformation_note+" | "+profile(p.profile);
     }
     return out;
 }
