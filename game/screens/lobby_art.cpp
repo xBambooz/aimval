@@ -273,6 +273,102 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
     return false;
 }
 
+} // namespace
+
+bool crop_square_avatar_png(const fs::path& source, const fs::path& destination, int size)
+{
+    if (size <= 0 || !fs::is_regular_file(source)) return false;
+    using Microsoft::WRL::ComPtr;
+    const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool com_owned = SUCCEEDED(com_hr);
+    std::vector<std::uint8_t> rgba;
+    bool decoded = false;
+    {
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICBitmapClipper> clipper;
+        ComPtr<IWICFormatConverter> converter;
+        ComPtr<IWICBitmapScaler> scaler;
+        UINT width = 0, height = 0;
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(factory->CreateDecoderFromFilename(source.c_str(), nullptr, GENERIC_READ,
+                                                         WICDecodeMetadataCacheOnLoad, &decoder)) &&
+            SUCCEEDED(decoder->GetFrame(0, &frame)) &&
+            SUCCEEDED(frame->GetSize(&width, &height)) && width > 0 && height > 0) {
+            const UINT side = std::min(width, height);
+            const WICRect crop{static_cast<INT>((width - side) / 2),
+                               static_cast<INT>((height - side) / 2),
+                               static_cast<INT>(side), static_cast<INT>(side)};
+            if (SUCCEEDED(factory->CreateBitmapClipper(&clipper)) &&
+                SUCCEEDED(clipper->Initialize(frame.Get(), &crop)) &&
+                SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
+                SUCCEEDED(converter->Initialize(clipper.Get(), GUID_WICPixelFormat32bppBGRA,
+                                                WICBitmapDitherTypeNone, nullptr, 0.f,
+                                                WICBitmapPaletteTypeCustom)) &&
+                SUCCEEDED(factory->CreateBitmapScaler(&scaler)) &&
+                SUCCEEDED(scaler->Initialize(converter.Get(), static_cast<UINT>(size),
+                                             static_cast<UINT>(size),
+                                             WICBitmapInterpolationModeFant))) {
+                std::vector<std::uint8_t> bgra(static_cast<std::size_t>(size) * size * 4);
+                if (SUCCEEDED(scaler->CopyPixels(nullptr, static_cast<UINT>(size * 4),
+                                                 static_cast<UINT>(bgra.size()), bgra.data()))) {
+                    rgba.resize(bgra.size());
+                    for (std::size_t i = 0; i + 3 < bgra.size(); i += 4) {
+                        rgba[i + 0] = bgra[i + 2];
+                        rgba[i + 1] = bgra[i + 1];
+                        rgba[i + 2] = bgra[i + 0];
+                        rgba[i + 3] = bgra[i + 3];
+                    }
+                    decoded = true;
+                }
+            }
+        }
+        (void)format;
+    }
+    if (com_owned) CoUninitialize();
+    return decoded && write_rgba_png(destination, size, size, rgba);
+}
+
+std::string ensure_account_avatar_png(const fs::path& cache_dir, const fs::path& source,
+                                      std::string_view key)
+{
+    std::string safe;
+    for (const unsigned char c : key.empty() ? std::string_view("player") : key)
+        safe.push_back(std::isalnum(c) || c == '-' || c == '_' ? static_cast<char>(c) : '_');
+    std::uint64_t fingerprint = 0;
+    std::error_code failure;
+    if (!source.empty() && fs::is_regular_file(source, failure)) {
+        const auto bytes = fs::file_size(source, failure);
+        const auto clock = fs::last_write_time(source, failure).time_since_epoch().count();
+        fingerprint = fnv1a_val(bytes, fnv1a_val(clock, 14695981039346656037ULL));
+        if (!failure) {
+            const std::string fname = std::format("avatar_{}_{:016x}.png", safe, fingerprint);
+            const fs::path out = cache_dir / fname;
+            if (png_signature_ok(out)) return "lobby-cache/" + fname;
+            if (crop_square_avatar_png(source, out, 128)) return "lobby-cache/" + fname;
+        }
+    }
+    const std::string fname = std::format("avatar_{}_default_v1.png", safe);
+    const fs::path out = cache_dir / fname;
+    if (png_signature_ok(out)) return "lobby-cache/" + fname;
+    constexpr int S = 128;
+    Canvas cv(S, S, {23, 27, 35, 255});
+    const Rgba muted{154, 161, 174, 255};
+    cv.fill_rect(0, S - 8, S, S, {255, 70, 85, 255});
+    cv.fill_circle(S * 0.5f, S * 0.40f, S * 0.18f, muted);
+    std::array<std::array<float, 2>, 8> shoulders{{
+        {18.f, 108.f}, {24.f, 76.f}, {44.f, 60.f}, {64.f, 54.f},
+        {84.f, 60.f}, {104.f, 76.f}, {110.f, 108.f}, {64.f, 120.f}}};
+    cv.fill_polygon(shoulders, muted);
+    (void)write_rgba_png(out, S, S, cv.rgba);
+    return "lobby-cache/" + fname;
+}
+
+namespace {
+
 std::optional<av::assets::Texture> load_image_from_layers(
     const av::FileLayers& layers, std::string_view rel_path)
 {
