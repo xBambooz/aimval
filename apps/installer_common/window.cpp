@@ -6,6 +6,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <objidl.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include "theme.hpp"
@@ -29,7 +30,9 @@ namespace av::installer {
 namespace {
 constexpr UINT refresh = WM_APP + 1;
 constexpr UINT complete = WM_APP + 2;
-enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play };
+enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play,
+          discord_icon = 111 };
+constexpr wchar_t discord_url[] = L"https://discord.bambooz.dev";
 constexpr wchar_t notes_class[] = L"AimValNotes";
 
 struct Result {
@@ -129,6 +132,33 @@ void add_mark(Gdiplus::GraphicsPath& reticle, Gdiplus::GraphicsPath& v_shape) {
     reticle.AddEllipse(232.0f, 232.0f, 48.0f, 48.0f);
     polygon(v_shape, {{64, 108}, {196, 174}, {212, 218}, {167, 200}, {256, 368}, {345, 200},
                       {300, 218}, {316, 174}, {448, 108}, {256, 472}});
+}
+
+// Simple Discord mark: a wide rounded controller face with two eye cutouts.
+void draw_discord(HDC dc, const RECT& box, COLORREF color) {
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    const auto width = static_cast<Gdiplus::REAL>(box.right - box.left);
+    const auto height = static_cast<Gdiplus::REAL>(box.bottom - box.top);
+    const auto left = static_cast<Gdiplus::REAL>(box.left);
+    const auto top = static_cast<Gdiplus::REAL>(box.top);
+    const auto at = [&](float x, float y) {
+        return Gdiplus::PointF(left + x * width / 100.0f, top + y * height / 100.0f);
+    };
+    Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+    const Gdiplus::PointF body[] = {
+        at(14, 24), at(32, 12), at(50, 10), at(68, 12), at(86, 24), at(97, 46),
+        at(99, 68), at(94, 86), at(79, 95), at(63, 86), at(37, 86), at(21, 95),
+        at(6, 86), at(1, 68), at(3, 46)
+    };
+    path.AddClosedCurve(body, static_cast<INT>(std::size(body)), 0.35f);
+    path.AddEllipse(left + 28.0f * width / 100.0f, top + 42.0f * height / 100.0f,
+                    16.0f * width / 100.0f, 17.0f * height / 100.0f);
+    path.AddEllipse(left + 56.0f * width / 100.0f, top + 42.0f * height / 100.0f,
+                    16.0f * width / 100.0f, 17.0f * height / 100.0f);
+    const Gdiplus::SolidBrush brush(gdi_color(color));
+    graphics.FillPath(&brush, &path);
 }
 
 // Draws the red reticle with white V mark at (x, y), size px square, then the white wordmark
@@ -410,7 +440,7 @@ struct Window {
     bool setup;
     std::string_view verification_key;
     HWND hwnd{};
-    HWND controls[check_on_play - channel + 1]{};
+    HWND controls[discord_icon - channel + 1]{};
     HFONT body{}, heading{};
     HBRUSH panel{CreateSolidBrush(theme::panel)};
     HBRUSH raised{CreateSolidBrush(theme::raised)};
@@ -497,6 +527,7 @@ struct Window {
             place(check_on_play, 24, 270, 218, 38);
             place(repair, 254, 270, 108, 38);
             place(primary, 374, 270, 132, 38);
+            place(discord_icon, 346, 30, 30, 30);
         }
         InvalidateRect(hwnd, nullptr, TRUE);
     }
@@ -653,6 +684,7 @@ struct Window {
             SetWindowLongPtrW(control(notes), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             add(repair, L"BUTTON", L"Repair", WS_TABSTOP | BS_OWNERDRAW);
             add(check_on_play, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_OWNERDRAW);
+            add(discord_icon, L"BUTTON", L"Join the AimVal Discord", WS_TABSTOP | BS_OWNERDRAW);
         }
         add(primary, L"BUTTON", setup ? L"Install" : L"Play", WS_TABSTOP | BS_OWNERDRAW);
         add(status, L"STATIC", L"", SS_NOPREFIX);
@@ -954,6 +986,20 @@ struct Window {
             }
         }
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        if (item.CtlID == discord_icon) {
+            const auto color = disabled ? theme::panel :
+                (pressed ? theme::border : hovered ? theme::hover : theme::raised);
+            fill(dc, rect, focused ? theme::accent_hover : theme::border);
+            InflateRect(&rect, -1, -1);
+            fill(dc, rect, color);
+            const int size = px(17);
+            RECT glyph{rect.left + (rect.right - rect.left - size) / 2,
+                       rect.top + (rect.bottom - rect.top - size) / 2,
+                       rect.left + (rect.right - rect.left - size) / 2 + size,
+                       rect.top + (rect.bottom - rect.top - size) / 2 + size};
+            draw_discord(dc, glyph, disabled ? theme::muted : theme::text);
+            return;
+        }
         const bool accent = item.CtlID == primary && !disabled;
         const auto color = disabled ? theme::panel : accent ?
             (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
@@ -1264,6 +1310,8 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (LOWORD(wp) == desktop) {
             window->shortcut = !window->shortcut;
             InvalidateRect(window->control(desktop), nullptr, FALSE);
+        } else if (LOWORD(wp) == discord_icon && HIWORD(wp) == BN_CLICKED) {
+            ShellExecuteW(hwnd, L"open", discord_url, nullptr, nullptr, SW_SHOWNORMAL);
         } else if (LOWORD(wp) == check_on_play && HIWORD(wp) == BN_CLICKED && !window->busy) {
             const auto item = window->control(check_on_play);
             const auto checked = window->play_check = !window->play_check;
