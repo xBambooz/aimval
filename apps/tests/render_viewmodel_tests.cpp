@@ -830,6 +830,29 @@ TEST_CASE("Prelude pack contains both inspect clips")
     }
 }
 
+TEST_CASE("Viewmodel material tracks preserve source interpolation and reset")
+{
+    nlohmann::json source = {{"duration", 4}, {"keys", {
+        {{"Time", .5}, {"Value", 0}, {"InterpMode", "RCIM_Linear"}},
+        {{"Time", 1}, {"Value", 1}, {"InterpMode", "RCIM_Constant"}},
+        {{"Time", 2}, {"Value", -1}, {"InterpMode", "RCIM_Cubic"}, {"LeaveTangent", 4}},
+        {{"Time", 2.5}, {"Value", 1}, {"InterpMode", "RCIM_Linear"}, {"ArriveTangent", -2}}
+    }}};
+    const auto track = av::vm::material_track(source);
+    CHECK_FALSE(track.sample(-1).has_value());
+    CHECK(track.sample(0).value() == 0.f);
+    CHECK(track.sample(.75f).value() == .5f);
+    CHECK(track.sample(1.999f).value() == 1.f);
+    CHECK(track.sample(2).value() == -1.f);
+    CHECK(track.sample(2.25f).value() == .375f);
+    CHECK(track.sample(3).value() == 1.f);
+    CHECK_FALSE(track.sample(4).has_value());
+    source["keys"][1]["Time"] = .5;
+    CHECK_THROWS(av::vm::material_track(source));
+    source["keys"] = nlohmann::json::array();
+    CHECK_THROWS(av::vm::material_track(source));
+}
+
 TEST_CASE("Viewmodel treats null materialMaps entries as absent")
 {
     Microsoft::WRL::ComPtr<ID3D11Device> gpu;

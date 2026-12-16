@@ -36,6 +36,12 @@ cbuffer Model : register(b0) {
     float4 skinColor2;  // mode-specific secondary color
     float4 ambientIrradiance; // rgb baked map probe irradiance, a = 1 when present
     float4 ambientSh;         // rgb baked map SH vector, a = SH L0 scale
+    float4 fadeAxis; // view to local X (cm), mode (0 off, 1 clip, 2 hot edge)
+    float4 fadeNoise; // screen tiling per pixel, multiplier, offset
+    float4 fadeClip; // front, thickness, opacity, LUT row
+    float4 fadeEdge; // LUT min/max, power, intensity
+    float4 fadeEmit; // base RGB, edge blend
+    float4 fresnelLut; // exponent, base, value, row
 };
 Texture2D colorMap : register(t0);
 Texture2D normalMap : register(t1);
@@ -47,6 +53,9 @@ Texture2D shadowMap : register(t6);
 Texture2D armMask : register(t7);
 Texture2D skinTex0 : register(t8);
 Texture2D skinTex1 : register(t9);
+Texture2D fadeMask : register(t10);
+Texture2D edgeLut : register(t11);
+Texture2D rimLut : register(t12);
 SamplerState materialSampler : register(s0);
 SamplerState clampedSampler : register(s1);
 SamplerComparisonState shadowSampler : register(s2);
@@ -230,6 +239,35 @@ float3 kayo_arm_emission(float3 albedo, float orm_g, float arm_mask, float3 tint
     return panel_tint * emissive_rgb * detail * panel;
 }
 
+float2 material_fade(Pixel i) {
+    if (fadeAxis.w == 0) return 0;
+    float noise = fadeMask.Sample(materialSampler, i.clip.xy * fadeNoise.xy).r;
+    float raw = 1 - dot(i.p, fadeAxis.xyz) + fadeClip.x + noise * fadeNoise.z;
+    float s = saturate((1 + 2 * fadeClip.y) * (raw - fadeNoise.w) - fadeClip.y);
+    float opacity = lerp(fadeClip.z, 1, saturate(2 * s));
+    clip(lerp(opacity, 1, s) - .3333);
+    return float2(raw, s);
+}
+
+float3 material_emission(float2 fade, float3 n, float3 view, float3 glow, float3 original) {
+    if (fadeAxis.w > 1.5) {
+        float s = fade.y;
+        float u = saturate(lerp(fadeEdge.x, fadeEdge.y, s));
+        float3 ramp = edgeLut.SampleLevel(clampedSampler, float2(.95 * u + .03125, fadeClip.w), 0).rgb;
+        float3 hot = edgeLut.SampleLevel(clampedSampler, float2(.50625, fadeClip.w), 0).rgb;
+        float power = fade.x < 1 ? pow(max(1 - fade.x, 0), fadeEdge.z) : 0;
+        float3 edge = lerp(hot * power * fadeEdge.w, ramp, fadeEmit.w);
+        float3 base = fadeEmit.rgb * glow.g;
+        return lerp(lerp(base, edge, saturate(2 * s)), lerp(edge, base, saturate(2 * s - 1)), s);
+    }
+    if (fresnelLut.w > 0) {
+        float x = max(1 - saturate(dot(n, view)), 1e-5);
+        float f = saturate(fresnelLut.z * lerp(fresnelLut.y, 1, pow(x, fresnelLut.x)));
+        return rimLut.SampleLevel(clampedSampler, float2(.95 * f + .025, fresnelLut.w), 0).rgb * glow.r;
+    }
+    return original;
+}
+
 float3 skin_emission(Pixel i, float3 n, float3 v, float3 glow, float3 base_emit, float3 ch_emit) {
     if (skinMode.x > 8.5 && skinMode.x < 9.5) {
         return float3(0, 0, 0); // reconProjectedCamo suppresses glowMap emission
@@ -289,6 +327,7 @@ float3 kuronami_water(float3 base, float3 aem, float2 uv) {
 
 // Skin body pass.
 float4 weapon_body(Pixel i, bool candidate) {
+    float2 fade = material_fade(i);
     if (skinMode.z > 0.5) {
         // Three.js MeshBasicMaterial with toneMapped false and no map: the authored color
         // is shown directly and ignores scene lighting, shadows, and environment probes.
@@ -499,7 +538,7 @@ float4 weapon_body(Pixel i, bool candidate) {
                 }
                 emitBase = display_emission(emitTint, emitMask);
             }
-            rgb += skin_emission(i, n, v, glow, emitBase, ch_emit);
+            rgb += material_emission(fade, n, v, glow, skin_emission(i, n, v, glow, emitBase, ch_emit));
         }
         if (armTint.w > 0 && armMaskInfo.y <= 0) {
             float armRim = pow(1 - saturate(dot(n, v)), 3);
@@ -555,7 +594,7 @@ float4 weapon_body(Pixel i, bool candidate) {
             }
             emitBase = display_emission(emitTint, emitMask);
         }
-        lit += skin_emission(i, n, v, glow, emitBase, ch_emit);
+        lit += material_emission(fade, n, v, glow, skin_emission(i, n, v, glow, emitBase, ch_emit));
     }
     if (armTint.w > 0 && armMaskInfo.y <= 0) {
         float armRim = pow(1 - saturate(dot(n, v)), 3);
@@ -578,6 +617,7 @@ float4 ps_main(Pixel i) : SV_Target { return weapon_body(i, false); }
 float4 ps_low_candidate(Pixel i) : SV_Target { return weapon_body(i, true); }
 
 float4 ps_emissive(Pixel i) : SV_Target {
+    float2 fade = material_fade(i);
     float4 color = colorMap.Sample(materialSampler, i.uv) * tint;
     clip(color.a - emissive.w);
     float3 glow = glowMap.Sample(materialSampler, i.uv).rgb;
@@ -602,7 +642,10 @@ float4 ps_emissive(Pixel i) : SV_Target {
         float m = glowMask.x < 1.5 ? glow.g : color.a;
         emitMask = m.xxx;
     }
-    return float4(display_emission(emitTint, emitMask), 0);
+    float3 original = display_emission(emitTint, emitMask);
+    if (fadeAxis.w > 1.5 || fresnelLut.w > 0)
+        original = material_emission(fade, sample_normal(i), -normalize(i.p), glow, original);
+    return float4(original, 0);
 }
 
 // Skin ADS ring: white core and tinted glow from a soft mask. emissive is hue and visibility.
