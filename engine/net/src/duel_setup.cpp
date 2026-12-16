@@ -57,9 +57,8 @@ sim::Vec3 position(const Json& value)
             number(value[2], -10000, 10000)};
 }
 
-DuelSide read_side(const Json& value)
+DuelSide read_spawn(const Json& spawn)
 {
-    const auto& spawn = value.at("spawn");
     const auto& area = spawn.at("area");
     const auto& yaw = spawn.at("yaw");
     DuelSide side{position(area.at(0)), position(area.at(1)),
@@ -70,6 +69,19 @@ DuelSide read_side(const Json& value)
         throw std::runtime_error("Reversed duel spawn range");
     }
     side.peek = (side.low + side.high) * 0.5;
+    return side;
+}
+
+DuelSide read_side(const Json& value)
+{
+    auto side = read_spawn(value.at("spawn"));
+    if (!value.contains("alts")) return side;
+    const auto& alts = value.at("alts");
+    if (!alts.is_array() || alts.size() > maxDuelSpawnAlts) {
+        throw std::runtime_error("A side holds at most " + std::to_string(maxDuelSpawnAlts)
+                                 + " extra spawns");
+    }
+    for (const auto& alt : alts) side.alts.push_back(read_spawn(alt));
     return side;
 }
 
@@ -344,15 +356,37 @@ DuelSceneList validate_duel_entries(const nlohmann::json& doc, std::string_view 
                 reason.pop_back();
                 throw std::runtime_error(reason);
             }
-            for (const auto& first : a.checkedSpawns) {
-                for (const auto& second : b.checkedSpawns) {
-                    const auto delta = first - second;
-                    const auto vertical = std::max(0.0, std::abs(delta.y)
-                        - 2 * (capsule.halfHeight - capsule.radius));
-                    if (std::hypot(delta.x, delta.z, vertical) < 2 * capsule.radius)
-                        throw std::runtime_error("Spawn capsules can overlap");
+            const auto overlap = [&](const DuelSide& x, const DuelSide& y) {
+                for (const auto& first : x.checkedSpawns) {
+                    for (const auto& second : y.checkedSpawns) {
+                        const auto delta = first - second;
+                        const auto vertical = std::max(0.0, std::abs(delta.y)
+                            - 2 * (capsule.halfHeight - capsule.radius));
+                        if (std::hypot(delta.x, delta.z, vertical) < 2 * capsule.radius) return true;
+                    }
                 }
-            }
+                return false;
+            };
+            if (overlap(a, b)) throw std::runtime_error("Spawn capsules can overlap");
+            // A bad extra spawn is dropped and reported, so the scene stays in rotation.
+            const auto vet = [&](DuelSide& side, const DuelSide& other, std::size_t slot) {
+                std::vector<DuelSide> kept;
+                for (auto& alt : side.alts) {
+                    const auto fault = snapToFloor ? settle_spawn(alt, collision, capsule, art)
+                                                   : check_spawns(alt, collision, capsule, art);
+                    std::string reason;
+                    if (fault.fault != SpawnFault::none) reason = describe_fault(fault);
+                    else if (overlap(alt, other)) reason = "overlaps the opposing spawn";
+                    else if (std::ranges::any_of(setup.sides[1 - slot].alts, [&](const DuelSide& o) {
+                                 return !o.checkedSpawns.empty() && overlap(alt, o);
+                             })) reason = "overlaps an opposing extra spawn";
+                    if (reason.empty()) kept.push_back(std::move(alt));
+                    else invalid(id, "Dropped extra spawn that " + reason);
+                }
+                side.alts = std::move(kept);
+            };
+            vet(a, b, 0);
+            vet(b, a, 1);
             for (const auto& smoke : setup.smokes) {
                 // A smoke centre must sit over walkable ground within the map and outside kill volumes.
                 constexpr double reach = 6;
