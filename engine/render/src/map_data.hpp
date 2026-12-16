@@ -70,6 +70,7 @@ struct Lighting {
 };
 
 [[nodiscard]] json map_json(const assets::Pack& pack, const std::string& name);
+[[nodiscard]] json optional_map_json(const assets::Pack& pack, const std::string& name);
 [[nodiscard]] const assets::Texture* find_image(const assets::Pack& pack, const std::string& name);
 [[nodiscard]] std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata);
 // The packed lightmap previews keep each instance chart at one eighth of the authored
