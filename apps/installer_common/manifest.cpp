@@ -133,6 +133,7 @@ std::string_view public_key() {
 
 Manifest read_manifest(std::string_view signed_bytes, std::string_view key) {
     const auto doc = checked_json(signed_bytes, key);
+    if (doc.contains("product")) throw std::runtime_error("Not a game manifest");
     const auto& content = doc.at("content");
     auto commit = content.at("upstreamCommit").get<std::string>();
     if (!hex(commit, 40)) throw std::runtime_error("Invalid upstream commit");
@@ -149,6 +150,25 @@ Manifest read_manifest(std::string_view signed_bytes, std::string_view key) {
         if (result.launcher->path != "AimValLauncher.exe") {
             throw std::runtime_error("Invalid launcher path");
         }
+    }
+    return result;
+}
+
+Manifest read_server_manifest(std::string_view signed_bytes, std::string_view key) {
+    const auto doc = checked_json(signed_bytes, key);
+    if (doc.value("product", std::string{}) != "server") {
+        throw std::runtime_error("Not a server manifest");
+    }
+    Manifest result{
+        safe_path(doc.at("version"), true),
+        read_file(doc.at("launcher"), false),
+        read_files(doc.at("files"), false),
+        {},
+        {},
+        doc.value("notes", std::string{}),
+    };
+    if (result.launcher->path != "AimValServer.exe") {
+        throw std::runtime_error("Invalid server launcher path");
     }
     return result;
 }
