@@ -137,7 +137,12 @@ public:
     // (below 0.5 rolls one way, otherwise the other). Returns whether a roll started.
     bool on_hit(std::string_view weapon, bool headshot, float phase);
     // Comp_CharacterFalling: landing while slowed by a hit tag, scaled by the landing curve.
-    void on_land_tagged(float land_speed_mps, float phase);
+    // One active hit tag plays this roll at most once. Returns whether a roll started.
+    bool on_land_tagged(float land_speed_mps, float phase);
+    // A fresh damage hit re-arms the one-shot tagged landing roll, even while an older tag is active.
+    void on_tag_hit();
+    // Clears the one-shot latch once the player is no longer tagged.
+    void note_tag(bool active);
     void advance(float dt);
     [[nodiscard]] Sample sample() const;
     [[nodiscard]] bool active() const { return hit_.active || land_.active; }
@@ -160,6 +165,7 @@ private:
     Slot land_;
     float since_hit_roll_{kMinSecondsBetweenHitRolls};
     std::uint32_t rng_{0x9e3779b9u};
+    bool land_tagged_consumed_{};
 };
 
 // Melee airborne lift and pitch response (melee-landing.mjs).
