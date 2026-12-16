@@ -81,7 +81,7 @@ struct Lighting {
 // removes that aliasing before upload without bleeding between packed charts.
 [[nodiscard]] assets::Texture prefilter_lightmap_charts(const assets::Texture& source,
                                                         const json& metadata, int atlas,
-                                                        bool srgb);
+                                                        bool srgb, int max_radius = 3);
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
                                       const json& pvs, bool remove_details = true);
 [[nodiscard]] Lighting read_lighting(const json& metadata);
