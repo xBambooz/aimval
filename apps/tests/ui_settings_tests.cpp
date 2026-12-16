@@ -44,13 +44,15 @@ TEST_CASE("Minimap import reads two lines and defaults the rest")
     std::ofstream(ini, std::ios::binary)
         << "[Settings]\n"
            "EAresBoolSettingName::MinimapTranslates=False\n"
-           "EAresFloatSettingName::MinimapSize=1.20000005\n";
+           "EAresFloatSettingName::MinimapSize=1.20000005\n"
+           "EAresIntSettingName::ColorBlindMode=2\n";
     const auto next = read_valorant({ini}).apply(PlayerSettings{}, 0);
     CHECK_FALSE(next.minimap_centered);
     CHECK(next.minimap_size == doctest::Approx(1.2));
     CHECK(next.minimap_rotates);
     CHECK(next.minimap_zoom == doctest::Approx(.9));
     CHECK(next.minimap_vision_cones);
+    CHECK(next.enemy_highlight == 2);
 
     std::ofstream(ini, std::ios::binary)
         << "[Settings]\n"

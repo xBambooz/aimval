@@ -237,7 +237,9 @@ Settings load_config()
         const auto json = av::read_json(path);
         config.name = json.value("name", config.name);
         settings.adminOnGamePort = json.value("adminOnGamePort", false);
-        settings.duelSceneUrl = json.value("duelSceneUrl", std::string{});
+        // Installed servers follow the dashboard feed unless the config opts out or names a mirror.
+        settings.duelSceneUrl = json.value("duelSceneUrl",
+            std::string("https://bambooz.dev/aimval/duel-scenes"));
         if (!settings.duelSceneUrl.empty()) {
             if (!settings.duelSceneUrl.starts_with("https://")
                 || settings.duelSceneUrl.find_first_of("?#\r\n") != std::string::npos) {

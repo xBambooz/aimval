@@ -587,11 +587,15 @@ void DrillShotEffects::damage_from(Vec3 origin, double seconds)
     damage_ = std::pair{origin, seconds};
 }
 
-std::optional<float> DrillShotEffects::damage_angle(const av::MapCamera& camera, double seconds) const
+std::optional<DamageIndicator> DrillShotEffects::damage_indicator(
+    const av::MapCamera& camera, double seconds) const
 {
-    if (!damage_ || seconds - damage_->second >= .45) return {};
+    // DirectionalIndicatorHUDElement spawns DirectionalIndicator_UpdateOwnerLocation with
+    // DurationSeconds 0.75, a 0.15 s Intro and a 0.25 s Outro fade.
+    if (!damage_ || seconds - damage_->second >= .75) return {};
     const auto offset = damage_->first - Vec3(camera.eye[0], camera.eye[1], camera.eye[2]);
-    return static_cast<float>(std::atan2(-offset.x, -offset.z) - camera.yaw);
+    const auto angle = static_cast<float>(std::atan2(-offset.x, -offset.z) - camera.yaw);
+    return DamageIndicator{angle, static_cast<float>(seconds - damage_->second)};
 }
 
 void DrillShotEffects::confirm_hit(Vec3 point, bool headshot, double seconds)
@@ -1765,7 +1769,7 @@ SessionPresentation DrillSession::presentation() const
     SessionPresentation out(weapon(), round_.weapon_state(), active_slot());
     out.crosshair.hit = hit_feedback();
     out.effects = &shot_effects_;
-    out.damage_angle = shot_effects_.damage_angle(camera(103), result().time);
+    out.damage_indicator = shot_effects_.damage_indicator(camera(103), result().time);
     out.kills = kill_events_;
     out.result.emplace(id(), result());
     if (death_age_) {
