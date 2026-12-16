@@ -192,9 +192,16 @@ float3 highlight_response(float3 rgb) {
     return rgb * (1 - .75 * excess / (excess + .25));
 }
 
+float map_sun_visibility(Pixel input, float3 geometric) {
+    if (shadowParams.w != 0) {
+        return sun_shadow(input.world, input.depth, geometric);
+    }
+    return lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).a : 1;
+}
+
 float3 illuminate(Pixel input, float3 normal, float3 geometric) {
     float3 direct = sunColor.rgb * saturate(dot(normal, sunDirection.xyz)) *
-                    sun_shadow(input.world, input.depth, geometric);
+                    map_sun_visibility(input, geometric);
     [loop] for (uint i = 0; i < (uint)eye.w; ++i) {
         LocalLight light = lights[i];
         float3 toLight = light.positionRadius.xyz - input.world;
@@ -256,7 +263,7 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
     float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
-           sunColor.rgb * sun_shadow(input.world, input.depth, geometric);
+           sunColor.rgb * map_sun_visibility(input, geometric);
     [loop] for (uint i = 0; i < (uint)eye.w; ++i) {
         LocalLight local = lights[i];
         float3 toLight = local.positionRadius.xyz - input.world;

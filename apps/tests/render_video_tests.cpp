@@ -1440,6 +1440,28 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     CHECK(source.find(scale, base + scale.size()) != std::string::npos);
 }
 
+TEST_CASE("Map sun bake uses the active directional light and skips static sunlight")
+{
+    using av::map_detail::read_lighting;
+    auto metadata = nlohmann::json::parse(R"({"fogs":[],"lights":[
+        {"kind":"directional","visible":false,"affectsWorld":true},
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":7,
+         "loc":[0,0,0],"rot":[-30,90,0],"color":[255,255,255]}
+    ]})");
+    const auto sun = read_lighting(metadata);
+    CHECK(sun.bake_sun_shadows);
+    CHECK(sun.sun.direction[0] == doctest::Approx(-std::sqrt(.75f)));
+    CHECK(sun.sun.direction[1] == doctest::Approx(.5f));
+    CHECK(sun.sun.direction[2] == doctest::Approx(0.f));
+
+    auto& directional = metadata["lights"][1];
+    directional["mobility"] = "EComponentMobility::Static";
+    CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
+    directional.erase("mobility");
+    directional["castShadows"] = false;
+    CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
+}
+
 TEST_CASE("Phase 02 invalid lightmap atlas falls back explicitly without crashing")
 {
     auto pack = map_fixture("phase02-invalid-atlas");

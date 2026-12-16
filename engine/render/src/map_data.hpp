@@ -14,7 +14,7 @@ using namespace DirectX;
 struct Atlas {
     const assets::Texture* irradiance{};
     const assets::Texture* sh{};
-    // Offline baked ambient occlusion image packed beside the lightmap atlas, if present.
+    // Offline atlas with ambient occlusion in red and sun visibility in alpha.
     const assets::Texture* ao{};
     float k{};
     float range{};
@@ -63,6 +63,7 @@ struct Light {
 
 struct Lighting {
     Light sun;
+    bool bake_sun_shadows{};
     Light sky;
     std::vector<Light> locals;
     std::array<float, 3> fog_color{};
