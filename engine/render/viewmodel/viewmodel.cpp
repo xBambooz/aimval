@@ -1170,7 +1170,7 @@ glm::mat3 fx_rotation(float roll, float pitch, float yaw)
 // One Gaia effect mesh: positions are rotated into the bone's space on the CPU and skinned to
 // that single bone, so the sight draws with palette = device_world * bone_world.
 Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rotation, int bone,
-                      const Material& material)
+                      const Material& material, const glm::vec3& offset = glm::vec3{0.f})
 {
     const auto position = spec.at("position").get<std::vector<float>>();
     const auto uv = spec.at("uv").get<std::vector<float>>();
@@ -1184,7 +1184,7 @@ Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rota
     vertices.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const glm::vec3 p{position[i * 3], position[i * 3 + 1], position[i * 3 + 2]};
-        vertices.emplace_back(rotation * p, glm::vec3{0.f, 0.f, 1.f},
+        vertices.emplace_back(rotation * p + offset, glm::vec3{0.f, 0.f, 1.f},
             glm::vec2{uv[i * 2], uv[i * 2 + 1]},
             std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(std::max(bone, 0)), 0, 0, 0},
             std::array<std::uint8_t, 4>{255, 0, 0, 0});
@@ -1411,7 +1411,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     case av::sight::Device::oni: roughness = .8f; metalness = .3f; break;
     case av::sight::Device::kuronami:
     case av::sight::Device::primordium:
-    case av::sight::Device::mystbloom: roughness = 1.f; metalness = 1.f; break;
+    case av::sight::Device::mystbloom:
+    case av::sight::Device::blackthorn: roughness = 1.f; metalness = 1.f; break;
     default: break;
     }
     Material body;
@@ -1425,6 +1426,17 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         bind_views(body, color_view, normal_view, orm_view, emissive_view);
     } else {
         bind_views(body, color_view, normal_view, orm_view, white);
+    }
+    // Blackthorn's thorn parts carry their own maps; every other device has none.
+    Material thorns = body;
+    if (!sight.route.thorns_texture.empty()) {
+        const auto thorns_color = sight_view(gpu, sight_pack, sight.route.thorns_texture, true);
+        const auto thorns_normal = sight_view(gpu, sight_pack, sight.route.thorns_normal_texture, false);
+        const auto thorns_orm = sight_view(gpu, sight_pack, sight.route.thorns_orm_texture, false);
+        sight.views.push_back(thorns_color);
+        sight.views.push_back(thorns_normal);
+        sight.views.push_back(thorns_orm);
+        bind_views(thorns, thorns_color, thorns_normal, thorns_orm, white);
     }
     Material glass = body;
     glass.transparent = true;
@@ -1443,6 +1455,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         if (role == "tritium" || role == "emissive") {
             auto material = glow;
             glow_groups.push_back({entry.first, entry.count, material});
+        } else if (role == "thorns") {
+            body_groups.push_back({entry.first, entry.count, thorns});
         } else if (role == "glass") {
             body_groups.push_back({entry.first, entry.count, glass});
         } else if (role == "lens") {
@@ -1594,7 +1608,10 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             if (bone < 0) {
                 continue;
             }
-            const bool projector = i > 0;
+            // Gaia lists its crystal first and its wing projectors after; a rig that wants only
+            // projectors (Blackthorn) names each effect's kind instead.
+            const bool projector = attach[i].contains("kind")
+                ? attach[i].at("kind").get<std::string>() == "projector" : i > 0;
             const auto color = hue(projector ? "projectorColor" : "color");
             Material material;
             material.surface = {1.f, 0.f, 0.f, 0.f};
@@ -1609,9 +1626,15 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             const auto matrix = fx_rotation(rotation.at("Roll").get<float>(),
                                             rotation.at("Pitch").get<float>(),
                                             rotation.at("Yaw").get<float>());
+            glm::vec3 offset{0.f};
+            if (attach[i].contains("location")) {
+                const auto& place = attach[i].at("location");
+                // The manifest mirrors Y like the rest of the rig (see the Primordium emitters).
+                offset = {place.value("X", 0.f), -place.value("Y", 0.f), place.value("Z", 0.f)};
+            }
             sight.effects.push_back({gaia_effect_mesh(gpu, effects.at(projector ? "projector"
                                                                                : "sight"),
-                                                      matrix, bone, material),
+                                                      matrix, bone, material, offset),
                                      bone, projector});
         }
     }
@@ -1643,6 +1666,7 @@ const char* sight_device_name(av::sight::Device device)
     case av::sight::Device::oni: return "oni";
     case av::sight::Device::champions: return "champions";
     case av::sight::Device::mystbloom: return "mystbloom";
+    case av::sight::Device::blackthorn: return "blackthorn";
     default: return "none";
     }
 }
@@ -2373,6 +2397,10 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     for (const std::string part :
          {"gun", "magazine", "magazineSpare", "redDot", "scope", "silencer", "bullets",
           "scopeGlass"}) {
+        // A routed skeletal sight replaces the skin's static red dot mesh, so it is not drawn twice.
+        if (part == "redDot" && sight && sight->route.mesh_visible) {
+            continue;
+        }
         if (manifest.contains(part) && manifest.at(part).is_object() &&
             manifest.at("offsets").contains(part + ".mesh")) {
             const auto& spec = manifest.at(part);

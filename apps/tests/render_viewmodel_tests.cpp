@@ -1412,6 +1412,56 @@ TEST_CASE("collection sight device loads on the Reflex socket and opens with ADS
     }
 }
 
+TEST_CASE("Blackthorn Vandal routes to the Rose skeletal sight and opens with ADS")
+{
+    using av::sight::Device;
+    for (const std::string chroma : {"standard", "gold", "blue", "purple"}) {
+        const auto route = av::sight::route("viewmodel", "blackthorn-vandal-" + chroma, "", true);
+        CHECK(route.device == Device::blackthorn);
+        CHECK(route.variant == chroma);
+        CHECK(route.manifest == "aim-viewmodel/blackthorn-reflex");
+        CHECK(route.binary == "aim-viewmodel/blackthorn-reflex.mesh.bin");
+        CHECK(route.body_texture == "aim-viewmodel/blackthorn-reflex-" + chroma + "-color.png");
+        CHECK(route.thorns_texture ==
+              "aim-viewmodel/blackthorn-reflex-" + chroma + "-thorns-color.png");
+        CHECK(route.reticle_texture == "aim-viewmodel/blackthorn-reflex-reticle.png");
+        CHECK(route.projector_texture == "aim-viewmodel/blackthorn-reflex-projector.png");
+        CHECK(route.mesh_visible);
+        CHECK(av::sight::lens_holo_reticle(route.device));
+        CHECK(av::sight::pack_id(route) == "blackthorn-reflex-" + chroma);
+    }
+    CHECK(av::sight::route("viewmodel", "blackthorn-vandal-pink", "", true).device != Device::blackthorn);
+    CHECK(av::sight::route("phantom", "blackthorn-vandal-blue", "", true).device != Device::blackthorn);
+    const auto packs = av::sight::device_packs();
+    const auto pack = std::ranges::find(packs, "blackthorn-reflex-blue", &av::sight::DevicePack::id);
+    REQUIRE(pack != packs.end());
+    CHECK(std::ranges::find(pack->files, "aim-viewmodel/blackthorn-reflex-blue-thorns-orm.png") !=
+          pack->files.end());
+
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto viewmodels = source / "content/viewmodels/blackthorn-vandal-blue.pack";
+    if (!std::filesystem::exists(viewmodels) ||
+        !std::filesystem::exists(source / "content/sights/blackthorn-reflex-blue.pack")) {
+        return; // The skin is optional in asset-free test checkouts.
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    av::Viewmodel blue(gpu.Get(), viewmodels, source, "blackthorn-vandal-blue");
+    auto info = blue.sight_info();
+    REQUIRE(info.has_value());
+    CHECK(info->device == "blackthorn");
+    CHECK(info->socket == "Reflex");
+    CHECK(info->vertices == 510);
+    CHECK(info->visible);
+    CHECK(info->reticle);
+    CHECK_FALSE(info->open);
+    av::ViewmodelInput input;
+    input.ads = 1;
+    blue.prepare(input);
+    CHECK(blue.sight_info()->open);
+}
+
 TEST_CASE("collection sight device resolves from its pack without the upstream folder")
 {
     const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
