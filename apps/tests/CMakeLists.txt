@@ -211,7 +211,11 @@ aimval_calibration_test(aimval_calibration_device_tests calibration_device_tests
 aimval_calibration_test(aimval_calibration_scenario_tests calibration_scenario_tests.cpp
     ../../engine/sim/src/calibration_scenarios.cpp)
 
-aimval_calibration_test(aimval_calibration_wooting_tests calibration_wooting_tests.cpp)
+aimval_calibration_test(aimval_calibration_wooting_tests calibration_wooting_tests.cpp
+    ../../engine/calibration/wooting/wooting_adapter.cpp)
+if(WIN32)
+    target_link_libraries(aimval_calibration_wooting_tests PRIVATE hid setupapi)
+endif()
 aimval_calibration_test(aimval_calibration_history_tests calibration_history_tests.cpp)
 aimval_calibration_test(aimval_calibration_replay_tests calibration_replay_tests.cpp)
 aimval_calibration_test(aimval_calibration_optimizer_tests calibration_optimizer_tests.cpp)

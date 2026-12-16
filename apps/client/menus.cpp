@@ -1702,6 +1702,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
                                             ImGui::GetColorU32(ink(theme::accent)));
     const auto title = screen_ == Screen::settings ? "Settings"
         : screen_ == Screen::collection ? "Collection"
+        : screen_ == Screen::calibration ? "Calibration"
         : screen_ == Screen::agent_picker ? "Pick your agent"
         : screen_ == Screen::pause ? "Paused"
         : screen_ == Screen::results ? "Results"
@@ -1960,6 +1961,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
             close_duel_summary();
         break;
     case Screen::collection:
+    case Screen::calibration:
         if (button("Back") || esc) {
             set_screen(Screen::drills);
         }
