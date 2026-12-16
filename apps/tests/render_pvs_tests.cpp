@@ -139,6 +139,7 @@ TEST_CASE("map PVS never culls a visible batch at sampled positions" * doctest::
         const av::MapEnvironment environment;
         av::MapVideo video;
         video.vfx_seconds = 1.f;  // Compare culling at the same point in animated materials.
+        video.map_culling = false;  // Tiny cull hides small batches on purpose; test PVS alone.
         unsigned compared = 0;
         for (const auto& camera : probes(poses, id, eyes)) {
             const auto draw = [&](bool pvs) {

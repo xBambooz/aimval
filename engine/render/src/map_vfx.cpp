@@ -67,27 +67,11 @@ void MapVfxSystem::update(float seconds, float density, const std::array<float, 
     }
     for (unsigned i = 0; i < emitters.size(); ++i) {
         const auto& data = emitters[i].data;
-        const auto append = [&](float age) {
-            Draw draw{data.position, age, 0, i};
-            for (std::size_t axis = 0; axis < draw.position.size(); ++axis) {
-                draw.position[axis] += data.velocity[axis] * age;
-                draw.depth += (draw.position[axis] - eye[axis]) * forward[axis];
-            }
-            draws.push_back(draw);
-        };
-        if (data.mesh.empty()) {
-            append(0);
-        } else {
-            const float period = 1 / (data.rate * std::min(density, 1.0f));
-            const float first_age = std::fmod(seconds, period);
-            for (float age = first_age; age < data.lifetime; age += period) {
-                append(age);
-            }
-        }
+        vfx_cpu::append_map_emitter(
+            {data.position, data.velocity, data.rate, data.lifetime, data.mesh.empty()},
+            i, seconds, density, eye, forward, draws);
     }
-    std::stable_sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) {
-        return a.depth > b.depth;
-    });
+    vfx_cpu::sort_map_draws(draws);
 }
 
 }

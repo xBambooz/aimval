@@ -2,6 +2,7 @@
 #include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 #include "agent_data.hpp"
+#include "pose_preparation.hpp"
 #include "death_clips.hpp"
 #include "ground_shadows.hpp"
 #include "kayo_face.hpp"
@@ -751,17 +752,10 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
             : animate(animation, bot, std::move(clip), action, d.rig, seconds);
         const auto& model = d.model(context, bot.look);
         out_model = &model;
-        out_actor.model = stage(bot.position, bot.yaw, bot.scale, pose.ground,
-                                use_death_clip ? 0 : bot.death_roll);
-        out_joints = {};
-        d.rig.matrices(pose, out_joints);
-        if (bot.aim_pitch_enabled) {
-            d.rig.apply_pitch(out_joints, bot.pitch);
-        }
-        d.rig.align_head(out_actor.model, out_joints, bot.head);
-        for (unsigned i = 0; i < model.inverse_bind.size(); ++i) {
-            out_actor.bones[i] = out_joints[i] * model.inverse_bind[i];
-        }
+        prepare_pose_matrices(d.rig, pose, bot.position, bot.yaw, bot.scale,
+                              use_death_clip ? 0 : bot.death_roll,
+                              bot.aim_pitch_enabled, bot.pitch, bot.head,
+                              model.inverse_bind, out_actor.model, out_joints, out_actor.bones);
         out_actor.options = {bot.outline ? 1.f : 0.f, 0, float(bot.outline_color), 0};
         out_actor.outline_rgb = {0, 0, 0, 0};
         if (!bot.upstream_highlight && d.tints) {
@@ -904,8 +898,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
             : d.gun(context, bot.weapon, bot.stock_weapon, bot.skin, &gun_muzzle);
         if (!gun.empty()) {
             if (gun_muzzle && !bot.dead) {
-                d.muzzles[bot.id] = glm::vec3(d.actor.model * joints[d.rig.weapon_bone()] *
-                                              glm::vec4(*gun_muzzle, 1));
+                d.muzzles[bot.id] = pose_world_socket(d.actor.model, joints[d.rig.weapon_bone()], *gun_muzzle);
             }
             d.actor.bones = joints;
             d.actor.outline_rgb = {0, 0, 0, 0};
