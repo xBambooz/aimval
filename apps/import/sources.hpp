@@ -61,6 +61,7 @@ private:
     [[nodiscard]] std::optional<assets::SourceFile> resolve(const std::string& name) const;
     [[nodiscard]] assets::SourceFile require(const std::string& name) const;
 
+    std::filesystem::path repo_;
     FileLayers layers_;
     std::vector<std::filesystem::path> roots_;
 };

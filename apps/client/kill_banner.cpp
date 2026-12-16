@@ -249,6 +249,14 @@ void KillBanner::load_config(const std::filesystem::path& root)
             configs_[id] = config;
         }
     }
+
+    if (const auto it = doc.find("skinBanners"); it != doc.end() && it->is_object()) {
+        for (const auto& [skin, banner] : it->items()) {
+            if (banner.is_string() && !banner.get<std::string>().empty()) {
+                skin_families_.emplace_back(skin, banner.get<std::string>());
+            }
+        }
+    }
 }
 
 KillBanner::Config KillBanner::config_for(std::string_view id) const
