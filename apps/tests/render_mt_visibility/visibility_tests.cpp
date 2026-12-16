@@ -11,6 +11,8 @@
 #include <cmath>
 #include <iostream>
 #include <random>
+#include <source_location>
+#include <string>
 #include <stdexcept>
 #include <thread>
 
@@ -23,7 +25,9 @@ using Key = unsigned;
 Key key(unsigned n) { return n; }
 #endif
 
-void check(bool valid) { if (!valid) throw std::runtime_error("visibility check failed"); }
+void check(bool valid, std::source_location at = std::source_location::current()) {
+    if (!valid) throw std::runtime_error("visibility check failed at line " + std::to_string(at.line()));
+}
 struct Box { std::array<float, 3> center, extent; };
 struct Camera { std::array<float, 3> eye; Box frustum; };
 struct Ops {
@@ -44,6 +48,14 @@ struct Ops {
         return caster_intersects(b,c.frustum);
     }
     float distance(const Box& b,const Camera& c) const { return b.center[2]-c.eye[2]; }
+};
+// Adds the tiny-cull-v1 hook: projected size is scale * extent.x / distance.
+struct TinyOps : Ops {
+    float screen_pixels(const Box& b,const Camera& c,float scale) const {
+        float s=0;
+        for (int i=0;i<3;++i) { const float d=b.center[i]-c.eye[i]; s+=d*d; }
+        return scale*b.extent[0]/std::max(0.1f,std::sqrt(s));
+    }
 };
 
 // Test-only dispatcher: reverse completion order and genuinely concurrent
@@ -88,7 +100,8 @@ void equal(const VisibilityResult<Key>& a,const VisibilityResult<Key>& b) {
           a.counts.frustum_hidden==b.counts.frustum_hidden &&
           a.counts.near_eye==b.counts.near_eye &&
           a.counts.color_candidates==b.counts.color_candidates &&
-          a.counts.shadow_candidates==b.counts.shadow_candidates);
+          a.counts.shadow_candidates==b.counts.shadow_candidates &&
+          a.counts.tiny_hidden==b.counts.tiny_hidden);
 }
 Batch batch(float x,float y,float z,std::vector<unsigned> bits,VisibilityMaterial m) {
     return {{{x,y,z},{1,1,1}},std::move(bits),m,m};
@@ -118,7 +131,7 @@ int main() {
         check(a.complete && a.opaque==std::vector<unsigned>({0,2,3,6}));
         check(a.solid_depth==std::vector<unsigned>({0,2,3}));
         check(a.cutout_depth==std::vector<unsigned>({6}));
-        check(a.transparent==std::vector<std::pair<float,unsigned>>({{4,5},{4,7}}));
+        check(a.transparent==std::vector<std::pair<float,unsigned>>({{4.f,5},{4.f,7}}));
         check(a.shadow_all==std::vector<unsigned>({0,1,2,3,4,6}));
         check(a.counts.pvs_hidden==1 && a.counts.frustum_hidden==1 && a.counts.near_eye==1);
         equal(a,parallel.parallel(reverse,in,ops));
@@ -168,6 +181,42 @@ int main() {
 #ifdef HAS_PHASE02
             equal(a,parallel.parallel(pool,in,ops));
 #endif
+        }
+        // tiny-cull-v1: hide under 5 px, show again at 6.5 px, never the forced batch.
+        {
+            TinyOps tiny;
+            std::vector<Batch> one{batch(0,0,4,{},solid)};
+            std::vector<std::uint8_t> state(1);
+            Input t{key(900),one,{},{{0,0,0},{{0,0,0},{10,10,10}}},0,-1,false,false,nullptr,{},state,0};
+            const auto run=[&](float px) { t.tiny_scale=px*4; return serial.serial(t,tiny); };
+            check(run(5.5f).opaque.size()==1);
+            check(run(4.f).counts.tiny_hidden==1 && state[0]==1);
+            check(run(5.5f).counts.tiny_hidden==1);
+            check(run(7.f).opaque.size()==1 && state[0]==0);
+            t.extra_batch=0; check(run(1.f).opaque.size()==1);
+            t.extra_batch=-1; t.tiny_state={}; check(run(1.f).opaque.size()==1);
+            std::vector<std::uint8_t> serial_state(batches.size()), job_state(batches.size());
+            in.shadow_requested=false; in.caster_box=nullptr;
+            std::size_t tiny_total=0, drawn_total=0;
+            for (unsigned n=0;n<64;++n) {
+                in.key=key(1000+n);
+                in.camera.eye={pos(rng),pos(rng),pos(rng)};
+                in.camera.frustum.center=in.camera.eye;
+                in.extra_batch=int(n);
+                in.tiny_scale=20.f+float(n%8)*15.f;
+                in.tiny_state=serial_state; a=serial.serial(in,tiny);
+                const std::vector<std::uint8_t> before=job_state;
+                in.tiny_state=job_state; equal(a,parallel.parallel(reverse,in,tiny));
+                check(serial_state==job_state);
+                tiny_total+=a.counts.tiny_hidden; drawn_total+=a.counts.color_candidates;
+#ifdef HAS_PHASE02
+                std::vector<std::uint8_t> pooled_state=before;
+                in.tiny_state=pooled_state; const auto& pooled=parallel.parallel(pool,in,tiny);
+                equal(a,pooled); check(pooled_state==job_state);
+#endif
+            }
+            check(tiny_total>0 && drawn_total>0);
+            in.tiny_state={};
         }
 #ifdef HAS_PHASE00
         FrameCancellation lifetime(in.key);

@@ -48,12 +48,23 @@ struct VisibilityInput {
     // A single cascade per invocation. Empty pointer disables caster culling.
     const Box* caster_box{};
     std::span<const Box> light_bounds;
+    // openVaim tiny-cull-v1: hide a batch under 5 px on screen and show it again at
+    // 6.5 px. tiny_state holds one hysteresis byte per batch; index i writes only
+    // tiny_state[i], so disjoint ranges stay race free. Empty span disables it.
+    std::span<std::uint8_t> tiny_state;
+    float tiny_scale{};
 };
 
 struct VisibilityCounts {
-    std::size_t pvs_hidden{}, frustum_hidden{}, near_eye{}, color_candidates{};
+    std::size_t pvs_hidden{}, frustum_hidden{}, tiny_hidden{}, near_eye{}, color_candidates{};
     std::size_t shadow_candidates{};
 };
+
+// Shared by the legacy loop and the job kernel so both apply the same thresholds.
+[[nodiscard]] inline bool update_tiny_hidden(std::uint8_t& hidden, float pixels) noexcept {
+    hidden = hidden ? (pixels < 6.5f) : (pixels < 5.0f);
+    return hidden != 0;
+}
 
 template<class Key>
 struct VisibilityResult {
@@ -70,7 +81,7 @@ struct VisibilityResult {
 };
 
 namespace visibility_detail {
-enum class Color : unsigned char { pvs_hidden, frustum_hidden, opaque, transparent };
+enum class Color : unsigned char { pvs_hidden, frustum_hidden, tiny_hidden, opaque, transparent };
 struct Candidate {
     Color color{Color::pvs_hidden};
     bool near_eye{}, cutout{}, shadow{};
@@ -92,6 +103,13 @@ Candidate classify(const VisibilityInput<Key, Box, Camera>& in, unsigned i, cons
     if (!ops.frustum_intersects(b.box, in.camera)) {
         c.color = Color::frustum_hidden;
         return c;
+    }
+    if constexpr (requires { ops.screen_pixels(b.box, in.camera, in.tiny_scale); }) {
+        if (i < in.tiny_state.size() && static_cast<int>(i) != in.extra_batch &&
+            update_tiny_hidden(in.tiny_state[i], ops.screen_pixels(b.box, in.camera, in.tiny_scale))) {
+            c.color = Color::tiny_hidden;
+            return c;
+        }
     }
     c.near_eye = !visible;
     c.color = material.blend ? Color::transparent : Color::opaque;
@@ -189,6 +207,7 @@ private:
             switch (c.color) {
             case Color::pvs_hidden: ++result_.counts.pvs_hidden; break;
             case Color::frustum_hidden: ++result_.counts.frustum_hidden; break;
+            case Color::tiny_hidden: ++result_.counts.tiny_hidden; break;
             case Color::opaque:
                 result_.opaque.push_back(id);
                 (c.cutout ? result_.cutout_depth : result_.solid_depth).push_back(id);
