@@ -272,6 +272,6 @@ struct SessionController {
 struct HubCard { const char* title; const char* route; bool available; };
 inline constexpr std::array hub_cards{
     HubCard{"Keyboard Calibration", "calibration/keyboard", lab_enabled},
-    HubCard{"Sensitivity Finder — Coming Soon", "", false}
+    HubCard{"Sensitivity Finder", "", false}
 };
 } // namespace av::calibration

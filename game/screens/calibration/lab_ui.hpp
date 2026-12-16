@@ -88,7 +88,7 @@ inline Page page_for(const SessionView& v, Page idle) {
     }
 }
 inline std::string metrics_text(const Metrics& m) {
-    return "Utility (0–1): " + number(m.score) + " | Eligible shot rate: " + number(m.eligible_shot_rate) +
+    return "Utility (0 to 1): " + number(m.score) + " | Eligible shot rate: " + number(m.eligible_shot_rate) +
         " | Cue to edge: " + number(m.cue_to_edge_ms," ms") + " | Edge to consume: " +
         number(m.edge_to_consume_ms," ms") + " | Accuracy entry: " + number(m.eligible_entry_ms," ms") +
         " | Eligible window: " + number(m.eligible_window_ms," ms") + " | Full stop: " +
@@ -112,14 +112,14 @@ inline std::string cue_label(CueKind k,Action a) {
         k==CueKind::micro_peek?"Micro peek":k==CueKind::wide_peek?"Wide peek":
         k==CueKind::forward_backward?"Forward/backward":k==CueKind::diagonal?"Diagonal":
         k==CueKind::rest?"Rest":"Freestyle";
-    return std::string(task)+" — "+direction;
+    return std::string(task)+": "+direction;
 }
 inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixture=false,
                        std::optional<FixtureCue> fixture_cue={}) {
     Preview p; p.page=page_for(v,idle); p.keyboard_locked=!mock_fixture;
     p.device=mode(v.mode); p.backup=status(v.backup); p.restore=status(v.restore);
-    p.notice=mock_fixture?"MOCK PREVIEW — no real device, results or hardware writes":
-        "Development only — calibration route disabled; validation gates open";
+    p.notice=mock_fixture?"Mock preview: no real device, results or hardware writes":
+        "Development only. Calibration route disabled, validation gates open";
     p.capabilities="No device capabilities available";
     if (v.capabilities) {
         const auto& c=*v.capabilities;
@@ -137,16 +137,16 @@ inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixt
         p.notice += " | Resolve opposing-key features in vendor software before core trials.";
     const bool idle_device = v.state==SessionState::disabled || v.state==SessionState::setup;
     if ((idle_device || reveal(v)) && v.current_profile)
-        p.current=v.asymmetric_baseline?"Original WASD asymmetric — preserve individually":profile(*v.current_profile);
+        p.current=v.asymmetric_baseline?"Original WASD asymmetric: preserve individually":profile(*v.current_profile);
     else p.current="Not displayed / unknown";
     p.manual_partial=v.mode==Mode::manual && v.blinding==Blinding::manual_partial;
     p.phase=v.paused?"Paused / rest":v.state==SessionState::practice?"Unscored practice":
         v.state==SessionState::map_validation?"Map transfer / deterministic duel":
-        v.state==SessionState::extend_offer?"Inconclusive — optional bounded extension":"Guided physical movement";
+        v.state==SessionState::extend_offer?"Inconclusive: optional bounded extension":"Guided physical movement";
     p.trial=std::to_string(std::min(v.completed_trials,normal_trial_limit+extension_block_limit))+
         " completed / 15 standard (up to 3 extra only by consent)";
     p.quota=quota_text(v.completed_quotas,v.target_quotas)+" | Total "+count(v.valid_movements,v.quota);
-    p.cue="Awaiting verified cue — live bridge unavailable";
+    p.cue="Awaiting verified cue: live bridge unavailable";
     p.rest="Rest / adaptation countdown unavailable";
     p.block_label=v.state==SessionState::practice?"Unscored practice":
         "Blind block "+std::to_string(std::min(v.completed_trials,normal_trial_limit+extension_block_limit-1)+1);
@@ -170,8 +170,8 @@ inline Preview project(const SessionView& v, Page idle=Page::hub, bool mock_fixt
     p.baseline=p.chosen=p.metrics=p.uncertainty=p.provenance=p.coverage="Unavailable until original restored and results revealed";
     if (reveal(v)) {
         p.chosen=v.outcome==Outcome::baseline_wins?"Original retained":
-            v.outcome==Outcome::benchmark_only?"Benchmark only — no physical tuning":
-            v.outcome==Outcome::inconclusive?"Inconclusive — no winner":"No verified recommendation";
+            v.outcome==Outcome::benchmark_only?"Benchmark only: no physical tuning":
+            v.outcome==Outcome::inconclusive?"Inconclusive: no winner":"No verified recommendation";
         if (v.revealed_result) {
             const auto& r=*v.revealed_result;
             p.provenance=evidence(r.evidence)+(r.physical_test?" | Physical flag reported":" | Not physical");
