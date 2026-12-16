@@ -22,8 +22,12 @@ constexpr char shader[] = R"HLSL(
         float4 tint;
         float opacity;
         float rotation;
+        float dissolve;
+        float padding;
+        float4 uvRect;
     };
     Texture2D sprite : register(t0);
+    Texture2D mask : register(t1);
     SamplerState spriteSampler : register(s0);
 
     float4 vs(uint id : SV_VertexID) : SV_Position {
@@ -41,8 +45,16 @@ constexpr char shader[] = R"HLSL(
         if (any(uv < 0) || any(uv > 1)) {
             discard;
         }
-        float4 color = sprite.Sample(spriteSampler, uv);
-        return float4(color.rgb * tint.rgb, color.a * tint.a * opacity);
+        float4 color = sprite.Sample(spriteSampler, uvRect.xy + uv * uvRect.zw);
+        float alpha = color.a * tint.a * opacity;
+        // AnimatedUMG_Mat dissolve: the mask's dark texels vanish first as dissolve rises.
+        if (dissolve > 0) {
+            alpha *= saturate((mask.Sample(spriteSampler, uv).r + .1 - dissolve * 1.1) * 10);
+        }
+        // Tints are UE linear colors (PrimaryColor 0.063,1,0.521 shows as 47FFBF): multiply
+        // in linear space and encode again for the UNORM target.
+        float3 rgb = pow(pow(max(color.rgb, 0), 2.2) * tint.rgb, 1 / 2.2);
+        return float4(rgb, alpha);
     }
 )HLSL";
 
@@ -138,6 +150,11 @@ KillBanner::KillBanner(ID3D11Device* device, const std::filesystem::path& root)
     families_.push_back(Family{default_family_});
     load(families_.front());
     available_ = !families_.front().tiers.empty();
+    const auto dir = std::filesystem::path(directory_).string() + "/";
+    add(dir + "shadow.png", shadow_);
+    for (auto& [id, book] : flipbooks_) {
+        add(dir + "fx/" + id + ".png", book.strip);
+    }
 }
 
 void KillBanner::load_config(const std::filesystem::path& root)
@@ -223,6 +240,31 @@ void KillBanner::load_config(const std::filesystem::path& root)
             timing.value("badgeBounceInterval", badge_bounce_interval_), .01, 1.);
         flicker_interval_ = std::clamp(timing.value("flickerInterval", flicker_interval_), .01, 2.);
         flicker_seconds_ = std::clamp(timing.value("flickerSeconds", flicker_seconds_), .01, 5.);
+    }
+
+    // Flipbook timing from the PaperFlipbook exports; strips come from bake-killbanner-fx.py.
+    if (const auto it = doc.find("fx"); it != doc.end() && it->is_object()) {
+        shadow_size_ = std::max(1.f, it->value("shadowSize", shadow_size_));
+        if (const auto books = it->find("flipbooks");
+            books != it->end() && books->is_object()) {
+            for (const auto& [id, value] : books->items()) {
+                if (!value.is_object()) {
+                    continue;
+                }
+                Flipbook book;
+                book.frames = std::max(1u, value.value("frames", book.frames));
+                book.fps = std::max(1., value.value("fps", book.fps));
+                book.lead = std::max(0, value.value("lead", book.lead));
+                book.run = std::max(1, value.value("run", book.run));
+                if (const auto size = value.find("size");
+                    size != value.end() && size->is_array() && size->size() >= 2) {
+                    book.width = (*size)[0].get<float>();
+                    book.height = (*size)[1].get<float>();
+                }
+                book.offset_y = value.value("offsetY", book.offset_y);
+                flipbooks_[id] = std::move(book);
+            }
+        }
     }
 
     if (const auto it = doc.find("families"); it != doc.end() && it->is_object()) {
@@ -326,6 +368,10 @@ void KillBanner::load(Family& family)
     add_first(folder + "/frame.png", fallback + "/frame.png", family.frame);
     add_first(folder + "/ring.png", fallback + "/ring.png", family.ring);
     add_first(folder + "/pip.png", fallback + "/pip.png", family.pip);
+    add_first(folder + "/frame_dissolve.png", fallback + "/frame_dissolve.png",
+              family.frame_dissolve);
+    add_first(folder + "/badge_dissolve.png", fallback + "/badge_dissolve.png",
+              family.badge_dissolve);
     if (!add(std::filesystem::path(directory_).string() + "/" + family.config.headshot,
              family.headshot)) {
         add_first(folder + "/headshot.png", fallback + "/headshot.png", family.headshot);
@@ -380,13 +426,20 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
             active_.push_back({family, kill.tier, kill.headshot, seconds});
         }
     }
+    // KillBanner_Base StartAnimation plays IntroAnimation at 0.3 speed from the fifth kill.
+    const auto speed = [&](const Entry& entry) {
+        return entry.tier >= ace_kills_ ? ace_speed_ : 1.;
+    };
     std::erase_if(active_, [&](const Entry& entry) {
-        return seconds - entry.born >= intro_seconds_;
+        return (seconds - entry.born) * speed(entry) >= intro_seconds_;
     });
     if (active_.empty()) {
         return;
     }
     const auto white = std::array<float, 4>{1, 1, 1, 1};
+    const auto ramp = [](double t, double from, double length) {
+        return static_cast<float>(std::clamp((t - from) / length, 0., 1.));
+    };
     for (const auto& entry : active_) {
         const auto& family = families_[entry.family];
         const auto& config = family.config;
@@ -396,76 +449,127 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
         if (!sprite.view || !sprite.width || !sprite.height) {
             continue;
         }
+        const auto rate = speed(entry);
+        // age runs in real seconds (flipbooks, dissolves, spin); t is IntroAnimation time.
         const auto age = seconds - entry.born;
-        const float opacity = age < fade_start_ ? 1.f
-            : static_cast<float>(1 - std::clamp((age - fade_start_) / fade_seconds_, 0., 1.));
+        const auto t = age * rate;
+        const auto fx_age = age - fx_at_ / rate;
+        const float opacity = 1.f - ramp(t, fade_start_, fade_seconds_);
+        const float slide = slide_offset_ * (1.f - ramp(t, slide_start_, slide_seconds_));
 
-        float slide = static_cast<float>(slide_offset_);
-        if (age >= slide_start_ + slide_seconds_) {
-            slide = 0.f;
-        } else if (age > slide_start_) {
-            slide *= static_cast<float>(1 - (age - slide_start_) / slide_seconds_);
-        }
-
-        float wheel_scale = 1.f;
-        float wheel_opacity = 1.f;
-        if (age < wheel_fade_start_) {
-            wheel_scale = wheel_scale_from_;
-            wheel_opacity = 0.f;
-        } else if (age < wheel_fade_start_ + wheel_fade_seconds_) {
-            const auto t = static_cast<float>((age - wheel_fade_start_) / wheel_fade_seconds_);
-            wheel_scale = std::lerp(wheel_scale_from_, 1.f, t);
-            wheel_opacity = t;
-        }
+        // KillBanner_Wheel: scale 1.1 to 1 and opacity 0 to 1 over 0.05 to 0.15, then back
+        // to 1.1 and 0 over 1.9533 to 2.1033.
+        const auto wheel_in = ramp(t, wheel_fade_start_, wheel_fade_seconds_);
+        const auto wheel_out = ramp(t, wheel_out_start_, wheel_out_seconds_);
+        const float wheel_scale = std::lerp(wheel_scale_from_, 1.f, wheel_in) +
+                                  (wheel_scale_from_ - 1.f) * wheel_out;
+        const float wheel_opacity = wheel_in * (1.f - wheel_out);
 
         float emblem_scale = 1.f;
-        if (age < emblem_squash_seconds_) {
-            if (age < emblem_squash_min_at_) {
+        if (t < emblem_squash_seconds_) {
+            if (t < emblem_squash_min_at_) {
                 emblem_scale = std::lerp(1.f, emblem_squash_scale_,
-                    static_cast<float>(age / emblem_squash_min_at_));
+                    static_cast<float>(t / emblem_squash_min_at_));
             } else {
                 emblem_scale = std::lerp(emblem_squash_scale_, 1.f,
-                    static_cast<float>((age - emblem_squash_min_at_) /
+                    static_cast<float>((t - emblem_squash_min_at_) /
                         (emblem_squash_seconds_ - emblem_squash_min_at_)));
             }
         }
-        // HeadshotFlicker also bounces the badge: 1.155, 1, 1.106, 1, 1.076, 1, 1.049, 1.
-        if (entry.headshot && badge_bounce_.size() >= 2 &&
-            age < badge_bounce_interval_ * static_cast<double>(badge_bounce_.size() - 1)) {
-            const auto position = age / badge_bounce_interval_;
-            const auto index = std::min<std::size_t>(static_cast<std::size_t>(position),
-                                                     badge_bounce_.size() - 2);
-            const auto t = static_cast<float>(position - static_cast<double>(index));
-            emblem_scale *= std::lerp(badge_bounce_[index], badge_bounce_[index + 1], t);
+        // KillBadgeMaterial shrinks to 0.6 over 1.8033 to 1.9033 while it dissolves out.
+        emblem_scale *= std::lerp(1.f, emblem_out_scale_,
+                                  ramp(t, emblem_out_at_, emblem_out_seconds_));
+        // HeadshotFlicker starts with TriggerFX and bounces the badge: 1.155, 1, 1.106, ...
+        if (entry.headshot && fx_age >= 0 && badge_bounce_.size() >= 2 &&
+            fx_age < badge_bounce_interval_ * static_cast<double>(badge_bounce_.size() - 1)) {
+            const auto position = fx_age / badge_bounce_interval_;
+            const auto key = std::min<std::size_t>(static_cast<std::size_t>(position),
+                                                   badge_bounce_.size() - 2);
+            const auto f = static_cast<float>(position - static_cast<double>(key));
+            emblem_scale *= std::lerp(badge_bounce_[key], badge_bounce_[key + 1], f);
         }
 
-        const auto base = height_fraction_ * height;
-        const auto bottom = height * (1.f - bottom_fraction_) - slide;
-        const auto center_x = width * .5f;
-        const auto center_y = bottom - base * .5f;
+        // UMG lays the banner out in a 256 unit tall space (FrameBG is 200x256).
+        const auto unit = height_fraction_ * static_cast<float>(height) / 256.f;
+        const auto base = 256.f * unit;
+        const auto bottom = static_cast<float>(height) * (1.f - bottom_fraction_);
+        const auto center_x = static_cast<float>(width) * .5f;
+        const auto rest_y = bottom - base * .5f;
+        // GlobalHolder drops in from -30 units over 0.05 to 0.1.
+        const auto center_y = rest_y - slide * unit;
 
-        const auto draw_centered = [&](const Sprite& layer, float layer_width,
-                                       float layer_height, std::array<float, 4> tint,
-                                       float layer_opacity) {
+        const auto draw_at = [&](const Sprite& layer, float x, float y, float w, float h,
+                                 SpriteDraw draw) {
             if (!layer.view || !layer.width || !layer.height) {
                 return;
             }
-            const std::array<float, 4> rect{center_x - layer_width * .5f,
-                                            center_y - layer_height * .5f,
-                                            layer_width, layer_height};
-            draw_sprite(context, target, width, height, layer, rect, tint,
-                        layer_opacity);
+            draw.rect = {x - w * .5f, y - h * .5f, w, h};
+            draw_sprite(context, target, width, height, layer, draw);
         };
+        const auto aspect = [](const Sprite& layer) {
+            return layer.height ? static_cast<float>(layer.width) /
+                                      static_cast<float>(layer.height) : 1.f;
+        };
+        const auto primary = rgba(config.primary);
+
+        // Shadow sits outside GlobalHolder: no drop, 0 to 1 by 0.15, out over 1.8033 to 1.9033.
+        draw_at(shadow_, center_x, rest_y, shadow_size_ * unit, shadow_size_ * unit,
+                {.opacity = ramp(t, 0., shadow_in_seconds_) *
+                            (1.f - ramp(t, emblem_out_at_, shadow_out_seconds_))});
+
+        const auto flipbook = [&](const std::string& id, float x, bool mirror) {
+            const auto it = flipbooks_.find(id);
+            if (it == flipbooks_.end()) {
+                return;
+            }
+            const auto& book = it->second;
+            const auto frame = flipbook_frame(fx_age, book.fps, book.lead,
+                                              static_cast<int>(book.frames), book.run);
+            if (frame < 0) {
+                return;
+            }
+            const auto step = 1.f / static_cast<float>(book.frames);
+            const auto u = step * static_cast<float>(frame);
+            draw_at(book.strip, center_x + x * unit, center_y + book.offset_y * unit,
+                    book.width * unit, book.height * unit,
+                    {.tint = primary, .opacity = opacity,
+                     .uv = mirror ? std::array<float, 4>{u + step, 0, -step, 1}
+                                  : std::array<float, 4>{u, 0, step, 1}});
+        };
+        // TriggerFX: Tier1FireEffect (FB_HeroFlame) on every kill, the mirrored KillBanner_FX
+        // pair from the second kill (BaseT1, BaseT2 on the fourth, BaseT3 from the fifth) and
+        // Tier2Sparks from the fifth, all tinted PrimaryColor behind the frame.
+        flipbook("hero_flame", 0.f, false);
+        const auto tier_fx = entry.tier >= ace_kills_ ? "tier3"
+                           : entry.tier == 4         ? "tier2"
+                           : entry.tier >= 2         ? "tier1"
+                                                     : "";
+        if (*tier_fx) {
+            flipbook(tier_fx, -128.f, true);
+            flipbook(tier_fx, 128.f, false);
+        }
+        if (entry.tier >= ace_kills_) {
+            flipbook("large_sparks", 0.f, false);
+        }
 
         // UMG overlay order: FrameBG, KillWheel (RingBG plus pips), then the emblem badge.
         const auto frame_height = base * frame_fraction_;
         const auto ring_height = base * ring_fraction_ * wheel_scale;
         const auto pip_height = base * pip_fraction_ * wheel_scale;
-        const auto pip_width = pip_height;
-        const auto pip_radius = base * config.pip_radius_fraction * wheel_scale;
+        const auto pip_width = pip_height * aspect(family.pip);
+        // A PieSlice stacks the 64 unit pip over a Radius tall spacer centered on the wheel,
+        // so the pip center sits Radius / 2 from the wheel center.
+        const auto pip_radius = base * config.pip_radius_fraction * .5f * wheel_scale;
         const auto pips = std::clamp(entry.tier, 1u, pip_count_);
+        const auto spin = kill_wheel_spin(pips, age - spin_at_ / rate);
         const auto emblem_height = base * emblem_height_fraction_ * emblem_scale;
         const auto emblem_width = base * emblem_width_fraction_ * emblem_scale;
+
+        // AnimatedMaterialWidget dissolves: FrameMaterial in over 0.3 s, KillBadgeMaterial in
+        // over 0.02 s and out over 0.3 s from TriggerEmblemFadeout.
+        const auto frame_dissolve = 1.f - ramp(age, 0., frame_dissolve_in_);
+        const auto badge_dissolve = std::max(1.f - ramp(age, 0., badge_dissolve_in_),
+                                             ramp(age, emblem_out_at_ / rate, badge_dissolve_out_));
 
         const auto& mark = family.headshot.view ? family.headshot
                                                  : families_.front().headshot;
@@ -475,43 +579,48 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
                 static_cast<float>(age / headshot_scale_seconds_));
         }
         std::array<float, 4> skull_tint = white;
-        std::array<float, 4> emblem_tint = config.emblem_primary ? rgba(config.primary) : white;
-        if (entry.headshot && age < flicker_seconds_) {
-            const auto blink = static_cast<int>(age / flicker_interval_) % 2;
+        std::array<float, 4> emblem_tint = config.emblem_primary ? primary : white;
+        if (entry.headshot && fx_age >= 0 && fx_age < flicker_seconds_) {
+            const auto blink = static_cast<int>(fx_age / flicker_interval_) % 2;
             skull_tint = blink ? std::array<float, 4>{1, 0, 0, 1} : white;
             emblem_tint = blink ? white : std::array<float, 4>{1, 0, 0, 1};
         }
         const auto mark_size = base * headshot_scale_ * headshot_anim;
         // headshotOffsetY counts up from the banner bottom, so 1 sits at the emblem top.
-        const auto mark_anchor = bottom - base * headshot_offset_y_;
+        const auto mark_anchor = bottom - slide * unit - base * headshot_offset_y_;
 
         for (const auto& layer : layer_order_) {
             if (layer == "frame") {
-                draw_centered(family.frame, frame_height, frame_height,
-                              config.frame_primary ? rgba(config.primary) : white, opacity);
+                draw_at(family.frame, center_x, center_y, frame_height * aspect(family.frame),
+                        frame_height,
+                        {.tint = config.frame_primary ? primary : white, .opacity = opacity,
+                         .mask = &family.frame_dissolve, .dissolve = frame_dissolve});
             } else if (layer == "ring") {
-                draw_centered(family.ring, ring_height, ring_height,
-                              config.ring_primary ? rgba(config.primary) : white,
-                              opacity * wheel_opacity);
+                draw_at(family.ring, center_x, center_y, ring_height * aspect(family.ring),
+                        ring_height,
+                        {.tint = config.ring_primary ? primary : white,
+                         .opacity = opacity * wheel_opacity});
             } else if (layer == "pips") {
-                // Pips share the ring evenly (newest on top), each arc tangent to the ring.
-                for (const auto& slot : kill_pip_slots(pips, pip_radius)) {
-                    const std::array<float, 4> rect{
-                        center_x + slot.x - pip_width * .5f,
-                        center_y + slot.y - pip_height * .5f,
-                        pip_width, pip_height};
-                    draw_sprite(context, target, width, height, family.pip, rect,
-                                config.pip_primary ? rgba(config.primary) : white,
-                                opacity * wheel_opacity, slot.rotation);
+                // KillBanner_PieSlice: State1_NotLit (hover 0.2 gray at 0.9, opacity 0.3)
+                // until TriggerPieSliceFadeIn, then State3_PreviouslyLit (hover PrimaryColor).
+                const bool lit = t >= fx_at_;
+                const auto tint = lit ? primary : std::array<float, 4>{.2f, .2f, .2f, .9f};
+                for (const auto& slot : kill_pip_slots(pips, pip_radius, spin)) {
+                    draw_at(family.pip, center_x + slot.x, center_y + slot.y, pip_width,
+                            pip_height,
+                            {.tint = tint,
+                             .opacity = opacity * wheel_opacity * (lit ? 1.f : .3f),
+                             .rotation = slot.rotation});
                 }
             } else if (layer == "emblem") {
-                draw_centered(sprite, emblem_width, emblem_height, emblem_tint, opacity);
-            } else if (layer == "headshot" && entry.headshot && mark.view && mark.width &&
-                       mark.height) {
-                std::array<float, 4> badge{center_x - mark_size * .5f +
-                                               base * headshot_offset_x_,
-                                           mark_anchor - mark_size, mark_size, mark_size};
-                draw_sprite(context, target, width, height, mark, badge, skull_tint, opacity);
+                draw_at(sprite, center_x, center_y, emblem_width, emblem_height,
+                        {.tint = emblem_tint, .opacity = opacity,
+                         .mask = &family.badge_dissolve, .dissolve = badge_dissolve});
+            } else if (layer == "headshot" && entry.headshot) {
+                draw_at(mark, center_x + base * headshot_offset_x_, mark_anchor - mark_size * .5f,
+                        mark_size, mark_size,
+                        {.tint = skull_tint, .opacity = opacity,
+                         .mask = &family.badge_dissolve, .dissolve = badge_dissolve});
             }
         }
     }
@@ -519,14 +628,21 @@ void KillBanner::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
 
 void KillBanner::draw_sprite(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                              unsigned width, unsigned height, const Sprite& sprite,
-                             std::array<float, 4> rect, std::array<float, 4> tint, float opacity,
-                             float rotation)
+                             const SpriteDraw& draw)
 {
+    if (draw.opacity <= 0.f || (draw.mask && draw.dissolve >= 1.f)) {
+        return;
+    }
+    const auto& rect = draw.rect;
+    const auto rotation = draw.rotation;
     Constants constants{};
     constants.rect = rect;
-    constants.tint = tint;
-    constants.opacity = opacity;
+    constants.tint = draw.tint;
+    constants.opacity = draw.opacity;
     constants.rotation = rotation;
+    constants.uv = draw.uv;
+    const bool masked = draw.mask && draw.mask->view && draw.dissolve > 0.f;
+    constants.dissolve = masked ? draw.dissolve : 0.f;
     // A rotated sprite can reach past its rect: scissor to the circle around it.
     const auto reach = rotation == 0.f ? 0.f : std::hypot(rect[2], rect[3]) * .5f;
     const auto center_x = rect[0] + rect[2] * .5f;
@@ -554,11 +670,12 @@ void KillBanner::draw_sprite(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->PSSetShader(ps_.Get(), nullptr, 0);
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &constants, 0, 0);
     context->PSSetConstantBuffers(0, 1, constants_.GetAddressOf());
-    context->PSSetShaderResources(0, 1, sprite.view.GetAddressOf());
+    ID3D11ShaderResourceView* views[]{sprite.view.Get(), masked ? draw.mask->view.Get() : nullptr};
+    context->PSSetShaderResources(0, 2, views);
     context->PSSetSamplers(0, 1, sampler_.GetAddressOf());
     context->Draw(3, 0);
-    ID3D11ShaderResourceView* none = nullptr;
-    context->PSSetShaderResources(0, 1, &none);
+    ID3D11ShaderResourceView* none[]{nullptr, nullptr};
+    context->PSSetShaderResources(0, 2, none);
     context->OMSetBlendState(nullptr, nullptr, UINT_MAX);
     context->RSSetState(nullptr);
 }
