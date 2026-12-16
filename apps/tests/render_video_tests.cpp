@@ -1222,7 +1222,7 @@ TEST_CASE("DXGI device loss classification and controlled failure message")
     CHECK(fallback.find("HRESULT") != std::string::npos);
 }
 
-TEST_CASE("Map materials get a stable depth state that puts paint over trim over surface")
+TEST_CASE("Map materials get a stable depth state that puts decals over finish over trim over surface")
 {
     using av::assets::AlphaMode;
     using namespace av::map_detail;
@@ -1231,9 +1231,10 @@ TEST_CASE("Map materials get a stable depth state that puts paint over trim over
     CHECK(depth_sub("Trim_M0_Academy_Modern_Interior_01_Bright_MI") !=
           depth_sub("Trim_M0_Academy_Modern_Interior_01_MI"));
     CHECK(layer("fence_trim", AlphaMode::blend) == 1);
-    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == 2);
+    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == decal_depth_layer);
     CHECK(layer("floor_Paint__VB", AlphaMode::opaque) == 4);
-    CHECK(layer("floor_Paint__VB", AlphaMode::opaque) > layer("floor_decal_dirt", AlphaMode::opaque));
+    CHECK(layer("floor_Paint__VB", AlphaMode::opaque) > layer("fence_trim", AlphaMode::blend));
+    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) > layer("floor_Paint__VB", AlphaMode::opaque));
     CHECK(layer("wall_concrete__VB", AlphaMode::opaque) == 2);
     CHECK(layer("wall_concrete__VA", AlphaMode::opaque) == 1);
     for (const char* name : {"a", "wall_concrete", "floor_Paint__VB", "trim_x__MIX"}) {
@@ -1325,6 +1326,50 @@ TEST_CASE("Wall murals outrank opaque overlays and the salt finish separates woo
             CHECK(layer(upper(name), mode) == layer(name, mode));
         }
     }
+}
+
+TEST_CASE("Chalk wall decals stay above every wall overlay variant")
+{
+    using av::assets::AlphaMode;
+    using namespace av::map_detail;
+    // Corrode B Site wall at (16.5 5.3 4.0), from the Rook pack ray read:
+    // FrenchVillage_1_Chalk26 is 1.9 mm in front of the wall surface.
+    constexpr std::array walls{
+        "Village_MortarToVillageStoneTrimSaltBlend_M0_BlendA_Overlay_MI",
+        "Village_MortarToVillageStoneTrimSaltBlend_M0_BlendA_Overlay_MI__A",
+        "Village_MortarToVillageStoneTrimSaltBlend_M0_BlendA_Overlay_MI__VB",
+        "Castle_BricksToWeatheredBricks_M0_BlendA_Overlay_MI1"};
+    constexpr std::array decals{
+        "FrenchVillage_M0_ChalkDrawingA_MI",
+        "FrenchVillage_M0_ChalkDrawingB_MI",
+        "FrenchVillage_M0_ChalkDrawingC_MI",
+        "FrenchVillage_M0_ChalkDrawingC_MI__VB",
+        "Mural_0_M0_MuralEBlueIris_MI",
+        "Mural_0_M0_FlowerCorner_MI",
+        "Puddles_M1_WallLeak01_MI",
+        "M_Cloth_Decal_A"};
+    for (const auto mode : {AlphaMode::opaque, AlphaMode::blend, AlphaMode::mask}) {
+        for (const char* decal : decals) {
+            CAPTURE(decal);
+            CHECK(depth_layer(decal, mode) == decal_depth_layer);
+            for (const char* wall : walls) {
+                CAPTURE(wall);
+                CHECK(depth_layer(decal, mode) > depth_layer(wall, mode));
+                for (unsigned salt = 0; salt < 4; ++salt) {
+                    const auto decal_state = depth_state(decal, mode, salt);
+                    const auto wall_state = depth_state(wall, mode, salt);
+                    CHECK(decal_state < depth_state_count);
+                    CHECK(wall_state < depth_state_count);
+                    CHECK(decal_state > wall_state);
+                }
+            }
+        }
+    }
+    // Wall finishes keep their paint and variant ordering below the decal layer.
+    CHECK(depth_layer("floor_Paint__VB", AlphaMode::opaque) == 4);
+    CHECK(depth_layer("Village_BricksToPlasterSaltOverlay_M0_BlendA_Overlay_MI__VB",
+                      AlphaMode::opaque) == 4);
+    CHECK(depth_layer("floor_decal_dirt", AlphaMode::opaque) == 5);
 }
 
 TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and geometric bake")

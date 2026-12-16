@@ -2630,7 +2630,23 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     }
     if (profiler) profiler->end_pass(context);
     if (profiler) profiler->begin_pass(context, MapPass::map_blend);
-    std::ranges::sort(m.transparent, std::greater{});
+    // Stable transparent order: draw lower depth layers first and the highest biased decal
+    // layers last, with far to near distance only breaking ties inside one depth state. Sorting
+    // by camera distance alone let overlapping decals change blend order while looking around.
+    const auto bias_of = [&](unsigned index) {
+        return m.materials[m.material_index(index)].bias;
+    };
+    std::ranges::sort(m.transparent, [&](const auto& a, const auto& b) {
+        const auto bias_a = bias_of(a.second);
+        const auto bias_b = bias_of(b.second);
+        if (bias_a != bias_b) {
+            return bias_a < bias_b;
+        }
+        if (a.first != b.first) {
+            return a.first > b.first;
+        }
+        return a.second < b.second;
+    });
     for (const auto& [distance, index] : m.transparent) {
         draw_batch(index, false);
     }

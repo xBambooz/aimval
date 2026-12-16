@@ -18,11 +18,14 @@ namespace av::map_detail {
 // from the material name that gives two materials of the same layer a fixed winner instead of
 // a tie. Float depth bias counts steps of 2^-23 of the triangle's largest depth, so the gap is
 // the same number of depth steps at any distance. The raster state index is layer * sub + step.
-//   layer 0 opaque surface, 1 alpha blend or cutout, 2 paint, decal and overlay names,
-//   3 mural names, which must cover the opaque wall overlays they blend over;
-//   a vertex blend variant (__VB) adds 2 and the other __A, __VA, __MIX variants add 1.
-//   The layer is capped at the last state so a mural variant stays in the existing states.
-inline constexpr unsigned depth_layer_count = 5;
+//   layer 0 opaque surface, 1 alpha blend or cutout trim without an overlay name, 2 wall
+//   finishes (paint, tape and overlay names, including vertex blend variants up to layer 4).
+//   Wall decals and murals sit on layer 5, above every wall finish and variant, so a decal
+//   always passes against the wall surface it stands 1 to 2 mm in front of at any view angle.
+//   A vertex blend variant (__VB) adds 2 and the other __A, __VA, __MIX variants add 1; the
+//   finish layers stop below the decal layer so a variant can never outrank a decal.
+inline constexpr unsigned depth_layer_count = 6;
+inline constexpr unsigned decal_depth_layer = depth_layer_count - 1;
 inline constexpr unsigned depth_sub_count = 12;
 inline constexpr unsigned depth_state_count = depth_layer_count * depth_sub_count;
 inline constexpr int depth_bias_per_layer = depth_sub_count;
@@ -38,17 +41,27 @@ inline constexpr float depth_slope_per_layer = 1.5f;
     return lower;
 }
 
+// Wall finishes: paint, tape and overlay variants sit on the base surface.
 [[nodiscard]] inline bool overlay_name(std::string_view lower)
 {
-    constexpr std::array words{"decal", "blueprint", "graffiti", "sticker", "mural", "puddle",
-                               "paint", "tape", "tiretrack", "stain", "overlay", "grime"};
+    constexpr std::array words{"paint", "tape", "overlay"};
     return std::ranges::any_of(words, [&](std::string_view word) {
         return lower.find(word) != std::string_view::npos;
     });
 }
 
-// Murals are blended mesh surfaces over an opaque wall overlay, so they need a layer of their
-// own instead of sharing the overlay layer and leaving the tie to the atlas hash.
+// Wall decals: decal meshes, murals, chalk drawings, puddles, leaks and grime. These must draw
+// over their wall even when the wall is an overlay or vertex blend variant 1 to 2 mm behind.
+[[nodiscard]] inline bool decal_name(std::string_view lower)
+{
+    constexpr std::array words{"decal", "blueprint", "graffiti", "sticker", "mural", "puddle",
+                               "tiretrack", "stain", "grime", "chalk", "drawing"};
+    return std::ranges::any_of(words, [&](std::string_view word) {
+        return lower.find(word) != std::string_view::npos;
+    });
+}
+
+// Kept for callers that only ask about murals.
 [[nodiscard]] inline bool mural_name(std::string_view lower)
 {
     return lower.find("mural") != std::string_view::npos;
@@ -85,15 +98,16 @@ inline constexpr float depth_slope_per_layer = 1.5f;
 [[nodiscard]] inline unsigned depth_layer(std::string_view name, assets::AlphaMode mode)
 {
     const auto lower = lower_name(name);
+    if (decal_name(lower)) {
+        return decal_depth_layer;
+    }
     unsigned base = 0;
-    if (mural_name(lower)) {
-        base = 3;
-    } else if (overlay_name(lower) || salt_overlay_name(lower)) {
+    if (overlay_name(lower) || salt_overlay_name(lower)) {
         base = 2;
     } else if (mode != assets::AlphaMode::opaque) {
         base = 1;
     }
-    return std::min(base + variant_rank(lower), depth_layer_count - 1);
+    return std::min(base + variant_rank(lower), decal_depth_layer - 1);
 }
 
 // The salt separates copies of one material that sit in different lightmap atlases, which is how
