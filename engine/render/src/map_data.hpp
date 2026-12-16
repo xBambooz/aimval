@@ -79,6 +79,7 @@ struct Lighting {
 [[nodiscard]] assets::Texture prefilter_lightmap_charts(const assets::Texture& source,
                                                         const json& metadata, int atlas,
                                                         bool srgb);
+// DM_Low v2 resolves exact, unique node names before the legacy mesh lists and size filter.
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
                                       const json& pvs, bool remove_details = true,
                                       const json& detail_manifest = {},
