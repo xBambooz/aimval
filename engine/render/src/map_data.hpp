@@ -63,6 +63,7 @@ struct Light {
 
 struct Lighting {
     Light sun;
+    bool sun_static{};
     bool bake_sun_shadows{};
     Light sky;
     std::vector<Light> locals;
