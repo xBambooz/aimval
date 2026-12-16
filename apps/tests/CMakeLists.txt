@@ -215,6 +215,9 @@ aimval_calibration_test(aimval_calibration_wooting_tests calibration_wooting_tes
 aimval_calibration_test(aimval_calibration_history_tests calibration_history_tests.cpp)
 aimval_calibration_test(aimval_calibration_replay_tests calibration_replay_tests.cpp)
 aimval_calibration_test(aimval_calibration_optimizer_tests calibration_optimizer_tests.cpp)
+aimval_calibration_test(aimval_calibration_session_tests calibration_session_tests.cpp)
+aimval_calibration_test(aimval_calibration_ui_tests calibration_ui_tests.cpp)
+set_tests_properties(aimval_calibration_ui_tests PROPERTIES LABELS "calibration;ui")
 
 if(AIMVAL_HEADLESS)
     return()
