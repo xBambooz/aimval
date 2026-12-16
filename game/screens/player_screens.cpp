@@ -119,6 +119,7 @@ const char* document_name(Screen screen)
     case Screen::drills: return "ui/screens/lobby.rml";
     case Screen::settings: return "ui/screens/settings.rml";
     case Screen::collection: return "ui/screens/collection.rml";
+    case Screen::calibration: return "ui/screens/calibration_lab.rml";
     case Screen::agent_picker: return "ui/screens/agent_picker.rml";
     case Screen::creator: return "ui/screens/creator.rml";
     case Screen::pause: return "ui/screens/pause.rml";
@@ -1285,6 +1286,10 @@ void PlayerScreens::update_content()
         update_collection();
         return;
     }
+    if (screen_ == Screen::calibration) {
+        update_calibration();
+        return;
+    }
     if (screen_ == Screen::agent_picker) {
         update_agent_picker();
         return;
@@ -1548,6 +1553,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (screen == Screen::results && playlist_running_ && !playlist_paused_ &&
         action_ == MenuAction::none && !escape) update_playlist_results();
     if (screen == Screen::drills && std::exchange(update_duel_panel_, false)) update_duel_panel();
+    if (screen == Screen::calibration) {
+        update_calibration();
+    }
     if (error_ != menus_.error_) {
         error_ = menus_.error_;
         set_text(document_, "error", markup(error_));
@@ -1560,7 +1568,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             action_ = MenuAction::leave;
         } else if (screen == Screen::duel_summary) {
             menus_.close_duel_summary();
-        } else if (screen == Screen::collection) {
+        } else if (screen == Screen::collection || screen == Screen::calibration) {
             menus_.set_screen(Screen::drills);
         } else if (screen == Screen::creator || screen == Screen::online) {
             if (!menus_.connecting && !menus_.party_busy) menus_.set_screen(Screen::drills);
@@ -1980,6 +1988,9 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "collection") {
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::collection);
+    } else if (action == "calibration") {
+        menus_.return_to_ = screen_;
+        menus_.set_screen(Screen::calibration);
     } else if (action == "online") {
         menus_.error({});
         menus_.set_screen(Screen::online);
@@ -2118,7 +2129,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         action_ = MenuAction::start;
     } else if (action == "leave") {
         if (menus_.connecting || menus_.party_busy) return;
-        if (screen_ == Screen::settings || screen_ == Screen::collection) {
+        if (screen_ == Screen::settings || screen_ == Screen::collection || screen_ == Screen::calibration) {
             menus_.set_screen(Screen::drills);
         } else {
             action_ = MenuAction::leave;
@@ -2128,6 +2139,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (handle_settings_action(action, element)) {
         update_ = true;
     } else if (handle_collection_action(action, element)) {
+        update_ = true;
+    } else if (handle_calibration_action(action, element)) {
         update_ = true;
     } else if (handle_agent_action(action, element)) {
         update_ = true;
