@@ -273,6 +273,8 @@ private:
 
     Sprite ammo_icon_;
     Sprite player_arrow_;
+    Sprite minimap_char_container_;
+    Sprite minimap_dead_;
     Sprite bottom_outline_;
     Sprite bottom_separator_;
     Sprite charge_ornament_;

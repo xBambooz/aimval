@@ -253,18 +253,18 @@ constexpr char minimap_shader[] = R"(
         // where the map is transparent the world behind shows.
         const float inside = all(uv >= 0) && all(uv <= 1) ? 1.0 : 0.0;
         float4 out_col = float4(saturate(map_col.rgb * 1.3), map_col.a * .9 * inside);
-        // openVaim draws a 36 degree cone, 38 pixels long at 1080p.
+        // VALORANT vision cone: bright light-gray/white fan masked strictly to opaque map floor
+        // (never drawn onto empty/transparent space outside the map).
+        const float map_mask = saturate(map_col.a * inside);
         const float2 from_player = vertex.local - mode.yz;
         const float forward = dot(from_player, scale_uv.yz);
         const float side = from_player.x * scale_uv.z - from_player.y * scale_uv.y;
-        if (mode.w > 0.5 && length(from_player) < scale_uv.w && forward > 0.0 &&
-            abs(side) < forward * 0.3249197) {
-            // rgba(129, 237, 224, .16) over whatever is below, map or world.
-            const float cone_a = 0.16;
-            const float merged = out_col.a + cone_a * (1.0 - out_col.a);
-            out_col.rgb = (out_col.rgb * out_col.a +
-                           float3(0.506, 0.929, 0.878) * cone_a * (1.0 - out_col.a)) / merged;
-            out_col.a = merged;
+        const float dist = length(from_player);
+        if (mode.w > 0.5 && map_mask > 0.05 && dist < scale_uv.w && forward > 0.0 &&
+            abs(side) < forward * 0.55) {
+            const float edge_soft = smoothstep(scale_uv.w, scale_uv.w * 0.88, dist);
+            const float cone_a = 0.42 * edge_soft * smoothstep(0.05, 0.35, map_mask);
+            out_col.rgb = lerp(out_col.rgb, float3(0.94, 0.96, 0.98), cone_a);
         }
         out_col.a *= edge_aa;
         return out_col;
@@ -473,6 +473,8 @@ void IngameHud::load_sprites()
 {
     (void)load_sprite("ui/hud/ammo_icon.png", ammo_icon_);
     (void)load_sprite("ui/hud/minimap_player.png", player_arrow_);
+    (void)load_sprite("ui/hud/minimap_character_container.png", minimap_char_container_);
+    (void)load_sprite("ui/hud/minimap_dead.png", minimap_dead_);
     (void)load_sprite("ui/hud/frames/bottom_outline.png", bottom_outline_);
     (void)load_sprite("ui/hud/frames/bottom_separator.png", bottom_separator_);
     (void)load_sprite("ui/hud/frames/charge_ornament.png", charge_ornament_);
@@ -861,14 +863,15 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     if (!has_map_ || !map_srv_) {
         return;
     }
-    // VALORANT MinimapSize scales the whole widget; 1.1 is the 476 px circle at 1080p.
-    constexpr float minimap_canvas_scale = 476.f / 190.f;
-    const float mm_scale = scale * data.minimap_size / 1.1f;
+    // Measured from VALORANT 1440p (MinimapSize=1.2 -> 577px diameter, x=25, y=56 ->
+    // 360px diameter at MinimapSize=1.0 on 1080p, x=18, y=42).
+    constexpr float minimap_canvas_scale = 360.f / 190.f;
+    const float mm_scale = scale * data.minimap_size;
     const float hud_scale = mm_scale * minimap_canvas_scale;
-    const float backing_r = 238.f * mm_scale;
-    const float map_r = 234.f * mm_scale;
+    const float backing_r = 180.f * mm_scale;
+    const float map_r = 178.f * mm_scale;
     const float cx_px = 18.f * scale + backing_r;
-    const float cy_px = 10.f * scale + backing_r;
+    const float cy_px = 42.f * scale + backing_r;
     const bool fixed_layout = !data.minimap_centered;
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
@@ -900,10 +903,10 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
                           map_r * 2.f / w, map_r * 2.f / h};
         constants.player_uv = {fixed_layout ? .5f : u0, fixed_layout ? .5f : v0,
                                std::cos(rotation), std::sin(rotation)};
-        // openVaim cone length: 38 px centered, 36 px fixed, at the 190 px circle.
+        // Vision cone reach in normalized minimap radius.
         constants.scale_uv = {static_cast<float>(map_r / pixels_per_uv),
                               std::cos(facing_angle), std::sin(facing_angle),
-                              (fixed_layout ? 36.f : 38.f) / 93.f};
+                              fixed_layout ? 0.58f : 0.65f};
         constants.mode = {fixed_layout ? 1.f : 0.f, player_point.x / map_r, player_point.y / map_r,
                           data.minimap_cones ? 1.f : 0.f};
         std::memcpy(mapped.pData, &constants, sizeof(constants));
@@ -1264,13 +1267,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
 
     // Minimap markers: agent portraits for the local player and visible enemies.
     if (has_map_ && !data.blinded) {
-        constexpr float minimap_canvas_scale = 476.f / 190.f;
-        const float mm_scale = scale * data.minimap_size / 1.1f;
+        constexpr float minimap_canvas_scale = 360.f / 190.f;
+        const float mm_scale = scale * data.minimap_size;
         const float hud_scale = mm_scale * minimap_canvas_scale;
-        const float radius_px = 238.f * mm_scale;
+        const float radius_px = 180.f * mm_scale;
         const float mm_cx = 18.f * scale + radius_px;
-        const float mm_cy = 10.f * scale + radius_px;
-        dl->AddCircle({mm_cx, mm_cy}, 235.f * mm_scale, IM_COL32(255, 255, 255, 97), 96, scale);
+        const float mm_cy = 42.f * scale + radius_px;
+        dl->AddCircle({mm_cx, mm_cy}, 178.f * mm_scale, IM_COL32(255, 255, 255, 72), 96, scale);
         const auto highlight_rgb = [&]() -> std::array<int, 3> {
             if (data.enemy_highlight == 1) return {196, 112, 255};
             if (data.enemy_highlight == 2 || data.enemy_highlight == 3) return {255, 214, 0};
@@ -1290,28 +1293,55 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, hud_scale,
                 minimap_quarter_turns(data.map_id), clamp);
         };
+        // ShooterCharacterMinimapWidget: TX_Minimap_CharacterContainer (34x43, circle center at (17,26),
+        // directional caret tip at (17,0) pointing up) rotated to facing_angle behind the 1:1 agent portrait.
+        const auto draw_caret_container = [&](const ImVec2& pt, float radius, float angle, ImU32 tint) {
+            if (!minimap_char_container_.view) return false;
+            const float s = radius / 17.f;
+            const float theta = angle + std::numbers::pi_v<float> * .5f;
+            const float c = std::cos(theta), sn = std::sin(theta);
+            const auto rot = [&](float lx, float ly) -> ImVec2 {
+                return {pt.x + lx * c - ly * sn, pt.y + lx * sn + ly * c};
+            };
+            const auto image = static_cast<ImTextureID>(
+                reinterpret_cast<std::uintptr_t>(minimap_char_container_.view.Get()));
+            dl->AddImageQuad(image,
+                             rot(-17.f * s, -26.f * s), rot(17.f * s, -26.f * s),
+                             rot(17.f * s, 17.f * s), rot(-17.f * s, 17.f * s),
+                             {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, tint);
+            return true;
+        };
         const auto draw_portrait_marker = [&](const ImVec2& pt, float radius, const std::string& agent,
-                                              int color, ImU32 ring, ImU32 backing, int alpha) {
-            dl->AddCircleFilled(pt, radius + 1.5f * scale, backing, 24);
-            const auto* sprite = killfeed_portrait(agent.empty() ? "kayo" : agent, color);
+                                              int color, ImU32 ring, ImU32 backing, int alpha,
+                                              std::optional<float> caret_angle = std::nullopt) {
+            const bool drew_caret = caret_angle && draw_caret_container(pt, radius, *caret_angle, ring);
+            dl->AddCircleFilled(pt, drew_caret ? radius * .86f : radius + 1.5f * scale, backing, 24);
+            const auto* sprite = scoreboard_portrait(agent.empty() ? "kayo" : agent, color);
             if (sprite && sprite->view) {
                 const auto image = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
-                const float inner = radius * .82f;
+                const float inner = radius * .78f;
                 dl->AddImage(image, {pt.x - inner, pt.y - inner}, {pt.x + inner, pt.y + inner},
                              {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
             }
-            dl->AddCircle(pt, radius, ring, 24, 2.f * scale * std::max(1.f, mm_scale * .7f));
+            if (!drew_caret)
+                dl->AddCircle(pt, radius, ring, 24, 2.f * scale * std::max(1.f, mm_scale * .7f));
         };
-        // Self portrait at the local player position.
+        // Self portrait + directional caret (LocalPlayerIcon: #FFFFA4 in ShooterCharacterMinimapWidget).
         {
             const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
             const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
             const auto self_point = data.minimap_centered ? MinimapPoint{}
                 : project_minimap_fixed(u0, v0, hud_scale, minimap_quarter_turns(data.map_id), false,
                                         data.minimap_zoom, data.minimap_rotates, data.player_yaw);
+            const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
+                data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
+                data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates,
+                hud_scale, minimap_quarter_turns(data.map_id), false);
+            const float facing_angle = std::atan2(facing.y, facing.x);
             const ImVec2 self_at(mm_cx + self_point.x, mm_cy + self_point.y);
-            draw_portrait_marker(self_at, 12.5f * mm_scale, data.self_agent, data.self_color,
-                                 IM_COL32(246, 250, 252, 250), IM_COL32(12, 16, 22, 235), 255);
+            draw_portrait_marker(self_at, 11.5f * mm_scale, data.self_agent, data.self_color,
+                                 IM_COL32(255, 255, 164, 255), IM_COL32(15, 25, 35, 240), 255,
+                                 facing_angle);
         }
         for (const auto& p : data.pulses) {
             const auto point = project(p.x, p.z, false);
@@ -1329,8 +1359,16 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const auto alpha = static_cast<int>(std::clamp(220.f * fade, 0.f, 255.f));
                 const float r = 4.5f * osc * scale;
                 const float cross = 3.2f * osc * scale;
-                const ImU32 fill = p.enemy ? IM_COL32(255, 70, 85, alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
                 const ImU32 edge = p.enemy ? IM_COL32(255, 70, 85, alpha) : IM_COL32(86, 232, 184, alpha);
+                if (minimap_dead_.view) {
+                    const float hs = 8.f * osc * mm_scale;
+                    const auto image = static_cast<ImTextureID>(
+                        reinterpret_cast<std::uintptr_t>(minimap_dead_.view.Get()));
+                    dl->AddImage(image, {pt.x - hs, pt.y - hs}, {pt.x + hs, pt.y + hs},
+                                 {0.f, 0.f}, {1.f, 1.f}, edge);
+                    continue;
+                }
+                const ImU32 fill = p.enemy ? IM_COL32(255, 70, 85, alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
                 dl->AddCircleFilled(pt, r, fill, 16);
                 dl->AddCircle(pt, r, edge, 16, 1.4f * scale);
                 dl->AddLine({pt.x - cross, pt.y - cross}, {pt.x + cross, pt.y + cross},
