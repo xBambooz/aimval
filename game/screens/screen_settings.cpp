@@ -1038,12 +1038,15 @@ void PlayerScreens::update_settings()
         const int master_pct = int(std::lround(menus_.settings_.volume * 100.0f));
         const int sfx_pct = int(std::lround(menus_.ui_prefs_.sfx_volume * 100.0f));
         const int announcer_pct = int(std::lround(menus_.settings_.announcer_volume * 100.0f));
+        const int ambience_pct = int(std::lround(menus_.settings_.ambience_volume * 100.0f));
         body += num_row("vol-master", "Master volume",
                         std::format("{}%", master_pct), std::format("{}", master_pct), -10, 10);
         body += num_row("vol-sfx", "SFX volume",
                         std::format("{}%", sfx_pct), std::format("{}", sfx_pct), -10, 10);
         body += num_row("vol-announcer", "Announcer volume",
                         std::format("{}%", announcer_pct), std::format("{}", announcer_pct), -10, 10);
+        body += num_row("vol-ambience", "Map ambience",
+                        std::format("{}%", ambience_pct), std::format("{}", ambience_pct), -10, 10);
     } else if (active_tab == 5) {
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Interface language"));
         body += "<div class='lang-grid'>";
@@ -1184,6 +1187,9 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         } else if (field == "vol-announcer") {
             s.announcer_volume = std::clamp(
                 s.announcer_volume + float(delta) / 100.0f, 0.0f, 1.0f);
+        } else if (field == "vol-ambience") {
+            s.ambience_volume = std::clamp(
+                s.ambience_volume + float(delta) / 100.0f, 0.0f, 1.0f);
         } else if (field.starts_with("xh:")) {
             const auto key = field.substr(3);
             auto& target = (key == "sniperDotThickness" || key == "sniperDotOpacity")
@@ -1709,6 +1715,8 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
         return;
     } else if (field == "vol-announcer") {
         s.announcer_volume = std::clamp(float(val) / 100.0f, 0.0f, 1.0f);
+    } else if (field == "vol-ambience") {
+        s.ambience_volume = std::clamp(float(val) / 100.0f, 0.0f, 1.0f);
     } else if (field.starts_with("xh:")) {
         const auto key = field.substr(3);
         auto& target = (key == "sniperDotThickness" || key == "sniperDotOpacity")

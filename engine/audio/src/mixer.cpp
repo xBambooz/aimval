@@ -139,7 +139,7 @@ struct Voice {
 struct Mixer::State {
     ma_engine engine{};
     bool ready{};
-    float effects = 1, announcer = 1;
+    float effects = 1, announcer = 1, ambience_gain = 1;
     HrtfShared spatial;
     std::uint64_t serial{};
     std::array<Voice, 64> voices;
@@ -155,6 +155,7 @@ struct Mixer::State {
     float channel_gain(VoiceGroup group) const
     {
         if (group == VoiceGroup::announcer) return announcer;
+        if (group == VoiceGroup::ambience) return effects * ambience_gain;
         return effects * (group == VoiceGroup::local_player || group == VoiceGroup::action
                               ? .501187f : 1.f);
     }
@@ -350,10 +351,11 @@ void Mixer::volume(float gain)
     }
 }
 
-void Mixer::channel_gains(float effects, float announcer)
+void Mixer::channel_gains(float effects, float announcer, float ambience)
 {
     state_->effects = std::clamp(effects, 0.f, 1.f);
     state_->announcer = std::clamp(announcer, 0.f, 1.f);
+    state_->ambience_gain = std::clamp(ambience, 0.f, 1.f);
     const auto apply = [this](auto& pool) {
         for (auto& voice : pool) {
             if (voice.serial)
