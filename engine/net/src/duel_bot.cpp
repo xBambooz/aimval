@@ -434,6 +434,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         // Memory belongs to one duel round; a new scene starts with no contact.
         hint_.reset();
         lostSight_ = false;
+        turnReached_ = false;
         repeek_ = lastRepeek_ = BotRepeek::hold;
         repeeks_ = 0;
         coverSpot_ = contactSpot_ = repeekGoal_ = spawn_;
@@ -705,6 +706,16 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 move_toward(input, repeek_goal(self.position, now) - self.position, aim_.yaw);
             } else if (elapsed >= hold) {
                 sim::Vec3 goal = peekGoal_;
+                // A peek that needs a turn walks its turn point first, then the peek.
+                if (!turnReached_ && hint_ && hint_->ownPeekTurn) {
+                    const auto turn = *hint_->ownPeekTurn;
+                    if (std::hypot(turn.x - self.position.x, turn.z - self.position.z)
+                        <= profile_.waypointTolerance) {
+                        turnReached_ = true;
+                    } else {
+                        goal = sim::Vec3(turn.x, self.position.y, turn.z);
+                    }
+                }
                 // A jiggle only makes sense when the out step can clear the corner in its
                 // short window. Longer peeks are walked in one go.
                 const bool jigglePhase = jiggle_ && peekDistance_ <= 1.5

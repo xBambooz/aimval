@@ -637,6 +637,8 @@ public:
         hint.round = state_.round;
         hint.enemySpawn = (enemy.low + enemy.high) * 0.5;
         if (enemy.peek != sim::Vec3{}) hint.enemyPeek = enemy.peek;
+        const auto& own = scene_.sides[seat == attacker_ ? 0 : 1];
+        if (own.peekTurn != sim::Vec3{}) hint.ownPeekTurn = own.peekTurn;
         return hint;
     }
 

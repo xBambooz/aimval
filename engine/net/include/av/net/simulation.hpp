@@ -34,6 +34,8 @@ struct DuelBotHint {
     std::uint32_t round = 0;
     sim::Vec3 enemySpawn{};
     std::optional<sim::Vec3> enemyPeek;
+    // The bot's own peek turn point, walked before its peek when the peek needs a turn.
+    std::optional<sim::Vec3> ownPeekTurn;
 };
 
 class RoomSimulation {

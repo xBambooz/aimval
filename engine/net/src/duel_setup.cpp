@@ -7,9 +7,12 @@
 #include <cstdio>
 #include <cctype>
 #include <cmath>
+#include <deque>
 #include <numbers>
 #include <set>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace av::net {
 namespace {
@@ -619,11 +622,91 @@ void find_duel_peeks(std::span<DuelSetup> setups, const MovementMap& map,
         out = moved.center - lift;
         return true;
     };
+    // Walks a straight line the way the bot steers, sliding along walls, and reports whether
+    // it arrives. A step that barely moves toward the goal counts as blocked.
+    const auto walk_straight = [&](sim::Vec3 from, sim::Vec3 to) {
+        auto p = from;
+        for (int i = 0; i < 200; ++i) {
+            sim::Vec3 delta = to - p;
+            delta.y = 0;
+            const double length = glm::length(delta);
+            if (length <= 0.1) return true;
+            const double stride = std::min(length, capsule.radius);
+            const auto moved = map.collision.move(p + lift, delta * (stride / length), capsule,
+                                                  true);
+            const auto next = moved.center - lift;
+            if (!moved.grounded || map.collision.in_kill_volume(next)) return false;
+            sim::Vec3 rest = to - next;
+            rest.y = 0;
+            if (length - glm::length(rest) < stride * 0.5) return false;
+            p = next;
+        }
+        return false;
+    };
+    // Some peeks need a turn, for example around a corner. Flood the walkable floor on a grid
+    // and take the nearest cell with sight, then reduce its path to one straight turn.
+    const auto find_turned_peek = [&](sim::Vec3 start, sim::Vec3 target, sim::Vec3& turn,
+                                      sim::Vec3& peek) {
+        constexpr double radius = 25;
+        // A coarse grid keeps map load fast; the straight legs are rechecked in fine steps.
+        constexpr double cell = 1.0;
+        const int span = static_cast<int>(radius / cell);
+        const int width = 2 * span + 1;
+        std::vector<int> parent(static_cast<std::size_t>(width * width), -2);
+        std::vector<sim::Vec3> spot(parent.size());
+        const auto index = [&](int x, int z) { return (z + span) * width + (x + span); };
+        std::deque<std::pair<int, int>> open{{0, 0}};
+        parent[static_cast<std::size_t>(index(0, 0))] = -1;
+        spot[static_cast<std::size_t>(index(0, 0))] = start;
+        while (!open.empty()) {
+            const auto [x, z] = open.front();
+            open.pop_front();
+            const auto from = spot[static_cast<std::size_t>(index(x, z))];
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = x + dx;
+                    const int nz = z + dz;
+                    if ((dx == 0 && dz == 0) || std::abs(nx) > span || std::abs(nz) > span
+                        || nx * nx + nz * nz > span * span) {
+                        continue;
+                    }
+                    const auto n = static_cast<std::size_t>(index(nx, nz));
+                    if (parent[n] != -2) continue;
+                    sim::Vec3 next;
+                    if (!advance(from, sim::Vec3(dx * cell, 0, dz * cell), next)) continue;
+                    parent[n] = index(x, z);
+                    spot[n] = next;
+                    if (!duel_visible(map.projectiles, eye(next), target)) {
+                        open.emplace_back(nx, nz);
+                        continue;
+                    }
+                    std::vector<sim::Vec3> path;
+                    for (int at = static_cast<int>(n); at >= 0;
+                         at = parent[static_cast<std::size_t>(at)]) {
+                        path.push_back(spot[static_cast<std::size_t>(at)]);
+                    }
+                    std::ranges::reverse(path);
+                    // The farthest path point reachable in a straight line keeps the turn late.
+                    for (std::size_t k = path.size() - 1; k > 0; --k) {
+                        if (walk_straight(start, path[k]) && walk_straight(path[k], next)) {
+                            // A straight walk to the visible cell needs no turn.
+                            turn = k + 1 == path.size() ? sim::Vec3{} : path[k];
+                            peek = next;
+                            return true;
+                        }
+                    }
+                    // This cell needs more than one turn; keep looking for a simpler one.
+                }
+            }
+        }
+        return false;
+    };
     for (auto& setup : setups) {
         const std::array centers{setup.sides[0].peek, setup.sides[1].peek};
         for (std::size_t slot = 0; slot < centers.size(); ++slot) {
             const auto start = centers[slot];
             const auto target = eye(centers[1 - slot]);
+            setup.sides[slot].peekTurn = {};
             if (duel_visible(map.projectiles, eye(start), target)) continue;
             bool foundAny = false;
             for (const auto& stage : stages) {
@@ -667,6 +750,29 @@ void find_duel_peeks(std::span<DuelSetup> setups, const MovementMap& map,
                 setup.sides[slot].peek = p;
                 foundAny = true;
                 break;
+            }
+            if (!foundAny) {
+                sim::Vec3 turn;
+                sim::Vec3 peek;
+                if (find_turned_peek(start, target, turn, peek)) {
+                    // Step a little past the first visible point, along the second leg.
+                    auto heading = peek - turn;
+                    heading.y = 0;
+                    if (glm::length(heading) > 0) {
+                        const auto step = heading * (capsule.radius / glm::length(heading));
+                        for (int extra = 0; extra < marginSteps; ++extra) {
+                            sim::Vec3 next;
+                            if (!advance(peek, step, next)
+                                || !duel_visible(map.projectiles, eye(next), target)) {
+                                break;
+                            }
+                            peek = next;
+                        }
+                    }
+                    setup.sides[slot].peek = peek;
+                    setup.sides[slot].peekTurn = turn;
+                    foundAny = true;
+                }
             }
             // The bot reads a zero waypoint as no peek and holds the spawn angle.
             if (!foundAny) setup.sides[slot].peek = {};
