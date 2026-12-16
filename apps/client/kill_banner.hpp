@@ -28,11 +28,6 @@ public:
     void draw(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width, unsigned height,
               std::span<const DrillKillEvent> kills, double seconds, std::string_view skin);
 
-private:
-    struct Sprite {
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
-        unsigned width{}, height{};
-    };
     struct Config {
         std::array<float, 3> primary{1, 1, 1};
         bool frame_primary{true};
@@ -41,6 +36,13 @@ private:
         bool emblem_primary{false};
         std::string headshot{"default/headshot.png"};
         float pip_radius_fraction{.539f};
+    };
+    [[nodiscard]] Config config_for(std::string_view id) const;
+
+private:
+    struct Sprite {
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+        unsigned width{}, height{};
     };
     struct Family {
         std::string id;
@@ -67,7 +69,6 @@ private:
     };
 
     [[nodiscard]] unsigned family_for(std::string_view skin);
-    [[nodiscard]] Config config_for(std::string_view id) const;
     void load_config(const std::filesystem::path& root);
     void load(Family& family);
     bool add(const std::filesystem::path& file, Sprite& sprite);

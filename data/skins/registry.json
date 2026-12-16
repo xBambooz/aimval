@@ -219,6 +219,7 @@
       "name": "Blackthorn Vandal",
       "media": "blackthorn-vandal",
       "vfx": "data/skins/blackthorn-vandal.vfx.json",
+      "killBanner": "rose",
       "audio": {
         "fire": "fire",
         "fireVariants": 5,
