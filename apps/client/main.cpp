@@ -258,6 +258,10 @@ Options parse(int argc, wchar_t** argv)
                        value == L"playlists" || value == L"playlist-edit") {
                 result.menu_capture = Screen::drills;
                 result.rml_ui = true;
+            } else if (value == L"account-modal" || value == L"account-card" ||
+                       value == L"account-panel" || value == L"account-duels-signed-out") {
+                result.menu_capture = Screen::drills;
+                result.rml_ui = true;
             } else if (value == L"settings" || value == L"sens" || value == L"sensitivity" ||
                        value == L"crosshair" || value == L"keybinds" || value == L"video" ||
                        value == L"audio" || value == L"language" || value == L"import" ||
@@ -633,6 +637,10 @@ Options parse(int argc, wchar_t** argv)
          menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard")
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
+    if (menu_screen_name == L"account-modal") Menus::configure_account_capture("modal");
+    else if (menu_screen_name == L"account-card") Menus::configure_account_capture("card");
+    else if (menu_screen_name == L"account-panel") Menus::configure_account_capture("panel");
+    else if (menu_screen_name == L"account-duels-signed-out") Menus::configure_account_capture("duels-signed-out");
     Menus::configure_combat_report_fixture(result.menu_capture == Screen::combat_report);
     Menus::configure_duel_summary_fixture(result.menu_capture == Screen::duel_summary);
     return result;
