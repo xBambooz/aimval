@@ -178,22 +178,32 @@ RoomConnection connect_room(const std::filesystem::path& root, RoomRequest reque
                             std::wstring_view lobby_override)
 {
     if (!request.preview.is_null()) return connect_local_duel(root, std::move(request));
-    std::shared_ptr<av::net::MovementMap> terrain;
+    const auto connect_started = std::chrono::steady_clock::now();
+    const auto elapsed_ms = [](auto since) {
+        return std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - since).count();
+    };
     Lobby lobby(root, lobby_override);
     lobby.check_protocols();
+    const auto lobby_ready = std::chrono::steady_clock::now();
+    av::log(av::LogLevel::info, std::format("Connect: lobby health {:.0f} ms",
+                                             elapsed_ms(connect_started)));
     if (request.code.empty()) {
         if (!av::net::map_assets(request.map)) throw std::runtime_error("Unsupported room map");
-        terrain = load_online_terrain(root, request.map);
         nlohmann::json payload{{"map", request.map}, {"mode", request.mode}};
         if (!request.bot.empty()) payload["bot"] = request.bot;
         if (!request.weapon.empty()) payload["weapon"] = request.weapon;
         request.code = lobby.post(L"/rooms", payload).at("code").get<std::string>();
+        av::log(av::LogLevel::info, std::format("Connect: room create request {:.0f} ms",
+                                                 elapsed_ms(lobby_ready)));
     }
     if (request.code.size() != 6 || request.code.find_first_not_of(code_chars) != request.code.npos) {
         throw std::runtime_error("Invalid room code");
     }
     const auto join = lobby.post(L"/join",
                                  {{"code", request.code}, {"describe", true}, {"ticket", request.ticket}});
+    av::log(av::LogLevel::info, std::format("Connect: join request {:.0f} ms (total {:.0f} ms)",
+                                             elapsed_ms(lobby_ready), elapsed_ms(connect_started)));
     const auto map = join.value("map", request.map);
     const auto mode = join.value("mode", request.mode);
     const auto weapon = join.value("weapon", std::string("vandal"));
@@ -206,8 +216,8 @@ RoomConnection connect_room(const std::filesystem::path& root, RoomRequest reque
     if (!request.map.empty() && map != request.map) {
         throw std::runtime_error("Room map changed while loading");
     }
-    if (!terrain) terrain = load_online_terrain(root, map);
-    RoomConnection result{std::move(request.code), map, mode, weapon, {}, {}, std::move(terrain),
+    // Terrain and the visual map load in parallel once the map is known.
+    RoomConnection result{std::move(request.code), map, mode, weapon, {}, {}, {},
                           {}, std::move(request.ticket),
                           join.contains("bot") || !request.bot.empty()};
     if (const auto it = join.find("bot"); it != join.end() && it->is_string())
@@ -223,9 +233,13 @@ namespace {
 RoomConnection exchanged_room_token(const std::filesystem::path& root, RoomConnection connection,
                                     std::wstring_view lobby_override)
 {
+    const auto exchange_started = std::chrono::steady_clock::now();
     Lobby lobby(root, lobby_override);
     lobby.check_protocols();
     const auto join = lobby.post(L"/join", {{"code", connection.code}, {"ticket", connection.ticket}});
+    const auto exchange_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - exchange_started).count();
+    av::log(av::LogLevel::info, std::format("Connect: token exchange {:.0f} ms", exchange_ms));
     if (join.value("mode", connection.mode) != connection.mode ||
         join.value("weapon", connection.weapon) != connection.weapon ||
         join.value("map", connection.map) != connection.map) {
@@ -238,7 +252,11 @@ RoomConnection exchanged_room_token(const std::filesystem::path& root, RoomConne
         throw std::runtime_error("Invalid lobby game endpoint");
     }
     connection.token = parse_token(join.at("token").get<std::string>());
+    const auto resolve_started = std::chrono::steady_clock::now();
     connection.server = av::net::UdpSocket::resolve(address.c_str(), static_cast<std::uint16_t>(port));
+    av::log(av::LogLevel::info, std::format("Connect: endpoint resolve {:.0f} ms ({})",
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - resolve_started).count(),
+        address));
     connection.lobby = std::wstring(lobby_override);
     return connection;
 }
@@ -1733,10 +1751,12 @@ SessionPresentation OnlineSession::presentation(
         }
         out.hud.killfeed = killfeed::rows(entries, seconds());
     }
-    out.damage_angle = shot_effects_.damage_angle(camera, seconds());
+    out.damage_indicator = shot_effects_.damage_indicator(camera, seconds());
     auto& h = out.hud;
     const auto& kit = ability_view();
     h.agent = kit.agent;
+    h.self_agent = h.agent != av::sim::AgentId::none ? av::sim::agent_name(h.agent) : "kayo";
+    h.enemy_agent = agent(true) != av::sim::AgentId::none ? av::sim::agent_name(agent(true)) : "kayo";
     h.abilities_enabled = kit.enabled;
     if (kit.enabled) {
         using enum av::sim::AgentId;
