@@ -30,6 +30,8 @@ struct Inputs {
     // Upstream object-level bake (gzipped). build() folds its object to baked batch lists
     // into <map>.pvs.json so the renderer can map its own batches onto the baked bits.
     std::optional<assets::SourceFile> pvs_objects;
+    // Map packs bake an offline AO atlas into the pack from the map render geometry.
+    bool map_ao{};
 
     [[nodiscard]] std::uint64_t key() const;
     [[nodiscard]] assets::Pack build(std::uint64_t source_key) const;
