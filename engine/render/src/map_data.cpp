@@ -193,14 +193,185 @@ std::string batch_key(const std::string& name, const std::string& material,
            std::to_string(instances) + '|' + std::to_string(triangles);
 }
 
-void append_geometry(Geometry& output, Batch& batch, const Instance& instance)
+std::string base_detail_key(const std::string& name)
+{
+    auto text = lower(name);
+    if (const auto hash = text.find('#'); hash != std::string::npos) {
+        text.resize(hash);
+    }
+    if (const auto dup = text.find("__"); dup != std::string::npos) {
+        text.resize(dup);
+    }
+    return text;
+}
+
+struct DetailFilter {
+    bool active{};
+    std::unordered_set<std::string> keep;
+    std::unordered_set<std::string> drop;
+};
+
+DetailFilter parse_detail_filter(const json& manifest)
+{
+    DetailFilter filter;
+    if (!manifest.is_object() || manifest.value("mode", "") != "dm_low") {
+        return filter;
+    }
+    filter.active = true;
+    auto read_list = [](const json& obj, const char* key, std::unordered_set<std::string>& out) {
+        if (!obj.contains(key) || !obj.at(key).is_array()) {
+            return;
+        }
+        for (const auto& entry : obj.at(key)) {
+            if (entry.is_string()) {
+                out.insert(base_detail_key(entry.get<std::string>()));
+            }
+        }
+    };
+    read_list(manifest, "keep", filter.keep);
+    read_list(manifest, "drop", filter.drop);
+    return filter;
+}
+
+struct VColorEntry {
+    struct Point {
+        Float3 pos;
+        Float4 color;
+    };
+    struct CellKey {
+        int x, y, z;
+        bool operator==(const CellKey&) const = default;
+    };
+    struct CellHash {
+        std::size_t operator()(const CellKey& k) const noexcept
+        {
+            return (static_cast<std::size_t>(k.x) * 73856093u) ^
+                   (static_cast<std::size_t>(k.y) * 19349663u) ^
+                   (static_cast<std::size_t>(k.z) * 83492791u);
+        }
+    };
+    bool by_points{};
+    float cell_size{0.05f};
+    float tol2{0.0025f};
+    std::vector<Float4> array;
+    std::vector<Point> points;
+    std::unordered_map<CellKey, std::vector<std::size_t>, CellHash> grid;
+
+    CellKey cell_of(const Float3& p) const
+    {
+        return {static_cast<int>(std::floor(p[0] / cell_size)),
+                static_cast<int>(std::floor(p[1] / cell_size)),
+                static_cast<int>(std::floor(p[2] / cell_size))};
+    }
+
+    bool lookup_point(const Float3& p, Float4& out) const
+    {
+        const auto c = cell_of(p);
+        float best_d2 = tol2;
+        bool found = false;
+        for (int dx = -1; dx <= 1; ++dx) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dz = -1; dz <= 1; ++dz) {
+                    const auto it = grid.find({c.x + dx, c.y + dy, c.z + dz});
+                    if (it == grid.end()) {
+                        continue;
+                    }
+                    for (const auto idx : it->second) {
+                        const auto& pt = points[idx];
+                        const float d0 = p[0] - pt.pos[0];
+                        const float d1 = p[1] - pt.pos[1];
+                        const float d2 = p[2] - pt.pos[2];
+                        const float dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+                        if (dist2 <= best_d2) {
+                            best_d2 = dist2;
+                            out = pt.color;
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+        return found;
+    }
+};
+
+struct InstanceVColors {
+    std::unordered_map<std::string, VColorEntry> by_name;
+
+    const VColorEntry* find(const std::string& name) const
+    {
+        if (by_name.empty()) {
+            return nullptr;
+        }
+        if (const auto it = by_name.find(name); it != by_name.end()) {
+            return &it->second;
+        }
+        if (const auto it = by_name.find(base_detail_key(name)); it != by_name.end()) {
+            return &it->second;
+        }
+        return nullptr;
+    }
+};
+
+InstanceVColors parse_instance_vcolors(const json& data)
+{
+    InstanceVColors table;
+    if (!data.is_object() || !data.contains("instances") || !data.at("instances").is_object()) {
+        return table;
+    }
+    const float tol = std::clamp(data.value("tolerance", 0.05f), 0.005f, 1.0f);
+    for (const auto& [name, spec] : data.at("instances").items()) {
+        if (!spec.is_object()) {
+            continue;
+        }
+        VColorEntry entry;
+        entry.cell_size = tol;
+        entry.tol2 = tol * tol;
+        const auto mode = spec.value("mode", std::string{"world_points"});
+        if (mode == "vertex_array" && spec.contains("colors") && spec.at("colors").is_array()) {
+            entry.by_points = false;
+            for (const auto& c : spec.at("colors")) {
+                if (c.is_array() && c.size() >= 4) {
+                    entry.array.push_back({c[0].get<float>(), c[1].get<float>(),
+                                           c[2].get<float>(), c[3].get<float>()});
+                }
+            }
+            if (!entry.array.empty()) {
+                table.by_name.emplace(name, std::move(entry));
+            }
+        } else if (mode == "world_points" && spec.contains("points") &&
+                   spec.at("points").is_array()) {
+            entry.by_points = true;
+            for (const auto& pt : spec.at("points")) {
+                if (pt.is_array() && pt.size() >= 7) {
+                    const VColorEntry::Point item{
+                        {pt[0].get<float>(), pt[1].get<float>(), pt[2].get<float>()},
+                        {pt[3].get<float>(), pt[4].get<float>(),
+                         pt[5].get<float>(), pt[6].get<float>()}};
+                    const auto idx = entry.points.size();
+                    entry.points.push_back(item);
+                    entry.grid[entry.cell_of(item.pos)].push_back(idx);
+                }
+            }
+            if (!entry.points.empty()) {
+                table.by_name.emplace(name, std::move(entry));
+            }
+        }
+    }
+    return table;
+}
+
+void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
+                     const InstanceVColors& vcolors)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
     const auto normals = XMMatrixTranspose(XMMatrixInverse(nullptr, matrix));
     const bool mirrored = instance.determinant < 0;
     const auto base = static_cast<unsigned>(output.vertices.size());
-    for (auto vertex : primitive.vertices) {
+    const auto* color_override = vcolors.find(instance.name);
+    for (std::size_t vi = 0; vi < primitive.vertices.size(); ++vi) {
+        auto vertex = primitive.vertices[vi];
         transform_vector(vertex.position, [&](FXMVECTOR value) {
             return XMVector3TransformCoord(value, matrix);
         });
@@ -212,6 +383,17 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance)
         });
         if (mirrored) {
             vertex.tangent[3] = -vertex.tangent[3];
+        }
+        if (color_override) {
+            if (!color_override->by_points &&
+                color_override->array.size() == primitive.vertices.size()) {
+                vertex.color = color_override->array[vi];
+            } else if (color_override->by_points) {
+                Float4 matched{};
+                if (color_override->lookup_point(vertex.position, matched)) {
+                    vertex.color = matched;
+                }
+            }
         }
         const auto& lm = instance.lightmap;
         output.vertices.push_back({vertex, {vertex.uv1[0] * lm.scale[0] + lm.offset[0],
@@ -588,8 +770,11 @@ void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned,
 }
 
 Geometry build_geometry(const assets::Scene& scene, const json& metadata, const json& pvs,
-                        bool remove_details)
+                        bool remove_details, const json& detail_manifest,
+                        const json& instance_vcolors)
 {
+    const auto detail_filter = parse_detail_filter(detail_manifest);
+    const auto vcolors = parse_instance_vcolors(instance_vcolors);
     // openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), uF and pU.
     using SourceKey = std::tuple<unsigned, unsigned, int, bool>;
     std::vector<std::pair<SourceKey, Instance>> instances;
@@ -625,10 +810,17 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                 })) {
                 continue;
             }
-            if (remove_details && !(mesh.primitives.size() == 1 && children[id]) &&
-                disposable_name(detail_name(scene, mesh, id, mesh.primitives.size() > 1)) &&
-                world_sphere_radius(primitive, matrix) <= 2.5f) {
-                continue;
+            if (remove_details && !(mesh.primitives.size() == 1 && children[id])) {
+                const auto dname = detail_name(scene, mesh, id, mesh.primitives.size() > 1);
+                const auto dkey = base_detail_key(dname);
+                if (detail_filter.active && detail_filter.drop.contains(dkey)) {
+                    continue;
+                }
+                const bool explicit_keep = detail_filter.active && detail_filter.keep.contains(dkey);
+                if (!explicit_keep && disposable_name(dname) &&
+                    world_sphere_radius(primitive, matrix) <= 2.5f) {
+                    continue;
+                }
             }
             instances.emplace_back(SourceKey{node.mesh, i, lm.atlas, determinant < 0},
                                    Instance{&primitive, matrix, lm, batch_name(scene, id),
@@ -829,7 +1021,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                 (id < scene.materials.size() ? scene.materials[id].name : std::string{"none"});
         }
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance);
+            append_geometry(result, batch, *instance, vcolors);
         }
         result.batches.push_back(std::move(batch));
     }

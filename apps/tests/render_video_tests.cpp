@@ -1520,3 +1520,71 @@ TEST_CASE("Phase 04 and 06 shader library compiles production and candidate entr
     CHECK(static_cast<bool>(viewmodel_lib.get("ps_low_candidate", "ps_5_0")));
     CHECK(static_cast<bool>(map_lib.get("map_ps", "ps_5_0")));
 }
+
+TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance vertex colors")
+{
+    using namespace av::map_detail;
+    av::assets::Scene scene;
+    scene.materials.push_back({"Stone_M1_RoughStoneTilesGrassBlend_MI"});
+
+    auto add_quad = [&](const std::string& name, float x0) {
+        av::assets::Primitive prim;
+        prim.material = 0;
+        prim.indices = {0, 1, 2};
+        prim.vertices = {
+            {{x0, 0.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 0.f, 0.f, 1.f}, {0.f, 0.f}},
+            {{x0 + 1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 0.f, 0.f, 1.f}, {1.f, 0.f}},
+            {{x0, 0.f, 1.f}, {0.f, 1.f, 0.f}, {1.f, 0.f, 0.f, 1.f}, {0.f, 1.f}},
+        };
+        const auto mesh_idx = static_cast<std::uint32_t>(scene.meshes.size());
+        const auto node_idx = static_cast<std::uint32_t>(scene.nodes.size());
+        scene.meshes.push_back({name, {std::move(prim)}});
+        constexpr std::array<float, 16> id{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        scene.nodes.push_back({name, mesh_idx, av::assets::no_index, id, id, {}});
+        scene.roots.push_back(node_idx);
+    };
+
+    add_quad("Papers_1_Ground#1", 0.f);
+    add_quad("Plant_0_GroundLeavesA#2", 5.f);
+    add_quad("Floor_Garden#3", 10.f);
+
+    // Without detail manifest, both small disposable props are stripped (only Floor_Garden remains).
+    const auto default_geom = build_geometry(scene, nullptr, nullptr, true);
+    CHECK(default_geom.vertices.size() == 3);
+
+    // With DM_Low manifest keeping Papers_1_Ground and dropping Plant_0_GroundLeavesA,
+    // Papers_1_Ground + Floor_Garden survive (6 vertices).
+    const json detail = {
+        {"version", 1},
+        {"mode", "dm_low"},
+        {"keep", {"Papers_1_Ground"}},
+        {"drop", {"Plant_0_GroundLeavesA"}},
+    };
+    const json vcolors = {
+        {"version", 1},
+        {"space", "studio-m"},
+        {"tolerance", 0.05f},
+        {"instances", {
+            {"Floor_Garden#3", {
+                {"mode", "world_points"},
+                {"points", {
+                    {10.01f, 0.f, 0.f, 0.1f, 0.2f, 0.3f, 1.f},
+                    {11.0f, 0.f, 0.f, 0.4f, 0.5f, 0.6f, 1.f},
+                }},
+            }},
+        }},
+    };
+    const auto filtered = build_geometry(scene, nullptr, nullptr, true, detail, vcolors);
+    CHECK(filtered.vertices.size() == 6);
+    bool found_painted = false;
+    for (const auto& v : filtered.vertices) {
+        if (std::abs(v.surface.position[0] - 10.f) < 0.01f &&
+            std::abs(v.surface.position[2]) < 0.01f) {
+            CHECK(v.surface.color[0] == doctest::Approx(0.1f));
+            CHECK(v.surface.color[1] == doctest::Approx(0.2f));
+            CHECK(v.surface.color[2] == doctest::Approx(0.3f));
+            found_painted = true;
+        }
+    }
+    CHECK(found_painted);
+}

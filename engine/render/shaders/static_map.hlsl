@@ -45,6 +45,8 @@ cbuffer Material : register(b1) {
     Mapping maps[5];
     float4 scroll[4];
     float4 emissionParams;
+    float4 layerTint;
+    float4 layerParams;
 };
 
 Texture2D albedo : register(t0);
@@ -280,7 +282,8 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 environment = skyLight.rgb * (reflection.y >= 0 ? sky : ground) +
                          sunColor.rgb * (.10 * sun);
     float bounce = clamp(dot(light / pi, luminance), .18, 1);
-    return rgb + environment * bounce * ao * env_brdf_approx(f0, roughness, ndv);
+    float specBounce = (flags.x & 256) ? lerp(bounce, max(bounce, .42), metallic) : bounce;
+    return rgb + environment * specBounce * ao * env_brdf_approx(f0, roughness, ndv);
 }
 
 float arena_shadow(uint index, float3 world, float3 normal) {
@@ -418,18 +421,36 @@ float4 shade(Pixel input, bool front, bool masked) {
             ? surface_normal(input, geometric, uv, bump, maps[1].scaleOffset.xy, maps[1].rotationUv.xyz)
             : mapped_normal(input, geometric, uv, bump);
     }
+    float debugBlend = 0;
     if (flags.x & 64) {
-        float2 uv = input.uv * 4;
-        float blend = saturate(1 - input.color.r);
-        color.rgb = lerp(color.rgb, flat
+        float2 uv = input.uv * layerTint.w;
+        float ch = layerParams.x < 0.5 ? input.color.r :
+                   layerParams.x < 1.5 ? input.color.g :
+                   layerParams.x < 2.5 ? input.color.b : input.color.a;
+        float blend = saturate(layerParams.y > 0.5 ? (1 - ch) : ch);
+        debugBlend = blend;
+        float3 layerRgb = (flat
             ? layerColor.SampleLevel(linearWrap, uv, 16).rgb
-            : layerColor.Sample(linearWrap, uv).rgb, blend);
-        float3 bump = layerNormal.Sample(linearWrap, uv).xyz * 2 - 1;
-        bump.xy *= surface.z * .25;
-        float3 layer = valorant
-            ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))
-            : mapped_normal(input, geometric, uv, bump);
-        normal = normalize(lerp(normal, layer, blend));
+            : layerColor.Sample(linearWrap, uv).rgb) * layerTint.rgb;
+        color.rgb = lerp(color.rgb, layerRgb, blend);
+        if (layerParams.z > 0.5) {
+            float3 bump = layerNormal.Sample(linearWrap, uv).xyz * 2 - 1;
+            if (flags.x & 128) {
+                bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));
+            }
+            bump.xy *= surface.z * .25;
+            float3 layer = valorant
+                ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))
+                : mapped_normal(input, geometric, uv, bump);
+            normal = normalize(lerp(normal, layer, blend));
+        }
+    }
+    if (layerParams.w > 0.5) {
+        if (layerParams.w < 1.5) return float4(color.rgb, color.a);
+        if (layerParams.w < 2.5) return float4(debugBlend.xxx, 1);
+        float3 dbgLight = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric)
+                                         : skyLight.rgb * (.5 + .5 * normal.y);
+        return float4(dbgLight / pi, 1);
     }
     float ao = (flags.x & 8)
         ? lerp(1, occlusion.Sample(occlusionSampler, uv_for(input, 3)).r, surface.w) : 1;

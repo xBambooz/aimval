@@ -351,6 +351,8 @@ struct MaterialConstants {
     std::array<Slot, 5> slots{};
     std::array<Float4, 4> scroll{};
     Float4 emission_params{1};
+    Float4 layer_tint{1, 1, 1, 4};
+    Float4 layer_params{0, 1, 0, 0};
 };
 
 struct MaterialDraw {
@@ -968,7 +970,10 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     const auto pack = assets::read_pack(path);
     const auto lightmap = map_json(pack, id + ".lightmaps.json");
     const auto pvs_data = map_json(pack, id + ".pvs.json");
-    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data);
+    const auto detail_data = map_json(pack, id + ".detail.json");
+    const auto vcolors_data = map_json(pack, id + ".vcolors.json");
+    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
+                                         detail_data, vcolors_data);
     if (geometry.indices.empty()) {
         throw std::runtime_error("Map has no triangle geometry");
     }
@@ -1440,13 +1445,67 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
             }
         }
     }
-    if (terrain && (src.name.find("GrassBlend") != std::string::npos ||
-                    src.name.find("DirtGrass") != std::string::npos)) {
+    if (extras.is_object() && extras.contains("aimvalBlend") &&
+        extras.at("aimvalBlend").is_object()) {
+        const auto& blend = extras.at("aimvalBlend");
+        const auto color_idx = blend.value("layerColor", assets::no_index);
+        if (color_idx < textures.size()) {
+            data.flags[0] |= 64;
+            const auto& layer_tex = textures.at(color_idx);
+            draw.views[7] = layer_tex.legacy.Get();
+            draw.valorant_views[7] = layer_tex.enhanced();
+            Float4 tint{1, 1, 1, blend.value("layerScale", 1.0f)};
+            if (blend.contains("layerTint") && blend.at("layerTint").is_array() &&
+                blend.at("layerTint").size() >= 3) {
+                tint[0] = blend.at("layerTint")[0].get<float>();
+                tint[1] = blend.at("layerTint")[1].get<float>();
+                tint[2] = blend.at("layerTint")[2].get<float>();
+            }
+            data.layer_tint = tint;
+            float has_normal = 0.0f;
+            const auto normal_idx = blend.value("layerNormal", assets::no_index);
+            if (normal_idx < textures.size()) {
+                const auto& norm_tex = textures.at(normal_idx);
+                draw.views[8] = norm_tex.legacy.Get();
+                draw.valorant_views[8] = norm_tex.enhanced();
+                has_normal = 1.0f;
+                if (texture_formats.at(normal_idx) == assets::TextureFormat::bc5) {
+                    data.flags[0] |= 128;
+                }
+            }
+            data.layer_params = {
+                static_cast<float>(blend.value("channel", 0)),
+                blend.value("invert", true) ? 1.0f : 0.0f,
+                has_normal,
+                0.0f,
+            };
+        }
+    } else if (terrain && (src.name.find("GrassBlend") != std::string::npos ||
+                           src.name.find("DirtGrass") != std::string::npos)) {
         data.flags[0] |= 64;
+        data.layer_tint = {1, 1, 1, 4.0f};
+        data.layer_params = {0.0f, 1.0f, 1.0f, 0.0f};
         draw.views[7] = layers[0].legacy.Get();
         draw.views[8] = layers[1].legacy.Get();
         draw.valorant_views[7] = layers[0].enhanced();
         draw.valorant_views[8] = layers[1].enhanced();
+    }
+    if (extras.is_object() && extras.value("aimvalVista", false)) {
+        draw.cast_shadow = false;
+    }
+    if (const char* dbg = std::getenv("AIMVAL_MAP_DEBUG_VIEW"); dbg && *dbg) {
+        const std::string_view mode(dbg);
+        if (mode == "albedo") {
+            data.layer_params[3] = 1.0f;
+        } else if (mode == "layer_mask") {
+            data.layer_params[3] = 2.0f;
+        } else if (mode == "baked_diffuse") {
+            data.layer_params[3] = 3.0f;
+        }
+    }
+    if (const char* spec_floor = std::getenv("AIMVAL_METALLIC_SPEC_FLOOR");
+        spec_floor && std::string_view(spec_floor) == "1") {
+        data.flags[0] |= 256;
     }
 
     // openVaim app/site/next/js/BiMsX6Xn.js:4213,4221 (f74986c), aimTransmit, eU, nU.
@@ -1601,9 +1660,24 @@ void StaticMap::Impl::create_shadow()
     shadow_frame = make_buffer(device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(FrameConstants));
     shadow_constants = make_buffer(device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(ShadowConstants));
 
-    BoundingBox bounds = batches.front().box;
+    BoundingBox bounds{};
+    bool has_bounds = false;
     for (const auto& batch : batches) {
-        BoundingBox::CreateMerged(bounds, bounds, batch.box);
+        if (batch.label.starts_with("AimValVista_")) {
+            continue;
+        }
+        if (!has_bounds) {
+            bounds = batch.box;
+            has_bounds = true;
+        } else {
+            BoundingBox::CreateMerged(bounds, bounds, batch.box);
+        }
+    }
+    if (!has_bounds) {
+        bounds = batches.front().box;
+        for (const auto& batch : batches) {
+            BoundingBox::CreateMerged(bounds, bounds, batch.box);
+        }
     }
     map_bounds = bounds;
     if (fastreflex) {
@@ -2117,7 +2191,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto view = camera_view_matrix(camera);
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
-    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, 200);
+    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, 2500);
     BoundingFrustum local_frustum;
     BoundingFrustum frustum;
     BoundingFrustum::CreateFromMatrix(local_frustum, projection, true);
