@@ -151,7 +151,8 @@ TEST_CASE("registry skin import plan tracks sources and Collection unlocks once 
             vandal->skins, [](const aimval::SkinItem& s) { return s.id == "test-skin-blue"; }));
     }
 
-    std::ofstream(assets_dir / "aim-viewmodel" / "test-skin-standard.json") << R"({"id":"test-skin-standard"})";
+    std::ofstream(assets_dir / "aim-viewmodel" / "test-skin-standard.json")
+        << R"({"id":"test-skin-standard","attach":{"bone":"MasterWeapon"}})";
     std::ofstream(assets_dir / "aim-viewmodel" / "test-skin-standard.bin", std::ios::binary) << "stub";
 
     const auto staged_plan = av::import::plan_registry_skins(root, packs_dir);
@@ -160,7 +161,11 @@ TEST_CASE("registry skin import plan tracks sources and Collection unlocks once 
     CHECK(staged_plan.missing_source_variants == 1);
 
     const av::import::Sources sources(root);
+    fs::create_directories(data_dir / "render");
+    std::ofstream(data_dir / "render" / "viewmodel-attach.json")
+        << R"({"replaces":"MasterWeapon","bone":"R_WeaponMaster"})";
     const auto inputs = sources.viewmodel("test-skin-standard");
+    CHECK(inputs.generated.empty());
     const auto pack_path = packs_dir / "viewmodels" / "test-skin-standard.pack";
     av::assets::write_pack(pack_path, inputs.build(inputs.key()));
 
