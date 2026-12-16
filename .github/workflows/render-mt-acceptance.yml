@@ -1,0 +1,20 @@
+name: Render MT portable acceptance
+on:
+  pull_request:
+    branches: [proper-multithreaded-rendering]
+    paths:
+      - 'tools/render_mt/**'
+      - '.github/workflows/render-mt-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tools/render_mt -p 'test_render_acceptance*.py' -v
