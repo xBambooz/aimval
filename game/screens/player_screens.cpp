@@ -1842,6 +1842,9 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
                 // reject the just-populated playlist as nonempty.
             } else if (screen_ == Screen::servers && target->GetId() == "directory-code") {
                 directory_action("dir-join");
+            } else if (screen_ == Screen::drills && target->GetId() == "profile-name-input") {
+                menus_.account_action("account-save-name",
+                    static_cast<Rml::ElementFormControl*>(target)->GetValue());
             } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
                 menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {

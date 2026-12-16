@@ -1556,9 +1556,51 @@ void Menus::account_refresh_profile()
         account_request({{"op", "me"}});
 }
 
+void Menus::account_choose_avatar()
+{
+    if (!account_profile_.signed_in) return;
+    wchar_t path[4096]{};
+    OPENFILENAMEW dialog{sizeof(dialog)};
+    dialog.hwndOwner = static_cast<HWND>(window_);
+    dialog.lpstrFilter = L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0All files\0*.*\0";
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = static_cast<DWORD>(std::size(path));
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    dialog.lpstrTitle = L"Choose a profile picture";
+    if (!GetOpenFileNameW(&dialog)) return;
+    const auto destination = account_directory() / L"avatar.png";
+    if (!crop_square_avatar_png(std::filesystem::path(path), destination)) {
+        account_status_ = "Could not read that image.";
+        return;
+    }
+    account_profile_.avatar_file = "avatar.png";
+    account_profile_.first_launch_seen = true;
+    account_status_.clear();
+    persist_account_profile();
+}
+
+void Menus::account_reset_avatar()
+{
+    account_profile_.avatar_file.clear();
+    account_status_.clear();
+    persist_account_profile();
+}
+
 void Menus::account_action(std::string_view action, const std::string& value)
 {
-    (void)value;
+    if (action == "profile-open") {
+        if (!account_profile_.signed_in) {
+            if (!account_.signing_in()) account_request({{"op", "login"}});
+            return;
+        }
+        account_panel_open_ = !account_panel_open_;
+        account_status_.clear();
+        return;
+    }
+    if (action == "profile-close") {
+        account_panel_open_ = false;
+        return;
+    }
     if (action == "account-later") {
         account_profile_.first_launch_seen = true;
         persist_account_profile();
@@ -1583,6 +1625,30 @@ void Menus::account_action(std::string_view action, const std::string& value)
         account_panel_open_ = false;
         account_status_ = "Signed out.";
         persist_account_profile();
+        return;
+    }
+    if (action == "account-save-name") {
+        const auto next = account_trim(value);
+        if (next.empty()) {
+            account_profile_.display_name_override.clear();
+        } else if (!valid_account_display_name(next)) {
+            account_status_ = "Enter 1 to 24 characters.";
+            return;
+        } else {
+            account_profile_.display_name_override = next;
+        }
+        account_profile_.first_launch_seen = true;
+        account_status_.clear();
+        persist_account_profile();
+        if (account_profile_.signed_in) duel_name = account_profile_.effective_name();
+        return;
+    }
+    if (action == "account-change-avatar") {
+        account_choose_avatar();
+        return;
+    }
+    if (action == "account-reset-avatar") {
+        account_reset_avatar();
         return;
     }
 }
