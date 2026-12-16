@@ -1383,8 +1383,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const auto alpha = static_cast<int>(std::clamp(220.f * fade, 0.f, 255.f));
                 const float r = 4.5f * osc * scale;
                 const float cross = 3.2f * osc * scale;
-                const ImU32 fill = p.enemy ? IM_COL32(255, 70, 85, alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
-                const ImU32 edge = p.enemy ? IM_COL32(255, 70, 85, alpha) : IM_COL32(86, 232, 184, alpha);
+                const ImU32 fill = p.enemy ? highlight_u32(alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
+                const ImU32 edge = p.enemy ? highlight_u32(alpha) : IM_COL32(86, 232, 184, alpha);
                 dl->AddCircleFilled(pt, r, fill, 16);
                 dl->AddCircle(pt, r, edge, 16, 1.4f * scale);
                 dl->AddLine({pt.x - cross, pt.y - cross}, {pt.x + cross, pt.y + cross},
