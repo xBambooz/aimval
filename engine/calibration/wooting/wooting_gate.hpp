@@ -19,7 +19,7 @@ struct VerifiedConfig {
 };
 // This is a release gate, not a list of recognized USB devices. Empty until
 // native capture, full profile preservation and durable recovery are proven.
-inline constexpr std::array<VerifiedConfig,0> verified_config{};
+inline const std::array<VerifiedConfig,0> verified_config{};
 inline bool configuration_allowed(const ExactIdentity& id) {
     if (id.model == Model::unknown || !id.vid || !id.pid ||
         id.firmware.empty() || id.transport.empty()) return false;
