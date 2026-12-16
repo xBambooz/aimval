@@ -1738,6 +1738,7 @@ ScoreboardHud DrillSession::scoreboard_hud(
     in.agent_color = agent_color;
     const auto& wid = active_weapon();
     in.weapon = wid.empty() ? std::string("-") : combat_display_name(wid);
+    if (const auto armor = round_.armor()) in.armor = static_cast<int>(std::ceil(*armor));
     in.drill_name = !drill_name.empty() ? std::string(drill_name)
         : !df.item.name.empty() ? df.item.name
         : !df.source.empty() ? df.source
