@@ -11,6 +11,7 @@
 #include "av/core/melee_motion.hpp"
 #include "av/core/skin_family.hpp"
 #include "av/core/sight.hpp"
+#include "av/sim/movement.hpp"
 
 #include <d3d11.h>
 #include <doctest/doctest.h>
@@ -452,6 +453,94 @@ TEST_CASE("landing while tagged adds the larger roll scaled by the landing curve
     both.on_land_tagged(2.0f, 0.25f);
     both.advance(0.05f);
     CHECK(both.sample().pitch_rad == doctest::Approx((4.5f - 3.0f * (0.4f - 0.05f) / 0.375f) * deg));
+}
+
+TEST_CASE("tagged landing shake plays once per active hit tag across bhop landings")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    REQUIRE(av::sim::tag_scale(player) < 1.0);
+
+    int started = 0;
+    for (int hop = 0; hop < 6; ++hop) {
+        // Airborne frames pause hitTagElapsed, matching movement.cpp.
+        player.grounded = false;
+        shake.note_tag(av::sim::tag_scale(player) < 1.0);
+        // Each bhop touches the ground for one tick.
+        player.grounded = true;
+        player.hitTagElapsed += av::sim::tick_seconds;
+        REQUIRE(av::sim::tag_scale(player) < 1.0);
+        if (shake.on_land_tagged(3.0f, 0.25f)) {
+            ++started;
+            CHECK(hop == 0);
+        }
+        shake.note_tag(av::sim::tag_scale(player) < 1.0);
+        shake.advance(0.5f);
+    }
+    CHECK(started == 1);
+}
+
+TEST_CASE("fresh damage hit while airborne re-arms the tagged landing shake")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.advance(0.5f);
+
+    // A new hit refreshes the tag while airborne and re-arms the one-shot roll.
+    player.grounded = false;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(player.hitTagElapsed == doctest::Approx(0.0));
+    shake.on_tag_hit();
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+    player.grounded = true;
+    player.hitTagElapsed += av::sim::tick_seconds;
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("tag expiry clears the tagged landing latch for a later hit")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.advance(0.5f);
+
+    player.hitTagType = -1;
+    player.hitTagElapsed = 0;
+    REQUIRE(av::sim::tag_scale(player) == 1.0);
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+
+    av::sim::apply_hit_tag(player, 0);
+    shake.on_tag_hit();
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("tagged landing deadzone does not consume the latch and reset clears it")
+{
+    av::vm::HitRollShake shake;
+    CHECK_FALSE(shake.on_land_tagged(0.25f, 0.25f));
+    CHECK_FALSE(shake.active());
+    // The deadzone landing did not consume the one-shot latch.
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.75f));
+
+    shake.note_tag(true);
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.note_tag(false);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+
+    shake.reset();
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
 }
 
 TEST_CASE("victim hit roll phase generator stays in range")
