@@ -1449,7 +1449,8 @@ TEST_CASE("Map sun bake uses the active directional light and skips static sunli
          "loc":[0,0,0],"rot":[-30,90,0],"color":[255,255,255]}
     ]})");
     const auto sun = read_lighting(metadata);
-    CHECK(sun.bake_sun_shadows);
+    CHECK(sun.sun_static);
+    CHECK_FALSE(sun.bake_sun_shadows);
     CHECK(sun.sun.direction[0] == doctest::Approx(-std::sqrt(.75f)));
     CHECK(sun.sun.direction[1] == doctest::Approx(.5f));
     CHECK(sun.sun.direction[2] == doctest::Approx(0.f));
@@ -1457,7 +1458,9 @@ TEST_CASE("Map sun bake uses the active directional light and skips static sunli
     auto& directional = metadata["lights"][1];
     directional["mobility"] = "EComponentMobility::Static";
     CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
-    directional.erase("mobility");
+    directional["mobility"] = "EComponentMobility::Movable";
+    CHECK_FALSE(read_lighting(metadata).sun_static);
+    CHECK(read_lighting(metadata).bake_sun_shadows);
     directional["castShadows"] = false;
     CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
 }

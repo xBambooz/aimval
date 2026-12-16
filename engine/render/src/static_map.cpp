@@ -2138,7 +2138,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     FrameConstants constants{};
     XMStoreFloat4x4(&constants.view_projection, view * projection);
     constants.eye = extend(camera.eye);
-    constants.sun_direction = extend(m.lighting.sun.direction);
+    constants.sun_direction = extend(m.lighting.sun.direction, m.lighting.sun_static ? 1.0f : 0.0f);
     constants.sun_color = scaled(m.lighting.sun.color, m.lighting.sun.intensity * environment.key);
     constants.sky_light = scaled(m.lighting.sky.color, m.lighting.sky.intensity *
                                  environment.ambient);

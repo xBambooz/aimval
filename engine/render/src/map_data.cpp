@@ -902,8 +902,9 @@ Lighting read_lighting(const json& metadata)
         if (kind == "directional" && !found_sun && light.intensity > 0) {
             light.intensity *= .45f;
             result.sun = light;
-            result.bake_sun_shadows = src.value("castShadows", true) &&
-                src.value("mobility", std::string{}) != "EComponentMobility::Static";
+            result.sun_static = src.value("mobility", std::string{"EComponentMobility::Static"}) ==
+                "EComponentMobility::Static";
+            result.bake_sun_shadows = !result.sun_static && src.value("castShadows", true);
             found_sun = true;
         } else if (kind == "sky" && !found_sky) {
             light.intensity *= .5f * .45f;

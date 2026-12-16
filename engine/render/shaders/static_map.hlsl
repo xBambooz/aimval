@@ -12,7 +12,7 @@ struct LocalLight {
 cbuffer Frame : register(b0) {
     row_major float4x4 viewProjection;
     float4 eye;
-    float4 sunDirection;
+    float4 sunDirection; // w is set for a static sun.
     float4 sunColor;
     float4 skyLight;
     float4 fog;
@@ -192,7 +192,12 @@ float3 highlight_response(float3 rgb) {
     return rgb * (1 - .75 * excess / (excess + .25));
 }
 
+bool has_baked_sun() {
+    return sunDirection.w != 0 && lightmap.x > 0;
+}
+
 float map_sun_visibility(Pixel input, float3 geometric) {
+    if (has_baked_sun()) return 0;
     if (shadowParams.w != 0) {
         return sun_shadow(input.world, input.depth, geometric);
     }
@@ -283,7 +288,8 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 reflection = reflect(-view, normal);
     float sky = lerp(.55, 1, saturate(reflection.y));
     float ground = lerp(.55, .24, saturate(-reflection.y));
-    float sun = pow(saturate(dot(reflection, sunDirection.xyz)), lerp(16, 2, roughness));
+    float sun = has_baked_sun() ? 0 :
+        pow(saturate(dot(reflection, sunDirection.xyz)), lerp(16, 2, roughness));
     float3 environment = skyLight.rgb * (reflection.y >= 0 ? sky : ground) +
                          sunColor.rgb * (.10 * sun);
     float bounce = clamp(dot(light / pi, luminance), .18, 1);
@@ -457,7 +463,8 @@ float4 shade(Pixel input, bool front, bool masked) {
             if (flags.z) {
                 diffuse *= (1 - rm.y);
                 float3 halfAngle = normalize(sunDirection.xyz + normalize(eye.xyz - input.world));
-                float spec = pow(saturate(dot(normal, halfAngle)), lerp(128, 2, saturate(rm.x)));
+                float spec = has_baked_sun() ? 0 :
+                    pow(saturate(dot(normal, halfAngle)), lerp(128, 2, saturate(rm.x)));
                 diffuse += lerp(.04, color.rgb, rm.y) * spec;
             }
         }

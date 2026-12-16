@@ -648,14 +648,18 @@ void bake_map_ao(assets::Pack& pack)
                                 const auto coverage = target.coverage[neighbor];
                                 if (!coverage || coverage > pass) continue;
                                 sum += target.pixels[neighbor * 4];
-                                sun_sum += target.pixels[neighbor * 4 + 3];
+                                if (lighting.bake_sun_shadows) {
+                                    sun_sum += target.pixels[neighbor * 4 + 3];
+                                }
                                 ++n;
                             }
                         }
                         if (n > 0) {
                             const auto value = static_cast<std::uint8_t>(sum / n);
                             std::fill_n(target.pixels.begin() + at * 4, 3, value);
-                            target.pixels[at * 4 + 3] = static_cast<std::uint8_t>(sun_sum / n);
+                            if (lighting.bake_sun_shadows) {
+                                target.pixels[at * 4 + 3] = static_cast<std::uint8_t>(sun_sum / n);
+                            }
                             target.coverage[at] = pass + 1;
                         }
                     }
