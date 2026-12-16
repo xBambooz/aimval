@@ -1094,3 +1094,202 @@
 .ml-duels-drawer.hidden {
     display: none;
 }
+
+/* ---- Account profile card, panel and first launch modal ---- */
+.profile-anchor {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+.tb-end button.profile-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    height: 36px;
+    line-height: 34px;
+    padding: 0 12px 0 4px;
+    max-width: 210px;
+}
+.profile-avatar {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 14px;
+    border-width: 1px;
+}
+.profile-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: bold;
+}
+.account-panel {
+    position: absolute;
+    top: 44px;
+    right: 0;
+    width: 344px;
+    z-index: 110;
+}
+.account-panel-card {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 16px;
+}
+.account-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+.account-panel-avatar {
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    border-radius: 24px;
+    border-width: 1px;
+}
+.account-panel-title {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.account-panel-title h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: bold;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.account-panel-title span {
+    display: block;
+    font-size: 13px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.account-close {
+    flex-shrink: 0;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 10px;
+    font-size: 13px;
+}
+.account-panel-body label {
+    display: block;
+    margin: 10px 0 5px;
+    font-size: 13px;
+}
+.account-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.account-row input {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 9px;
+}
+.account-row button {
+    box-sizing: border-box;
+    height: 34px;
+    line-height: 32px;
+    padding: 0 12px;
+    white-space: nowrap;
+}
+.account-panel-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 16px;
+}
+.account-panel-footer button {
+    height: 34px;
+    line-height: 32px;
+    padding: 0 14px;
+}
+.account-panel-copy {
+    margin: 0 0 10px;
+    line-height: 1.4;
+}
+.account-status {
+    min-height: 18px;
+    margin-top: 8px;
+    font-size: 13px;
+}
+.account-modal.hidden, .account-panel.hidden, .dh-signin.hidden,
+.account-panel-body.hidden {
+    display: none;
+}
+.account-modal {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.account-modal-scrim {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+.account-modal-card {
+    position: relative;
+    width: 440px;
+    box-sizing: border-box;
+    padding: 24px;
+    z-index: 1;
+}
+.account-modal-card h2 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    font-weight: bold;
+}
+.account-modal-card p {
+    margin: 0;
+    line-height: 1.5;
+}
+.account-modal-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 20px;
+}
+.account-modal-actions button {
+    box-sizing: border-box;
+    height: 38px;
+    line-height: 36px;
+    padding: 0 16px;
+}
+.dh-signin {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-width: 1px;
+    font-size: 13px;
+}
+.dh-signin span {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.dh-signin button {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 10px;
+    font-size: 13px;
+}
+#duels button[disabled],
+#duels button[disabled]:hover {
+    opacity: 0.45;
+    cursor: default;
+}
