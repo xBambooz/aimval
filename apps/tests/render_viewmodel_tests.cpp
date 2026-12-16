@@ -1671,6 +1671,7 @@ TEST_CASE("Primordium Vandal and shared Vandals expose inspect and Primordium si
     REQUIRE(sight.has_value());
     CHECK(sight->device == "primordium");
     CHECK(sight->visible);
+    CHECK(sight->reticle);
 }
 
 TEST_CASE("collection sight fold follows the ADS blend")

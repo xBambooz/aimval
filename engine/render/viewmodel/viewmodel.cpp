@@ -1079,6 +1079,7 @@ struct SightData {
         float delay{};
         float lifetime{};
         int loops{};
+        float kind{};
     };
     std::vector<Effect> effects;
 };
@@ -1564,9 +1565,9 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         const auto& effects = data.at("effects");
         const auto& entry = variant.at(sight.route.variant);
         const ViewTexture mask = sight_view(gpu, sight_pack, sight.route.reticle_texture, false);
-        const ViewTexture smoke = sight_view(gpu, sight_pack, sight.route.smoke_texture, true);
-        const ViewTexture flow = sight_view(gpu, sight_pack, sight.route.flow_texture, true);
-        const ViewTexture fire = sight_view(gpu, sight_pack, sight.route.fire_texture, true);
+        const ViewTexture smoke = sight_view(gpu, sight_pack, sight.route.smoke_texture, false);
+        const ViewTexture flow = sight_view(gpu, sight_pack, sight.route.flow_texture, false);
+        const ViewTexture fire = sight_view(gpu, sight_pack, sight.route.fire_texture, false);
         sight.views.push_back(mask);
         sight.views.push_back(smoke);
         sight.views.push_back(flow);
@@ -1579,9 +1580,12 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             &white, &white};
         for (const auto& attach : entry.at("attach")) {
             const auto bone_name = attach.at("bone").get<std::string>();
-            if (bone_name != "Lens") {
+            // Lens carries the outer ADS ring; Root carries the inner fiery flame panels.
+            // The wing projector beams (R_Wing, L_Wing) stay omitted.
+            if (bone_name != "Lens" && bone_name != "Root") {
                 continue;
             }
+            const float kind = bone_name == "Lens" ? 0.f : 1.f;
             const int bone = sight.rig.index(bone_name);
             if (bone < 0) {
                 continue;
@@ -1607,6 +1611,7 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
                      loc[2] + origin.value("Z", 0.f)}) *
                     obj_rot * glm::scale(glm::mat4{1.f}, {size[0], size[1], size[2]});
                 Material material;
+                material.values = {kind, 0.f, 0.f, 0.f};
                 material.surface = {1.f, 0.f, 0.f, 0.f};
                 material.emissive = {col[0], col[1], col[2], 0.f};
                 for (std::size_t slot = 0; slot < bound.size(); ++slot) {
@@ -1616,7 +1621,7 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
                 sight.effects.push_back({
                     primordium_effect_mesh(gpu, effects.at(mesh_key), group_mat * obj_mat, bone, material),
                     bone, false, true, spec.value("delay", 0.f), spec.value("lifetime", 0.f),
-                    spec.value("loops", 1)});
+                    spec.value("loops", 1), kind});
             }
         }
     } else if (!sight.route.reticle_texture.empty() && data.contains("reticle")) {
@@ -3867,7 +3872,7 @@ std::optional<Viewmodel::SightInfo> Viewmodel::sight_info() const
     info.vertices = impl_->sight->vertices;
     info.open = impl_->sight_open.open;
     info.visible = impl_->sight->route.mesh_visible;
-    info.reticle = !impl_->sight->reticle.groups.empty();
+    info.reticle = !impl_->sight->reticle.groups.empty() || !impl_->sight->effects.empty();
     return info;
 }
 
