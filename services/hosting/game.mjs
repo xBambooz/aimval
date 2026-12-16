@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { copyFileSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { listRooms, arenaRoomId } from '../lobby/rooms.mjs';
@@ -22,8 +22,10 @@ export class Game {
         mkdirSync(join(this.dir,'data','duels'), {recursive:true});
         mkdirSync(join(this.dir,'data','rulesets'), {recursive:true});
         copyFileSync(join(root,this.binary), join(this.dir,this.binary));
+        // Packages from the Dev feed also bundle the MSVC runtime DLLs.
         if (process.platform === 'win32')
-            for (const dll of windowsDlls) copyFileSync(join(root,dll),join(this.dir,dll));
+            for (const dll of readdirSync(root).filter(name => /\.dll$/i.test(name)))
+                copyFileSync(join(root,dll),join(this.dir,dll));
         for (const file of ['duels/bot-ranks.json', ...catalog.rules.map(name => 'rulesets/' + name)])
             copyFileSync(join(root,'data',file), join(this.dir,'data',file));
     }

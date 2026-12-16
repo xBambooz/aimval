@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -87,13 +87,24 @@ async function main() {
         await host.action('start');
     }
     const ui = gui ? await serve(host,run) : null;
-    if (ui) {
+    if (ui && process.argv.includes('--no-browser')) {
+        console.log('Local manager: ' + ui.url);
+    } else if (ui) {
         console.log('Opening the local manager. Keep this window open.');
         if (process.platform === 'win32') spawn('rundll32.exe',['url.dll,FileProtocolHandler',ui.url],
             {windowsHide:true,stdio:'ignore'}).on('error',() => console.error('Could not open the default browser.'));
         else console.log(ui.url);
     }
+    if (gui && host.data.accepted && process.argv.includes('--start'))
+        run(() => host.action('start')).catch(e => console.error(e.message));
+    // AimValServer.exe sets this flag file when a downloaded update waits for an empty server.
+    const updateFlag = process.env.AIMVAL_UPDATE_FLAG;
     const tick = () => {
+        if (updateFlag && !closing && existsSync(updateFlag) &&
+            (!host.game.running || host.count === 0)) {
+            console.log('Installing the downloaded update.');
+            return quit(host.game.running ? 76 : 75);
+        }
         if (busy) return;
         busy = true;
         run(() => host.tick()).catch(() => { host.message = 'Check the lobby connection.'; })
@@ -102,7 +113,7 @@ async function main() {
     const timer = setInterval(tick,3000);
     tick();
     const input = createInterface({input:process.stdin});
-    async function quit() {
+    async function quit(code = 0) {
         if (closing) return;
         closing = true;
         clearInterval(timer);
@@ -111,10 +122,10 @@ async function main() {
         await queue;
         await host.withdraw();
         await host.game.stop();
-        process.exit(0);
+        process.exit(code);
     }
     for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal,quit);
-    input.on('SIGINT',quit);
+    input.on('SIGINT',() => quit());
     input.on('line', line => {
         if (line === 'quit') return quit();
         if (line === 'status') return console.log(JSON.stringify(host.status()));
