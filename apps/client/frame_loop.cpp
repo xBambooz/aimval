@@ -1075,6 +1075,7 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto update_audio_volume = [&] {
         if (audio) {
             audio->set_volume(player_settings().volume, menus ? menus->ui_prefs().sfx_volume : 1.0f);
+            audio->set_ambience_volume(player_settings().ambience_volume);
         }
     };
     audio.emplace(root, playback);
