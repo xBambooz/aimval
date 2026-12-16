@@ -116,7 +116,7 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
         ? std::format("{}", static_cast<long long>(std::llround(meter->fps))) : "--";
     const std::string rtt_text = network.rtt_ms ? std::format("{:.0f} ms", *network.rtt_ms) : "--";
     const std::string loss_text = network.packet_loss_percent
-        ? std::format("{:.1f}%", *network.packet_loss_percent) : "--";
+        ? std::format("{:.0f}%", *network.packet_loss_percent) : "--";
     const auto fps_w = measure("Client FPS: ", fps_text);
     const auto rtt_w = network.show_rtt ? measure("Network RTT: ", rtt_text) : std::pair{0.f, 0.f};
     const auto loss_w = network.show_packet_loss ? measure("Packet loss: ", loss_text)
