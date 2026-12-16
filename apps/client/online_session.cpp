@@ -579,20 +579,30 @@ av::net::PlayerState OnlineSession::predict(av::net::PlayerState state,
 {
     using namespace av::net;
     const auto& snapshot = client_.latest();
+    // Idle predictions record history like normal steps, so a snapshot replay rewinds the loadout
+    // to the snapshot tick instead of stacking idle ticks and fast-forwarding the viewmodel clock.
+    const auto idle = [&] {
+        predicted_shot_.reset();
+        loadout_.idle();
+        const auto health = state.weapon.health;
+        const auto armor = state.weapon.armor;
+        state.weapon = loadout_.snapshot();
+        state.weapon.health = health;
+        state.weapon.armor = armor;
+        weapon_history_[input.tick % weapon_history_.size()].emplace(
+            WeaponPrediction{input.tick, loadout_});
+        return state;
+    };
     // The viewmodel clock is the weapon age, so a phase that skips the weapon step (result,
     // paused, dead) still ages it or the 1P animation holds one frame until the next round.
     if (state.weapon.slot && state.weapon.health == 0) {
-        predicted_shot_.reset();
-        loadout_.idle();
-        return state;
+        return idle();
     }
     if (const auto& duel = snapshot.duel) {
         const bool active_post_kill = duel->phase == DuelPhase::death
             || (duel->phase == DuelPhase::result && duel->result.reason == DuelEnd::elimination);
         if (duel->phase != DuelPhase::freeze && duel->phase != DuelPhase::fight && !active_post_kill) {
-            predicted_shot_.reset();
-            loadout_.idle();
-            return state;
+            return idle();
         }
     }
     const bool frozen = snapshot.duel && snapshot.duel->phase == DuelPhase::freeze;
