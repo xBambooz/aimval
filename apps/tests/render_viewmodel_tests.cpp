@@ -11,6 +11,7 @@
 #include "av/core/melee_motion.hpp"
 #include "av/core/skin_family.hpp"
 #include "av/core/sight.hpp"
+#include "av/sim/movement.hpp"
 
 #include <d3d11.h>
 #include <doctest/doctest.h>
@@ -452,6 +453,94 @@ TEST_CASE("landing while tagged adds the larger roll scaled by the landing curve
     both.on_land_tagged(2.0f, 0.25f);
     both.advance(0.05f);
     CHECK(both.sample().pitch_rad == doctest::Approx((4.5f - 3.0f * (0.4f - 0.05f) / 0.375f) * deg));
+}
+
+TEST_CASE("tagged landing shake plays once per active hit tag across bhop landings")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    REQUIRE(av::sim::tag_scale(player) < 1.0);
+
+    int started = 0;
+    for (int hop = 0; hop < 6; ++hop) {
+        // Airborne frames pause hitTagElapsed, matching movement.cpp.
+        player.grounded = false;
+        shake.note_tag(av::sim::tag_scale(player) < 1.0);
+        // Each bhop touches the ground for one tick.
+        player.grounded = true;
+        player.hitTagElapsed += av::sim::tick_seconds;
+        REQUIRE(av::sim::tag_scale(player) < 1.0);
+        if (shake.on_land_tagged(3.0f, 0.25f)) {
+            ++started;
+            CHECK(hop == 0);
+        }
+        shake.note_tag(av::sim::tag_scale(player) < 1.0);
+        shake.advance(0.5f);
+    }
+    CHECK(started == 1);
+}
+
+TEST_CASE("fresh damage hit while airborne re-arms the tagged landing shake")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.advance(0.5f);
+
+    // A new hit refreshes the tag while airborne and re-arms the one-shot roll.
+    player.grounded = false;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(player.hitTagElapsed == doctest::Approx(0.0));
+    shake.on_tag_hit();
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+    player.grounded = true;
+    player.hitTagElapsed += av::sim::tick_seconds;
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("tag expiry clears the tagged landing latch for a later hit")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.advance(0.5f);
+
+    player.hitTagType = -1;
+    player.hitTagElapsed = 0;
+    REQUIRE(av::sim::tag_scale(player) == 1.0);
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+
+    av::sim::apply_hit_tag(player, 0);
+    shake.on_tag_hit();
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("tagged landing deadzone does not consume the latch and reset clears it")
+{
+    av::vm::HitRollShake shake;
+    CHECK_FALSE(shake.on_land_tagged(0.25f, 0.25f));
+    CHECK_FALSE(shake.active());
+    // The deadzone landing did not consume the one-shot latch.
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.75f));
+
+    shake.note_tag(true);
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.note_tag(false);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+
+    shake.reset();
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
 }
 
 TEST_CASE("victim hit roll phase generator stays in range")
@@ -1050,6 +1139,262 @@ TEST_CASE("viewmodel kayo 1p arms team mask emission path and fallback")
 
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
+}
+
+TEST_CASE("viewmodel kayo 1p arms sm6 emissive mask and tint gradient")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+
+    const auto quad_mesh = [](float half_size, float z_cm) {
+        std::vector<std::byte> bytes(4 * 40 + 12);
+        const std::array<glm::vec3, 4> pos{
+            glm::vec3{-half_size, -half_size, z_cm}, glm::vec3{half_size, -half_size, z_cm},
+            glm::vec3{half_size, half_size, z_cm}, glm::vec3{-half_size, half_size, z_cm}};
+        const std::array<glm::vec3, 4> norm{
+            glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}};
+        const std::array<glm::vec2, 4> uvs{
+            glm::vec2{0, .5f}, glm::vec2{1, .5f}, glm::vec2{1, .5f}, glm::vec2{0, .5f}};
+        std::memcpy(bytes.data(), pos.data(), sizeof(pos));
+        std::memcpy(bytes.data() + 4 * 12, norm.data(), sizeof(norm));
+        std::memcpy(bytes.data() + 4 * 24, uvs.data(), sizeof(uvs));
+        for (std::size_t i = 0; i < 4; ++i) {
+            bytes[4 * 36 + i * 4] = std::byte{255};
+        }
+        const std::array<std::uint16_t, 6> idx{0, 1, 2, 0, 2, 3};
+        std::memcpy(bytes.data() + 4 * 40, idx.data(), sizeof(idx));
+        return bytes;
+    };
+    const auto gray_tex = [](std::array<std::uint8_t, 4> bands, bool srgb) {
+        av::assets::Texture tex{av::assets::TextureFormat::rgba8, srgb, {{16, 1, {}}}};
+        tex.mips[0].bytes.resize(16 * 4);
+        for (int x = 0; x < 16; ++x) {
+            const auto value = bands[static_cast<std::size_t>(x / 4)];
+            tex.mips[0].bytes[x * 4] = value;
+            tex.mips[0].bytes[x * 4 + 1] = value;
+            tex.mips[0].bytes[x * 4 + 2] = value;
+            tex.mips[0].bytes[x * 4 + 3] = 255;
+        }
+        return tex;
+    };
+    const auto orm_tex = [](std::array<float, 4> bands) {
+        av::assets::Texture tex{av::assets::TextureFormat::rgba8, false, {{16, 1, {}}}};
+        tex.mips[0].bytes.resize(16 * 4);
+        for (int x = 0; x < 16; ++x) {
+            const auto g = static_cast<std::uint8_t>(
+                std::lround(bands[static_cast<std::size_t>(x / 4)] * 255.f));
+            tex.mips[0].bytes[x * 4] = 255;
+            tex.mips[0].bytes[x * 4 + 1] = g;
+            tex.mips[0].bytes[x * 4 + 2] = 0;
+            tex.mips[0].bytes[x * 4 + 3] = 255;
+        }
+        return tex;
+    };
+
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto scratch = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("kayo-sm6-test-" + std::to_string(suffix));
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto make_viewmodel = [&](std::string_view name, av::assets::Texture df,
+                                    av::assets::Texture orm, av::assets::Texture mask) {
+        const auto dir = scratch / name;
+        std::filesystem::create_directories(dir);
+        const auto gun_bytes = quad_mesh(.001f, -300.f);
+        const nlohmann::json weapon_manifest = {
+            {"toViewQuat", {0.0, 0.0, 0.0, 1.0}},
+            {"camera", {0.0, 0.0, 0.0}},
+            {"attach", {{"bone", "R_WeaponPoint"}, {"q", {0.0, 0.0, 0.0, 1.0}}}},
+            {"gun", {
+                {"verts", 4}, {"tris", 2},
+                {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
+                              {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+            }},
+            {"arms", {
+                {"verts", 4}, {"tris", 2},
+                {"skeleton", {{"names", {"R_WeaponPoint"}}, {"parents", {-1}},
+                              {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+            }},
+            {"anims", nlohmann::json::object()},
+            {"offsets", {{"gun.mesh", {0, gun_bytes.size()}},
+                         {"arms.mesh", {0, gun_bytes.size()}}}}
+        };
+        const auto weapon_text = weapon_manifest.dump();
+        av::assets::Pack weapon_pack;
+        weapon_pack.blobs.push_back({"aim-viewmodel/kayo-test-weapon.json",
+            {reinterpret_cast<const std::byte*>(weapon_text.data()),
+             reinterpret_cast<const std::byte*>(weapon_text.data() + weapon_text.size())}});
+        weapon_pack.blobs.push_back({"aim-viewmodel/kayo-test-weapon.bin", gun_bytes});
+        const auto weapon_pack_path = dir / "kayo-test-weapon.pack";
+        av::assets::write_pack(weapon_pack_path, weapon_pack);
+
+        const auto kayo_bytes = quad_mesh(50.f, -100.f);
+        const nlohmann::json kayo_manifest = {
+            {"arms", {
+                {"verts", 4}, {"tris", 2},
+                {"skeleton", {{"names", {"R_WeaponPoint", "R_ElbowPlate"}},
+                              {"parents", {-1, 0}},
+                              {"t", {0, 0, 0, 0, 0, 0}},
+                              {"q", {0, 0, 0, 1, 0, 0, 0, 1}}}},
+                {"texture", "kayo-test-df.png"},
+                {"ormTexture", "kayo-test-orm.png"},
+                {"teamMask", "kayo-test-mask.png"},
+                {"teamMaskChannel", 0},
+                {"roughness", 1.0},
+                {"metalness", 0.0},
+                {"emissiveFactor", {20.0, 20.0, 20.0}}
+            }},
+            {"offsets", {{"arms.mesh", {0, kayo_bytes.size()}}}}
+        };
+        const auto kayo_text = kayo_manifest.dump();
+        av::assets::Pack kayo_pack;
+        kayo_pack.blobs.push_back({"aim-viewmodel/kayo-player-arms.json",
+            {reinterpret_cast<const std::byte*>(kayo_text.data()),
+             reinterpret_cast<const std::byte*>(kayo_text.data() + kayo_text.size())}});
+        kayo_pack.blobs.push_back({"aim-viewmodel/kayo-player-arms.bin", kayo_bytes});
+        kayo_pack.images.push_back({"aim-viewmodel/kayo-test-df.png", std::move(df)});
+        kayo_pack.images.push_back({"aim-viewmodel/kayo-test-orm.png", std::move(orm)});
+        kayo_pack.images.push_back({"aim-viewmodel/kayo-test-mask.png", std::move(mask)});
+        av::assets::write_pack(dir / "kayo-player-arms.pack", kayo_pack);
+        return std::make_unique<av::Viewmodel>(gpu.Get(), weapon_pack_path, source,
+                                               "kayo-test-weapon");
+    };
+
+    D3D11_TEXTURE2D_DESC rt_desc{};
+    rt_desc.Width = 16;
+    rt_desc.Height = 8;
+    rt_desc.MipLevels = 1;
+    rt_desc.ArraySize = 1;
+    rt_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rt_desc.SampleDesc.Count = 1;
+    rt_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> rt;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &rt)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(rt.Get(), nullptr, &rtv)));
+    rt_desc.BindFlags = 0;
+    rt_desc.Usage = D3D11_USAGE_STAGING;
+    rt_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &staging)));
+
+    using Row = std::array<std::array<std::uint8_t, 4>, 16>;
+    const auto render_row = [&](av::Viewmodel& model, const av::ViewmodelInput& input) {
+        const float clear[4]{0, 0, 0, 1};
+        context->ClearRenderTargetView(rtv.Get(), clear);
+        model.draw(context.Get(), rtv.Get(), 16, 8, input);
+        context->CopyResource(staging.Get(), rt.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + 4 * mapped.RowPitch;
+        Row pixels{};
+        for (int x = 0; x < 16; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                pixels[static_cast<std::size_t>(x)][static_cast<std::size_t>(c)] = row[x * 4 + c];
+            }
+        }
+        context->Unmap(staging.Get(), 0);
+        return pixels;
+    };
+    const auto to_linear = [](std::uint8_t channel) {
+        const float v = static_cast<float>(channel) / 255.f;
+        return v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+    };
+
+    // SM6 MRAE.g emissive curve: below 0.525 is dark, above scales with saturate(MRAE.g * 2 - 1.05).
+    const auto mask_all = gray_tex({255, 255, 255, 255}, false);
+    auto mrae_model = make_viewmodel("mrae", gray_tex({12, 12, 12, 12}, true),
+        orm_tex({.40f, .65f, .80f, .95f}), mask_all);
+    av::ViewmodelInput mrae_input;
+    mrae_input.kayo_arms_enabled = true;
+    mrae_input.team_tint = 4; // Yellow
+    mrae_input.tint_enabled = true;
+    const auto mrae_on = render_row(*mrae_model, mrae_input);
+    mrae_input.tint_enabled = false;
+    const auto mrae_off = render_row(*mrae_model, mrae_input);
+    // Sampled columns: 4 = band 0 (0.40), 6 = band 1 (0.65), 8 = band 2 (0.80), 12 = band 3 (0.95).
+    CHECK(mrae_on[4] == mrae_off[4]);
+    CHECK(mrae_on[6][0] > mrae_off[6][0] + 20);
+    const auto emission = [&](std::size_t x) {
+        return to_linear(mrae_on[x][1]) - to_linear(mrae_off[x][1]);
+    };
+    const float e_low = emission(6);
+    const float e_mid = emission(8);
+    const float e_high = emission(12);
+    CHECK(e_low > .01f);
+    CHECK(e_mid > e_low * 1.05f);
+    CHECK(e_high > e_mid * 1.05f);
+    // Thresholds 0.65/0.80/0.95 give mrae masks 0.25/0.55/0.85, so the ratios stay near 2.2 and 3.4.
+    CHECK(e_mid / e_low > 1.5f);
+    CHECK(e_mid / e_low < 3.2f);
+    CHECK(e_high / e_low > 2.2f);
+    CHECK(e_high / e_low < 4.6f);
+
+    // Subtle custom tint gradient across panel luminance while keeping each color's dominant hue.
+    auto gradient_model = make_viewmodel("gradient", gray_tex({8, 28, 90, 180}, true),
+        orm_tex({.60f, .60f, .60f, .60f}), mask_all);
+    av::ViewmodelInput gradient_input;
+    gradient_input.kayo_arms_enabled = true;
+    gradient_input.tint_enabled = true;
+    gradient_input.valorant_lighting = true;
+    gradient_input.map_lighting.valid = true;
+    gradient_input.map_lighting.sun_color = {0, 0, 0};
+    gradient_input.map_lighting.sky_color = {0, 0, 0};
+    gradient_input.map_lighting.shadow_params = {0, 0, 0};
+    gradient_input.team_tint = 4;
+    gradient_input.tint_enabled = false;
+    const auto disabled = render_row(*gradient_model, gradient_input);
+    for (const auto x : {4, 6, 8, 12}) {
+        CHECK(disabled[x][0] <= 2);
+        CHECK(disabled[x][1] <= 2);
+        CHECK(disabled[x][2] <= 2);
+    }
+    gradient_input.tint_enabled = true;
+    const auto check_gradient = [&](int tint, int mode) {
+        gradient_input.team_tint = tint;
+        const auto row = render_row(*gradient_model, gradient_input);
+        const auto lum = [&](std::size_t x) {
+            return .2126f * row[x][0] + .7152f * row[x][1] + .0722f * row[x][2];
+        };
+        CHECK(lum(12) > lum(8) + 8.f);
+        CHECK(lum(8) > lum(6) + 8.f);
+        CHECK(lum(6) > lum(4) + 8.f);
+        const auto ratio = [&](std::size_t x, int a, int b) {
+            return static_cast<float>(row[x][static_cast<std::size_t>(a)]) /
+                std::max(1.f, static_cast<float>(row[x][static_cast<std::size_t>(b)]));
+        };
+        if (mode == 0) { // purple keeps B > R > G and shifts its blue/red balance.
+            for (const auto x : {4, 6, 8, 12}) {
+                CHECK(row[x][2] > row[x][0]);
+                CHECK(row[x][0] > row[x][1]);
+            }
+            CHECK(std::abs(ratio(4, 2, 0) - ratio(12, 2, 0)) > .2f);
+        } else if (mode == 1) { // cyan keeps B and G well above R.
+            for (const auto x : {4, 6, 8, 12}) {
+                CHECK(row[x][2] > row[x][0] + 15);
+                CHECK(row[x][1] > row[x][0] + 15);
+            }
+            CHECK(std::abs(ratio(4, 2, 1) - ratio(12, 2, 1)) > .05f);
+        } else { // yellow keeps R > G > B with a subtle warm shift.
+            for (const auto x : {4, 6, 8, 12}) {
+                CHECK(row[x][0] > row[x][1]);
+                CHECK(row[x][1] > row[x][2]);
+            }
+            const float rho_low = ratio(4, 0, 1);
+            const float rho_high = ratio(12, 0, 1);
+            CHECK(rho_low > 1.f);
+            CHECK(rho_high > 1.f);
+            CHECK(rho_high < 1.35f);
+            CHECK(std::abs(rho_low - rho_high) > .02f);
+        }
+    };
+    check_gradient(0, 0); // Purple
+    check_gradient(2, 1); // Cyan
+    check_gradient(4, 2); // Yellow
+
+    std::error_code ignored;
+    std::filesystem::remove_all(scratch, ignored);
 }
 
 TEST_CASE("melee motion manifest follows upstream skin mapping")

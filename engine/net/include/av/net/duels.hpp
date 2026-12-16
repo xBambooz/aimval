@@ -15,7 +15,10 @@ struct DuelSide {
     double yawLow, yawHigh;
     sim::Vec3 peek;
     std::vector<sim::Vec3> checkedSpawns;
+    // Extra authored spawns for this side. A round spawns on the primary area or one of these.
+    std::vector<DuelSide> alts;
 };
+inline constexpr std::size_t maxDuelSpawnAlts = 16;
 
 // A smoke authored in the Duel editor. delay is seconds from round start, 0 forms at round start.
 struct DuelSmoke {
