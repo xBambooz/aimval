@@ -1,0 +1,122 @@
+<rml>
+<head>
+    <title>Calibration Lab</title>
+    <link type="text/rcss" href="/ui/theme.rcss"/>
+    <link type="text/rcss" href="calibration_lab.rcss"/>
+</head>
+<body class="calibration-screen es-bg es-text es-head">
+    <div class="cal-header es-chrome es-red-bottom">
+        <h1>CALIBRATION</h1><span id="cal-notice">Development preview — offline only, native route disabled.</span>
+        <button action="cal-back" id="cal-back" class="es-control" disabled="disabled">Back</button>
+    </div>
+    <div id="cal-error" class="es-red-2"></div>
+    <div class="cal-content">
+        <div id="cal-hub" class="cal-page">
+            <h2>Improve your movement</h2>
+            <div class="cal-card es-panel es-line es-red-top">
+                <h3>Keyboard Calibration</h3><p>Measure actuation and rapid trigger for the shared WASD group.</p>
+                <button action="cal-keyboard" id="cal-keyboard" class="es-primary" disabled="disabled">Open keyboard lab (development gate)</button>
+            </div>
+            <div class="cal-card es-panel es-line">
+                <h3>Sensitivity Finder — Coming Soon</h3><p>Locked. Not implemented.</p>
+                <button id="cal-sensitivity" class="es-control" disabled="disabled">Locked</button>
+            </div>
+        </div>
+        <div id="cal-dashboard" class="cal-page cal-hidden">
+            <h2>Keyboard dashboard</h2>
+            <div id="cal-device" class="cal-card es-panel es-line">Device unknown</div>
+            <div id="cal-capabilities" class="cal-card es-panel es-line">Capabilities unavailable</div>
+            <div id="cal-current" class="cal-card es-panel es-line">Current settings unknown</div>
+            <div class="cal-card es-panel es-line">
+                <h3>Shared WASD only</h3><div class="cal-keys">[ W ] [ A ] [ S ] [ D ]</div>
+                <p>One linked AP and RT group. No changes to other keys, polling, deadzones or opposing-key features.</p>
+                <button id="cal-start-setup" action="cal-setup" class="es-primary" disabled="disabled">Start calibration</button>
+                <button id="cal-recalibrate" action="cal-setup" class="es-control" disabled="disabled">Recalibrate</button>
+                <button id="cal-compare" action="cal-compare" class="es-control" disabled="disabled">Compare A/B</button>
+                <button id="cal-open-history" action="cal-history" class="es-control" disabled="disabled">Local history</button>
+            </div>
+            <div class="cal-card es-panel es-line"><h3>Pro presets</h3>
+                <p id="cal-presets">No verified compatible presets loaded. Dates, source and compatibility required before preview.</p>
+                <button id="cal-preset-preview" class="es-control" disabled="disabled">Preview shared WASD values</button>
+            </div>
+        </div>
+        <div id="cal-setup" class="cal-page cal-hidden">
+            <h2>Standard calibration / setup</h2>
+            <div class="cal-card es-panel es-line"><h3>1. Device and safety</h3>
+                <p>Automatic Wooting requires exact verified board and firmware. Other keyboards use manual vendor software; fixed switches benchmark only. Manual trials are partially blind.</p>
+                <p>Back up original profile. No firmware flashing, input injection or opposing-key automation. Resolve active or unknown conflicts before testing. Cancel and restore at any time.</p>
+                <p id="cal-backup">Backup: unavailable</p>
+                <label><input type="checkbox" id="cal-offline" disabled="disabled"/> Offline lab confirmed</label>
+                <label><input type="checkbox" id="cal-backup-ack" disabled="disabled"/> Original profile backed up</label>
+                <label><input type="checkbox" id="cal-conflict-ack" disabled="disabled"/> Opposing-key conflicts resolved</label>
+            </div>
+            <div class="cal-card es-panel es-line"><h3>2. Consent and rifle</h3>
+                <label><input type="checkbox" id="cal-capture" disabled="disabled"/> Allow local lab capture of WASD only</label>
+                <label><input type="checkbox" id="cal-save-history" disabled="disabled"/> Save local history</label>
+                <label><input type="checkbox" id="cal-aggregate" disabled="disabled"/> Optional anonymous aggregate preview (off by default)</label>
+                <p>Upload unavailable: endpoint and privacy review pending. No raw traces or identifying payloads. If enabled in the future, transport may expose IP addresses; previously aggregated data may not be retractable.</p><p id="cal-aggregate-bytes"></p>
+                <button id="cal-aggregate-preview" action="cal-aggregate-preview" class="es-control" disabled="disabled">Preview payload (unavailable)</button>
+                <button id="cal-aggregate-revoke" action="cal-revoke" class="es-control" disabled="disabled">Revoke preview</button>
+                <label>Preferred rifle <select id="cal-rifle" disabled="disabled"><option value="vandal">Vandal</option><option value="phantom">Phantom</option></select></label>
+            </div>
+            <div class="cal-card es-panel es-line"><h3>3. Familiarization</h3><p>Unscored practice, baseline, guided reversals, stops, peeks, W/S and diagonal cues, then matched map transfer and deterministic duel. Rest between profiles. Valid movement quotas, not elapsed time, determine completion.</p>
+                <button id="cal-begin" action="cal-begin" class="es-primary" disabled="disabled">Begin unscored practice</button>
+            </div>
+        </div>
+        <div id="cal-gameplay" class="cal-page cal-hidden">
+            <h2 id="cal-phase">Guided physical movement</h2>
+            <div class="cal-card es-panel es-line es-red-top">
+                <h3 id="cal-cue">Awaiting cue (not connected)</h3><p id="cal-block">Blind block</p><p id="cal-trial">0 / 15 standard blocks</p>
+                <p id="cal-quota">Valid movements unavailable</p><p id="cal-invalid">Invalid attempts unavailable</p>
+                <p id="cal-instructions">Candidate values and scores hidden.</p>
+                <p id="cal-rest">Rest / adaptation countdown unavailable</p>
+                <button id="cal-pause" action="cal-pause" class="es-control" disabled="disabled">Pause / resume</button>
+                <button id="cal-cancel" action="cal-cancel" class="es-control" disabled="disabled">Cancel and restore</button>
+                <button id="cal-extend" action="cal-extend" class="es-primary" disabled="disabled">Accept up to 3 extra blocks</button>
+                <button id="cal-decline" action="cal-decline" class="es-control" disabled="disabled">Decline extension / restore</button>
+            </div>
+        </div>
+        <div id="cal-recovery" class="cal-page cal-hidden">
+            <h2>Restore original profile</h2><div class="cal-card es-panel es-line es-red-top">
+                <p id="cal-restore">Restore unverified</p><p>Results blocked until original profile restoration is confirmed. Reconnect exact device or restore original in vendor software. Do not begin another trial while recovery is required.</p>
+                <button id="cal-retry-restore" class="es-control" disabled="disabled">Restore retry (controller seam pending)</button>
+            </div>
+        </div>
+        <div id="cal-results" class="cal-page cal-hidden">
+            <h2>Calibration results</h2>
+            <div class="cal-card es-panel es-line es-red-top"><h3 id="cal-chosen">No verified recommendation</h3>
+                <p id="cal-baseline">Original profile unavailable</p><p id="cal-provenance">Evidence unavailable</p>
+                <p id="cal-uncertainty">Confidence unavailable</p><p id="cal-coverage">Tested range / coverage unavailable</p>
+            </div>
+            <div class="cal-card es-panel es-line"><h3>Advanced measurements</h3>
+                <button action="cal-advanced" id="cal-advanced" class="es-control" disabled="disabled">Expand / collapse metrics</button>
+                <div id="cal-metrics" class="cal-hidden">Raw measurements unavailable</div>
+                <p>Paired baseline delta, reliability, tested range and graphs require richer controller evidence; no invented values.</p>
+            </div>
+            <div class="cal-card es-panel es-line"><h3>Apply only by explicit choice</h3>
+                <p>Prefer a separate AimVal slot. Overwrite only with explicit permission and original backup. Original restored before results.</p>
+                <button id="cal-apply" class="es-primary" disabled="disabled">Apply to AimVal slot</button>
+                <button id="cal-overwrite" class="es-control" disabled="disabled">Confirm overwrite</button>
+                <button id="cal-undo" class="es-control" disabled="disabled">Undo to original</button>
+            </div>
+        </div>
+        <div id="cal-compare-page" class="cal-page cal-hidden">
+            <h2>Blind A/B comparison</h2><div class="cal-card es-panel es-line">
+                <p>Compare two compatible shared WASD profiles using equalized seeded tests and the same rifle. Manual setup is partially blind. No automatic optimizer or silent apply.</p>
+                <p id="cal-compare-values">No verified profiles selected</p>
+                <button id="cal-compare-begin" action="cal-compare-begin" class="es-primary" disabled="disabled">Start A/B (profile seam pending)</button>
+            </div>
+        </div>
+        <div id="cal-history" class="cal-page cal-hidden">
+            <h2>Local session history</h2><div class="cal-card es-panel es-line">
+                <p id="cal-history-list">History not connected; records not loaded.</p><p id="cal-history-error">No history status available.</p><label>Session <select id="cal-history-choice" disabled="disabled"><option value="">Select record</option></select></label><label><input type="checkbox" id="cal-delete-confirm" disabled="disabled"/> Confirm local deletion</label><p id="cal-history-detail">Details unavailable.</p><p id="cal-history-export-preview"></p>
+                <button id="cal-history-details" action="cal-history-details" class="es-control" disabled="disabled">View details</button>
+                <button id="cal-history-export" action="cal-history-export" class="es-control" disabled="disabled">Export locally</button>
+                <button id="cal-history-delete" action="cal-history-delete" class="es-control" disabled="disabled">Delete selected session</button>
+                <button id="cal-history-clear" action="cal-history-clear" class="es-control" disabled="disabled">Delete all</button>
+                <p>Exported copies remain under your control. No recalibration reminders.</p>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>
