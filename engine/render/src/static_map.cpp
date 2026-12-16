@@ -17,6 +17,8 @@
 #include "map_data.hpp"
 #include "map_depth_layer.hpp"
 #include "map_pvs.hpp"
+#include "map_visibility.hpp"
+#include "av/render/render_mt/render_jobs.hpp"
 #include "map_vfx.hpp"
 #include "shadow_cascades.hpp"
 #include "ssao_targets.hpp"
@@ -936,6 +938,14 @@ struct StaticMap::Impl {
         return visual_enabled ? visual_materials[batch] : draw_materials[batch];
     }
     std::vector<std::pair<float, unsigned>> transparent;
+    // tiny-cull-v1 hysteresis, one byte per batch, shared by the serial and job paths.
+    std::vector<std::uint8_t> tiny_hidden;
+    // Render MT visibility stage. Batches are frozen on first use after the constructor's
+    // PVS exemptions; the workspace is reused every frame and read only after the join.
+    render_mt::RenderJobPool* jobs{};
+    std::vector<render_mt::VisibilityBatch<BoundingBox>> frozen_batches;
+    render_mt::VisibilityWorkspace<std::uint64_t> visibility;
+    std::uint64_t visibility_frame{};
     std::unique_ptr<Pvs> pvs;
     Lighting lighting;
     MapTarget target;
@@ -1886,6 +1896,11 @@ StaticMap::StaticMap(ID3D11Device* device, const std::filesystem::path& pack,
 
 StaticMap::~StaticMap() = default;
 
+void StaticMap::set_render_jobs(render_mt::RenderJobPool* pool)
+{
+    impl_->jobs = pool;
+}
+
 ID3D11Texture2D* StaticMap::world_depth() const
 {
     return impl_->target.depth.Get();
@@ -2468,7 +2483,42 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             context->DrawIndexed(m.batches[index].count, m.batches[index].start, 0);
         }
     };
-    for (unsigned i = 0; i < m.batches.size(); ++i) {
+    // openVaim tiny-cull-v1: main camera only, so shadow casters keep every batch.
+    static const bool tiny_switch = render_ab::enabled("tiny_cull", true);
+    const bool tiny_cull = tiny_switch && use_pvs && video.map_culling;
+    m.tiny_hidden.resize(m.batches.size());
+    const float tiny_scale = static_cast<float>(h) * XMVectorGetY(projection.r[1]);
+    XMFLOAT3 eye3;
+    XMStoreFloat3(&eye3, eye);
+    bool classified = false;
+    if (m.jobs) {
+        if (m.frozen_batches.size() != m.batches.size()) {
+            m.frozen_batches.clear();
+            m.frozen_batches.reserve(m.batches.size());
+            for (unsigned i = 0; i < m.batches.size(); ++i) {
+                m.frozen_batches.push_back(freeze_visibility_batch(m.batches[i],
+                    m.materials[m.draw_materials[i]], m.materials[m.visual_materials[i]]));
+            }
+            m.visibility.reserve(m.batches.size());
+        }
+        VisibilityCamera vis_camera{frustum, eye3, {direction[0], direction[1], direction[2]}};
+        render_mt::VisibilityInput<std::uint64_t, BoundingBox, VisibilityCamera> input{
+            ++m.visibility_frame, m.frozen_batches, mask, vis_camera, near_radius, extra_batch,
+            m.visual_enabled, false, nullptr, {},
+            tiny_cull ? std::span<std::uint8_t>(m.tiny_hidden) : std::span<std::uint8_t>{},
+            tiny_scale};
+        const auto& result = m.visibility.parallel(*m.jobs, input, NativeVisibilityOps{});
+        if (result.complete && result.key == m.visibility_frame) {
+            m.visible_opaque.assign(result.opaque.begin(), result.opaque.end());
+            m.transparent.assign(result.transparent.begin(), result.transparent.end());
+            stats.pvs_hidden = static_cast<unsigned>(result.counts.pvs_hidden);
+            stats.frustum_hidden = static_cast<unsigned>(result.counts.frustum_hidden);
+            stats.tiny_hidden = static_cast<unsigned>(result.counts.tiny_hidden);
+            stats.near_eye = static_cast<unsigned>(result.counts.near_eye);
+            classified = true;
+        }
+    }
+    for (unsigned i = 0; !classified && i < m.batches.size(); ++i) {
         const auto& batch = m.batches[i];
         const bool forced = static_cast<int>(i) == extra_batch;
         const bool visible = Pvs::visible(mask, batch.pvs_bits) || forced;
@@ -2476,6 +2526,9 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             ++stats.pvs_hidden;
         } else if (!frustum.Intersects(batch.box)) {
             ++stats.frustum_hidden;
+        } else if (tiny_cull && !forced && render_mt::update_tiny_hidden(
+                       m.tiny_hidden[i], tiny_screen_pixels(batch.box, eye3, tiny_scale))) {
+            ++stats.tiny_hidden;
         } else if (m.materials[m.material_index(i)].blend) {
             const auto distance = XMVector3Dot(XMLoadFloat3(&batch.box.Center) - eye, forward);
             m.transparent.emplace_back(XMVectorGetX(distance), i);
