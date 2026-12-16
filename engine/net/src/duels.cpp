@@ -629,6 +629,16 @@ public:
     {
         return &map_.movement->collision;
     }
+    std::optional<DuelBotHint> bot_hint(std::size_t seat) const override
+    {
+        if (state_.round == 0 || seat >= roomCapacity) return {};
+        const auto& enemy = scene_.sides[(1 - seat) == attacker_ ? 0 : 1];
+        DuelBotHint hint;
+        hint.round = state_.round;
+        hint.enemySpawn = (enemy.low + enemy.high) * 0.5;
+        if (enemy.peek != sim::Vec3{}) hint.enemyPeek = enemy.peek;
+        return hint;
+    }
 
 private:
     bool survivor_active() const

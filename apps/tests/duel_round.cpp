@@ -121,6 +121,38 @@ TEST_CASE("Duel freeze, draws, setup rotation and seeded side assignment")
     CHECK(used[1] != used[2]);
 }
 
+TEST_CASE("Duel bot hint names the enemy spawn area and peek for each seat")
+{
+    const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    const auto rules = std::make_shared<net::DuelRules>(data / "rulesets");
+    const auto movement = net::network_movement_rules();
+    const std::array<sim::Triangle, 2> floor{{
+        {{{-30, 0, -30}, {-30, 0, 30}, {30, 0, -30}}},
+        {{{-30, 0, 30}, {30, 0, 30}, {30, 0, -30}}}
+    }};
+    const auto map = std::make_shared<net::MovementMap>(net::MovementMap{sim::CollisionWorld(floor), {}});
+    const sim::Vec3 a(2, 0, 5), b(-2, 0, -5), half(0.4, 0, 0.4), peekA(1, 0, 3);
+    auto setups = std::make_shared<std::vector<net::DuelSetup>>();
+    setups->push_back({"hint", {{{a - half, a + half, 0, 0, peekA},
+                                 {b - half, b + half, std::numbers::pi, std::numbers::pi, {}}}},
+                       4, 400, 1, true});
+    auto room = net::make_duel_simulation(map, movement, rules, setups, 7);
+    CHECK_FALSE(room->bot_hint(1));
+    std::array<net::PlayerMove, 2> moves{{{1, {}}, {2, {}}}};
+    room->step(1, moves);
+    // Seat 0 attacks from a; the bot in seat 1 learns a and the attacker's peek.
+    const auto bot = room->bot_hint(1);
+    REQUIRE(bot);
+    CHECK(bot->round == 1);
+    CHECK(bot->enemySpawn == a);
+    REQUIRE(bot->enemyPeek);
+    CHECK(*bot->enemyPeek == peekA);
+    const auto player = room->bot_hint(0);
+    REQUIRE(player);
+    CHECK(player->enemySpawn == b);
+    CHECK_FALSE(player->enemyPeek);
+}
+
 namespace {
 
 struct Scenes {
