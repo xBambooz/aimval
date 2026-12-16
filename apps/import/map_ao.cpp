@@ -1,8 +1,6 @@
 #include "map_ao.hpp"
 
-#include "av/core/json.hpp"
-
-#include <DirectXMath.h>
+#include "src/map_data.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,12 +9,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <numbers>
-#include <stdexcept>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -34,7 +31,6 @@ struct Vec3 {
 Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-Vec3 operator*(float s, Vec3 a) { return a * s; }
 float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 Vec3 cross(Vec3 a, Vec3 b)
 {
@@ -50,128 +46,6 @@ Vec3 normalize(Vec3 a)
 bool finite(Vec3 a)
 {
     return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
-}
-
-Vec3 transform_point(Vec3 p, const std::array<float, 16>& world)
-{
-    DirectX::XMFLOAT4X4 matrix(world.data());
-    DirectX::XMFLOAT3 result;
-    DirectX::XMStoreFloat3(&result, DirectX::XMVector3TransformCoord(
-        DirectX::XMVectorSet(p.x, p.y, p.z, 1.0f), DirectX::XMLoadFloat4x4(&matrix)));
-    return {result.x, result.y, result.z};
-}
-
-Vec3 transform_normal(Vec3 n, const std::array<float, 16>& world)
-{
-    DirectX::XMFLOAT4X4 matrix(world.data());
-    const auto m = DirectX::XMLoadFloat4x4(&matrix);
-    const auto normals = DirectX::XMMatrixTranspose(DirectX::XMMatrixInverse(nullptr, m));
-    DirectX::XMFLOAT3 result;
-    DirectX::XMStoreFloat3(&result, DirectX::XMVector3Normalize(
-        DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(n.x, n.y, n.z, 0.0f), normals)));
-    return {result.x, result.y, result.z};
-}
-
-struct Placement {
-    int atlas{-1};
-    float scale_x{1}, scale_y{1};
-    float offset_x{}, offset_y{};
-};
-
-// Same lookup as map_data.cpp placement: the nearest ancestor name ending in #<digits>.
-Placement placement(const assets::Scene& scene, unsigned node, const json& metadata)
-{
-    if (!metadata.is_object() || !metadata.contains("inst") ||
-        !metadata.at("inst").is_object()) {
-        return {};
-    }
-    const auto& table = metadata.at("inst");
-    for (int depth = 0; node < scene.nodes.size() && depth < 8; ++depth) {
-        const auto& source = scene.nodes[node];
-        const auto hash = source.name.rfind('#');
-        if (hash != std::string::npos && hash + 1 < source.name.size()) {
-            const auto id = source.name.substr(hash + 1);
-            if (id.find_first_not_of("0123456789") == std::string::npos) {
-                const auto it = table.find(id);
-                if (it != table.end()) {
-                    Placement result;
-                    result.atlas = it->at("a").get<int>();
-                    const auto cs = it->at("cs").get<std::array<float, 2>>();
-                    const auto cb = it->at("cb").get<std::array<float, 2>>();
-                    result.scale_x = cs[0];
-                    result.scale_y = cs[1];
-                    result.offset_x = cb[0];
-                    result.offset_y = cb[1];
-                    return result;
-                }
-                break;
-            }
-        }
-        node = source.parent;
-    }
-    return {};
-}
-
-std::string lower(std::string text)
-{
-    std::ranges::transform(text, text.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return text;
-}
-
-bool disposable_name(const std::string& name)
-{
-    constexpr std::array decoration{"grass_", "papers_", "trashground_", "clothes_", "clothing_",
-        "vegetation_", "plant_", "plants_", "foliage_", "plushie_", "book_", "books_",
-        "bottle_", "bottles_", "scrolls_"};
-    constexpr std::array keep{"wall", "hedge", "trunk", "tree", "collision", "barrier", "cover",
-        "platform", "groundchunk", "climb", "rope", "clothesrack", "coatrack", "shelf",
-        "shelves", "planter", "pot_", "potted_", "container"};
-    const auto text = lower(name);
-    return std::ranges::any_of(decoration, [&](const char* prefix) {
-               return text.starts_with(prefix);
-           }) &&
-           !std::ranges::any_of(keep, [&](const char* part) {
-               return text.find(part) != std::string::npos;
-           });
-}
-
-float world_sphere_radius(const assets::Primitive& primitive, const DirectX::XMFLOAT4X4& world)
-{
-    Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
-             std::numeric_limits<float>::max()};
-    Vec3 high{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
-              std::numeric_limits<float>::lowest()};
-    for (const auto& vertex : primitive.vertices) {
-        const Vec3 p{vertex.position[0], vertex.position[1], vertex.position[2]};
-        low.x = std::min(low.x, p.x); low.y = std::min(low.y, p.y); low.z = std::min(low.z, p.z);
-        high.x = std::max(high.x, p.x); high.y = std::max(high.y, p.y); high.z = std::max(high.z, p.z);
-    }
-    const Vec3 center{(low.x + high.x) * .5f, (low.y + high.y) * .5f, (low.z + high.z) * .5f};
-    float radius2 = 0;
-    for (const auto& vertex : primitive.vertices) {
-        const float dx = vertex.position[0] - center.x;
-        const float dy = vertex.position[1] - center.y;
-        const float dz = vertex.position[2] - center.z;
-        radius2 = std::max(radius2, dx * dx + dy * dy + dz * dz);
-    }
-    const float scale2 = std::max({
-        world._11 * world._11 + world._12 * world._12 + world._13 * world._13,
-        world._21 * world._21 + world._22 * world._22 + world._23 * world._23,
-        world._31 * world._31 + world._32 * world._32 + world._33 * world._33});
-    return std::sqrt(radius2 * scale2);
-}
-
-std::string detail_name(const assets::Scene& scene, const assets::Mesh& mesh, unsigned node,
-                        bool several)
-{
-    for (auto id = node; id < scene.nodes.size(); id = scene.nodes[id].parent) {
-        if (scene.nodes[id].name.find('#') != std::string::npos) {
-            return scene.nodes[id].name;
-        }
-    }
-    return several || scene.nodes[node].name.empty() ? mesh.name : scene.nodes[node].name;
 }
 
 struct RawTri {
@@ -203,12 +77,14 @@ public:
         build_node(0, static_cast<std::uint32_t>(triangles_.size()));
     }
 
-    [[nodiscard]] bool occluded(Vec3 origin, Vec3 direction, float reach) const
+    [[nodiscard]] float hit_distance(Vec3 origin, Vec3 direction, float reach) const
     {
         if (nodes_.empty()) {
-            return false;
+            return reach;
         }
-        const Vec3 inv{1.0f / direction.x, 1.0f / direction.y, 1.0f / direction.z};
+        const float origins[]{origin.x, origin.y, origin.z};
+        const float directions[]{direction.x, direction.y, direction.z};
+        const float inverse[]{1.0f / direction.x, 1.0f / direction.y, 1.0f / direction.z};
         std::array<std::uint32_t, 64> stack;
         int top = 0;
         stack[top++] = 0;
@@ -218,19 +94,18 @@ public:
             float tmax = reach;
             bool hit = true;
             for (int axis = 0; axis < 3; ++axis) {
-                const float o = axis == 0 ? origin.x : axis == 1 ? origin.y : origin.z;
+                const float o = origins[axis];
                 const float lo = axis == 0 ? node.min.x : axis == 1 ? node.min.y : node.min.z;
                 const float hi = axis == 0 ? node.max.x : axis == 1 ? node.max.y : node.max.z;
-                const float d = axis == 0 ? inv.x : axis == 1 ? inv.y : inv.z;
-                if (std::abs(d) < 1e-12f) {
+                if (std::abs(directions[axis]) < 1e-12f) {
                     if (o < lo || o > hi) {
                         hit = false;
                         break;
                     }
                     continue;
                 }
-                float t0 = (lo - o) * d;
-                float t1 = (hi - o) * d;
+                float t0 = (lo - o) * inverse[axis];
+                float t1 = (hi - o) * inverse[axis];
                 if (t0 > t1) {
                     std::swap(t0, t1);
                 }
@@ -251,7 +126,9 @@ public:
                     const Vec3 e2 = tri.v2 - tri.v0;
                     const Vec3 pvec = cross(direction, e2);
                     const float det = dot(e1, pvec);
-                    if (std::abs(det) < 1e-9f) {
+                    // Backfaces of overlapping render layers can sit just above a wall
+                    // and otherwise darken its entire face.
+                    if (det < 1e-9f) {
                         continue;
                     }
                     const float inv_det = 1.0f / det;
@@ -267,16 +144,16 @@ public:
                     }
                     const float t = dot(e2, qvec) * inv_det;
                     if (t > 0.001f && t < reach) {
-                        return true;
+                        reach = t;
                     }
                 }
             } else {
-                /*if (top + 2 > stack.size()) throw std::runtime_error("AO BVH stack overflow");*/
+                // A balanced BVH over 32-bit triangle indices fits in this stack.
                 stack[top++] = node.left;
                 stack[top++] = node.right;
             }
         }
-        return false;
+        return reach;
     }
 
 private:
@@ -346,7 +223,8 @@ struct AoTarget {
     std::uint32_t height{};
     std::string image_name;
     std::vector<std::uint8_t> pixels;   // RGBA8, default white
-    std::vector<std::int32_t> slot;     // task index per texel, -1 when uncovered
+    std::vector<std::uint8_t> coverage;
+    std::set<std::array<int, 4>> charts; // x0, y0, x1, y1
 };
 
 std::string ao_image_name(std::string irr_name)
@@ -422,7 +300,7 @@ void bake_map_ao(assets::Pack& pack)
         }
         target.image_name = "aim-maps/" + ao_image_name(atlas.at("irr").get<std::string>());
         target.pixels.assign(static_cast<std::size_t>(target.width) * target.height * 4, 255);
-        target.slot.assign(static_cast<std::size_t>(target.width) * target.height, -1);
+        target.coverage.resize(static_cast<std::size_t>(target.width) * target.height);
         targets_by_atlas.emplace(index, std::move(target));
     }
     if (targets_by_atlas.empty()) {
@@ -441,135 +319,109 @@ void bake_map_ao(assets::Pack& pack)
                 static_cast<std::uint16_t>(index);
         }
     }
+    if (metadata.contains("inst") && metadata.at("inst").is_object()) {
+        for (const auto& instance : metadata.at("inst")) {
+            auto target = targets_by_atlas.find(instance.at("a").get<int>());
+            if (target == targets_by_atlas.end()) {
+                continue;
+            }
+            auto& atlas = target->second;
+            const auto scale = instance.at("cs").get<std::array<float, 2>>();
+            const auto offset = instance.at("cb").get<std::array<float, 2>>();
+            const int x0 = static_cast<int>(std::lround(offset[0] * atlas.width));
+            const int y0 = static_cast<int>(std::lround(offset[1] * atlas.height));
+            const int x1 = x0 + static_cast<int>(std::lround(scale[0] * atlas.width));
+            const int y1 = y0 + static_cast<int>(std::lround(scale[1] * atlas.height));
+            if (x0 >= 0 && y0 >= 0 && x1 <= static_cast<int>(atlas.width) &&
+                y1 <= static_cast<int>(atlas.height) && x0 < x1 && y0 < y1) {
+                atlas.charts.insert({x0, y0, x1, y1});
+            }
+        }
+    }
 
     std::vector<SurfaceTask> tasks;
     tasks.reserve(1 << 20);
     std::vector<RawTri> raw_tris;
     raw_tris.reserve(1 << 20);
 
-    std::vector<unsigned> children(pack.scene.nodes.size(), 0);
-    for (const auto& node : pack.scene.nodes) {
-        if (node.parent < children.size()) {
-            ++children[node.parent];
-        }
-    }
-
-    for (unsigned id = 0; id < pack.scene.nodes.size(); ++id) {
-        const auto& node = pack.scene.nodes[id];
-        if (node.mesh >= pack.scene.meshes.size()) {
+    const auto geometry = map_detail::build_geometry(pack.scene, metadata, {});
+    for (const auto& batch : geometry.batches) {
+        if (batch.material < pack.scene.materials.size() &&
+            pack.scene.materials[batch.material].alpha_mode != assets::AlphaMode::opaque) {
             continue;
         }
-        const auto lm = placement(pack.scene, id, metadata);
-        const auto& mesh = pack.scene.meshes[node.mesh];
-        DirectX::XMFLOAT4X4 matrix;
-        std::memcpy(matrix.m, node.world.data(), sizeof(matrix.m));
-        if (DirectX::XMVectorGetX(DirectX::XMMatrixDeterminant(
-                DirectX::XMLoadFloat4x4(&matrix))) == 0.0f) {
-            continue;
-        }
-        auto* target = lm.atlas >= 0 && lm.atlas < atlas_count
-            ? targets[static_cast<std::size_t>(lm.atlas)] : nullptr;
-        for (const auto& primitive : mesh.primitives) {
-            if (primitive.mode != 4 || primitive.indices.empty() || primitive.vertices.empty()) {
+        auto* target = batch.atlas >= 0 && batch.atlas < atlas_count
+            ? targets[static_cast<std::size_t>(batch.atlas)] : nullptr;
+        const auto point = [](const auto& v) { return Vec3{v[0], v[1], v[2]}; };
+        for (unsigned i = batch.start; i + 2 < batch.start + batch.count; i += 3) {
+            const auto& va = geometry.vertices[geometry.indices[i]];
+            const auto& vb = geometry.vertices[geometry.indices[i + 1]];
+            const auto& vc = geometry.vertices[geometry.indices[i + 2]];
+            const Vec3 a = point(va.surface.position);
+            const Vec3 b = point(vb.surface.position);
+            const Vec3 c = point(vc.surface.position);
+            if (!finite(a) || !finite(b) || !finite(c) ||
+                length(cross(b - a, c - a)) < 1e-9f) {
                 continue;
             }
-            if (std::ranges::any_of(primitive.vertices, [](const auto& v) {
-                    return !std::isfinite(v.position[0] + v.position[1] + v.position[2]);
-                })) {
+            raw_tris.push_back({a, b, c, (a + b + c) * (1.0f / 3.0f)});
+            if (!target) {
                 continue;
             }
-            // Only opaque render geometry occludes and receives baked AO. Decals, glass and
-            // alpha blended cards should not darken or be darkened as solid surfaces.
-            if (primitive.material < pack.scene.materials.size() &&
-                pack.scene.materials[primitive.material].alpha_mode != assets::AlphaMode::opaque) {
+            const float ax = va.light_uv[0] * target->width;
+            const float ay = va.light_uv[1] * target->height;
+            const float bx = vb.light_uv[0] * target->width;
+            const float by = vb.light_uv[1] * target->height;
+            const float cx = vc.light_uv[0] * target->width;
+            const float cy = vc.light_uv[1] * target->height;
+            const float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            if (!std::isfinite(area) || std::abs(area) < 1e-6f) {
                 continue;
             }
-            if (!(mesh.primitives.size() == 1 && children[id]) &&
-                disposable_name(detail_name(pack.scene, mesh, id, mesh.primitives.size() > 1)) &&
-                world_sphere_radius(primitive, matrix) <= 2.5f) {
+            const float min_x = std::min({ax, bx, cx});
+            const float max_x = std::max({ax, bx, cx});
+            const float min_y = std::min({ay, by, cy});
+            const float max_y = std::max({ay, by, cy});
+            const int x0 = std::max(0, static_cast<int>(std::ceil(min_x - 0.5f)));
+            const int x1 = std::min(static_cast<int>(target->width) - 1,
+                                    static_cast<int>(std::floor(max_x - 0.5f)));
+            const int y0 = std::max(0, static_cast<int>(std::ceil(min_y - 0.5f)));
+            const int y1 = std::min(static_cast<int>(target->height) - 1,
+                                    static_cast<int>(std::floor(max_y - 0.5f)));
+            if (x0 > x1 || y0 > y1) {
                 continue;
             }
-            const auto& verts = primitive.vertices;
-            std::vector<Vec3> positions(verts.size());
-            std::vector<Vec3> normals(verts.size());
-            for (std::size_t i = 0; i < verts.size(); ++i) {
-                positions[i] = transform_point({verts[i].position[0], verts[i].position[1],
-                    verts[i].position[2]}, node.world);
-                normals[i] = transform_normal({verts[i].normal[0], verts[i].normal[1],
-                    verts[i].normal[2]}, node.world);
-            }
-            for (std::size_t i = 0; i + 2 < primitive.indices.size(); i += 3) {
-                const auto ia = primitive.indices[i];
-                const auto ib = primitive.indices[i + 1];
-                const auto ic = primitive.indices[i + 2];
-                if (ia >= positions.size() || ib >= positions.size() || ic >= positions.size()) {
-                    continue;
-                }
-                const Vec3 a = positions[ia], b = positions[ib], c = positions[ic];
-                if (!finite(a) || !finite(b) || !finite(c)) {
-                    continue;
-                }
-                raw_tris.push_back({a, b, c, (a + b + c) * (1.0f / 3.0f)});
-
-                if (!target) {
-                    continue;
-                }
-                const auto uv_a = verts[ia].uv1, uv_b = verts[ib].uv1, uv_c = verts[ic].uv1;
-                const float ax = (uv_a[0] * lm.scale_x + lm.offset_x) * target->width;
-                const float ay = (uv_a[1] * lm.scale_y + lm.offset_y) * target->height;
-                const float bx = (uv_b[0] * lm.scale_x + lm.offset_x) * target->width;
-                const float by = (uv_b[1] * lm.scale_y + lm.offset_y) * target->height;
-                const float cx = (uv_c[0] * lm.scale_x + lm.offset_x) * target->width;
-                const float cy = (uv_c[1] * lm.scale_y + lm.offset_y) * target->height;
-                const float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-                if (!std::isfinite(area) || std::abs(area) < 1e-6f) {
-                    continue;
-                }
-                const float min_x = std::min({ax, bx, cx});
-                const float max_x = std::max({ax, bx, cx});
-                const float min_y = std::min({ay, by, cy});
-                const float max_y = std::max({ay, by, cy});
-                const int x0 = std::max(0, static_cast<int>(std::ceil(min_x - 0.5f)));
-                const int x1 = std::min(static_cast<int>(target->width) - 1,
-                                        static_cast<int>(std::floor(max_x - 0.5f)));
-                const int y0 = std::max(0, static_cast<int>(std::ceil(min_y - 0.5f)));
-                const int y1 = std::min(static_cast<int>(target->height) - 1,
-                                        static_cast<int>(std::floor(max_y - 0.5f)));
-                if (x0 > x1 || y0 > y1) {
-                    continue;
-                }
-                // Face normal fallback when vertex normals are missing or cancel.
-                const Vec3 face = normalize(cross(b - a, c - a));
-                const Vec3 na = length(normals[ia]) > .5f ? normals[ia] : face;
-                const Vec3 nb = length(normals[ib]) > .5f ? normals[ib] : face;
-                const Vec3 nc = length(normals[ic]) > .5f ? normals[ic] : face;
-                const auto target_index = target_map[static_cast<std::size_t>(lm.atlas)];
-                for (int y = y0; y <= y1; ++y) {
-                    const float py = static_cast<float>(y) + 0.5f;
-                    for (int x = x0; x <= x1; ++x) {
-                        const float px = static_cast<float>(x) + 0.5f;
-                        const float w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
-                        const float w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
-                        const float w2 = 1.0f - w0 - w1;
-                        if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) {
-                            continue;
-                        }
-                        const auto pixel = static_cast<std::size_t>(y) * target->width +
-                                           static_cast<std::size_t>(x);
-                        if (target->slot[pixel] >= 0) {
-                            continue;
-                        }
-                        Vec3 n = normalize(na * w0 + nb * w1 + nc * w2);
-                        if (!finite(n) || length(n) < .5f) {
-                            n = face;
-                        }
-                        if (length(n) < .5f) {
-                            continue;
-                        }
-                        const Vec3 p = a * w0 + b * w1 + c * w2;
-                        target->slot[pixel] = static_cast<std::int32_t>(tasks.size());
-                        tasks.push_back({p, n, static_cast<std::uint32_t>(pixel), target_index});
+            // Face normal fallback when vertex normals are missing or cancel.
+            const Vec3 face = normalize(cross(b - a, c - a));
+            const Vec3 na = length(point(va.surface.normal)) > .5f ? point(va.surface.normal) : face;
+            const Vec3 nb = length(point(vb.surface.normal)) > .5f ? point(vb.surface.normal) : face;
+            const Vec3 nc = length(point(vc.surface.normal)) > .5f ? point(vc.surface.normal) : face;
+            const auto target_index = target_map[static_cast<std::size_t>(batch.atlas)];
+            for (int y = y0; y <= y1; ++y) {
+                const float py = static_cast<float>(y) + 0.5f;
+                for (int x = x0; x <= x1; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f;
+                    const float w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
+                    const float w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
+                    const float w2 = 1.0f - w0 - w1;
+                    if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) {
+                        continue;
                     }
+                    const auto pixel = static_cast<std::size_t>(y) * target->width +
+                                       static_cast<std::size_t>(x);
+                    if (target->coverage[pixel]) {
+                        continue;
+                    }
+                    Vec3 n = normalize(na * w0 + nb * w1 + nc * w2);
+                    if (!finite(n) || length(n) < .5f) {
+                        n = face;
+                    }
+                    if (length(n) < .5f) {
+                        continue;
+                    }
+                    const Vec3 p = a * w0 + b * w1 + c * w2;
+                    target->coverage[pixel] = 1;
+                    tasks.push_back({p, n, static_cast<std::uint32_t>(pixel), target_index});
                 }
             }
         }
@@ -580,9 +432,9 @@ void bake_map_ao(assets::Pack& pack)
 
     // Cosine weighted hemisphere directions, rotated per texel to break up banding.
     constexpr int ray_count = 48;
-    constexpr float reach = 0.9f;
+    constexpr float reach = 0.5f;
     constexpr float normal_bias = 0.01f;
-    constexpr float ao_floor = 0.25f;
+    constexpr float strength = .55f;
     std::array<Vec3, ray_count> rays;
     for (int i = 0; i < ray_count; ++i) {
         const float u1 = (static_cast<float>(i) + 0.5f) / static_cast<float>(ray_count);
@@ -609,7 +461,7 @@ void bake_map_ao(assets::Pack& pack)
                 const std::size_t end = std::min(tasks.size(), begin + chunk);
                 for (std::size_t i = begin; i < end; ++i) {
                     const auto& task = tasks[i];
-                    const Vec3 n = normalize(task.normal);
+                    const Vec3 n = task.normal;
                     const Vec3 origin = task.position + n * normal_bias;
                     const Vec3 up = std::abs(n.y) < .95f ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
                     const Vec3 tangent = normalize(cross(up, n));
@@ -619,20 +471,16 @@ void bake_map_ao(assets::Pack& pack)
                     const float angle = static_cast<float>(seed & 0xffff) *
                         (2.0f * std::numbers::pi_v<float> / 65536.0f);
                     const float cs = std::cos(angle), sn = std::sin(angle);
-                    int hits = 0;
+                    float occlusion = 0;
                     for (int r = 0; r < ray_count; ++r) {
                         const auto& ray = rays[static_cast<std::size_t>(r)];
                         const float rx = ray.x * cs - ray.z * sn;
                         const float rz = ray.x * sn + ray.z * cs;
                         const Vec3 direction = tangent * rx + bitangent * rz + n * ray.y;
-                        if (bvh.occluded(origin, direction, reach)) {
-                            ++hits;
-                        }
+                        const float distance = bvh.hit_distance(origin, direction, reach);
+                        occlusion += 1.0f - distance / reach;
                     }
-                    const float visibility = 1.0f - static_cast<float>(hits) /
-                                                       static_cast<float>(ray_count);
-                    const float ao = std::clamp(ao_floor + (1.0f - ao_floor) * visibility,
-                                                 0.0f, 1.0f);
+                    const float ao = 1.0f - strength * occlusion / ray_count;
                     const auto value = static_cast<std::uint8_t>(std::lround(ao * 255.0f));
                     auto& target = *targets[task.target];
                     const auto offset = static_cast<std::size_t>(task.pixel) * 4;
@@ -648,50 +496,40 @@ void bake_map_ao(assets::Pack& pack)
         worker.join();
     }
 
-    // Pad each covered island by two texels so bilinear sampling at island edges does not
-    // blend in the white uncovered background.
+    // Extend covered islands within their instance rectangles for bilinear sampling.
+    // Filtering the AO values themselves would widen the short contact bands.
     for (auto& [index, target] : targets_by_atlas) {
         (void)index;
-        const std::size_t count = static_cast<std::size_t>(target.width) * target.height;
-        std::vector<std::uint8_t> filled(count, 0);
-        for (std::size_t i = 0; i < count; ++i) {
-            filled[i] = target.slot[i] >= 0 ? 1 : 0;
-        }
-        for (int pass = 0; pass < 2; ++pass) {
-            auto next_filled = filled;
-            for (std::uint32_t y = 0; y < target.height; ++y) {
-                for (std::uint32_t x = 0; x < target.width; ++x) {
-                    const auto at = static_cast<std::size_t>(y) * target.width + x;
-                    if (filled[at]) {
-                        continue;
-                    }
-                    unsigned sum[3]{};
-                    unsigned n = 0;
-                    for (int dy = -1; dy <= 1; ++dy) {
-                        for (int dx = -1; dx <= 1; ++dx) {
-                            if (dx == 0 && dy == 0) continue;
-                            const int nx = static_cast<int>(x) + dx;
-                            const int ny = static_cast<int>(y) + dy;
-                            if (nx < 0 || ny < 0 || nx >= static_cast<int>(target.width) ||
-                                ny >= static_cast<int>(target.height)) continue;
-                            const auto near = static_cast<std::size_t>(ny) * target.width + nx;
-                            if (!filled[near]) continue;
-                            sum[0] += target.pixels[near * 4 + 0];
-                            sum[1] += target.pixels[near * 4 + 1];
-                            sum[2] += target.pixels[near * 4 + 2];
-                            ++n;
+        for (const auto& [x0, y0, x1, y1] : target.charts) {
+            for (std::uint8_t pass = 1; pass <= 2; ++pass) {
+                for (int y = y0; y < y1; ++y) {
+                    for (int x = x0; x < x1; ++x) {
+                        const auto at = static_cast<std::size_t>(y) * target.width + x;
+                        if (target.coverage[at]) {
+                            continue;
                         }
-                    }
-                    if (n > 0) {
-                        target.pixels[at * 4 + 0] = static_cast<std::uint8_t>(sum[0] / n);
-                        target.pixels[at * 4 + 1] = static_cast<std::uint8_t>(sum[1] / n);
-                        target.pixels[at * 4 + 2] = static_cast<std::uint8_t>(sum[2] / n);
-                        target.pixels[at * 4 + 3] = 255;
-                        next_filled[at] = 1;
+                        unsigned sum = 0;
+                        unsigned n = 0;
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                const int nx = x + dx;
+                                const int ny = y + dy;
+                                if (nx < x0 || ny < y0 || nx >= x1 || ny >= y1) continue;
+                                const auto neighbor = static_cast<std::size_t>(ny) * target.width + nx;
+                                const auto coverage = target.coverage[neighbor];
+                                if (!coverage || coverage > pass) continue;
+                                sum += target.pixels[neighbor * 4];
+                                ++n;
+                            }
+                        }
+                        if (n > 0) {
+                            const auto value = static_cast<std::uint8_t>(sum / n);
+                            std::fill_n(target.pixels.begin() + at * 4, 3, value);
+                            target.coverage[at] = pass + 1;
+                        }
                     }
                 }
             }
-            filled = std::move(next_filled);
         }
         if (const char* dump = std::getenv("AIMVAL_AO_DUMP"); dump && *dump) {
             const auto name = target.image_name.substr(target.image_name.find_last_of('/') + 1);
