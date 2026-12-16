@@ -93,11 +93,22 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
     auto* font = fps_font_ ? fps_font_ : ImGui::GetFont();
     auto* draw = ImGui::GetForegroundDrawList();
     if (damage_angle) {
+        // VALORANT damage direction: bright red arc, soft inner fill and an outward notch.
         const ImVec2 center{io.DisplaySize.x * .5f, io.DisplaySize.y * .5f};
         constexpr float half_arc = .48f;
         const float angle = -*damage_angle - 1.5707963f;
-        draw->PathArcTo(center, 91.f * scale, angle - half_arc, angle + half_arc, 16);
-        draw->PathStroke(IM_COL32(255, 67, 70, 235), 0, 4.f * scale);
+        const float radius = 104.f * scale;
+        draw->PathArcTo(center, radius - 4.f * scale, angle - half_arc, angle + half_arc, 20);
+        draw->PathStroke(IM_COL32(248, 60, 61, 86), 0, 12.f * scale);
+        draw->PathArcTo(center, radius, angle - half_arc, angle + half_arc, 20);
+        draw->PathStroke(IM_COL32(248, 60, 61, 240), 0, 3.2f * scale);
+        const float dx = std::cos(angle), dy = std::sin(angle);
+        const ImVec2 tip{center.x + dx * (radius + 8.f * scale), center.y + dy * (radius + 8.f * scale)};
+        const ImVec2 left{center.x + dx * (radius - 2.f * scale) - dy * 6.f * scale,
+                          center.y + dy * (radius - 2.f * scale) + dx * 6.f * scale};
+        const ImVec2 right{center.x + dx * (radius - 2.f * scale) + dy * 6.f * scale,
+                           center.y + dy * (radius - 2.f * scale) - dx * 6.f * scale};
+        draw->AddTriangleFilled(tip, left, right, IM_COL32(248, 60, 61, 245));
     }
     const auto text = [&](ImVec2 at, ImU32 color, const char* value) {
         draw->AddText(font, size, {at.x + stat, at.y + stat}, IM_COL32(0, 0, 0, 180), value);
