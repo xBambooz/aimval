@@ -7,6 +7,7 @@
 #include <numbers>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -479,9 +480,82 @@ struct DuplicateGroup {
 
 constexpr float duplicate_tolerance = .02f;
 
+std::string_view duplicate_mesh_name(std::string_view name)
+{
+    return name.substr(0, std::min(name.find("__c"), name.rfind('#')));
+}
+
+bool matching_lightmap_surface(const Instance& receiver, const Instance& donor, unsigned axis,
+                               const Float2& uv_tolerance)
+{
+    // The exports can pack and reorder the same vertices independently. Match world-space
+    // triangles and their UVs before reusing a chart on the retained draw geometry.
+    const auto triangles = [axis](const Instance& instance) {
+        struct Corner { Float3 position; Float2 uv; };
+        struct Triangle { float center; std::array<Corner, 3> corners; };
+        std::vector<Triangle> result;
+        const auto& primitive = *instance.primitive;
+        result.reserve(primitive.indices.size() / 3);
+        const auto world = XMLoadFloat4x4(&instance.world);
+        for (std::size_t i = 0; i + 2 < primitive.indices.size(); i += 3) {
+            Triangle triangle{};
+            for (unsigned k = 0; k < 3; ++k) {
+                auto vertex = primitive.vertices[primitive.indices[i + k]];
+                transform_vector(vertex.position, [&](FXMVECTOR point) {
+                    return XMVector3TransformCoord(point, world);
+                });
+                triangle.corners[k] = {vertex.position, vertex.uv1};
+                triangle.center += vertex.position[axis] / 3;
+            }
+            result.push_back(triangle);
+        }
+        return result;
+    };
+    const auto source = triangles(receiver);
+    auto candidates = triangles(donor);
+    if (source.size() != candidates.size()) {
+        return false;
+    }
+    using Triangle = decltype(candidates)::value_type;
+    std::ranges::sort(candidates, {}, &Triangle::center);
+    std::vector<bool> matched(candidates.size());
+    for (const auto& triangle : source) {
+        const auto start = std::ranges::lower_bound(candidates, triangle.center - duplicate_tolerance,
+                                                    {}, &Triangle::center);
+        const auto same_corner = [&](const auto& a, const auto& b) {
+            return std::abs(a.position[0] - b.position[0]) <= duplicate_tolerance &&
+                   std::abs(a.position[1] - b.position[1]) <= duplicate_tolerance &&
+                   std::abs(a.position[2] - b.position[2]) <= duplicate_tolerance &&
+                   std::abs(a.uv[0] - b.uv[0]) <= uv_tolerance[0] &&
+                   std::abs(a.uv[1] - b.uv[1]) <= uv_tolerance[1];
+        };
+        bool found = false;
+        for (auto it = start; it != candidates.end() &&
+             it->center <= triangle.center + duplicate_tolerance; ++it) {
+            const auto index = static_cast<std::size_t>(it - candidates.begin());
+            if (matched[index]) continue;
+            std::array order{0u, 1u, 2u};
+            do {
+                found = same_corner(triangle.corners[0], it->corners[order[0]]) &&
+                        same_corner(triangle.corners[1], it->corners[order[1]]) &&
+                        same_corner(triangle.corners[2], it->corners[order[2]]);
+            } while (!found && std::next_permutation(order.begin(), order.end()));
+            if (found) {
+                matched[index] = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void drop_legacy_duplicates(const assets::Scene& scene,
                             std::vector<std::pair<std::tuple<unsigned, unsigned, int, bool>,
-                                                  Instance>>& instances)
+                                                  Instance>>& instances,
+                            const json& metadata)
 {
     std::map<std::string, std::vector<DuplicateGroup>> groups;
     for (std::size_t i = 0; i < instances.size(); ++i) {
@@ -511,6 +585,9 @@ void drop_legacy_duplicates(const assets::Scene& scene,
         }
     }
     std::vector<bool> drop(instances.size(), false);
+    const bool charts_rebaked = metadata.contains(duplicate_lightmap_charts) &&
+                                metadata.at(duplicate_lightmap_charts) == true;
+    const auto atlases = metadata.find("atlases");
     for (const auto& family : groups | std::views::values) {
         for (const auto& group : family) {
             if (group.members.size() < 2) {
@@ -522,10 +599,38 @@ void drop_legacy_duplicates(const assets::Scene& scene,
             if (!current) {
                 continue;
             }
+            const auto& extents = group.box.Extents;
+            const unsigned axis = extents.x >= std::max(extents.y, extents.z) ? 0 :
+                                  extents.y >= extents.z ? 1 : 2;
             for (const auto index : group.members) {
-                if (instances[index].second.name.find("__c") != std::string::npos) {
-                    drop[index] = true;
+                auto& receiver = instances[index].second;
+                if (!charts_rebaked || receiver.name.find("__c") != std::string::npos ||
+                    receiver.lightmap.atlas < 0 ||
+                    atlases == metadata.end() || !atlases->is_object()) {
+                    continue;
                 }
+                const auto atlas = atlases->find(std::to_string(receiver.lightmap.atlas));
+                if (atlas == atlases->end() || !atlas->is_object()) continue;
+                const auto width = atlas->value("w", 0);
+                const auto height = atlas->value("h", 0);
+                if (width <= 0 || height <= 0) continue;
+                for (const auto member : group.members) {
+                    const auto& donor = instances[member].second;
+                    const auto& from = donor.lightmap;
+                    const auto& to = receiver.lightmap;
+                    if (donor.name.find("__c") == std::string::npos || from.atlas != to.atlas ||
+                        from.scale[0] <= to.scale[0] || from.scale[1] <= to.scale[1] ||
+                        duplicate_mesh_name(donor.name) != duplicate_mesh_name(receiver.name)) {
+                        continue;
+                    }
+                    if (matching_lightmap_surface(receiver, donor, axis,
+                            {.5f / (width * from.scale[0]), .5f / (height * from.scale[1])})) {
+                        receiver.lightmap = from;
+                    }
+                }
+            }
+            for (const auto index : group.members) {
+                drop[index] = instances[index].second.name.find("__c") != std::string::npos;
             }
         }
     }
@@ -648,7 +753,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                                             static_cast<std::uint64_t>(dfs[id]) * 4096 + i});
         }
     }
-    drop_legacy_duplicates(scene, instances);
+    drop_legacy_duplicates(scene, instances, metadata);
     fan_overlapping_layers(instances);
     for (auto& [key, instance] : instances) {
         source_batches[key].push_back(std::move(instance));

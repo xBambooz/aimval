@@ -740,6 +740,53 @@ TEST_CASE("Map atlas gain preserves authored values")
     CHECK(atlas_of("rook", "packed-exponent-alpha-v1", 8.f).k == doctest::Approx(8.f));
 }
 
+TEST_CASE("Duplicate map geometry inherits a finer chart only when its triangles and lightmap UVs match")
+{
+    auto pack = map_fixture("duplicate-lightmap");
+    auto& scene = pack.scene;
+    scene.materials.front().name = "panel";
+    auto& panel = scene.meshes.front().primitives.front();
+    panel.vertices[0].uv1 = {0, 0};
+    panel.vertices[1].uv1 = {1, 0};
+    panel.vertices[2].uv1 = {1, 1};
+    panel.vertices[3].uv1 = {0, 1};
+    panel.vertices[0].color[0] = .25f;
+    scene.nodes.front().name = "panel#1";
+    const auto duplicate = scene.nodes.front();
+    auto& donor = scene.nodes.emplace_back(duplicate);
+    donor.name = "panel__c2#2";
+    donor.mesh = 1;
+    const auto mesh = scene.meshes.front();
+    auto& donor_panel = scene.meshes.emplace_back(mesh).primitives.front();
+    donor_panel.indices = {0, 3, 2, 2, 1, 0};
+    donor_panel.vertices[0].color[0] = .75f;
+    scene.roots.push_back(1);
+    auto metadata = nlohmann::json::parse(R"({
+        "atlases":{"0":{"w":256,"h":128}},
+        "inst":{
+            "1":{"a":0,"cs":[0.125,0.125],"cb":[0,0]},
+            "2":{"a":0,"cs":[0.5,0.5],"cb":[0.25,0.25]}
+        }
+    })");
+    const auto check = [&](float expected_offset) {
+        const auto geometry = av::map_detail::build_geometry(scene, metadata, {});
+        REQUIRE(geometry.batches.size() == 1);
+        REQUIRE(geometry.vertices.size() == 4);
+        CHECK(geometry.batches.front().atlas == 0);
+        CHECK(geometry.batches.front().label.find("panel#1") != std::string::npos);
+        CHECK(geometry.vertices.front().surface.color[0] == .25f);
+        CHECK(geometry.vertices.front().light_uv[0] == expected_offset);
+    };
+    check(0);
+    metadata[av::map_detail::duplicate_lightmap_charts] = true;
+    check(.25f);
+    donor_panel.vertices[0].uv1 = {.125f, 0};
+    check(0);
+    donor_panel.vertices[0].uv1 = {0, 0};
+    donor_panel.indices = {0, 1, 3, 1, 2, 3};
+    check(0);
+}
+
 TEST_CASE("Lightmap chart prefilter smooths inside each chart and keeps alpha and padding")
 {
     using namespace av::map_detail;

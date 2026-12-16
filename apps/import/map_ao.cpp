@@ -361,7 +361,7 @@ void bake_map_ao(assets::Pack& pack)
         return;
     }
     const auto* text = reinterpret_cast<const char*>(lightmaps->bytes.data());
-    const auto metadata = json::parse(text, text + lightmaps->bytes.size());
+    auto metadata = json::parse(text, text + lightmaps->bytes.size());
     if (!metadata.is_object() || !metadata.contains("atlases") ||
         !metadata.at("atlases").is_object() || metadata.at("atlases").empty()) {
         return;
@@ -453,6 +453,8 @@ void bake_map_ao(assets::Pack& pack)
     std::vector<Cutout> cutouts;
     std::map<unsigned, AlphaImage> alpha_images;
 
+    // The renderer must reuse the same chart placements as the AO and sun visibility bake.
+    metadata[map_detail::duplicate_lightmap_charts] = true;
     const auto geometry = map_detail::build_geometry(pack.scene, metadata, {});
     for (const auto& batch : geometry.batches) {
         const auto* material = batch.material < pack.scene.materials.size()
@@ -707,6 +709,9 @@ void bake_map_ao(assets::Pack& pack)
                   << target.height << " from " << tasks.size() << " texels in "
                   << pack.scene.meshes.size() << " meshes" << std::endl;
     }
+    const auto encoded_metadata = metadata.dump();
+    const auto* encoded_bytes = reinterpret_cast<const std::byte*>(encoded_metadata.data());
+    lightmaps->bytes.assign(encoded_bytes, encoded_bytes + encoded_metadata.size());
 }
 
 } // namespace av::import
