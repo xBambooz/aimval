@@ -57,6 +57,7 @@ Texture2D bakedSH : register(t6);
 Texture2D layerColor : register(t7);
 Texture2D layerNormal : register(t8);
 Texture2D screenTexture : register(t9);
+Texture2D bakedAo : register(t17);
 SamplerState colorSampler : register(s0);
 SamplerState normalSampler : register(s1);
 SamplerState propertySampler : register(s2);
@@ -254,7 +255,8 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float ndv = saturate(dot(normal, view));
     float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) :
         skyLight.rgb * (.5 + .5 * normal.y);
-    float3 rgb = diffuseColor * (light * ao / pi);
+    float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
+    float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
            sunColor.rgb * sun_shadow(input.world, input.depth, geometric);
     [loop] for (uint i = 0; i < (uint)eye.w; ++i) {
@@ -456,7 +458,8 @@ float4 shade(Pixel input, bool front, bool masked) {
         }
         float3 ambient = skyLight.rgb * (.5 + .5 * normal.y);
         float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
-        float3 lit = (light * ao + illuminate(input, normal, geometric)) / 3.14159265;
+        float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
+        float3 lit = (light * ao * bakedOcclusion + illuminate(input, normal, geometric)) / 3.14159265;
         rgb = diffuse * lit;
         if (lightmap.x > 0 && !texturedGlow) {
             glow = diffuse * emissive.rgb;

@@ -357,6 +357,7 @@ struct MaterialDraw {
     ComPtr<ID3D11Buffer> constants;
     std::array<ID3D11ShaderResourceView*, 9> views{};
     std::array<ID3D11ShaderResourceView*, 9> valorant_views{};
+    ID3D11ShaderResourceView* ao{};
     std::array<ID3D11SamplerState*, 5> samplers{};
     std::array<ID3D11SamplerState*, 5> valorant_samplers{};
     unsigned blend{};
@@ -819,7 +820,7 @@ struct StaticMap::Impl {
     Impl(ID3D11Device* dev, const std::filesystem::path& path, const MapSky& sky);
     ~Impl();
     MaterialDraw material(const assets::Material& source, const Atlas* atlas,
-                          const std::array<ID3D11ShaderResourceView*, 2>& baked, bool terrain,
+                          const std::array<ID3D11ShaderResourceView*, 3>& baked, bool terrain,
                           bool authored_visual = false);
     void create_pipeline();
     void create_shadow();
@@ -900,7 +901,8 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> frame;
     std::vector<MaterialTexture> textures;
     std::vector<assets::TextureFormat> texture_formats;
-    std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 2>> baked_textures;
+    std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 3>> baked_textures;
+    ComPtr<ID3D11ShaderResourceView> ao_white;
     SpatialLightingIndex spatial_index;
     mutable std::unique_ptr<sim::CollisionWorld> spatial_occluders;
     mutable std::once_flag spatial_occluders_once;
@@ -1035,6 +1037,16 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     pvs_dump = {geometry.pvs_baked_only, geometry.pvs_group_only};
     transparent.reserve(batches.size());
     create_shadow();
+    {
+        const D3D11_TEXTURE2D_DESC desc{1, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+            D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        const std::uint8_t white[4]{255, 255, 255, 255};
+        const D3D11_SUBRESOURCE_DATA init{white, 4, 0};
+        ComPtr<ID3D11Texture2D> texture;
+        require(dev->CreateTexture2D(&desc, &init, &texture), "Create AO fallback texture");
+        require(dev->CreateShaderResourceView(texture.Get(), nullptr, &ao_white),
+                "Create AO fallback view");
+    }
     const SmallDecoder decoder(dev, screen_vs.Get(), decode_ps.Get());
     for (const auto& texture : pack.scene.textures) {
         textures.push_back(upload_material(dev, texture, texture.srgb, &decoder));
@@ -1051,7 +1063,8 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             continue;
         }
         baked_textures.push_back({upload(dev, *atlas.irradiance, true),
-                                  upload(dev, *atlas.sh, false)});
+                                  upload(dev, *atlas.sh, false),
+                                  atlas.ao ? upload(dev, *atlas.ao, false) : ao_white});
         probe.k = atlas.k;
         probe.range = atlas.range;
         probe.l0 = atlas.l0;
@@ -1111,10 +1124,13 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             const Atlas* atlas = batch.atlas >= 0 &&
                 static_cast<std::size_t>(batch.atlas) < atlases.size() &&
                 !atlases[batch.atlas].fallback_reason ? &atlases[batch.atlas] : nullptr;
-            std::array<ID3D11ShaderResourceView*, 2> baked{};
+            std::array<ID3D11ShaderResourceView*, 3> baked{};
             if (atlas) {
                 const auto& views = baked_textures.at(batch.atlas);
-                baked = {views[0].Get(), views[1].Get()};
+                baked = {views[0].Get(), views[1].Get(),
+                         views[2] ? views[2].Get() : ao_white.Get()};
+            } else {
+                baked[2] = ao_white.Get();
             }
             const auto salt = static_cast<unsigned>(batch.atlas + 1);
             auto variant = material(source, atlas, baked, bool(layers[0].legacy));
@@ -1372,11 +1388,12 @@ bool StaticMap::Impl::sample_probe(const Float3& eye, ViewmodelLighting& out) co
 }
 
 MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas* atlas,
-                                       const std::array<ID3D11ShaderResourceView*, 2>& baked,
+                                       const std::array<ID3D11ShaderResourceView*, 3>& baked,
                                        bool terrain, bool authored_visual)
 {
     MaterialDraw draw;
     MaterialConstants data;
+    draw.ao = baked[2] ? baked[2] : ao_white.Get();
     data.base_color = src.base_color;
     if (fastreflex && src.name.starts_with("AG_")) {
         data.flags[3] = 1;
@@ -2443,6 +2460,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             const auto& views = m.valorant_lighting ? state.valorant_views : state.views;
             const auto& filters = m.valorant_lighting ? state.valorant_samplers : state.samplers;
             context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+            ID3D11ShaderResourceView* ao_view = state.ao ? state.ao : m.ao_white.Get();
+            context->PSSetShaderResources(17, 1, &ao_view);
             context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
             context->RSSetState(m.raster[state.bias][state.two_sided].Get());
             auto* shader = depth_only ? (state.mask ? m.shadow_ps.Get() : nullptr)

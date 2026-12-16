@@ -271,6 +271,15 @@ const assets::Texture* find_image(const assets::Pack& pack, const std::string& n
     return it == pack.images.end() ? nullptr : &it->texture;
 }
 
+std::string ao_image_name(std::string irr_name)
+{
+    const auto dot = irr_name.find_last_of('.');
+    if (dot == std::string::npos) {
+        return irr_name + ".ao.png";
+    }
+    return irr_name.substr(0, dot) + ".ao.png";
+}
+
 std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata)
 {
     if (!metadata.is_object() || !metadata.contains("atlases") ||
@@ -291,12 +300,15 @@ std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata)
         if (index >= result.size() || std::to_string(index) != id) continue;
         auto& dest = result[index];
         try {
-            dest = {find_image(pack, atlas.at("irr").get<std::string>()),
+            const auto irr_name = atlas.at("irr").get<std::string>();
+            dest = {find_image(pack, irr_name),
                     find_image(pack, atlas.at("sh").get<std::string>()),
+                    nullptr,
                     atlas.contains("K") ? atlas.at("K").get<float>() : metadata.at("K").get<float>(),
                     metadata.at("shRange").get<float>(),
                     metadata.at("shL0").get<float>(),
                     metadata.value("encoding", "") == "packed-exponent-alpha-v1"};
+            dest.ao = find_image(pack, ao_image_name(irr_name));
             if (!dest.irradiance || !dest.sh) {
                 dest.fallback_reason = "missing_atlas_texture";
             } else if (!std::isfinite(dest.k) || dest.k <= 0 ||
