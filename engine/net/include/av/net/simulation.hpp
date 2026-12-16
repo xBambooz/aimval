@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -25,6 +26,14 @@ using PredictMove = std::function<PlayerState(PlayerState, const sim::PlayerInpu
 struct DuelTiming {
     std::optional<Tick> freeze;
     std::optional<Tick> limit;
+};
+
+// Scene knowledge the server hands to its own Duel bot seat: the enemy's
+// authored spawn area and the point where the enemy's peek first sees this side.
+struct DuelBotHint {
+    std::uint32_t round = 0;
+    sim::Vec3 enemySpawn{};
+    std::optional<sim::Vec3> enemyPeek;
 };
 
 class RoomSimulation {
@@ -57,6 +66,7 @@ public:
     [[nodiscard]] virtual std::string_view setup_id() const { return {}; }
     [[nodiscard]] virtual const sim::ProjectileWorld* projectile_world() const { return nullptr; }
     [[nodiscard]] virtual const sim::CollisionWorld* collision_world() const { return nullptr; }
+    [[nodiscard]] virtual std::optional<DuelBotHint> bot_hint(std::size_t) const { return {}; }
 };
 
 using SimulationFactory = std::function<std::unique_ptr<RoomSimulation>(

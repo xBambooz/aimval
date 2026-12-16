@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/net/client.hpp"
+#include "av/net/simulation.hpp"
 #include "av/net/smokes.hpp"
 
 #include <array>
@@ -73,6 +74,13 @@ private:
 [[nodiscard]] double bot_clear_yaw(const sim::CollisionWorld* collision, sim::Vec3 eye,
     double anchor, double sweep);
 
+// Where an unsighted bot pre-aims, from the scene hint alone: a holding bot
+// watches the enemy's peek point, a swinging bot checks the enemy spawn.
+[[nodiscard]] sim::Vec3 bot_prefire_target(const DuelBotHint& hint, bool holding);
+
+// Per-round memory after the bot has seen its opponent. Reset every round.
+enum class BotRepeek : std::uint8_t { hold, wide, shortBack, shortOut, push, hunt };
+
 class DuelBot {
 public:
     DuelBot(BotProfile profile, std::uint32_t seed);
@@ -80,12 +88,18 @@ public:
     [[nodiscard]] const SlotSkins& skins() const { return skins_; }
     [[nodiscard]] sim::PlayerInput input(const Client& client, Tick now,
                                          const sim::ProjectileWorld* world = nullptr,
-                                         const sim::CollisionWorld* collision = nullptr);
+                                         const sim::CollisionWorld* collision = nullptr,
+                                         const DuelBotHint* hint = nullptr);
+    [[nodiscard]] BotRepeek repeek_mode() const { return repeek_; }
+    [[nodiscard]] int repeek_count() const { return repeeks_; }
+    [[nodiscard]] bool remembers_enemy() const { return sawEnemy_; }
 
 private:
     [[nodiscard]] double uniform();
     [[nodiscard]] double sample(BotProfile::Range range);
     void move_toward(sim::PlayerInput& input, sim::Vec3 delta, double yaw) const;
+    void start_repeek(Tick now);
+    [[nodiscard]] sim::Vec3 repeek_goal(sim::Vec3 position, Tick now);
 
     BotProfile profile_;
     BotVisualTrack visualTrack_;
@@ -111,6 +125,18 @@ private:
     double preAimYaw_ = 0, preAimPitch_ = 0;
     bool fighting_ = false, tracking_ = false, jiggle_ = false;
     bool sawEnemy_ = false;
+    std::optional<DuelBotHint> hint_;
+    // Memory of the last contact this round: where the bot stood when it lost
+    // sight, where it was hidden before that contact, and the re-peek plan.
+    sim::Vec3 coverSpot_{}, contactSpot_{}, repeekGoal_{};
+    // Hidden positions sampled every 0.1 s; the cover spot is picked from these.
+    std::array<sim::Vec3, 8> hiddenTrail_{};
+    std::size_t hiddenCount_ = 0, hiddenCursor_ = 0;
+    Tick nextTrail_ = 0;
+    BotRepeek repeek_ = BotRepeek::hold, lastRepeek_ = BotRepeek::hold;
+    Tick repeekUntil_ = 0, repeekDeadline_ = 0;
+    int repeeks_ = 0;
+    bool lostSight_ = false;
 };
 
 } // namespace av::net
