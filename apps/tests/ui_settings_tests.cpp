@@ -144,6 +144,7 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.scroll_cycle = true;
     settings.volume = 0;
     settings.announcer_volume = .35f;
+    settings.ambience_volume = .4f;
     settings.rank = 8;
     settings.duel_map = "random";
     settings.duel_weapon = "random-Mid";
@@ -178,6 +179,7 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.scroll_cycle);
     CHECK(loaded.volume == 0);
     CHECK(loaded.announcer_volume == doctest::Approx(.35f));
+    CHECK(loaded.ambience_volume == doctest::Approx(.4f));
     CHECK(loaded.rank == 8);
     CHECK(loaded.duel_map == "random");
     CHECK(loaded.duel_weapon == "random-Mid");
@@ -689,23 +691,27 @@ TEST_CASE("S14a video settings round-trip with legacy defaults")
     CHECK(legacy.tracers.player.width == doctest::Approx(.12));
 }
 
-TEST_CASE("KAY/O arms Video setting round-trips")
+TEST_CASE("Kill banner, bullet tracers and KAY/O arms always load enabled")
 {
-    const auto path = fs::path(AV_TEST_SCRATCH) / "kayo-arms-settings/settings.json";
+    const auto path = fs::path(AV_TEST_SCRATCH) / "always-on-settings/settings.json";
     fs::create_directories(path.parent_path());
     for (const auto legacy : {R"({})", R"({"viewmodel":false})",
                              R"({"viewmodel":{"kayo_arms":"off"}})"}) {
         std::ofstream(path) << legacy;
         CHECK(load_player_settings(path, {}).kayo_arms);
     }
-    for (const bool enabled : {false, true}) {
-        PlayerSettings values;
-        values.kayo_arms = enabled;
-        save_player_settings(path, values);
-        PlayerSettings defaults;
-        defaults.kayo_arms = !enabled;
-        CHECK(load_player_settings(path, defaults).kayo_arms == enabled);
-    }
+    std::ofstream(path)
+        << R"({"killBanner":false,"viewmodel":{"kayo_arms":false},)"
+           R"("bulletTracers":{"enabled":false,"player":{"enabled":false}}})";
+    PlayerSettings defaults;
+    defaults.killBanner = false;
+    defaults.kayo_arms = false;
+    defaults.tracers.enabled = false;
+    const auto loaded = load_player_settings(path, defaults);
+    CHECK(loaded.killBanner);
+    CHECK(loaded.kayo_arms);
+    CHECK(loaded.tracers.enabled);
+    CHECK_FALSE(loaded.tracers.player.enabled);
 }
 
 namespace aimval { HANDLE open_valorant_settings(const fs::path& file); }

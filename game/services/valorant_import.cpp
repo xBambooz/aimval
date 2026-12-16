@@ -11,12 +11,15 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <cwctype>
 #include <memory>
 #include <map>
 #include <set>
 #include <sstream>
+#include <string>
 
 namespace aimval {
 namespace fs = std::filesystem;
@@ -590,6 +593,20 @@ std::vector<LocalValorantProfile> read_local_crosshair_profiles(const fs::path& 
     if (config_root.empty() || !fs::is_directory(config_root, ec)) {
         return result;
     }
+    std::string account_prefix;
+    {
+        std::ifstream local_machine(config_root / "WindowsClient" / "RiotLocalMachine.ini",
+                                    std::ios::binary);
+        if (local_machine) {
+            const std::string text((std::istreambuf_iterator<char>(local_machine)),
+                                   std::istreambuf_iterator<char>());
+            Ini settings(text);
+            const auto user = settings.read("UserInfo:LastKnownUser");
+            if (user && !user->empty()) {
+                account_prefix = *user + "-";
+            }
+        }
+    }
     std::vector<std::pair<fs::file_time_type, fs::path>> accounts;
     for (const auto& entry : fs::directory_iterator(config_root, ec)) {
         if (ec) {
@@ -597,6 +614,13 @@ std::vector<LocalValorantProfile> read_local_crosshair_profiles(const fs::path& 
         }
         if (!entry.is_directory(ec)) {
             continue;
+        }
+        if (!account_prefix.empty()) {
+            const auto name = entry.path().filename().string();
+            if (name.size() < account_prefix.size() ||
+                _strnicmp(name.c_str(), account_prefix.c_str(), account_prefix.size()) != 0) {
+                continue;
+            }
         }
         const auto file = entry.path() / "Windows" / "RiotUserSettings.ini";
         if (!fs::is_regular_file(file, ec)) {
