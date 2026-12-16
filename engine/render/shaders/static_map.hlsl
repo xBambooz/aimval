@@ -187,11 +187,11 @@ float3 surface_normal(Pixel input, float3 normal, float2 uv, float3 bump,
 static const float pi = 3.14159265;
 static const float3 luminance = float3(.2126, .7152, .0722);
 
-// After AO and shadowing, leave surface luminance through twice middle gray alone and
-// scale RGB together by one continuous, monotone gain that approaches half a stop.
+// After AO and shadowing, leave surface luminance through 0.25 alone and scale RGB
+// together by one continuous, monotone gain that approaches two stops at high luminance.
 float3 highlight_response(float3 rgb) {
-    float excess = max(dot(rgb, luminance) - .36, 0);
-    return rgb * (1 - (1 - .70710678) * excess / (excess + .36));
+    float excess = max(dot(rgb, luminance) - .25, 0);
+    return rgb * (1 - .75 * excess / (excess + .25));
 }
 
 float3 illuminate(Pixel input, float3 normal, float3 geometric) {

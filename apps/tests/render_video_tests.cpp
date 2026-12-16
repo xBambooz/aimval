@@ -741,6 +741,60 @@ TEST_CASE("Map atlas gain preserves authored values")
     CHECK(atlas_of("rook", "packed-exponent-alpha-v1", 8.f).k == doctest::Approx(8.f));
 }
 
+TEST_CASE("Lightmap chart prefilter smooths inside each chart and keeps alpha and padding")
+{
+    using namespace av::map_detail;
+    const auto make_texture = [](unsigned width, unsigned height) {
+        av::assets::Texture texture;
+        texture.format = av::assets::TextureFormat::rgba8;
+        texture.mips.push_back({width, height, std::vector<std::uint8_t>(
+            static_cast<std::size_t>(width) * height * 4, 0)});
+        return texture;
+    };
+    const auto metadata = nlohmann::json{
+        {"inst", {{"1", {{"a", 0}, {"cs", {0.5, 0.5}}, {"cb", {0.0, 0.0}}}}}}};
+    // Constant chart: sRGB prefilter must not sRGB-decode and drop the alpha exponent byte.
+    {
+        auto source = make_texture(8, 8);
+        auto& input = source.mips.front().bytes;
+        for (unsigned y = 0; y < 4; ++y) {
+            for (unsigned x = 0; x < 4; ++x) {
+                const auto at = (y * 8 + x) * 4;
+                input[at] = input[at + 1] = input[at + 2] = 128;
+                input[at + 3] = 250;
+            }
+        }
+        input[(5 * 8 + 5) * 4] = 9;
+        input[3] = 251;
+        const auto filtered = prefilter_lightmap_charts(source, metadata, 0, true);
+        const auto& bytes = filtered.mips.front().bytes;
+        CHECK(bytes[3] == 251);
+        CHECK(bytes[(1 * 8 + 1) * 4 + 3] == 250);
+        CHECK(bytes[(1 * 8 + 1) * 4] == 128);
+        CHECK(bytes[(5 * 8 + 5) * 4] == 9);
+    }
+    // A single bright texel spreads to its neighbours and leaves other charts and padding alone.
+    {
+        auto source = make_texture(8, 8);
+        auto& bytes = source.mips.front().bytes;
+        bytes[(1 * 8 + 1) * 4] = 200;
+        bytes[(1 * 8 + 1) * 4 + 3] = 250;
+        bytes[(6 * 8 + 6) * 4] = 77;
+        bytes[(6 * 8 + 6) * 4 + 3] = 255;
+        const auto meta = nlohmann::json{{"inst", {{"1", {{"a", 0}, {"cs", {0.5, 0.5}},
+                                                          {"cb", {0.0, 0.0}}}}}}};
+        const auto filtered = prefilter_lightmap_charts(source, meta, 0, false);
+        const auto& out = filtered.mips.front().bytes;
+        CHECK(out[(0 * 8 + 1) * 4] > 0);
+        CHECK(out[(1 * 8 + 1) * 4] < 200);
+        CHECK(out[(1 * 8 + 1) * 4 + 3] == 250);
+        CHECK(out[(6 * 8 + 6) * 4] == 77);
+        CHECK(out[(6 * 8 + 6) * 4 + 3] == 255);
+        CHECK(prefilter_lightmap_charts(source, meta, 1, false).mips.front().bytes ==
+              source.mips.front().bytes);
+    }
+}
+
 TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap")
 {
     using namespace av::map_detail;
@@ -1222,7 +1276,7 @@ TEST_CASE("DXGI device loss classification and controlled failure message")
     CHECK(fallback.find("HRESULT") != std::string::npos);
 }
 
-TEST_CASE("Map materials get a stable depth state that puts paint over trim over surface")
+TEST_CASE("Map materials get a stable depth state that puts decals over finish over trim over surface")
 {
     using av::assets::AlphaMode;
     using namespace av::map_detail;
@@ -1231,9 +1285,10 @@ TEST_CASE("Map materials get a stable depth state that puts paint over trim over
     CHECK(depth_sub("Trim_M0_Academy_Modern_Interior_01_Bright_MI") !=
           depth_sub("Trim_M0_Academy_Modern_Interior_01_MI"));
     CHECK(layer("fence_trim", AlphaMode::blend) == 1);
-    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == 2);
+    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) == decal_depth_layer);
     CHECK(layer("floor_Paint__VB", AlphaMode::opaque) == 4);
-    CHECK(layer("floor_Paint__VB", AlphaMode::opaque) > layer("floor_decal_dirt", AlphaMode::opaque));
+    CHECK(layer("floor_Paint__VB", AlphaMode::opaque) > layer("fence_trim", AlphaMode::blend));
+    CHECK(layer("floor_decal_dirt", AlphaMode::opaque) > layer("floor_Paint__VB", AlphaMode::opaque));
     CHECK(layer("wall_concrete__VB", AlphaMode::opaque) == 2);
     CHECK(layer("wall_concrete__VA", AlphaMode::opaque) == 1);
     for (const char* name : {"a", "wall_concrete", "floor_Paint__VB", "trim_x__MIX"}) {
@@ -1325,6 +1380,50 @@ TEST_CASE("Wall murals outrank opaque overlays and the salt finish separates woo
             CHECK(layer(upper(name), mode) == layer(name, mode));
         }
     }
+}
+
+TEST_CASE("Chalk wall decals stay above every wall overlay variant")
+{
+    using av::assets::AlphaMode;
+    using namespace av::map_detail;
+    // Corrode B Site wall at (16.5 5.3 4.0), from the Rook pack ray read:
+    // FrenchVillage_1_Chalk26 is 1.9 mm in front of the wall surface.
+    constexpr std::array walls{
+        "Village_MortarToVillageStoneTrimSaltBlend_M0_BlendA_Overlay_MI",
+        "Village_MortarToVillageStoneTrimSaltBlend_M0_BlendA_Overlay_MI__A",
+        "Village_MortarToVillageStoneTrimSaltBlend_M0_BlendA_Overlay_MI__VB",
+        "Castle_BricksToWeatheredBricks_M0_BlendA_Overlay_MI1"};
+    constexpr std::array decals{
+        "FrenchVillage_M0_ChalkDrawingA_MI",
+        "FrenchVillage_M0_ChalkDrawingB_MI",
+        "FrenchVillage_M0_ChalkDrawingC_MI",
+        "FrenchVillage_M0_ChalkDrawingC_MI__VB",
+        "Mural_0_M0_MuralEBlueIris_MI",
+        "Mural_0_M0_FlowerCorner_MI",
+        "Puddles_M1_WallLeak01_MI",
+        "M_Cloth_Decal_A"};
+    for (const auto mode : {AlphaMode::opaque, AlphaMode::blend, AlphaMode::mask}) {
+        for (const char* decal : decals) {
+            CAPTURE(decal);
+            CHECK(depth_layer(decal, mode) == decal_depth_layer);
+            for (const char* wall : walls) {
+                CAPTURE(wall);
+                CHECK(depth_layer(decal, mode) > depth_layer(wall, mode));
+                for (unsigned salt = 0; salt < 4; ++salt) {
+                    const auto decal_state = depth_state(decal, mode, salt);
+                    const auto wall_state = depth_state(wall, mode, salt);
+                    CHECK(decal_state < depth_state_count);
+                    CHECK(wall_state < depth_state_count);
+                    CHECK(decal_state > wall_state);
+                }
+            }
+        }
+    }
+    // Wall finishes keep their paint and variant ordering below the decal layer.
+    CHECK(depth_layer("floor_Paint__VB", AlphaMode::opaque) == 4);
+    CHECK(depth_layer("Village_BricksToPlasterSaltOverlay_M0_BlendA_Overlay_MI__VB",
+                      AlphaMode::opaque) == 4);
+    CHECK(depth_layer("floor_decal_dirt", AlphaMode::opaque) == 5);
 }
 
 TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and geometric bake")

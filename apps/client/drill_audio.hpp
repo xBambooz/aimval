@@ -33,6 +33,7 @@ public:
     void preload(std::string_view weapon, std::string skin);
     void set_volume(float master, float effects);
     void set_announcer_volume(float volume);
+    void set_ambience_volume(float volume);
     bool announcer(std::string_view event);
     // Out-of-game UI sound (join, leave, chat, match_found); silent when the clip is missing.
     bool ui_sound(std::string_view event);
@@ -135,6 +136,7 @@ private:
     std::optional<float> master_volume_;
     float effects_volume_{1};
     float announcer_volume_{1};
+    float ambience_volume_{1};
     bool trace_enabled_{};
     AbilityTracker local_ability_{};
     std::map<std::uint64_t, AbilityTracker> remote_abilities_;

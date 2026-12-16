@@ -478,6 +478,10 @@ float4 weapon_body(Pixel i, bool candidate) {
             float directional = max(0.0, dot(ambientSh.xyz,
                 float3(worldNormal.x, worldNormal.y, -worldNormal.z)) + l0) / l0;
             bakedAmbient = ambientIrradiance.rgb * directional;
+            // Match the sky fallback reference luminance so bright outdoor probes do not
+            // blow out the first-person weapon while dim indoor probes keep their room light.
+            float bakedLum = dot(bakedAmbient, luminance);
+            bakedAmbient *= min(1.0, max(skyLum, 1.25) / max(bakedLum, 1e-4));
         }
         float3 ambientLight = ambientIrradiance.w > .5 ? bakedAmbient : hemiSky;
         float3 rgb = diffuseColor * (ambientLight * orm.r / pi);

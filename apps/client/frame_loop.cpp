@@ -118,7 +118,7 @@ struct Frame {
     std::optional<CombatReport> combat_report;
     std::optional<double> death_age;
     float fade{};
-    std::optional<float> damage_angle;
+    std::optional<DamageIndicator> damage_indicator;
     IngameHudData ingame_hud;
     double drill_seconds{};
     // Render time on the session clock, for agent animation (drill_seconds steps per tick).
@@ -193,7 +193,7 @@ nlohmann::json run(Options options, const Settings& settings,
         : options.smoke && options.play_test ? SIZE{2560, 1440} : SIZE{};
     av::D3D11Renderer renderer(window.handle(), options.stretched, fixed_size);
     auto& latency = latency_owner.emplace(renderer.device());
-    Overlay overlay(renderer, settings.trace_frames);
+    Overlay overlay(renderer, av::executable_folder(), settings.trace_frames);
     const bool solo = !options.online.solo.map.empty();
     const bool duel_smoke = !options.online.smoke_role.empty();
     const bool duel_smoke_host = options.online.smoke_role == L"host";
@@ -286,6 +286,7 @@ nlohmann::json run(Options options, const Settings& settings,
     std::uint32_t attempted_online_load = 0;
     std::future<RoomConnection> connecting;
     std::future<std::unique_ptr<av::StaticMap>> map_preload;
+    std::future<std::shared_ptr<av::net::MovementMap>> terrain_load;
     std::string map_preload_name;
     std::optional<std::uint64_t> connect_started;
     std::future<nlohmann::json> party_request;
@@ -814,7 +815,7 @@ nlohmann::json run(Options options, const Settings& settings,
         // S42 performance counter: player choice, shown only while a round runs.
         const int frame_meter = menus ? menus->settings().performance_counter : 1;
         overlay.draw(renderer, latency, results.last_frame_ms, frame.dx, frame.dy,
-                     frame.network_stats, frame.damage_angle, frame_meter,
+                     frame.network_stats, frame.damage_indicator, frame_meter,
                      frame.ingame_hud.active, pass_profiler ? &live_pass_timings : nullptr);
             if (match_overlay_visible) {
                 menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
@@ -1075,6 +1076,7 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto update_audio_volume = [&] {
         if (audio) {
             audio->set_volume(player_settings().volume, menus ? menus->ui_prefs().sfx_volume : 1.0f);
+            audio->set_ambience_volume(player_settings().ambience_volume);
         }
     };
     audio.emplace(root, playback);
@@ -2101,8 +2103,39 @@ nlohmann::json run(Options options, const Settings& settings,
                 try {
                     auto connection = connecting.get();
                     if (!connection.token.expires || connection.local || connection.quick_peer) {
+                        const auto connect_ready_ns = av::monotonic_ns();
+                        if (connect_started) {
+                            av::log(av::LogLevel::info, std::format(
+                                "Connect: lobby and handshake {:.0f} ms (room {})",
+                                (connect_ready_ns - *connect_started) / 1'000'000.0,
+                                connection.code));
+                        }
                         const std::wstring map_id(connection.map.begin(), connection.map.end());
                         const auto pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
+                        const auto connect_elapsed_ms = [&](std::uint64_t since) {
+                            return (av::monotonic_ns() - since) / 1'000'000.0;
+                        };
+                        const auto connect_origin = connect_started.value_or(connect_ready_ns);
+                        if (!connection.terrain && !connection.local && !connection.quick_peer) {
+                            const auto map_name = connection.map;
+                            const auto terrain_started = std::chrono::steady_clock::now();
+                            terrain_load = std::async(std::launch::async,
+                                [root, map_name, terrain_started] {
+                                    auto loaded = load_online_terrain(root, map_name);
+                                    av::log(av::LogLevel::info, std::format(
+                                        "Connect: terrain load {:.0f} ms",
+                                        std::chrono::duration<double, std::milli>(
+                                            std::chrono::steady_clock::now() - terrain_started).count()));
+                                    return loaded;
+                                });
+                        }
+                        if (!map_preload.valid() && (!map || loaded_map != connection.map)) {
+                            map_preload_name = connection.map;
+                            map_preload = std::async(std::launch::async, [&, map_id] {
+                                return std::make_unique<av::StaticMap>(renderer.device(),
+                                    map_pack(root, map_id), map_sky(root, map_id));
+                            });
+                        }
                         stop_render_thread();
                         drill.reset();
                         if (audio) audio->stop_ambience();
@@ -2153,6 +2186,15 @@ nlohmann::json run(Options options, const Settings& settings,
                                 [&](int slot) { return loadout.viewmodel_weapon(slot); });
                             warm_buy_viewmodels(preferences);
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
+                            if (terrain_load.valid()) {
+                                connection.terrain = terrain_load.get();
+                                av::log(av::LogLevel::info, std::format(
+                                    "Connect: terrain ready {:.0f} ms after connect start",
+                                    connect_elapsed_ms(connect_origin)));
+                            }
+                            av::log(av::LogLevel::info, std::format(
+                                "Connect: map and assets {:.0f} ms after connect start",
+                                (av::monotonic_ns() - waited_from) / 1'000'000.0));
                         }, {}, [&] {
                             pump_loading_screen(waited_from, 1, true, false);
                         });
@@ -2177,7 +2219,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     online.emplace(std::move(connection), root);
                     online->set_opponent_name(menus->room_request.opponent_name);
-                    online->set_own_name(menus->duel_name);
+                    online->set_own_name(menus->duel_identity_name());
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                     online->set_inspect_clips(inspect_clip_flags());
                     attempted_online_load = 0;
@@ -2779,12 +2821,17 @@ nlohmann::json run(Options options, const Settings& settings,
             }
         }
         const bool was_overlay = movement_overlay;
-        movement_overlay = (buy_menu || showRoster) && !match_overlay && options.capture && window.focused();
+        const bool roster_overlay = scoreboard_suppresses_combat(scoreboardMode, showRoster, showArenaRoster);
+        movement_overlay = (buy_menu || roster_overlay) && !match_overlay && options.capture && window.focused();
         const bool restore_movement = was_overlay && first_game_input && !match_overlay &&
             options.capture && window.focused();
-        const auto movement = movement_overlay || restore_movement
+        auto movement = movement_overlay || restore_movement
             ? overlay_movement(player.binds, [](unsigned key) { return (GetAsyncKeyState(key) & 0x8000) != 0; })
             : av::InputSample{};
+        if (roster_overlay && !buy_menu && !suppress_game_input) {
+            movement.dx = sample.dx;
+            movement.dy = sample.dy;
+        }
         if (movement_overlay && !was_overlay && drill) drill->resume();
         if (restore_movement) input.sync_movement(movement);
         av::InputSample melee_test_sample;
@@ -3388,7 +3435,7 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.kill_skin = active_skin;
             frame.hud = p.crosshair;
             armor_points = presentation->hud.armor.value_or(0);
-            frame.damage_angle = p.damage_angle;
+            frame.damage_indicator = p.damage_indicator;
             frame.ingame_hud = std::move(presentation->hud);
             if (menus && online && online->client().latest().duel) {
                 const int own = options.online.kayo_color ? *options.online.kayo_color
@@ -3398,6 +3445,10 @@ nlohmann::json run(Options options, const Settings& settings,
                     : (!menus->room_request.bot.empty()
                         ? (menus->settings().duel_color + 1) % 8 : menus->duel_opponent_color);
                 auto& hud = frame.ingame_hud;
+                hud.self_color = own;
+                hud.enemy_color = enemy;
+                hud.self_agent = "kayo";
+                hud.enemy_agent = "kayo";
                 for (auto& portrait : hud.ally_portraits) {
                     if (portrait.kind == HudPortraitKind::kayo) portrait.color = own;
                 }
@@ -3418,7 +3469,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (scoreboardMode == ScoreboardMode::drill && drill) {
                     const int own_color = menus ? menus->settings().duel_color : -1;
                     hud.scoreboard = drill->scoreboard_hud(
-                        menus ? std::string_view(menus->duel_name) : std::string_view{}, own_color,
+                        menus ? std::string_view(menus->duel_identity_name()) : std::string_view{}, own_color,
                         menus ? std::string_view(menus->selected().name) : std::string_view{});
                 } else if ((scoreboardMode == ScoreboardMode::duel || scoreboardMode == ScoreboardMode::pvp)
                            && online) {
@@ -3557,6 +3608,7 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.ingame_hud.blinded = frame.blind.active(frame.drill_seconds);
             frame.ingame_hud.minimap_size = menus->settings().minimap_size;
             frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
+            frame.ingame_hud.enemy_highlight = menus->settings().enemy_highlight;
             {
                 const auto& binds = menus->settings().binds;
                 if (online && frame.ingame_hud.abilities_enabled) {
@@ -3768,7 +3820,7 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             frame.hud.scope = 0;
             frame.viewmodel.reset();
-            frame.damage_angle.reset();
+            frame.damage_indicator.reset();
             frame.ingame_hud.dead = true;
             frame.combat_report = std::move(presentation->combat_report);
             if (menus && online && online->client().latest().duel && frame.combat_report) {

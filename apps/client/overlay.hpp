@@ -1,8 +1,11 @@
 #pragma once
 
+#include "damage_indicator.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -12,6 +15,7 @@
 
 struct ImGuiContext;
 struct ImFont;
+struct ID3D11ShaderResourceView;
 
 namespace av {
 class D3D11Renderer;
@@ -169,18 +173,23 @@ struct OverlayRowLayout {
 
 class Overlay {
 public:
-    Overlay(const av::D3D11Renderer& renderer, unsigned history_size);
+    Overlay(const av::D3D11Renderer& renderer, const std::filesystem::path& root,
+            unsigned history_size);
     ~Overlay();
     Overlay(const Overlay&) = delete;
     Overlay& operator=(const Overlay&) = delete;
 
     void draw(const av::D3D11Renderer& renderer, const av::Latency& latency,
               double frame_ms, std::int64_t dx, std::int64_t dy,
-              const OverlayNetworkStats& network, std::optional<float> damage_angle = {},
+              const OverlayNetworkStats& network,
+              std::optional<DamageIndicator> damage_indicator = {},
               int frame_meter = 1, bool minimap = false,
               const nlohmann::json* pass_timings = nullptr);
 
 private:
+    void load_damage_indicator(const av::D3D11Renderer& renderer,
+                               const std::filesystem::path& root);
+
     ImGuiContext* context_{};
     ImFont* fps_font_{};
     FrameMetrics metrics_;
@@ -193,6 +202,7 @@ private:
     unsigned next_{};
     unsigned count_{};
     double pc_ms_{};
+    ID3D11ShaderResourceView* damage_indicator_{};
 };
 
 }

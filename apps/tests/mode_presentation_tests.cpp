@@ -516,6 +516,84 @@ TEST_CASE("D8 timeout shows Time and fades into the next freeze")
     CHECK(duel.presentation(duel.camera(settings.fov_16_9), duel.remote_view()).fade < 1);
 }
 
+TEST_CASE("Duel timeout result keeps the viewmodel clock steady and equips once on the next scene")
+{
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    const std::array floor{
+        Triangle{{{-20, 0, -20}, {20, 0, 20}, {20, 0, -20}}},
+        Triangle{{{-20, 0, -20}, {-20, 0, 20}, {20, 0, 20}}}};
+    auto terrain = std::make_shared<av::net::MovementMap>(
+        av::net::MovementMap{CollisionWorld(floor), {}, ProjectileWorld{}});
+    RoomRequest request;
+    request.map = "ascent";
+    request.mode = "duels";
+    request.weapon = "random-early";
+    request.bot = "iron";
+    request.preview = json::parse(R"({
+        "map": "ascent", "setups": [{
+            "id": "timeout", "freezeSeconds": 0.05, "timeLimit": 0.1, "weight": 1,
+            "sides": {
+                "attacker": {"spawn":{"area":[[0,0,2],[0,0,2]],"yaw":[0,0]}},
+                "defender": {"spawn":{"area":[[0,0,-8],[0,0,-8]],"yaw":[3.14159,3.14159]}}
+            }
+        }]
+    })");
+    OnlineSession duel(connect_local_duel(root, std::move(request), terrain, 105), root);
+    PlayerSettings player;
+    player.binds = av::read_json(root / "data/input/default-binds.json");
+    Settings settings{};
+    settings.yaw_per_count = .01;
+    settings.pitch_limit = 89;
+    settings.fov_16_9 = 103;
+    const auto& snapshot = duel.client().latest();
+    bool saw_timeout_result = false;
+    int equips = 0;
+    int equips_during_result = 0;
+    double max_result_step = 0;
+    double previous_equip = -1;
+    int round2_fight_steps = 0;
+    std::uint32_t timed_out_round = 0;
+    for (int i = 0; i < 300; ++i) {
+        duel.step({}, player, settings, tick_seconds, {}, true);
+        if (!snapshot.duel) {
+            previous_equip = -1;
+            continue;
+        }
+        const double equip = duel.weapon_view(1.0).equip_seconds;
+        const bool in_result = snapshot.duel->phase == av::net::DuelPhase::result &&
+            snapshot.duel->result.reason == av::net::DuelEnd::timeout;
+        if (in_result) {
+            saw_timeout_result = true;
+            timed_out_round = snapshot.duel->round;
+        }
+        if (previous_equip >= 0) {
+            if (equip + 1e-4 < previous_equip) {
+                ++equips;
+                if (snapshot.duel->round == timed_out_round && timed_out_round != 0) {
+                    ++equips_during_result;
+                }
+            }
+            if (in_result && equip > previous_equip) {
+                max_result_step = std::max(max_result_step, equip - previous_equip);
+            }
+        }
+        previous_equip = equip;
+        if (timed_out_round && snapshot.duel->round > timed_out_round &&
+            snapshot.duel->phase == av::net::DuelPhase::fight && ++round2_fight_steps >= 6) {
+            break;
+        }
+    }
+    CAPTURE(saw_timeout_result, timed_out_round, equips, equips_during_result, max_result_step);
+    REQUIRE(saw_timeout_result);
+    REQUIRE(timed_out_round == 1);
+    REQUIRE(snapshot.duel->round == 2);
+    // The frozen timeout end state must not rewind or fast-forward the equip clock; the only
+    // equip restart is the new scene changing the weapon in hand.
+    CHECK(equips_during_result == 0);
+    CHECK(equips == 1);
+    CHECK(max_result_step <= 1.5 * tick_seconds);
+}
+
 TEST_CASE("D8 Duel report drops replayed and previous-life hits")
 {
     using namespace av::net;

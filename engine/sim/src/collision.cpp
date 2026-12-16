@@ -432,6 +432,9 @@ CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule)
         const Contact* deepest = nullptr;
         for (const auto& c : std::span(contacts).first(count)) {
             result.grounded |= c.faceY >= capsule.walkableNormal && c.atFoot && c.normal.y > 0;
+            if (c.normal.y < 0) {
+                result.hitCeiling = true;
+            }
             if (c.normal.y < capsule.walkableNormal) {
                 result.hitWall = true;
                 result.wallNormal += c.normal * c.depth;

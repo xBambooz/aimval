@@ -45,7 +45,8 @@ target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_ne
 if(MSVC)
     target_link_options(aimval_tests PRIVATE /STACK:8388608)
 endif()
-target_include_directories(aimval_tests PRIVATE ../../engine/sim/src ../client)
+target_include_directories(aimval_tests PRIVATE ../../engine/sim/src ../client ../../apps/installer_common)
+target_sources(aimval_tests PRIVATE launcher_notes_tests.cpp)
 if(NOT AIMVAL_HEADLESS)
     set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS AV_TEST_RENDERER)
     target_sources(aimval_tests PRIVATE discord_presence_tests.cpp)
@@ -103,8 +104,8 @@ if(NOT AIMVAL_HEADLESS)
     target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp quick_host_tests.cpp
         ../client/online_session.cpp ../client/quick_host_process.cpp ../client/quick_host_session.cpp
         ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
-        ../client/duel_announcer.cpp)
-    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp wintrust crypt32 advapi32)
+        ../client/duel_announcer.cpp ../client/kill_banner.cpp kill_banner_tests.cpp)
+    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp wintrust crypt32 advapi32 d3dcompiler)
     target_compile_definitions(aimval_tests PRIVATE AV_QUICK_HOST_VERSION="${AV_QUICK_HOST_VERSION}")
     add_custom_target(aimval_tests_copy_quick_host
         COMMAND ${CMAKE_COMMAND} -E copy_directory

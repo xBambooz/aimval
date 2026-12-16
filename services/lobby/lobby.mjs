@@ -271,10 +271,18 @@ export function createLobby({
         return info.id;
     }
 
-    function addPlayer(entry, name, color = 0) {
+    function addPlayer(entry, name, color = 0, discordId = null) {
         const ticket = randomBytes(16).toString('hex');
-        entry.players.set(ticket, { name, color, ready: false, until: now() + seatLeaseMs });
+        entry.players.set(ticket, { name, color, ready: false, discordId, until: now() + seatLeaseMs });
         return ticket;
+    }
+
+    function validDiscordId(body) {
+        if (body.discordId === undefined || body.discordId === null) return null;
+        if (typeof body.discordId !== 'string' || !/^\d{1,24}$/.test(body.discordId)) {
+            throw new RequestError(400, 'Invalid Discord account');
+        }
+        return body.discordId;
     }
 
     function bumpRevision(entry) {
@@ -328,6 +336,7 @@ export function createLobby({
         const info = mapInfo(entry.map) ?? { id: entry.map, name: entry.map, image: null };
         const players = [...entry.players].map(([seat, player]) =>
             ({ name: player.name, color: player.color ?? 0, ready: player.ready,
+                ...(player.discordId ? { discordId: player.discordId } : {}),
                 you: seat === ticket }));
         const summary = partySummary(entry, ticket);
         const chat = chatSince(entry, since, ticket);
@@ -492,6 +501,8 @@ export function createLobby({
             && (!name || Array.from(name).length > 24 || /[\p{C}\u2028\u2029]/u.test(name))) {
             throw new RequestError(400, 'Enter a display name of 1 to 24 characters');
         }
+        const discordId = (op === 'host' || op === 'join' || op === 'update')
+            ? validDiscordId(body) : null;
         if (op === 'join' && typeof body.code === 'string') {
             const room = community.join(roomCode(body));
             if (room) return { started: true, code: room.code, map: room.map, mode: 'duels',
@@ -520,7 +531,7 @@ export function createLobby({
                 freezeSeconds: validSeconds(body.freezeSeconds, 60, 'freeze override'),
                 timeLimitSeconds: validSeconds(body.timeLimitSeconds, 600, 'time limit'),
                 bot: body.bot ?? null, players: new Map(), revision: 0, hostTicket: null };
-            ticket = addPlayer(entry, name, validColor(body.color));
+            ticket = addPlayer(entry, name, validColor(body.color), discordId);
             entry.hostTicket = ticket;
             codes.set(code, entry);
         } else {
@@ -540,7 +551,7 @@ export function createLobby({
                 if (entry.bot || entry.players.size >= 2 || entry.room || entry.launching) {
                     throw new RequestError(409, 'Duel lobby is full or has started');
                 }
-                ticket = addPlayer(entry, name, validColor(body.color));
+                ticket = addPlayer(entry, name, validColor(body.color), discordId);
                 bumpRevision(entry);
             } else {
                 ticket = body.ticket;
@@ -650,6 +661,7 @@ export function createLobby({
                     }
                     const color = body.color === undefined ? player.color : validColor(body.color);
                     player.name = name;
+                    if (discordId !== null) player.discordId = discordId;
                     player.color = color;
                     player.ready = body.ready;
                     if (await launch(code, entry)) {

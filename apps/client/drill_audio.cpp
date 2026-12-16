@@ -129,7 +129,7 @@ void DrillAudio::set_volume(float master, float effects)
     master_volume_ = master;
     effects_volume_ = effects;
     mixer.volume(master);
-    mixer.channel_gains(effects_volume_, announcer_volume_);
+    mixer.channel_gains(effects_volume_, announcer_volume_, ambience_volume_);
     if (trace_enabled_) {
         trace(std::format("volume master={:.3f} effects={:.3f}", master, effects));
     }
@@ -140,9 +140,20 @@ void DrillAudio::set_announcer_volume(float volume)
     const auto value = std::clamp(volume, 0.f, 1.f);
     if (value == announcer_volume_) return;
     announcer_volume_ = value;
-    mixer.channel_gains(effects_volume_, announcer_volume_);
+    mixer.channel_gains(effects_volume_, announcer_volume_, ambience_volume_);
     if (trace_enabled_) {
         trace(std::format("announcer volume={:.3f}", announcer_volume_));
+    }
+}
+
+void DrillAudio::set_ambience_volume(float volume)
+{
+    const auto value = std::clamp(volume, 0.f, 1.f);
+    if (value == ambience_volume_) return;
+    ambience_volume_ = value;
+    mixer.channel_gains(effects_volume_, announcer_volume_, ambience_volume_);
+    if (trace_enabled_) {
+        trace(std::format("ambience volume={:.3f}", ambience_volume_));
     }
 }
 
