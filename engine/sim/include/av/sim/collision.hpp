@@ -62,6 +62,7 @@ struct CollisionResult {
     Vec3 wallNormal{};
     bool grounded = false;
     bool hitWall = false;
+    bool hitCeiling = false;
 };
 
 class CollisionWorld {

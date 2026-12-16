@@ -454,6 +454,9 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
     player.position = collision.center - offset;
     player.hitWall = collision.hitWall;
     player.wallNormal = collision.wallNormal;
+    if (collision.hitCeiling && player.velocity.y > 0) {
+        player.velocity.y = 0;
+    }
     if (collision.hitWall) {
         const Vec3 normal = collision.wallNormal;
         const double toward = player.velocity.x * normal.x + player.velocity.z * normal.z;
