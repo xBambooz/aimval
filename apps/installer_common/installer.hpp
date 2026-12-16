@@ -36,6 +36,8 @@ struct Manifest {
 std::string_view public_key();
 // Wire format: one lowercase hex signature line, then the exact UTF-8 JSON bytes.
 Manifest read_manifest(std::string_view signed_bytes, std::string_view key = public_key());
+// Signed Windows server package. It carries "product": "server" so neither reader accepts the other.
+Manifest read_server_manifest(std::string_view signed_bytes, std::string_view key = public_key());
 std::map<std::string, std::string> read_channels(
     std::string_view signed_bytes, std::string_view key = public_key());
 
