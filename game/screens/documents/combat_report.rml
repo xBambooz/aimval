@@ -161,7 +161,6 @@
         .cr-doll-head { width: 6.07px; height: 6.07px; image-color: #ECE8E1; }
         .cr-doll-body { width: 19.85px; height: 19.85px; margin-top: -0.55px; margin-bottom: -1.10px; image-color: #ECE8E1; }
         .cr-doll-legs { width: 11.47px; height: 22.94px; margin-top: -2.21px; image-color: #ECE8E1; }
-        .cr-doll-hit { image-color: #FF4655; }
         .cr-center {
             flex: 1;
             display: flex;

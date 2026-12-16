@@ -102,8 +102,9 @@ inline constexpr double flash_end = 4591 * tick_seconds;
 inline constexpr double fade_seconds = 5874 * tick_seconds;
 inline constexpr double out_seconds = 29703 * tick_seconds;
 inline constexpr float rise_pixels = -10.f;
-// Not in the exports: the time a row stays before OutAnim starts, and the row cap.
-inline constexpr double hold_seconds = 6.0;
+// WBP_KillFeedRow_Base PopulateKillFeedRow: K2_SetTimerDelegate(EndKillFeedEntry, 5.0, false)
+// starts OutAnim 5 seconds after the row appears. The row cap is not in the exports.
+inline constexpr double hold_seconds = 5.0;
 inline constexpr std::size_t max_rows = 5;
 
 // Curves in the export use cubic interpolation with zero tangents.
