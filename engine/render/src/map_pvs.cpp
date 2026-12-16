@@ -1,4 +1,5 @@
 #include "map_pvs.hpp"
+#include "av/render/render_mt/visibility.hpp"
 
 #include "av/render/ab_switch.hpp"
 
@@ -128,9 +129,7 @@ std::vector<std::array<int, 3>> Pvs::keys() const
 
 bool Pvs::visible(std::span<const unsigned char> mask, std::span<const unsigned> indices)
 {
-    return mask.empty() || indices.empty() || std::ranges::any_of(indices, [&](unsigned i) {
-        return i / 8 >= mask.size() || ((mask[i / 8] >> (i % 8)) & 1);
-    });
+    return render_mt::pvs_visible(mask, indices);
 }
 
 }

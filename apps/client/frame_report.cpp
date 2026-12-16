@@ -1,4 +1,5 @@
 #include "frame_report.hpp"
+#include "frame_profile.hpp"
 #include "client.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/render/d3d11_renderer.hpp"
@@ -68,6 +69,69 @@ nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& r
     cpu("present", FrameStep::present_start, FrameStep::present_end);
     add("total", std::vector<double>(results.recent_ms.begin(), results.recent_ms.end()));
     return table;
+}
+
+static nlohmann::json baseline_report(const Results& results)
+{
+    const auto metric = [](BaselineSpans::Metric v) -> nlohmann::json {
+        return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+    };
+    auto records = nlohmann::json::array();
+    std::vector<double> valid;
+    for (const auto& row : results.baseline) {
+        const auto span = [&](FrameStep a, FrameStep b) -> nlohmann::json {
+            std::optional<std::uint64_t> start, end;
+            for (unsigned i = 0; i < row.trace.size; ++i) {
+                const auto& e = row.trace.entries[i];
+                if (e.step == a) start = e.time_ns;
+                if (e.step == b) end = e.time_ns;
+            }
+            if (!start || !end || *end < *start) return nullptr;
+            return *end - *start;
+        };
+        const char* invalid = !row.visible ? "not_presented" :
+            !row.marker_order_ok ? "marker_order" :
+            !row.interval_ms ? "missing_previous_present" :
+            !std::isfinite(*row.interval_ms) || *row.interval_ms <= 0 ? "invalid_interval" : nullptr;
+        if (!invalid) valid.push_back(*row.interval_ms);
+        const auto& s = row.spans;
+        auto steps = nlohmann::json::array();
+        for (unsigned i = 0; i < row.trace.size; ++i) {
+            const auto& e = row.trace.entries[i];
+            steps.push_back({step_names[static_cast<unsigned>(e.step)], e.thread, e.time_ns});
+        }
+        records.push_back({
+            {"frame_id", row.id}, {"frame_time_ms", row.interval_ms ?
+                nlohmann::json(*row.interval_ms) : nlohmann::json(nullptr)},
+            {"invalid_reason", invalid ? nlohmann::json(invalid) : nlohmann::json(nullptr)},
+            {"simulation_ns", span(FrameStep::simulation_start, FrameStep::simulation_end)},
+            {"input_ns", span(FrameStep::input_sample, FrameStep::apply_look)},
+            {"submission_ns", span(FrameStep::render_submit_start, FrameStep::render_submit_end)},
+            {"present_ns", span(FrameStep::present_start, FrameStep::present_end)},
+            {"slot_wait_ns", metric(s.slot_wait_ns)}, {"dxgi_wait_ns", metric(s.dxgi_wait_ns)},
+            {"queue_wait_ns", metric(s.queue_wait_ns)}, {"prepare_ns", metric(s.prepare_ns)},
+            {"scene_ns", metric(s.scene_ns)}, {"viewmodel_ns", metric(s.viewmodel_ns)},
+            {"finish_ns", metric(s.finish_ns)}, {"ui_ns", metric(s.ui_ns)},
+            {"post_present_ns", metric(s.post_present_ns)},
+            {"visible_batches", metric(s.visible_batches)},
+            {"worker_cpu_ns", nullptr}, {"gpu_ns", nullptr}, {"gpu_validity", "not_available"},
+            {"draw_calls", nullptr}, {"material_changes", nullptr}, {"allocations", nullptr},
+            {"allocation_bytes", nullptr}, {"queue_depth", nullptr},
+            {"steps", std::move(steps)}
+        });
+    }
+    const auto summary = av::summarize_frame_times(valid);
+    nlohmann::json metrics = nullptr;
+    if (summary.valid) metrics = {
+        {"median_ms", summary.p50_ms}, {"p95_ms", summary.p95_ms},
+        {"p99_ms", summary.p99_ms}, {"p99_9_ms", summary.p99_9_ms},
+        {"mean_ms", summary.mean_ms}, {"mean_fps", summary.native_fps},
+        {"one_percent_low_fps", summary.one_percent_low_fps}
+    };
+    return {{"schema_version", 1}, {"kind", "native_capture_unverified"},
+            {"capacity", Results::baseline_capacity}, {"dropped_records", results.baseline_dropped},
+            {"valid_frames", valid.size()}, {"invalid_frames", records.size() - valid.size()},
+            {"summary_all_frames", std::move(metrics)}, {"frames", std::move(records)}};
 }
 
 static const char* mode_name(ReflexMode mode)
@@ -163,6 +227,7 @@ nlohmann::json make_report(Results& results, const Options& options, const Setti
         }
         report["trace"] = std::move(history);
     }
+    if (results.baseline_enabled) report["render_baseline"] = baseline_report(results);
     return report;
 }
 
