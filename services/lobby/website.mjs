@@ -10,7 +10,7 @@ const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '
 const percent = row => row.hits ? (100 * row.headshots / row.hits).toFixed(1) + '%' : 'N/A';
 const avatars = { Compass: 'M12 2L20 20L12 16L4 20Z', Orbit: 'M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2M1 19L23 5',
     Summit: 'M2 19L12 4L22 19ZM7 12L12 14L17 12', Bolt: 'M14 1L4 14H11L10 23L20 9H13Z' };
-const icon = name => `<svg class="i" aria-hidden="true"><use href="${images}/ui.svg#${name}"></use></svg>`;
+const icon = name => `<svg class="i" aria-hidden="true"><use href="${images}/ui.svg?v=3#${name}"></use></svg>`;
 const discord = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.44.87-.61 1.25a18.27 18.27 0 0 0-5.49 0 12.64 12.64 0 0 0-.62-1.25.08.08 0 0 0-.08-.04 19.74 19.74 0 0 0-4.88 1.52.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.23-1.99a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13l.37-.29a.07.07 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.07.07 0 0 1 .08.01l.37.29a.08.08 0 0 1-.01.13 12.3 12.3 0 0 1-1.87.89.08.08 0 0 0-.04.11c.36.7.77 1.36 1.23 1.99a.08.08 0 0 0 .08.03 19.84 19.84 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.67-3.55-13.66a.06.06 0 0 0-.03-.03zM8.02 15.33c-1.18 0-2.16-1.09-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.33-.96 2.42-2.16 2.42zm7.97 0c-1.18 0-2.15-1.09-2.15-2.42 0-1.33.95-2.42 2.15-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.33-.95 2.42-2.16 2.42z"/></svg>`;
 function avatar(row) {
     return `<svg class="avatar-icon" viewBox="0 0 24 24" role="img" aria-label="${escape(row.avatar)}"><path d="${avatars[row.avatar]}"/></svg>`;
@@ -51,7 +51,7 @@ function standings({ period, previous, rows }, selected) {
 }
 const editor = `<section class="signin panel rise" id="login-card"><img class="mark" src="${images}/aimval-logo.svg" alt="" width="72" height="72">
     <h1>My profile</h1><button class="btn discord" id="login">${discord}<span>Sign in with Discord</span></button>
-    <div id="pending" class="pending" hidden><a class="btn discord" target="_blank" rel="noopener noreferrer">${discord}<span>Continue to Discord</span></a>
+    <div id="pending" class="pending" hidden><a class="btn discord" target="_blank" rel="noopener noreferrer">${discord}<span>Open Discord again</span></a>
     <button class="btn ghost" id="cancel" type="button">Cancel</button></div></section>
     <section hidden id="editor" class="editor"><div class="head-row rise"><h1>My profile</h1><div class="actions">
     <a class="btn ghost" id="public">${icon('user')}<span>Public profile</span></a>

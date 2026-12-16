@@ -100,13 +100,16 @@ async function poll(pending) {
 find('#login').onclick = async () => {
     warning.textContent = '';
     find('#login').disabled = true;
+    // Open the tab inside the click so it is not blocked, then send it to Discord.
+    const tab = window.open('', '_blank');
     try {
         const login = await account('login');
         key = login.key;
         find('#pending a').href = login.url;
+        if (tab) { tab.opener = null; tab.location.href = login.url; }
         show('#pending');
         poll(key);
-    } catch (error) { reset(error); }
+    } catch (error) { tab?.close(); reset(error); }
     finally { find('#login').disabled = false; }
 };
 find('#cancel').onclick = () => {
