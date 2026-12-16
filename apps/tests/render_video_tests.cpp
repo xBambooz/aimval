@@ -1627,4 +1627,83 @@ TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance v
         }
     }
     CHECK(found_linear);
+
+    auto shifted = scene.nodes[1];
+    shifted.name = "Plant_0_GroundLeavesA__c4#4";
+    shifted.world[12] = 12.f;
+    scene.nodes.push_back(shifted);
+    scene.roots.push_back(3);
+    json instance_detail = detail;
+    instance_detail["version"] = 2;
+    instance_detail["keep"].push_back("Plant_0_GroundLeavesA");
+    instance_detail.erase("drop");
+    instance_detail["instances"] = {{scene.nodes[1].name, "keep"}, {shifted.name, "drop"}};
+    auto instance_geom = build_geometry(scene, nullptr, nullptr, true, instance_detail);
+    CHECK(instance_geom.vertices.size() == 9);
+    CHECK(std::ranges::any_of(instance_geom.vertices, [](const auto& v) {
+        return v.surface.position[0] == 5.f;
+    }));
+    CHECK(std::ranges::none_of(instance_geom.vertices, [](const auto& v) {
+        return v.surface.position[0] >= 12.f;
+    }));
+    CHECK(build_geometry(scene, nullptr, nullptr, false, instance_detail).vertices.size() == 12);
+    instance_detail["drop"] = {"Plant_0_GroundLeavesA"};
+    CHECK(build_geometry(scene, nullptr, nullptr, true, instance_detail).vertices.size() == 9);
+    scene.nodes[3].name = scene.nodes[1].name;
+    CHECK(build_geometry(scene, nullptr, nullptr, true, instance_detail).vertices.size() == 6);
+}
+
+TEST_CASE("Map vertex paint resolves transformed points and preserves ambiguous colors")
+{
+    using namespace av::map_detail;
+    av::assets::Scene scene;
+    av::assets::Primitive prim;
+    prim.indices = {0, 1, 2};
+    prim.vertices.resize(3);
+    for (auto& vertex : prim.vertices) {
+        vertex.color = {0.75f, 0.75f, 0.75f, 1.f};
+    }
+    prim.vertices[1].position[0] = 1.f;
+    prim.vertices[2].position[2] = 1.f;
+    scene.meshes.push_back({"Floor", {prim}});
+    std::array<float, 16> matrix{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 20, 2, -10, 1};
+    scene.nodes.push_back({"Floor#1", 0, av::assets::no_index, matrix, matrix, {}});
+    matrix[12] = 30.f;
+    scene.nodes.push_back({"Floor#2", 0, av::assets::no_index, matrix, matrix, {}});
+    scene.roots = {0, 1};
+    const json points = {
+        {"instances", {{"floor", {{"points", {
+            {20.f, 2.f, -10.f, 0.25f, 0.f, 0.f, 1.f},
+            {20.f, 2.f, -10.f, 0.25f, 0.f, 0.f, 1.f},
+            {20.f, 2.f, -11.f, 0.25f, 0.f, 0.f, 1.f},
+            {20.f, 2.f, -11.f, 0.5f, 0.f, 0.f, 1.f},
+            {21.02f, 2.f, -10.f, 0.5f, 0.f, 0.f, 1.f},
+            {21.f, 2.f, -10.f, 0.125f, 0.f, 0.f, 1.f},
+        }}}}}},
+    };
+    auto geom = build_geometry(scene, nullptr, nullptr, true, {}, points);
+    REQUIRE(geom.vertices.size() == 6);
+    for (const auto& v : geom.vertices) {
+        const auto& pos = v.surface.position;
+        const float expected = pos[0] == 20.f && pos[2] == -10.f ? 0.25f
+            : pos[0] == 21.f ? 0.125f : 0.75f;
+        CHECK(v.surface.color[0] == doctest::Approx(expected));
+    }
+    const json array = {{"mode", "vertex_array"}, {"colors", {
+        {0.25f, 0.f, 0.f, 1.f}, {0.5f, 0.f, 0.f, 1.f}, {0.125f, 0.f, 0.f, 1.f},
+    }}};
+    const json arrays = {{"instances", {{"Floor#1", array}, {"floor", array}}}};
+    geom = build_geometry(scene, nullptr, nullptr, true, {}, arrays);
+    REQUIRE(geom.vertices.size() == 6);
+    for (const auto& v : geom.vertices) {
+        const auto& pos = v.surface.position;
+        const float expected = pos[0] == 20.f ? (pos[2] == -10.f ? 0.25f : 0.5f)
+            : pos[0] == 21.f ? 0.125f : 0.75f;
+        CHECK(v.surface.color[0] == doctest::Approx(expected));
+    }
+    scene.nodes[1].name = scene.nodes[0].name;
+    geom = build_geometry(scene, nullptr, nullptr, true, {}, arrays);
+    CHECK(std::ranges::all_of(geom.vertices, [](const auto& v) {
+        return v.surface.color[0] == 0.75f;
+    }));
 }

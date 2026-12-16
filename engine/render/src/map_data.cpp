@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <numbers>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -156,6 +158,8 @@ struct Instance {
     float determinant;
     // Depth first scene order of the node and primitive, like Three.js traversal.
     std::uint64_t order;
+    float layer_offset{};
+    bool exact_vertex_order{};
 };
 
 // Depth first order of every node, roots in listed order, children by node index.
@@ -206,18 +210,17 @@ std::string base_detail_key(const std::string& name)
 }
 
 struct DetailFilter {
-    bool active{};
     std::unordered_set<std::string> keep;
     std::unordered_set<std::string> drop;
+    std::unordered_map<std::string, bool> instance_keep;
 };
 
 DetailFilter parse_detail_filter(const json& manifest)
 {
     DetailFilter filter;
-    if (!manifest.is_object() || manifest.value("mode", "") != "dm_low") {
+    if (!manifest.is_object() || !manifest.contains("mode") || manifest.at("mode") != "dm_low") {
         return filter;
     }
-    filter.active = true;
     auto read_list = [](const json& obj, const char* key, std::unordered_set<std::string>& out) {
         if (!obj.contains(key) || !obj.at(key).is_array()) {
             return;
@@ -230,6 +233,14 @@ DetailFilter parse_detail_filter(const json& manifest)
     };
     read_list(manifest, "keep", filter.keep);
     read_list(manifest, "drop", filter.drop);
+    if (manifest.contains("version") && manifest.at("version") == 2 &&
+        manifest.contains("instances") && manifest.at("instances").is_object()) {
+        for (const auto& [name, visibility] : manifest.at("instances").items()) {
+            if (!name.empty() && (visibility == "keep" || visibility == "drop")) {
+                filter.instance_keep.emplace(name, visibility == "keep");
+            }
+        }
+    }
     return filter;
 }
 
@@ -268,7 +279,9 @@ struct VColorEntry {
     {
         const auto c = cell_of(p);
         float best_d2 = tol2;
+        float conflict_d2 = std::numeric_limits<float>::infinity();
         bool found = false;
+        constexpr float tie_d2 = 1e-8f;
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dy = -1; dy <= 1; ++dy) {
                 for (int dz = -1; dz <= 1; ++dz) {
@@ -282,32 +295,40 @@ struct VColorEntry {
                         const float d1 = p[1] - pt.pos[1];
                         const float d2 = p[2] - pt.pos[2];
                         const float dist2 = d0 * d0 + d1 * d1 + d2 * d2;
-                        if (dist2 <= best_d2) {
+                        if (dist2 > tol2) {
+                            continue;
+                        }
+                        if (!found || dist2 < best_d2) {
+                            if (found && pt.color != out) {
+                                conflict_d2 = best_d2;
+                            }
                             best_d2 = dist2;
                             out = pt.color;
                             found = true;
+                        } else if (pt.color != out) {
+                            conflict_d2 = std::min(conflict_d2, dist2);
                         }
                     }
                 }
             }
         }
-        return found;
+        return found && conflict_d2 - best_d2 > tie_d2;
     }
 };
 
 struct InstanceVColors {
     std::unordered_map<std::string, VColorEntry> by_name;
 
-    const VColorEntry* find(const std::string& name) const
+    const VColorEntry* find(const std::string& name, bool exact_vertex_order) const
     {
         if (by_name.empty()) {
             return nullptr;
         }
         if (const auto it = by_name.find(name); it != by_name.end()) {
-            return &it->second;
+            return it->second.by_points || exact_vertex_order ? &it->second : nullptr;
         }
         if (const auto it = by_name.find(base_detail_key(name)); it != by_name.end()) {
-            return &it->second;
+            return it->second.by_points ? &it->second : nullptr;
         }
         return nullptr;
     }
@@ -369,7 +390,8 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
     const auto normals = XMMatrixTranspose(XMMatrixInverse(nullptr, matrix));
     const bool mirrored = instance.determinant < 0;
     const auto base = static_cast<unsigned>(output.vertices.size());
-    const auto* color_override = apply_vcolors ? vcolors.find(instance.name) : nullptr;
+    const auto* color_override = apply_vcolors
+        ? vcolors.find(instance.name, instance.exact_vertex_order) : nullptr;
     for (std::size_t vi = 0; vi < primitive.vertices.size(); ++vi) {
         auto vertex = primitive.vertices[vi];
         transform_vector(vertex.position, [&](FXMVECTOR value) {
@@ -390,7 +412,9 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                 vertex.color = color_override->array[vi];
             } else if (color_override->by_points) {
                 Float4 matched{};
-                if (color_override->lookup_point(vertex.position, matched)) {
+                auto paint_position = vertex.position;
+                paint_position[1] -= instance.layer_offset;
+                if (color_override->lookup_point(paint_position, matched)) {
                     vertex.color = matched;
                 }
             }
@@ -773,7 +797,9 @@ void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned,
             }
             layer[a] = next;
             if (next != 0) {
-                instances[family[a].index].second.world._42 += static_cast<float>(next) * layer_lift;
+                auto& instance = instances[family[a].index].second;
+                instance.layer_offset = static_cast<float>(next) * layer_lift;
+                instance.world._42 += instance.layer_offset;
             }
         }
     }
@@ -790,7 +816,9 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     std::vector<std::pair<SourceKey, Instance>> instances;
     std::map<SourceKey, std::vector<Instance>> source_batches;
     std::vector<unsigned> children(scene.nodes.size());
+    std::unordered_map<std::string_view, unsigned> name_counts;
     for (const auto& node : scene.nodes) {
+        ++name_counts[node.name];
         if (node.parent < children.size()) {
             ++children[node.parent];
         }
@@ -808,6 +836,14 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             continue;
         }
         const auto& mesh = scene.meshes[node.mesh];
+        const bool unique_name = !node.name.empty() && name_counts.at(node.name) == 1;
+        const auto visibility = remove_details && unique_name
+            ? detail_filter.instance_keep.find(node.name) : detail_filter.instance_keep.end();
+        if (visibility != detail_filter.instance_keep.end() && !visibility->second) {
+            continue;
+        }
+        auto name = batch_name(scene, id);
+        const bool exact_vertex_order = unique_name && name == node.name && mesh.primitives.size() == 1;
         for (unsigned i = 0; i < mesh.primitives.size(); ++i) {
             const auto& primitive = mesh.primitives[i];
             if (primitive.mode != 4 || primitive.indices.empty() || primitive.vertices.empty()) {
@@ -820,22 +856,24 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                 })) {
                 continue;
             }
-            if (remove_details && !(mesh.primitives.size() == 1 && children[id])) {
+            if (remove_details && visibility == detail_filter.instance_keep.end() &&
+                !(mesh.primitives.size() == 1 && children[id])) {
                 const auto dname = detail_name(scene, mesh, id, mesh.primitives.size() > 1);
                 const auto dkey = base_detail_key(dname);
-                if (detail_filter.active && detail_filter.drop.contains(dkey)) {
+                if (detail_filter.drop.contains(dkey)) {
                     continue;
                 }
-                const bool explicit_keep = detail_filter.active && detail_filter.keep.contains(dkey);
+                const bool explicit_keep = detail_filter.keep.contains(dkey);
                 if (!explicit_keep && disposable_name(dname) &&
                     world_sphere_radius(primitive, matrix) <= 2.5f) {
                     continue;
                 }
             }
             instances.emplace_back(SourceKey{node.mesh, i, lm.atlas, determinant < 0},
-                                   Instance{&primitive, matrix, lm, batch_name(scene, id),
+                                   Instance{&primitive, matrix, lm, name,
                                             determinant,
-                                            static_cast<std::uint64_t>(dfs[id]) * 4096 + i});
+                                            static_cast<std::uint64_t>(dfs[id]) * 4096 + i,
+                                            0.f, exact_vertex_order});
         }
     }
     drop_legacy_duplicates(scene, instances);
