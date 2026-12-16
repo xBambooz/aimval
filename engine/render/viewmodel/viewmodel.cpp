@@ -40,6 +40,49 @@
 #include <unordered_map>
 
 namespace av {
+vm::MaterialTrack vm::material_track(const nlohmann::json& data)
+{
+    MaterialTrack track;
+    track.duration = data.at("duration").get<float>();
+    const auto& keys = data.at("keys");
+    if (!(track.duration > 0) || !std::isfinite(track.duration) || !keys.is_array() || keys.empty()) {
+        throw std::runtime_error("Invalid material timeline");
+    }
+    for (const auto& source : keys) {
+        MaterialTrack::Key key{source.at("Time").get<float>(), source.at("Value").get<float>(),
+            source.value("ArriveTangent", 0.f), source.value("LeaveTangent", 0.f)};
+        const auto mode = source.at("InterpMode").get<std::string>();
+        if (mode == "RCIM_Constant") key.mode = MaterialTrack::Key::constant;
+        else if (mode == "RCIM_Cubic") key.mode = MaterialTrack::Key::cubic;
+        else if (mode != "RCIM_Linear") throw std::runtime_error("Invalid material interpolation");
+        if (!std::isfinite(key.time) || !std::isfinite(key.value) || !std::isfinite(key.arrive) ||
+            !std::isfinite(key.leave) || (!track.keys.empty() && key.time <= track.keys.back().time)) {
+            throw std::runtime_error("Invalid material key");
+        }
+        track.keys.push_back(key);
+    }
+    return track;
+}
+
+std::optional<float> vm::MaterialTrack::sample(float seconds) const
+{
+    if (keys.empty() || !(seconds >= 0 && seconds < duration)) return {};
+    if (seconds <= keys.front().time) return keys.front().value;
+    for (std::size_t i = 1; i < keys.size(); ++i) {
+        const auto& a = keys[i - 1];
+        const auto& b = keys[i];
+        if (seconds >= b.time) continue;
+        if (a.mode == Key::constant) return a.value;
+        const float span = b.time - a.time;
+        const float t = (seconds - a.time) / span;
+        if (a.mode == Key::linear) return std::lerp(a.value, b.value, t);
+        // Unreal tangents are in units per second.
+        return std::lerp(a.value, b.value, t * t * (3 - 2 * t)) +
+            span * t * (1 - t) * ((1 - t) * a.leave - t * b.arrive);
+    }
+    return keys.back().value;
+}
+
 namespace {
 using Microsoft::WRL::ComPtr;
 using nlohmann::json;
@@ -54,30 +97,24 @@ struct Vertex {
     glm::vec4 tangent{0};
 };
 
-struct CurveKey {
-    float time{};
-    float value{};
+struct MaterialFade {
+    MaterialTrack mask, offset;
+    glm::vec4 bounds{}, noise{}, edge{}, emission{};
+    float row{};
+    std::array<ID3D11ShaderResourceView*, 2> maps{};
 };
 
-float sample_curve(const std::vector<CurveKey>& keys, float time)
-{
-    if (keys.empty()) {
-        return 0.f;
-    }
-    if (time <= keys.front().time) {
-        return keys.front().value;
-    }
-    for (std::size_t i = 1; i < keys.size(); ++i) {
-        if (time <= keys[i].time) {
-            const float span = keys[i].time - keys[i - 1].time;
-            const float t = span > 1e-6f ? (time - keys[i - 1].time) / span : 0.f;
-            return keys[i - 1].value + (keys[i].value - keys[i - 1].value) * t;
-        }
-    }
-    return keys.back().value;
-}
+struct MaterialEffects {
+    std::optional<MaterialFade> equip, reload;
+    MaterialTrack inspect;
+    glm::vec3 inspect_color{};
+    glm::vec4 fresnel{};
+    ID3D11ShaderResourceView* fresnel_lut{};
+};
 
 struct Material {
+    std::shared_ptr<MaterialEffects> tracks;
+    unsigned sight_slot{};
     std::string name;
     std::array<ID3D11ShaderResourceView*, 6> textures{};
     std::array<ID3D11ShaderResourceView*, 6> valorant_textures{};
@@ -104,8 +141,7 @@ struct Material {
     glm::vec4 skin_params2{0};
     glm::vec4 skin_color{0};
     glm::vec4 skin_color2{0};
-    std::vector<CurveKey> midas_scroll_curve;
-    std::vector<CurveKey> midas_opacity_curve;
+    MaterialTrack midas_scroll_curve, midas_opacity_curve;
     bool transparent{};
     // Upstream's Edge energy overlays draw additively (three.js AdditiveBlending, SrcAlpha/One).
     bool additive{};
@@ -122,6 +158,7 @@ struct Mesh {
     ComPtr<ID3D11Buffer> indices;
     std::vector<Group> groups;
     bool arms{};
+    int component_bone{-1};
 };
 
 struct LocalLightConstants {
@@ -161,10 +198,11 @@ struct Constants {
     glm::vec4 skin_color2{0};
     glm::vec4 ambient_irradiance{0};
     glm::vec4 ambient_sh{0, 0, 0, 1};
+    glm::vec4 fade_axis{}, fade_noise{}, fade_clip{}, fade_edge{}, fade_emit{}, fresnel{};
 };
 
 static_assert(offsetof(Constants, skin_mode) == 257 * 64 + 41 * 16);
-static_assert(sizeof(Constants) == 257 * 64 + 48 * 16);
+static_assert(sizeof(Constants) == 257 * 64 + 54 * 16);
 
 void require(HRESULT status, const char* action)
 {
@@ -668,6 +706,44 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
     std::vector<Material> result;
     for (const auto& settings : overrides) {
         Material& mat = result.emplace_back();
+        if (settings.contains("materialEffects")) {
+            const auto& fx = settings.at("materialEffects");
+            auto& tracks = *(mat.tracks = std::make_shared<MaterialEffects>());
+            const auto map = [&](const json& name, bool color) {
+                return texture_from(gpu, textures, source_pack, name.get<std::string>(), color,
+                                    {0, 0, 0, 255}).legacy.Get();
+            };
+            const auto vec = [](const json& data) {
+                const auto v = data.get<std::array<float, 4>>();
+                return glm::vec4{v[0], v[1], v[2], v[3]};
+            };
+            const auto fade = [&](const json& data) {
+                MaterialFade f;
+                f.mask = material_track(data.at("mask"));
+                if (data.contains("offsetTrack")) f.offset = material_track(data.at("offsetTrack"));
+                f.bounds = vec(data.at("bounds"));
+                f.noise = vec(data.at("noise"));
+                f.maps[0] = map(data.at("texture"), false);
+                if (data.contains("lut")) {
+                    f.maps[1] = map(data.at("lut"), true);
+                    f.row = data.at("row").get<float>();
+                    f.edge = vec(data.at("edge"));
+                    f.emission = vec(data.at("emission"));
+                }
+                return f;
+            };
+            if (fx.contains("equip")) tracks.equip = fade(fx.at("equip"));
+            if (fx.contains("reload")) tracks.reload = fade(fx.at("reload"));
+            if (fx.contains("inspect")) {
+                tracks.inspect = material_track(fx.at("inspect"));
+                const auto c = fx.at("inspectColor").get<std::array<float, 3>>();
+                tracks.inspect_color = {c[0], c[1], c[2]};
+            }
+            if (fx.contains("fresnel")) {
+                tracks.fresnel = vec(fx.at("fresnel"));
+                tracks.fresnel_lut = map(fx.at("lut"), true);
+            }
+        }
         mat.name = optional_string(settings, "name");
         mat.transparent = optional_string(settings, "alphaMode") == "BLEND";
         // Upstream unlitColor: a flat MeshBasicMaterial (toneMapped false) that ignores lighting.
@@ -826,10 +902,11 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
             mat.skin_color2 = {nsp[0], nsp[1], ntl[0], ntl[1]};
             mat.skin_color = mat.tint;
             if (const auto c_it = ma.find("curves"); c_it != ma.end() && c_it->is_object()) {
-                const auto read_curve = [&](const char* cname, std::vector<CurveKey>& dst) {
+                const auto read_curve = [&](const char* cname, MaterialTrack& dst) {
                     if (const auto k_it = c_it->find(cname); k_it != c_it->end() && k_it->is_array()) {
+                        dst.duration = std::numeric_limits<float>::max();
                         for (const auto& pt : *k_it) {
-                            dst.push_back({pt.value("Time", 0.f), pt.value("Value", 0.f)});
+                            dst.keys.push_back({pt.value("Time", 0.f), pt.value("Value", 0.f)});
                         }
                     }
                 };
@@ -1170,7 +1247,7 @@ glm::mat3 fx_rotation(float roll, float pitch, float yaw)
 // One Gaia effect mesh: positions are rotated into the bone's space on the CPU and skinned to
 // that single bone, so the sight draws with palette = device_world * bone_world.
 Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rotation, int bone,
-                      const Material& material)
+                      const Material& material, const glm::vec3& offset = glm::vec3{0.f})
 {
     const auto position = spec.at("position").get<std::vector<float>>();
     const auto uv = spec.at("uv").get<std::vector<float>>();
@@ -1184,7 +1261,7 @@ Mesh gaia_effect_mesh(ID3D11Device* gpu, const json& spec, const glm::mat3& rota
     vertices.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const glm::vec3 p{position[i * 3], position[i * 3 + 1], position[i * 3 + 2]};
-        vertices.emplace_back(rotation * p, glm::vec3{0.f, 0.f, 1.f},
+        vertices.emplace_back(rotation * p + offset, glm::vec3{0.f, 0.f, 1.f},
             glm::vec2{uv[i * 2], uv[i * 2 + 1]},
             std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(std::max(bone, 0)), 0, 0, 0},
             std::array<std::uint8_t, 4>{255, 0, 0, 0});
@@ -1411,7 +1488,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     case av::sight::Device::oni: roughness = .8f; metalness = .3f; break;
     case av::sight::Device::kuronami:
     case av::sight::Device::primordium:
-    case av::sight::Device::mystbloom: roughness = 1.f; metalness = 1.f; break;
+    case av::sight::Device::mystbloom:
+    case av::sight::Device::blackthorn: roughness = 1.f; metalness = 1.f; break;
     default: break;
     }
     Material body;
@@ -1425,6 +1503,18 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         bind_views(body, color_view, normal_view, orm_view, emissive_view);
     } else {
         bind_views(body, color_view, normal_view, orm_view, white);
+    }
+    // Blackthorn's thorn parts carry their own maps; every other device has none.
+    Material thorns = body;
+    thorns.sight_slot = 1;
+    if (!sight.route.thorns_texture.empty()) {
+        const auto thorns_color = sight_view(gpu, sight_pack, sight.route.thorns_texture, true);
+        const auto thorns_normal = sight_view(gpu, sight_pack, sight.route.thorns_normal_texture, false);
+        const auto thorns_orm = sight_view(gpu, sight_pack, sight.route.thorns_orm_texture, false);
+        sight.views.push_back(thorns_color);
+        sight.views.push_back(thorns_normal);
+        sight.views.push_back(thorns_orm);
+        bind_views(thorns, thorns_color, thorns_normal, thorns_orm, white);
     }
     Material glass = body;
     glass.transparent = true;
@@ -1443,6 +1533,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         if (role == "tritium" || role == "emissive") {
             auto material = glow;
             glow_groups.push_back({entry.first, entry.count, material});
+        } else if (role == "thorns") {
+            body_groups.push_back({entry.first, entry.count, thorns});
         } else if (role == "glass") {
             body_groups.push_back({entry.first, entry.count, glass});
         } else if (role == "lens") {
@@ -1594,7 +1686,10 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             if (bone < 0) {
                 continue;
             }
-            const bool projector = i > 0;
+            // Gaia lists its crystal first and its wing projectors after; a rig that wants only
+            // projectors (Blackthorn) names each effect's kind instead.
+            const bool projector = attach[i].contains("kind")
+                ? attach[i].at("kind").get<std::string>() == "projector" : i > 0;
             const auto color = hue(projector ? "projectorColor" : "color");
             Material material;
             material.surface = {1.f, 0.f, 0.f, 0.f};
@@ -1609,9 +1704,15 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             const auto matrix = fx_rotation(rotation.at("Roll").get<float>(),
                                             rotation.at("Pitch").get<float>(),
                                             rotation.at("Yaw").get<float>());
+            glm::vec3 offset{0.f};
+            if (attach[i].contains("location")) {
+                const auto& place = attach[i].at("location");
+                // The manifest mirrors Y like the rest of the rig (see the Primordium emitters).
+                offset = {place.value("X", 0.f), -place.value("Y", 0.f), place.value("Z", 0.f)};
+            }
             sight.effects.push_back({gaia_effect_mesh(gpu, effects.at(projector ? "projector"
                                                                                : "sight"),
-                                                      matrix, bone, material),
+                                                      matrix, bone, material, offset),
                                      bone, projector});
         }
     }
@@ -1643,6 +1744,7 @@ const char* sight_device_name(av::sight::Device device)
     case av::sight::Device::oni: return "oni";
     case av::sight::Device::champions: return "champions";
     case av::sight::Device::mystbloom: return "mystbloom";
+    case av::sight::Device::blackthorn: return "blackthorn";
     default: return "none";
     }
 }
@@ -2373,6 +2475,22 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     for (const std::string part :
          {"gun", "magazine", "magazineSpare", "redDot", "scope", "silencer", "bullets",
           "scopeGlass"}) {
+        // A routed skeletal sight replaces the skin's static red dot mesh, so it is not drawn twice.
+        if (part == "redDot" && sight && sight->route.mesh_visible) {
+            if (manifest.contains("redDotMaterials") && manifest.contains(part) &&
+                std::ranges::any_of(manifest.at("redDotMaterials"), [](const json& m) {
+                    return m.contains("materialEffects");
+                })) {
+                const auto slots = materials(manifest.at(part), manifest.at("redDotMaterials"));
+                for (auto& group : sight->body.groups) {
+                    const auto slot = group.material.sight_slot;
+                    if (slot < slots.size() && slots[slot].tracks && !group.material.transparent) {
+                        group.material = slots[slot];
+                    }
+                }
+            }
+            continue;
+        }
         if (manifest.contains(part) && manifest.at(part).is_object() &&
             manifest.at("offsets").contains(part + ".mesh")) {
             const auto& spec = manifest.at(part);
@@ -2399,6 +2517,10 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                             : default_material));
             }
             meshes.push_back(mesh(gpu, manifest, payload, part, gun, false, parts));
+            if (spec.contains("componentBone")) {
+                meshes.back().component_bone = gun.index(spec.at("componentBone").get<std::string>());
+                if (meshes.back().component_bone < 0) throw std::runtime_error("Unknown material component bone");
+            }
         }
     }
     if (const auto sfx_it = manifest.find("skinFx"); sfx_it != manifest.end() && sfx_it->is_object()) {
@@ -3251,6 +3373,39 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         return muzzle ? (transparent ? muzzle_mask_alpha.Get() : muzzle_mask.Get())
                       : (transparent ? blend_depth.Get() : nullptr);
     };
+    const auto bind_material_effects = [&](const Material& mat, int bone) {
+        cb.fade_axis = glm::vec4{0};
+        cb.fresnel = glm::vec4{0};
+        if (!mat.tracks) return;
+        const auto& fx = *mat.tracks;
+        if (fx.fresnel_lut) {
+            cb.fresnel = fx.fresnel;
+            context->PSSetShaderResources(12, 1, &fx.fresnel_lut);
+        }
+        if (input.reload_seconds < 0 && input.ads <= 0) {
+            if (const auto intensity = fx.inspect.sample(input.inspect_seconds)) {
+                cb.emissive = {fx.inspect_color * *intensity, cb.emissive.w};
+            }
+        }
+        const bool reload = input.reload_seconds >= 0;
+        const auto& fade = reload ? fx.reload : fx.equip;
+        if (!fade) return;
+        const float age = reload ? input.reload_seconds : input.equip_seconds;
+        const auto mask = fade->mask.sample(age);
+        if (!mask || *mask >= .999f) return;
+        // Camera-relative view position to component X in the imported rig's centimetres.
+        auto component = glm::mat3(gun_mount);
+        if (bone >= 0) component *= glm::mat3(gw[static_cast<std::size_t>(bone)]);
+        const auto axis = glm::transpose(glm::inverse(component))[0];
+        cb.fade_axis = {axis, fade->maps[1] ? 2.f : 1.f};
+        cb.fade_noise = {fade->noise.x / static_cast<float>(w), fade->noise.y / static_cast<float>(h),
+                         fade->noise.z, fade->offset.sample(age).value_or(fade->noise.w)};
+        cb.fade_clip = {std::lerp(fade->bounds.x, fade->bounds.y, *mask),
+                        fade->bounds.z, fade->bounds.w, fade->row};
+        cb.fade_edge = fade->edge;
+        cb.fade_emit = fade->emission;
+        context->PSSetShaderResources(10, 2, fade->maps.data());
+    };
     for (const auto& m : meshes) {
         const bool use_kayo = m.arms && kayo_arms && input.kayo_arms_enabled &&
             input.team_tint >= 0 && !kaw.empty();
@@ -3289,14 +3444,8 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             cb.skin_color2 = group.material.skin_color2;
             if (cb.skin_mode.x > 6.5f && cb.skin_mode.x < 8.5f) {
                 const float eq_age = input.equip_seconds >= 0.f ? input.equip_seconds : 1e6f;
-                if (!group.material.midas_scroll_curve.empty()) {
-                    cb.skin_params.x = sample_curve(group.material.midas_scroll_curve, eq_age);
-                }
-                if (!group.material.midas_opacity_curve.empty()) {
-                    cb.skin_params.y = sample_curve(group.material.midas_opacity_curve, eq_age);
-                } else {
-                    cb.skin_params.y = 1.f;
-                }
+                cb.skin_params.x = group.material.midas_scroll_curve.sample(eq_age).value_or(cb.skin_params.x);
+                cb.skin_params.y = group.material.midas_opacity_curve.sample(eq_age).value_or(1.f);
             } else if (cb.skin_mode.x > 9.5f && cb.skin_mode.x < 10.5f && champions_2021) {
                 cb.skin_params.x = champions_2021->mvp ? 1.f : 0.f;
                 const bool inspecting = input.inspect_seconds >= 0.f &&
@@ -3310,6 +3459,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 cb.skin_params.z = champions_2021->beat;
             }
             apply_arm_tint_and_mask(active_mesh, group);
+            bind_material_effects(group.material, active_mesh.component_bone);
             context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
             const auto& bound_textures =
                 input.valorant_lighting ? group.material.valorant_textures : group.material.textures;
@@ -3430,11 +3580,12 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             cb.kuronami = {0.f, 0.f, 0.f, 0.f};
             cb.view_time = {time_override >= 0.f ? time_override : input.seconds, 0.f, 0.f, 0.f};
             cb.surface = group.material.surface;
-            cb.surface.z = 1.f;
+            cb.surface.z = group.material.tracks ? 0.f : 1.f;
             cb.iridescence = {0.f, 0.f, 0.f, 0.f};
             cb.arm_tint = {0.f, 0.f, 0.f, 0.f};
             cb.arm_mask_info = {0.f, 0.f, 0.f, 0.f};
             cb.skin_mode = {0.f, 0.f, 0.f, 0.f};
+            bind_material_effects(group.material, sight->socket);
             context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
             const auto& bound_textures = input.valorant_lighting
                 ? group.material.valorant_textures : group.material.textures;
@@ -3594,12 +3745,12 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             const bool use_kayo = m.arms && kayo_arms && input.kayo_arms_enabled &&
                 input.team_tint >= 0 && !kaw.empty();
             const auto& active_mesh = use_kayo ? kayo_arms->mesh : m;
-            const auto has_emit = std::ranges::any_of(active_mesh.groups, [](const Group& g) {
+            const auto emits = [](const Group& g) {
                 return !g.material.transparent &&
-                    (g.material.emissive.x > 0 || g.material.emissive.y > 0 ||
+                    (g.material.tracks || g.material.emissive.x > 0 || g.material.emissive.y > 0 ||
                      g.material.emissive.z > 0);
-            });
-            if (!has_emit) {
+            };
+            if (!std::ranges::any_of(active_mesh.groups, emits)) {
                 continue;
             }
             const auto& rig = use_kayo ? kayo_arms->rig : (m.arms ? arms : gun);
@@ -3613,9 +3764,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             context->IASetVertexBuffers(0, 1, active_mesh.vertices.GetAddressOf(), &stride, &offset);
             context->IASetIndexBuffer(active_mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
             for (const auto& group : active_mesh.groups) {
-                if (group.material.transparent ||
-                    (group.material.emissive.x <= 0 && group.material.emissive.y <= 0 &&
-                     group.material.emissive.z <= 0)) {
+                if (!emits(group)) {
                     continue;
                 }
                 cb.tint = group.material.tint;
@@ -3627,6 +3776,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 cb.surface = group.material.surface;
                 cb.iridescence = group.material.iridescence;
                 apply_arm_tint_and_mask(active_mesh, group);
+                bind_material_effects(group.material, active_mesh.component_bone);
                 context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
                 const auto& bound_textures =
                     input.valorant_lighting ? group.material.valorant_textures : group.material.textures;

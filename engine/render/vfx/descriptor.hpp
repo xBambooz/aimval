@@ -62,6 +62,13 @@ struct ColorSpec {
     // Subtract the ramp's left-edge color so the transparent tail carries no color. Riot's godray
     // material samples the ramp directly, which is what `ramp_floor: false` asks for.
     bool ramp_floor{true};
+    // Per-chroma program LUT mapping (LUT_Min, LUT_Max, u scale, u bias). The SM6 row correction
+    // pulls u toward the row center, so the bias depends on the chroma's LUT row. Unset keeps the
+    // effect program's own mapping.
+    std::optional<glm::vec4> lut_map;
+    // LUT input remap: u = saturate(lerp(min, max, pow(brightness, exponent))), matching UE's
+    // LUT_Min / LUT_Max color ramp parameters. [0, 1] preserves the plain ramp lookup.
+    glm::vec2 ramp_range{0, 1};
     int ramp_layer{-1}; // Independent brightness texture, excluded from opacity.
     bool ramp_along_mesh{};
     float ramp_age_scroll{};
@@ -84,6 +91,7 @@ struct Layer {
     bool clip{false};   // zero outside [0, 1], like Blender Image Texture CLIP addressing
     bool center{true};  // scale about (0.5, 0.5); false is VALORANT's Scale Center = false
     bool srgb{false};   // linearize the sample, like a Texture2D whose SRGB is true in Unreal
+    int channel{0};     // sample channel: 0 r, 1 g, 2 b, 3 a
     bool polar{false};  // convert UVs with Unreal's UVPolar before layer_uv
     glm::vec3 wave_x{0};  // period, speed, amplitude for UV.x sine distortion
     glm::vec3 wave_y{0};  // period, speed, amplitude for UV.y sine distortion
@@ -136,6 +144,52 @@ struct TurbineSpec {
     float sub_power{50};
     float sub_mult{1};
     bool square{false};
+};
+
+// Material program: a port of one Unreal base material family's decoded pixel shader
+// (vfx.hlsl run_program), fed by the Cascade particle state the importer bakes from the parsed
+// FModel facts. Any skin whose effect materials derive from the same base material reuses it.
+enum class Program : int {
+    none = 0,
+    reveal,        // Equip_Reveal_MAT: masked vine dissolve with a fresnel rim LUT
+    ribbon,        // Equip_Ribbon_MAT: center beam, dissolve and square masks
+    wisp_ribbons,  // Idle_WispRibbons_MAT: six mask equation with GameTime panning
+    gun_mask,      // Idle_GunMask_MAT: mask times particle alpha, LUT at 0.6
+    core_muzzle,   // MFlash_CoreMuzzle_MAT: radial falloff into the LUT
+    hline_flash,   // MFlash_HorizontalLineFlash_MAT
+    hline_cover,   // MFlash_HorizontalLineCover_MAT
+    muzzle_tr,     // MFlash_MuzzleTr_MAT
+    petals,        // MFlash_Petals_MAT: 2x2 SubUV cell, green coverage
+    wisp_circle,   // MFlash_WispCircle_MAT and Idle_WispCircle_MAT: dark flowmap smoke
+    mflash_wisp,   // MFlash_Wisp_MAT
+    glow,          // General_MAT glow cards and fallbacks
+    foam,          // Insp_GunBody_MAT: inspect foam wave over the gun body
+};
+
+struct ProgramSpec {
+    Program id{Program::none};
+    std::array<glm::vec4, 12> params{};
+    std::vector<std::string> textures;       // up to six, bound to t5..t10
+    std::array<bool, 6> srgb{};              // linearize the sample, like an SRGB Texture2D
+    std::array<int, 6> address{};            // 0 wrap, 1 clamp, 2 clip (zero outside [0, 1])
+    glm::vec4 lut{0, 1, 1, 0};               // LUT_Min, LUT_Max, then u scale and bias
+    bool lut_nearest{};
+    bool game_time{};                        // the shader pans with View.GameTime, not age
+    // Cascade particle state by normalized particle age: [age, value...].
+    std::array<std::vector<glm::vec2>, 4> dynamic; // ParameterDynamic slots
+    std::vector<glm::vec2> alpha;            // particle alpha, unclamped (Reveal goes negative)
+    std::vector<glm::vec4> color;            // [age, r, g, b] particle color
+    std::vector<glm::vec4> size;             // [age, x, y, z] size multiplier
+    // FXC timeline tracks by seconds since the event: [seconds, value].
+    std::array<std::vector<glm::vec2>, 4> tracks;
+    int scale_track{-1};                     // track that scales the effect (zero hides it)
+    float sprite_rotation{};                 // turns
+    glm::vec2 sprite_pivot{0};               // Cascade PivotOffset
+    int lock{};                              // 0 faces the camera, 1 plane normal x, 2 normal y
+    float camera_offset{};                   // cm toward the camera (Cascade CameraOffset)
+    float loop{};                            // idle respawn period in seconds
+    glm::vec3 spin{0};                       // MeshRotationRate, radians per second, local axes
+    [[nodiscard]] bool active() const { return id != Program::none; }
 };
 
 struct Effect {
@@ -211,6 +265,7 @@ struct Effect {
     std::string axis;       // "x", "y" or "z" in the bone frame, empty for a camera facing sprite
     float jitter{0};        // beam wobble in cm
     glm::vec2 flipbook{0};  // columns, rows of the first layer; the frame follows the effect life
+    ProgramSpec program;
 };
 
 struct Descriptor {

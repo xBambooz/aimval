@@ -71,7 +71,15 @@ ColorSpec color(const json& spec, std::string_view chroma)
     result.saturation = read(value, "saturation", 0.f);
     result.saturation_multiplier = read(value, "saturationMultiplier", 1.f);
     result.ramp_floor = read(value, "rampFloor", true);
+    if (value.contains("rampRange")) {
+        const auto range = value.at("rampRange").get<std::array<float, 2>>();
+        result.ramp_range = {range[0], range[1]};
+    }
     result.ramp_layer = read(value, "rampLayer", -1);
+    if (value.contains("lutMap")) {
+        const auto map = value.at("lutMap").get<std::array<float, 4>>();
+        result.lut_map = glm::vec4{map[0], map[1], map[2], map[3]};
+    }
     result.ramp_along_mesh = read(value, "rampAlongMesh", false);
     result.ramp_age_scroll = read(value, "rampAgeScroll", 0.f);
     return result;
@@ -86,6 +94,91 @@ std::vector<glm::vec2> curve(const json& spec, const char* key)
     for (const auto& point : spec.at(key)) {
         result.emplace_back(point.at(0).get<float>(), point.at(1).get<float>());
     }
+    return result;
+}
+
+std::vector<glm::vec4> curve4(const json& spec, const char* key)
+{
+    std::vector<glm::vec4> result;
+    if (!spec.contains(key)) {
+        return result;
+    }
+    for (const auto& point : spec.at(key)) {
+        const auto v = point.get<std::array<float, 4>>();
+        result.emplace_back(v[0], v[1], v[2], v[3]);
+    }
+    return result;
+}
+
+ProgramSpec program_spec(const json& spec)
+{
+    static constexpr std::pair<std::string_view, Program> names[] = {
+        {"reveal", Program::reveal}, {"ribbon", Program::ribbon},
+        {"wisp_ribbons", Program::wisp_ribbons}, {"gun_mask", Program::gun_mask},
+        {"core_muzzle", Program::core_muzzle}, {"hline_flash", Program::hline_flash},
+        {"hline_cover", Program::hline_cover}, {"muzzle_tr", Program::muzzle_tr},
+        {"petals", Program::petals}, {"wisp_circle", Program::wisp_circle},
+        {"mflash_wisp", Program::mflash_wisp}, {"glow", Program::glow}, {"foam", Program::foam}};
+    ProgramSpec result;
+    const auto id = spec.at("id").get<std::string>();
+    const auto found = std::ranges::find(names, id, &std::pair<std::string_view, Program>::first);
+    if (found == std::end(names)) {
+        throw std::runtime_error("Unknown VFX program " + id);
+    }
+    result.id = found->second;
+    const auto params = read(spec, "params", std::vector<std::array<float, 4>>{});
+    if (params.size() > result.params.size()) {
+        throw std::runtime_error("VFX program " + id + " has more than 12 params");
+    }
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        result.params[i] = {params[i][0], params[i][1], params[i][2], params[i][3]};
+    }
+    const auto textures = spec.value("textures", json::array());
+    if (textures.size() > 6) {
+        throw std::runtime_error("VFX program " + id + " has more than six textures");
+    }
+    for (std::size_t i = 0; i < textures.size(); ++i) {
+        const auto& texture = textures[i];
+        result.textures.push_back(texture.at("name").get<std::string>());
+        result.srgb[i] = read(texture, "srgb", false);
+        const auto address = read<std::string>(texture, "address", "wrap");
+        if (address != "wrap" && address != "clamp" && address != "clip") {
+            throw std::runtime_error("VFX program texture address must be wrap, clamp or clip");
+        }
+        result.address[i] = address == "wrap" ? 0 : address == "clamp" ? 1 : 2;
+    }
+    if (spec.contains("lut")) {
+        const auto lut = spec.at("lut").get<std::array<float, 4>>();
+        result.lut = {lut[0], lut[1], lut[2], lut[3]};
+    }
+    result.lut_nearest = read(spec, "lutNearest", false);
+    result.game_time = read(spec, "gameTime", false);
+    const auto dynamic = spec.value("dynamic", json::array());
+    for (std::size_t i = 0; i < dynamic.size() && i < 4; ++i) {
+        for (const auto& point : dynamic[i]) {
+            result.dynamic[i].emplace_back(point.at(0).get<float>(), point.at(1).get<float>());
+        }
+    }
+    result.alpha = curve(spec, "alpha");
+    result.color = curve4(spec, "color");
+    result.size = curve4(spec, "size");
+    const auto tracks = spec.value("tracks", json::array());
+    for (std::size_t i = 0; i < tracks.size() && i < 4; ++i) {
+        for (const auto& point : tracks[i]) {
+            result.tracks[i].emplace_back(point.at(0).get<float>(), point.at(1).get<float>());
+        }
+    }
+    result.scale_track = read(spec, "scaleTrack", -1);
+    result.sprite_rotation = read(spec, "spriteRotation", 0.f);
+    result.sprite_pivot = vec2(spec, "pivot", {0, 0});
+    const auto lock = read<std::string>(spec, "lock", "");
+    if (!lock.empty() && lock != "x" && lock != "y") {
+        throw std::runtime_error("VFX program lock must be x or y");
+    }
+    result.lock = lock == "x" ? 1 : lock == "y" ? 2 : 0;
+    result.camera_offset = read(spec, "cameraOffset", 0.f);
+    result.loop = read(spec, "loop", 0.f);
+    result.spin = vec3(spec, "spin", glm::vec3{0});
     return result;
 }
 
@@ -106,6 +199,18 @@ Layer layer(const json& spec)
     result.clip = read(spec, "clip", false);
     result.center = read(spec, "center", true);
     result.srgb = read(spec, "srgb", false);
+    const auto channel = read(spec, "channel", std::string("r"));
+    if (channel == "r") {
+        result.channel = 0;
+    } else if (channel == "g") {
+        result.channel = 1;
+    } else if (channel == "b") {
+        result.channel = 2;
+    } else if (channel == "a") {
+        result.channel = 3;
+    } else {
+        throw std::runtime_error("VFX layer channel must be r, g, b or a");
+    }
     result.polar = read(spec, "polar", false);
     result.wave_x = vec3(spec, "waveX", {0, 0, 0});
     result.wave_y = vec3(spec, "waveY", {0, 0, 0});
@@ -452,6 +557,9 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.axis = read<std::string>(spec, "axis", "");
         effect.jitter = read(spec, "jitter", 0.f);
         effect.flipbook = vec2(spec, "flipbook", {0, 0});
+        if (spec.contains("program")) {
+            effect.program = program_spec(spec.at("program"));
+        }
         result.effects.push_back(std::move(effect));
     }
     return result;

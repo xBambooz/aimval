@@ -149,6 +149,43 @@ TEST_CASE("vfx descriptor overrides fields per chroma and reads material paramet
                             "color": [1, 1, 1] } } })"), "standard"));
 }
 
+TEST_CASE("vfx descriptor reads material programs, per chroma LUT maps and mesh spin")
+{
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["wisp"] },
+      "effects": { "wisp": { "type": "mesh", "mesh": "ribbon", "bone": "Root", "on": ["idle"],
+        "color": { "standard": { "lut": "s.png", "lutMap": [0.2, 0.4, 0.95, 0.00625] },
+                   "gold": { "lut": "g.png", "lutMap": [0.2, 0.4, 0.95, 0.01875] } },
+        "program": { "id": "wisp_ribbons", "params": [[0.3, 1, -0.02, 0]],
+          "textures": [ { "name": "a.png", "srgb": true, "address": "clip" },
+                        { "name": "b.png", "address": "clamp" } ],
+          "lut": [0.2, 0.4, 0.95, 0.025], "lutNearest": true, "gameTime": true,
+          "alpha": [[0, 1], [1, 0]], "tracks": [[[0, 0], [2, 1]]], "scaleTrack": 0,
+          "lock": "y", "loop": 2.5, "spin": [0, 0, 3.14] } } } })");
+    const auto gold = av::vfx::parse_descriptor(document, "gold").effects[0];
+    REQUIRE(gold.program.active());
+    CHECK(gold.program.id == av::vfx::Program::wisp_ribbons);
+    CHECK(gold.program.params[0].z == doctest::Approx(-0.02));
+    REQUIRE(gold.program.textures.size() == 2);
+    CHECK(gold.program.srgb[0]);
+    CHECK_FALSE(gold.program.srgb[1]);
+    CHECK(gold.program.address[0] == 2);
+    CHECK(gold.program.address[1] == 1);
+    CHECK(gold.program.lut_nearest);
+    CHECK(gold.program.game_time);
+    CHECK(gold.program.lock == 2);
+    CHECK(gold.program.loop == doctest::Approx(2.5));
+    CHECK(gold.program.spin.z == doctest::Approx(3.14));
+    CHECK(gold.program.scale_track == 0);
+    REQUIRE(gold.color.lut_map.has_value());
+    CHECK(gold.color.lut_map->w == doctest::Approx(0.01875));
+    const auto standard = av::vfx::parse_descriptor(document, "standard").effects[0];
+    CHECK(standard.color.lut_map->w == doctest::Approx(0.00625));
+    auto bad = document;
+    bad["effects"]["wisp"]["program"]["id"] = "unknown";
+    CHECK_THROWS((void)av::vfx::parse_descriptor(bad, "standard"));
+}
+
 TEST_CASE("vfx placement mirrors Unreal locations into the gun skeleton")
 {
     av::vfx::Effect effect;
@@ -924,4 +961,50 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
     CHECK(std::abs(plain.r - plain.g) < .05f);
     CHECK(tinted.r > .1f);
     CHECK(tinted.g < tinted.r * .6f);
+}
+
+TEST_CASE("vfx layer channel and ramp range parse and validate")
+{
+    auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam"] },
+      "effects": {
+        "beam": { "type": "sprite", "bone": "Root", "on": ["idle"],
+                  "layers": [ { "texture": "a.png", "channel": "g" },
+                              { "texture": "b.png", "channel": "a", "afterLut": true } ],
+                  "color": { "rgb": [1, 1, 1], "lut": "ramp.png", "rampRange": [0.2, 1.0] } }
+      } })");
+    const auto parsed = av::vfx::parse_descriptor(document, "standard");
+    REQUIRE(parsed.effects.size() == 1);
+    const auto& effect = parsed.effects[0];
+    REQUIRE(effect.layers.size() == 2);
+    CHECK(effect.layers[0].channel == 1);
+    CHECK(effect.layers[1].channel == 3);
+    CHECK(effect.color.ramp_range.x == doctest::Approx(0.2f));
+    CHECK(effect.color.ramp_range.y == doctest::Approx(1.0f));
+
+    // Defaults keep every existing descriptor on the red channel and full [0, 1] ramp.
+    auto stock = sample();
+    const auto plain = av::vfx::parse_descriptor(stock, "standard");
+    for (const auto& e : plain.effects) {
+        CHECK(e.color.ramp_range == glm::vec2{0, 1});
+        for (const auto& l : e.layers) {
+            CHECK(l.channel == 0);
+        }
+    }
+    document["effects"]["beam"]["layers"][0]["channel"] = "x";
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("Blackthorn Vandal descriptor parses for all four chromas")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto registry = av::read_json(root / "data/skins/registry.json");
+    const auto skinEntry = av::vfx::find_skin(registry, "blackthorn-vandal-standard");
+    REQUIRE(skinEntry.has_value());
+    CHECK(skinEntry->family == "blackthorn-vandal");
+    const auto document = av::read_json(root / skinEntry->vfx);
+    for (const auto chroma : {"standard", "gold", "blue", "purple"}) {
+        const auto descriptor = av::vfx::parse_descriptor(document, chroma);
+        CHECK(descriptor.skin == "blackthorn-vandal");
+    }
 }
