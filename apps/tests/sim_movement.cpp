@@ -4,12 +4,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -26,6 +28,13 @@ CollisionWorld flat_world()
     const glm::vec3 d{10, 0, -10};
     const std::array<Triangle, 2> floor{{{a, b, c}, {a, c, d}}};
     return CollisionWorld(floor);
+}
+
+void quad(std::vector<Triangle>& triangles, glm::vec3 a, glm::vec3 b,
+          glm::vec3 c, glm::vec3 d)
+{
+    triangles.push_back({a, b, c});
+    triangles.push_back({a, c, d});
 }
 
 double ground_speed(const PlayerState& player)
@@ -554,4 +563,60 @@ TEST_CASE("Named movement rulesets match upstream movement")
     }
     CHECK_THROWS_AS(static_cast<void>(MovementRules::load_ruleset(rulesets, "bogus")),
                     std::invalid_argument);
+}
+
+TEST_CASE("Player head bump under a ceiling ends upward movement and lands sooner")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const double headHeight = 2 * rules.capsule().halfHeight;
+    struct JumpRun {
+        int contactTick = -1;
+        int fallingTick = -1;
+        int landTick = -1;
+        double maxY = 0;
+    };
+    const auto jump = [&](const CollisionWorld& world, double ceilingY) {
+        JumpRun run;
+        PlayerState player;
+        const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+        for (int tick = 0; tick < 256; ++tick) {
+            MovementInput input;
+            input.jump = tick == 0;
+            rules.step(player, input, world, modifiers);
+            run.maxY = std::max(run.maxY, player.position.y);
+            if (ceilingY > 0 && run.contactTick < 0
+                && player.position.y + headHeight >= ceilingY - 1e-3) {
+                run.contactTick = tick;
+            }
+            if (run.contactTick >= 0 && tick > run.contactTick && tick <= run.contactTick + 2
+                && player.velocity.y < 0 && run.fallingTick < 0) {
+                run.fallingTick = tick;
+            }
+            if (tick > 0 && player.grounded && run.landTick < 0) {
+                run.landTick = tick;
+                break;
+            }
+        }
+        return run;
+    };
+    const auto free = jump(flat_world(), 0);
+    REQUIRE(free.landTick > 0);
+    REQUIRE(free.contactTick < 0);
+
+    const double ceilingY = headHeight + 0.3;
+    std::vector<Triangle> triangles;
+    quad(triangles, {-10, 0, -10}, {-10, 0, 10}, {10, 0, 10}, {10, 0, -10});
+    quad(triangles, {-10, ceilingY, -10}, {-10, ceilingY, 10},
+         {10, ceilingY, 10}, {10, ceilingY, -10});
+    const CollisionWorld ceilingWorld(triangles);
+    const auto bumped = jump(ceilingWorld, ceilingY);
+    INFO("contact=", bumped.contactTick, " falling=", bumped.fallingTick,
+         " land=", bumped.landTick, " freeLand=", free.landTick);
+    REQUIRE(bumped.contactTick >= 0);
+    CHECK(bumped.maxY + headHeight <= ceilingY + 0.01);
+    CHECK(bumped.fallingTick > bumped.contactTick);
+    REQUIRE(bumped.fallingTick > 0);
+    CHECK(bumped.fallingTick - bumped.contactTick <= 2);
+    REQUIRE(bumped.landTick > 0);
+    CHECK(bumped.landTick < free.landTick);
 }
