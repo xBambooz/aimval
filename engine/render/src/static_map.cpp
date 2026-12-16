@@ -1041,7 +1041,8 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         texture_formats.push_back(texture.format);
     }
     const auto atlases = read_atlases(pack, lightmap);
-    for (const auto& atlas : atlases) {
+    for (std::size_t atlas_index = 0; atlas_index < atlases.size(); ++atlas_index) {
+        const auto& atlas = atlases[atlas_index];
         ProbeAtlas probe;
         probe.fallback_reason = atlas.fallback_reason;
         if (atlas.fallback_reason) {
@@ -1050,8 +1051,11 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             log(LogLevel::warning, std::string("Lightmap atlas fallback: ") + atlas.fallback_reason);
             continue;
         }
-        baked_textures.push_back({upload(dev, *atlas.irradiance, true),
-                                  upload(dev, *atlas.sh, false)});
+        const auto irradiance = prefilter_lightmap_charts(*atlas.irradiance, lightmap,
+                                                          static_cast<int>(atlas_index), true);
+        const auto sh = prefilter_lightmap_charts(*atlas.sh, lightmap,
+                                                  static_cast<int>(atlas_index), false);
+        baked_textures.push_back({upload(dev, irradiance, true), upload(dev, sh, false)});
         probe.k = atlas.k;
         probe.range = atlas.range;
         probe.l0 = atlas.l0;
@@ -1067,7 +1071,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             out.assign(mip.bytes.begin(), mip.bytes.end());
             return true;
         };
-        if (copy(*atlas.irradiance, probe.irradiance) && copy(*atlas.sh, probe.sh)) {
+        if (copy(irradiance, probe.irradiance) && copy(sh, probe.sh)) {
             probe.width = atlas.irradiance->mips.front().width;
             probe.height = atlas.irradiance->mips.front().height;
             if (atlas.sh->mips.front().width != probe.width ||
