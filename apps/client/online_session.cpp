@@ -1961,6 +1961,11 @@ ScoreboardHud OnlineSession::scoreboard_hud(int own_color, int enemy_color) cons
     in.agent_colors = {own_color, enemy_color};
     in.loadouts = {own_weapon(), remote_weapon()};
     in.ping = {scoreboard_ping_text(client_.network_stats().rttMs), scoreboard_ping_text(std::nullopt)};
+    const auto seat_armor = [&](std::size_t seat) -> int {
+        if (seat >= snapshot.players.size() || !snapshot.players[seat].id) return -1;
+        return static_cast<int>(snapshot.players[seat].weapon.armor);
+    };
+    in.armor = {seat_armor(local_seat), seat_armor(1 - local_seat)};
     in.alive = {alive(local_seat), alive(1 - local_seat)};
     if (const auto duel = duel_state()) {
         const auto seat = static_cast<std::size_t>(duel->slot % 2);
