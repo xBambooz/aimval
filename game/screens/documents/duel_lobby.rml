@@ -24,11 +24,6 @@
                 <div id="duel-roster"></div>
                 <label>KAY/O color</label>
                 <div id="duel-colors" class="duel-colors"></div>
-                <label for="duel-name">Display name</label>
-                <div class="duel-actions duel-name">
-                    <input id="duel-name" class="es-input" type="text" maxlength="24"/>
-                    <button action="save-name" class="es-control">Save name</button>
-                </div>
             </div>
         </div>
         <div id="duel-chat" class="duel-chat">

@@ -1,11 +1,16 @@
 #include "overlay.hpp"
 
+#include "av/assets/image.hpp"
+#include "av/assets/pack.hpp"
+#include "av/core/file_layers.hpp"
 #include "av/latency/latency.hpp"
 #include "av/render/d3d11_renderer.hpp"
 
+#include <d3d11.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <nlohmann/json.hpp>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -15,7 +20,8 @@
 
 namespace aimval {
 
-Overlay::Overlay(const av::D3D11Renderer& renderer, unsigned history_size)
+Overlay::Overlay(const av::D3D11Renderer& renderer, const std::filesystem::path& root,
+                 unsigned history_size)
     : history_(history_size)
 {
     IMGUI_CHECKVERSION();
@@ -39,10 +45,43 @@ Overlay::Overlay(const av::D3D11Renderer& renderer, unsigned history_size)
         throw std::runtime_error("Cannot initialize the D3D11 overlay");
     }
     ImGui::SetCurrentContext(previous);
+    load_damage_indicator(renderer, root);
+}
+
+void Overlay::load_damage_indicator(const av::D3D11Renderer& renderer,
+                                    const std::filesystem::path& root)
+{
+    auto* device = renderer.device();
+    // TX_HUD_DmgIndicator2 from DirectionalIndicator_UpdateOwnerLocation, packed like the
+    // other VALORANT HUD art under assets-local/ui/hud.
+    const auto file = av::FileLayers::upward(root).resolve("ui/hud/damage_indicator.png");
+    if (!file) return;
+    const auto bytes = av::assets::read_asset_bytes(*file);
+    const auto decoded = av::assets::decode_image(bytes, file->filename().string(),
+                                                  av::assets::ImageUsage::color);
+    if (decoded.mips.empty()) return;
+    const auto& mip = decoded.mips.front();
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = mip.width;
+    desc.Height = mip.height;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    const D3D11_SUBRESOURCE_DATA init{mip.bytes.data(), mip.width * 4, 0};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    if (FAILED(device->CreateTexture2D(&desc, &init, &texture))) return;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+    if (FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, &view))) return;
+    damage_indicator_ = view.Detach();
 }
 
 Overlay::~Overlay()
 {
+    if (damage_indicator_) {
+        damage_indicator_->Release();
+        damage_indicator_ = nullptr;
+    }
     auto* previous = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(context_);
     ImGui_ImplDX11_Shutdown();
@@ -52,7 +91,8 @@ Overlay::~Overlay()
 
 void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency,
                    double frame_ms, std::int64_t dx, std::int64_t dy,
-                   const OverlayNetworkStats& network, std::optional<float> damage_angle,
+                   const OverlayNetworkStats& network,
+                   std::optional<DamageIndicator> damage_indicator,
                    int frame_meter, bool minimap, const nlohmann::json* pass_timings)
 {
     auto* previous = ImGui::GetCurrentContext();
@@ -92,12 +132,35 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
     const float size = 24.f * stat;
     auto* font = fps_font_ ? fps_font_ : ImGui::GetFont();
     auto* draw = ImGui::GetForegroundDrawList();
-    if (damage_angle) {
+    if (damage_indicator && damage_indicator_ && damage_indicator->age < .75f) {
+        // DirectionalIndicator_UpdateOwnerLocation: TX_HUD_DmgIndicator2 at 190x48, Color
+        // #FF3A3A, 0.15 s Intro (1.57 to 286 px, scale 0.8 to 1, alpha 0.2 to 1 in 0.083 s)
+        // and a 0.25 s Outro fade ending at 0.75 s.
+        const float t = std::max(0.f, damage_indicator->age);
+        const auto ease = [](float v) { v = std::clamp(v, 0.f, 1.f); return v * v * (3.f - 2.f * v); };
+        const float intro = ease(t / .15f);
+        const float appear = ease(t / .0833333f);
+        const float scale_anim = .8f + .2f * intro;
+        const float offset = (1.5708f + (286.f - 1.5708f) * intro) * scale;
+        float alpha = .2f + .8f * appear;
+        if (t > .5f) alpha *= 1.f - ease((t - .5f) / .25f);
+        const float rotation = -damage_indicator->angle;
+        const float cs = std::cos(rotation), sn = std::sin(rotation);
         const ImVec2 center{io.DisplaySize.x * .5f, io.DisplaySize.y * .5f};
-        constexpr float half_arc = .48f;
-        const float angle = -*damage_angle - 1.5707963f;
-        draw->PathArcTo(center, 91.f * scale, angle - half_arc, angle + half_arc, 16);
-        draw->PathStroke(IM_COL32(255, 67, 70, 235), 0, 4.f * scale);
+        const float hw = 95.f * scale * scale_anim;
+        const float hh = 24.f * scale * scale_anim;
+        const auto corner = [&](float x, float y) {
+            return ImVec2(center.x + x * cs - y * sn, center.y + x * sn + y * cs);
+        };
+        const ImVec2 p1 = corner(-hw, -offset - hh);
+        const ImVec2 p2 = corner(hw, -offset - hh);
+        const ImVec2 p3 = corner(hw, -offset + hh);
+        const ImVec2 p4 = corner(-hw, -offset + hh);
+        const ImTextureID tex =
+            static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(damage_indicator_));
+        draw->AddImageQuad(tex, p1, p2, p3, p4, ImVec2(0.f, 0.f), ImVec2(1.f, 0.f),
+                           ImVec2(1.f, 1.f), ImVec2(0.f, 1.f),
+                           IM_COL32(255, 58, 58, static_cast<int>(255.f * std::clamp(alpha, 0.f, 1.f))));
     }
     const auto text = [&](ImVec2 at, ImU32 color, const char* value) {
         draw->AddText(font, size, {at.x + stat, at.y + stat}, IM_COL32(0, 0, 0, 180), value);
@@ -116,7 +179,7 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
         ? std::format("{}", static_cast<long long>(std::llround(meter->fps))) : "--";
     const std::string rtt_text = network.rtt_ms ? std::format("{:.0f} ms", *network.rtt_ms) : "--";
     const std::string loss_text = network.packet_loss_percent
-        ? std::format("{:.1f}%", *network.packet_loss_percent) : "--";
+        ? std::format("{:.0f}%", *network.packet_loss_percent) : "--";
     const auto fps_w = measure("Client FPS: ", fps_text);
     const auto rtt_w = network.show_rtt ? measure("Network RTT: ", rtt_text) : std::pair{0.f, 0.f};
     const auto loss_w = network.show_packet_loss ? measure("Packet loss: ", loss_text)

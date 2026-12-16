@@ -166,6 +166,7 @@ void PlayerScreens::update_combat_report()
     const bool has_doll = has_asset("/ui/hud/combat_report/paperdoll_head.png") &&
                           has_asset("/ui/hud/combat_report/paperdoll_body.png") &&
                           has_asset("/ui/hud/combat_report/paperdoll_legs.png");
+    const bool has_grad = has_asset("/ui/hud/combat_report/bar_gradient.png");
 
     std::string rows;
     for (const auto& opp : r.opponents) {
@@ -178,7 +179,8 @@ void PlayerScreens::update_combat_report()
         const auto weapon_rml = !has_asset(weapon)
             ? std::string()
             : std::format("<img class='cr-opp-weapon' src='{}'/>", weapon);
-        const auto hit_class = [](int hits) { return hits > 0 ? " cr-doll-hit" : ""; };
+        // ParticipantCombatInteractionWidget_Desktop keeps doll regions cream: 100% when hit, 50% when unhit.
+        const auto off_cls = [](int hits, const char* cls) { return hits > 0 ? "" : cls; };
         const auto doll_rml = [&](const char* side_cls, const CombatHitBreakdown& hits) {
             if (!has_doll) {
                 return std::string();
@@ -189,29 +191,57 @@ void PlayerScreens::update_combat_report()
                 "<img class='cr-doll-body{}' src='/ui/hud/combat_report/paperdoll_body.png'/>"
                 "<img class='cr-doll-legs{}' src='/ui/hud/combat_report/paperdoll_legs.png'/>"
                 "</div>",
-                side_cls, hit_class(hits.head), hit_class(hits.body), hit_class(hits.legs));
+                side_cls, off_cls(hits.head, " cr-doll-off"), off_cls(hits.body, " cr-doll-off"),
+                off_cls(hits.legs, " cr-doll-off"));
         };
+        const auto nums_rml = [&](const CombatHitBreakdown& hits) {
+            return std::format(
+                "<div class='cr-hit-nums'>"
+                "<span class='{}'>{}</span>"
+                "<span class='{}'>{}</span>"
+                "<span class='{}'>{}</span>"
+                "</div>",
+                off_cls(hits.head, "cr-hit-off"), hits.head,
+                off_cls(hits.body, "cr-hit-off"), hits.body,
+                off_cls(hits.legs, "cr-hit-off"), hits.legs);
+        };
+        const auto side_cls = [](bool kill, double dmg) {
+            if (kill) return " cr-side-kill";
+            if (dmg > 0.0) return " cr-side-dmg";
+            return " cr-side-empty";
+        };
+        const auto grad_rml = [&](bool kill, double dmg) {
+            if (!has_grad || (!kill && dmg <= 0.0)) return std::string();
+            return std::string("<img class='cr-side-grad' src='/ui/hud/combat_report/bar_gradient.png'/>");
+        };
+        const auto in_kill_tag = opp.is_killer ? "<span class='cr-kill-tag'>KILLED YOU</span>" : "";
         rows += std::format(
             "<div class='cr-row'>"
+            "<div class='cr-side cr-side-out{}'>"
+            "{}"
             "<div class='cr-bar-out'></div>"
-            "<div class='cr-dmg-out'>{}</div>"
-            "<div class='cr-hits-group'>"
-            "<div class='cr-hit-nums'><span>{}</span><span>{}</span><span>{}</span></div>"
-            "{}</div>"
-            "<div class='cr-center'>{}<div class='cr-opp-meta'>{}<span class='cr-opp-name'>{}</span></div></div>"
-            "<div class='cr-hits-group'>{}"
-            "<div class='cr-hit-nums'><span>{}</span><span>{}</span><span>{}</span></div>"
+            "<div class='cr-dmg-col'><div class='cr-dmg-out'>{}</div></div>"
+            "<div class='cr-hits-group'>{}{}</div>"
             "</div>"
-            "<div class='cr-dmg-in'>{}</div>"
+            "<div class='cr-center'>{}<div class='cr-opp-meta'>{}<span class='cr-opp-name'>{}</span></div></div>"
+            "<div class='cr-side cr-side-in{}'>"
+            "{}"
+            "<div class='cr-hits-group'>{}{}</div>"
+            "<div class='cr-dmg-col'><div class='cr-dmg-in'>{}</div>{}</div>"
             "<div class='cr-bar-in'></div>"
+            "</div>"
             "</div>",
+            side_cls(false, opp.damage_dealt),
+            grad_rml(false, opp.damage_dealt),
             std::lround(opp.damage_dealt),
-            opp.hits_dealt.head, opp.hits_dealt.body, opp.hits_dealt.legs,
+            nums_rml(opp.hits_dealt),
             doll_rml("cr-doll-out", opp.hits_dealt),
             portrait_rml, weapon_rml, markup(opp.player_name),
+            side_cls(opp.is_killer, opp.damage_taken),
+            grad_rml(opp.is_killer, opp.damage_taken),
             doll_rml("cr-doll-in", opp.hits_taken),
-            opp.hits_taken.head, opp.hits_taken.body, opp.hits_taken.legs,
-            std::lround(opp.damage_taken));
+            nums_rml(opp.hits_taken),
+            std::lround(opp.damage_taken), in_kill_tag);
     }
     set_text(document_, "cr-body", rows);
 }
@@ -749,6 +779,7 @@ std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
     const auto detail = entry.value("arena", false)
         ? std::string(menus_.map_name(map)) + (ping > 0 ? std::format("  {} ms", ping) : "")
         : title_case(entry.value("weapon", ""));
+    const bool signed_in = menus_.account_signed_in();
     return std::format(
             "<div class='server-row es-raised'>{}<div class='server-map'><strong>{}</strong>"
             "<span class='es-muted'>{}</span></div>"
@@ -757,8 +788,9 @@ std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
             image.empty() ? "" : std::format("<img class='server-thumb' src='{}'/>", markup(image)),
             markup(entry.at("name").get<std::string>()),
             markup(detail), count("count"), count("capacity"),
-            blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'>Join</button>",
-                                          entry.value("code", "")) : "<span class='server-blocked es-muted'>" + blocked + "</span>");
+            !blocked.empty() ? "<span class='server-blocked es-muted'>" + blocked + "</span>"
+            : std::format("<button action='join-server' code='{}' class='es-primary'{}>Join</button>",
+                          entry.value("code", ""), signed_in ? "" : " disabled='disabled'"));
 }
 
 void PlayerScreens::directory_action(const std::string& action, int index)
@@ -770,6 +802,7 @@ void PlayerScreens::directory_action(const std::string& action, int index)
     if (action == "dir-back") return menus_.server_back();
     if (action == "dir-cancel") return menus_.cancel_login();
     if (action == "dir-join") {
+        if (!menus_.account_signed_in()) return;
         const auto* field = static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"));
         menus_.duel_lobby_action("join", field->GetValue());
         return;
@@ -928,7 +961,8 @@ void PlayerScreens::update_servers()
                 count < 0 || capacity < 0 ? "Unknown" : std::format("{}/{}", count, capacity),
                 ping > 0 ? std::format("{} ms", ping) : unknown, markup(rules),
                 seconds < 0 ? unknown : std::format("{}:{:02}", seconds / 60, seconds % 60),
-                blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'>Join</button>", code)
+                blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'{}>Join</button>",
+                                              code, menus_.account_signed_in() ? "" : " disabled='disabled'")
                                 : "<span class='es-muted'>" + blocked + "</span>");
         }
         if (rows.empty()) rows = menus_.duel_list_failed_ ? "Lobby unavailable. Refresh to retry." :
@@ -1165,19 +1199,13 @@ void PlayerScreens::update_duel_panel()
     }
     if (history.empty()) history = empty("No duels played yet");
 
-    // Sign-in lives on the Servers page, so the panel only shows state and a way there.
     const auto& account = menus_.account_;
+    const bool signed_in = menus_.account_signed_in();
     std::string who;
-    if (!account.owner.is_null()) {
+    if (signed_in) {
         who = std::format("<span class='dh-account-name es-soft'><span class='es-muted'>Signed in as </span>{}</span>"
                           "<button action='servers' class='dh-small es-quiet'>Account</button>",
-                          markup(account.owner.value("name", "")));
-    } else if (account.signing_in()) {
-        who = "<span class='dh-account-name es-muted'>Signing in with Discord...</span>";
-    } else {
-        who = std::format("<span class='dh-account-name es-muted'>Playing as {}</span>", markup(menus_.duel_name));
-        if (result.contains("discordAvailable") && result["discordAvailable"] == true)
-            who += "<button action='servers' class='dh-small es-quiet'>Account</button>";
+                          markup(menus_.account_profile_.effective_name()));
     }
 
     const auto update = [&](std::size_t index, const char* id, std::string rml) {
@@ -1194,6 +1222,25 @@ void PlayerScreens::update_duel_panel()
     update(1, "panel-stats", std::move(stats));
     update(2, "panel-history", std::move(history));
     update(3, "panel-account", std::move(who));
+    if (auto* account_row = document_->GetElementById("panel-account"))
+        account_row->SetClass("hidden", !signed_in);
+    for (const char* id : {"panel-host", "panel-join", "panel-quick-host"}) {
+        if (auto* button = document_->GetElementById(id)) {
+            if (signed_in) button->RemoveAttribute("disabled");
+            else button->SetAttribute("disabled", "disabled");
+        }
+    }
+    if (auto* prompt = document_->GetElementById("duel-signin-prompt")) {
+        prompt->SetClass("hidden", signed_in);
+        if (!signed_in) {
+            const std::string prompt_rml = account.signing_in()
+                ? "<span class='es-soft'>Waiting for Discord sign in...</span>"
+                  "<button action='account-cancel-sign-in' class='es-control'>Cancel</button>"
+                : "<span class='es-soft'>Sign in with Discord to host or join Duels.</span>"
+                  "<button action='account-sign-in' class='es-primary'>Sign in</button>";
+            if (prompt->GetInnerRML() != prompt_rml) prompt->SetInnerRML(prompt_rml);
+        }
+    }
     if (auto* warn_el = document_->GetElementById("panel-quick-warn")) {
         warn_el->SetInnerRML(menus_.duel_quick_relay_only_
             ? "Relay only requires sign in."
@@ -1452,11 +1499,6 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             }
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("dragend", this);
-        }
-        if (screen == Screen::duel_lobby) {
-            if (auto* name = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("duel-name"))) {
-                name->SetValue(menus_.duel_name);
-            }
         }
         document_->Show();
         if (screen == Screen::loading || screen == Screen::connecting) {
@@ -1803,6 +1845,21 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         handle_input_commit(target, creator_to_creator);
         return;
     }
+    if (screen_ == Screen::drills && event.GetId() == Rml::EventId::Click &&
+        menus_.account_panel_open()) {
+        bool inside = false;
+        for (auto* node = event.GetTargetElement(); node; node = node->GetParentNode()) {
+            const auto& id = node->GetId();
+            if (id == "account-panel" || id == "profile-card") {
+                inside = true;
+                break;
+            }
+        }
+        if (!inside) {
+            menus_.account_action("profile-close");
+            update_ = true;
+        }
+    }
     auto* element = event.GetTargetElement();
     while (element && !element->HasAttribute("action")) {
         element = element->GetParentNode();
@@ -1842,8 +1899,12 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
                 // reject the just-populated playlist as nonempty.
             } else if (screen_ == Screen::servers && target->GetId() == "directory-code") {
                 directory_action("dir-join");
+            } else if (screen_ == Screen::drills && target->GetId() == "profile-name-input") {
+                menus_.account_action("account-save-name",
+                    static_cast<Rml::ElementFormControl*>(target)->GetValue());
             } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
-                menus_.duel_lobby_action("join", menus_.duel_panel_code_);
+                if (menus_.account_signed_in())
+                    menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
                 handle_input_commit(target, false);
             }
@@ -1905,6 +1966,18 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
 {
     const auto action = element->GetAttribute<Rml::String>("action", {});
     const int index = element->GetAttribute<int>("index", -1);
+    if (screen_ == Screen::drills && (action.starts_with("account-") ||
+        action == "profile-open" || action == "profile-close")) {
+        if (action == "account-save-name") {
+            auto* field = dynamic_cast<Rml::ElementFormControl*>(
+                document_->GetElementById("profile-name-input"));
+            menus_.account_action(action, field ? field->GetValue() : std::string{});
+        } else {
+            menus_.account_action(action);
+        }
+        update_ = true;
+        return;
+    }
     if (screen_ == Screen::pause && action == "leave" && playlist_running_) {
         playlist_paused_ = true;
         lobby_picks_.map = "Playlists";
@@ -2001,17 +2074,33 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "online-back") {
         if (!menus_.party_busy) menus_.set_screen(Screen::online);
     } else if (action == "join-server") {
+        if (!menus_.account_signed_in()) {
+            menus_.account_action("account-sign-in");
+            return;
+        }
         if (screen_ == Screen::servers)
             static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"))
                 ->SetValue(element->GetAttribute<Rml::String>("code", {}));
         menus_.duel_lobby_action("join", element->GetAttribute<Rml::String>("code", {}));
     } else if (action == "panel-join") {
+        if (!menus_.account_signed_in()) {
+            menus_.account_action("account-sign-in");
+            return;
+        }
         menus_.duel_lobby_action("join", menus_.duel_panel_code_);
     } else if (action == "panel-refresh") {
         menus_.refresh_duel_panel();
     } else if (action == "panel-host" || action == "panel-solo") {
+        if (action == "panel-host" && !menus_.account_signed_in()) {
+            menus_.account_action("account-sign-in");
+            return;
+        }
         action_ = menus_.launch_panel_duel(action == "panel-solo");
     } else if (action == "panel-quick-host") {
+        if (!menus_.account_signed_in()) {
+            menus_.account_action("account-sign-in");
+            return;
+        }
         menus_.start_quick_host();
     } else if (action == "panel-quick-copy") {
         menus_.copy_quick_invite();
@@ -2036,14 +2125,15 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         }
     } else if (action == "send-chat") {
         send_lobby_chat();
-    } else if (action == "save-name" || action == "ready-party") {
-        auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("duel-name"));
-        if (field) {
-            menus_.duel_lobby_action(action == "ready-party" ? "ready" : "name", field->GetValue());
-        }
+    } else if (action == "ready-party") {
+        menus_.duel_lobby_action("ready", menus_.duel_identity_name());
     } else if (action == "host-pvp" || action == "host-duels" ||
                action == "host-solo" || action == "join-room") {
         if (menus_.connecting || menus_.party_busy) return;
+        if ((action == "host-duels" || action == "join-room") && !menus_.account_signed_in()) {
+            menus_.account_action("account-sign-in");
+            return;
+        }
         const auto value = [&](const char* id) {
             auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById(id));
             return field ? field->GetValue() : std::string{};

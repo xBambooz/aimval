@@ -1,8 +1,17 @@
 #include "../client/lobby_chat.hpp"
 #include "../client/duel_account.hpp"
 #include "../client/duel_directory.hpp"
+#include "../client/account_profile.hpp"
 
 #include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 
 using namespace aimval;
 using nlohmann::json;
@@ -141,4 +150,80 @@ TEST_CASE("Lobby chat keeps only the newest lines")
     REQUIRE(chat.lines().size() == LobbyChat::max_lines);
     CHECK(chat.lines().front().id == 6);
     CHECK(chat.lines().back().id == int(LobbyChat::max_lines) + 5);
+}
+
+TEST_CASE("Account token store encrypts with DPAPI and never writes plain tokens")
+{
+    const auto root = std::filesystem::temp_directory_path() /
+        ("aimval-account-token-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ignored;
+    std::filesystem::create_directories(root);
+    const auto path = aimval::account_token_path(root);
+    const std::string token = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    REQUIRE(aimval::TokenStore::save(path, token));
+    const auto loaded = aimval::TokenStore::load(path);
+    CHECK(loaded == token);
+    {
+        std::ifstream raw(path, std::ios::binary);
+        const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(raw)),
+                                               std::istreambuf_iterator<char>());
+        REQUIRE(bytes.size() > token.size());
+        CHECK(std::search(bytes.begin(), bytes.end(), token.begin(), token.end()) == bytes.end());
+    }
+    {
+        std::ofstream corrupt(path, std::ios::binary | std::ios::trunc);
+        corrupt << "not a dpapi blob";
+    }
+    CHECK(aimval::TokenStore::load(path).empty());
+    CHECK(aimval::TokenStore::remove(path));
+    CHECK(aimval::TokenStore::load(path).empty());
+    std::filesystem::remove_all(root, ignored);
+}
+
+TEST_CASE("Account profile persists overrides and resolves the displayed identity")
+{
+    const auto root = std::filesystem::temp_directory_path() /
+        ("aimval-account-profile-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ignored;
+    std::filesystem::create_directories(root);
+    aimval::AccountProfile profile;
+    CHECK_FALSE(profile.signed_in);
+    CHECK(profile.effective_name() == "Player");
+    profile.apply_lobby_profile({
+        {"id", "0123456789abcdef01234567"}, {"discordId", "123456789012345678"},
+        {"username", "ryan"}, {"globalName", "Ryan"}, {"discordAvatar", "abc_123"},
+        {"name", "Ryan"}});
+    CHECK(profile.signed_in);
+    CHECK(profile.discord_id == "123456789012345678");
+    CHECK(profile.effective_name() == "Ryan");
+    CHECK(profile.initials() == "R");
+    profile.display_name_override = "  Aim God  ";
+    profile.avatar_file = "avatar.png";
+    profile.first_launch_seen = true;
+    profile.normalize();
+    CHECK(profile.effective_name() == "Aim God");
+    REQUIRE(aimval::save_account_profile(root, profile));
+    auto loaded = aimval::load_account_profile(root);
+    CHECK(loaded.signed_in);
+    CHECK(loaded.username == "ryan");
+    CHECK(loaded.global_name == "Ryan");
+    CHECK(loaded.discord_avatar == "abc_123");
+    CHECK(loaded.display_name_override == "Aim God");
+    CHECK(loaded.avatar_file == "avatar.png");
+    CHECK(loaded.first_launch_seen);
+    CHECK(loaded.effective_name() == "Aim God");
+    std::ifstream raw(aimval::account_profile_path(root), std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(raw)),
+                           std::istreambuf_iterator<char>());
+    CHECK(text.find("token") == std::string::npos);
+    loaded.sign_out();
+    CHECK_FALSE(loaded.signed_in);
+    CHECK(loaded.effective_name() == "Aim God");
+    CHECK(aimval::valid_account_display_name("Player One"));
+    CHECK_FALSE(aimval::valid_account_display_name("   "));
+    CHECK_FALSE(aimval::valid_account_display_name("1234567890123456789012345"));
+    CHECK_FALSE(aimval::valid_account_display_name(std::string("bad\x01name")));
+    std::filesystem::remove_all(root, ignored);
 }
