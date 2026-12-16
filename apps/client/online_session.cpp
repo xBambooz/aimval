@@ -916,6 +916,8 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             aim_spring_.reset();
             land_shake_.reset();
             hit_roll_.reset();
+            tag_active_ = false;
+            tag_event_pending_ = false;
             last_spring_yaw_ = view_.yaw;
             last_spring_pitch_ = view_.pitch;
             // A new scene unscopes, but not an aim pressed on this frame or still held down.
@@ -1063,13 +1065,19 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             last_slot_change_seconds_ = seconds();
             inspect_start_.reset();
         }
-        if (!previous_movement_.grounded && client_.predicted().movement.grounded) {
-            land_shake_.trigger(static_cast<float>(std::max(0.0, -previous_movement_.velocity.y)));
-            if (av::sim::tag_scale(client_.predicted().movement) < 1.0) {
-                hit_roll_.on_land_tagged(static_cast<float>(std::max(0.0, -previous_movement_.velocity.y)),
-                                         hit_roll_.next_phase());
+        const auto& predicted_movement = client_.predicted().movement;
+        const bool tagged = av::sim::tag_scale(predicted_movement) < 1.0;
+        if (!previous_movement_.grounded && predicted_movement.grounded) {
+            const auto land_speed = static_cast<float>(std::max(0.0, -previous_movement_.velocity.y));
+            land_shake_.trigger(land_speed);
+            if (tagged) {
+                hit_roll_.on_land_tagged(land_speed, hit_roll_.next_phase());
             }
         }
+        hit_roll_.note_tag(tagged);
+        if (tagged && !tag_active_) tag_event_pending_ = true;
+        else if (!tagged) tag_event_pending_ = false;
+        tag_active_ = tagged;
         if (predicted_shot_ && predicted_shot_->melee == av::sim::MeleeAttack::none) {
             fired = true;
             ++shots_;
@@ -1365,6 +1373,10 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
                                        hit->damage / 100.0);
             if (hit->victim < last_hit_.size()) last_hit_[hit->victim] = LastHit{hit->shot, hit->origin, hit->point};
             if (hit->victim == seat) {
+                if (!(tag_active_ && tag_event_pending_)) {
+                    hit_roll_.on_tag_hit();
+                }
+                tag_event_pending_ = false;
                 shot_effects_.damage_from(vector(hit->origin), seconds());
                 const auto shooter_slot = hit->shooter < snapshot.players.size() ? snapshot.players[hit->shooter].weapon.slot : 0;
                 const auto shooter_weapon = shooter_slot ? remote_slot_weapon(int(shooter_slot) - 1) : remote_start_weapon();

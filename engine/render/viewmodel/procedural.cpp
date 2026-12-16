@@ -542,6 +542,7 @@ void HitRollShake::reset()
     hit_ = {};
     land_ = {};
     since_hit_roll_ = kMinSecondsBetweenHitRolls;
+    land_tagged_consumed_ = false;
 }
 
 void HitRollShake::start(Slot& slot, HitRollKind kind, float scale, float phase)
@@ -560,11 +561,29 @@ bool HitRollShake::on_hit(std::string_view weapon, bool headshot, float phase)
     return true;
 }
 
-void HitRollShake::on_land_tagged(float land_speed_mps, float phase)
+bool HitRollShake::on_land_tagged(float land_speed_mps, float phase)
 {
+    if (land_tagged_consumed_) {
+        return false;
+    }
     const float s = landing_curve_scale(land_speed_mps);
-    if (s > 0.0f) {
-        start(land_, HitRollKind::land_tagged, s, phase);
+    if (!(s > 0.0f)) {
+        return false;
+    }
+    start(land_, HitRollKind::land_tagged, s, phase);
+    land_tagged_consumed_ = true;
+    return true;
+}
+
+void HitRollShake::on_tag_hit()
+{
+    land_tagged_consumed_ = false;
+}
+
+void HitRollShake::note_tag(bool active)
+{
+    if (!active) {
+        land_tagged_consumed_ = false;
     }
 }
 
