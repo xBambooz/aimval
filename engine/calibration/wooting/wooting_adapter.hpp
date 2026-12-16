@@ -1,5 +1,5 @@
 #pragma once
-// AimVal MIT. Wooting Analog SDK (wooting_analog_wrapper.dll) and native Windows HID analog adapter.
+// AimVal MIT. Wooting Analog SDK (bundled wooting_analog_sdk_dist.dll) and native Windows HID analog adapter.
 #include "wooting_gate.hpp"
 #include <array>
 #include <atomic>
@@ -43,7 +43,7 @@ struct SdkDeviceInfoFFI {
     SdkDeviceType device_type{SdkDeviceType::Keyboard};
 };
 
-// Function pointer table for wooting_analog_wrapper.dll (also injectable in tests).
+// Function pointer table for the Wooting Analog SDK DLL (also injectable in tests).
 struct SdkApi {
     int (*initialise)() = nullptr;
     int (*uninitialise)() = nullptr;
@@ -99,7 +99,7 @@ struct LiveStatus {
     std::optional<unsigned> measured_hz = std::nullopt);
 
 // Production Wooting analog adapter:
-// 1. Dynamically loads wooting_analog_wrapper.dll when available.
+// 1. Dynamically loads the bundled wooting_analog_sdk_dist.dll (or a legacy wrapper).
 // 2. Falls back to native Windows HID analog stream (0xFF53 v2 / 0xFF54 v1) when the DLL is absent.
 // 3. Keeps hardware profile writes fail-closed (official Wooting Analog SDK is read-only).
 class WootingAdapter final : public DeviceAdapter {
