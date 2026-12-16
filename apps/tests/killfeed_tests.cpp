@@ -58,6 +58,7 @@ TEST_CASE("Killfeed row flashes on entry, holds, then fades and rises")
     CHECK(mid.flash > 0.f);
     CHECK(mid.flash < 1.f);
 
+    CHECK(killfeed::hold_seconds == doctest::Approx(5.0)); // EndKillFeedEntry timer
     const auto held = killfeed::row_at(e, 10.0 + killfeed::hold_seconds - .01);
     CHECK(held.alpha == doctest::Approx(1.f));
     CHECK(held.rise == doctest::Approx(0.f));
@@ -138,6 +139,12 @@ TEST_CASE("Scoreboard access covers player-hosted duels, solo duels, drills and 
         CHECK(scoreboard_visible(mode, false, false, true, false, false));
     }
     CHECK_FALSE(scoreboard_visible(ScoreboardMode::hidden, true, true, true, false, false));
+    CHECK_FALSE(scoreboard_suppresses_combat(ScoreboardMode::drill, true, false));
+    CHECK_FALSE(scoreboard_suppresses_combat(ScoreboardMode::duel, true, false));
+    CHECK_FALSE(scoreboard_suppresses_combat(ScoreboardMode::pvp, true, false));
+    CHECK_FALSE(scoreboard_suppresses_combat(ScoreboardMode::arena, true, false));
+    CHECK_FALSE(scoreboard_suppresses_combat(ScoreboardMode::arena, false, true));
+    CHECK(scoreboard_suppresses_combat(ScoreboardMode::arena, true, true));
 }
 
 TEST_CASE("Drill scoreboard shows player stats, bots and session info")
