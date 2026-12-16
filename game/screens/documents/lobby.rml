@@ -23,6 +23,44 @@
             <button id="nav-settings" action="settings" class="tb-tab"><div class="tb-slant"></div><span id="nav-settings-l">Settings</span></button>
         </div>
         <div class="tb-end">
+            <div class="profile-anchor">
+                <button id="profile-card" action="profile-open" class="profile-card es-raised es-line">
+                    <img id="profile-avatar" class="profile-avatar es-line-2"/>
+                    <span id="profile-name" class="profile-name es-text">Sign in</span>
+                </button>
+                <div id="account-panel" class="account-panel es-panel es-line es-red-top hidden">
+                    <div class="account-panel-card">
+                        <div class="account-panel-head">
+                            <img id="account-panel-avatar" class="account-panel-avatar es-line-2"/>
+                            <div class="account-panel-title">
+                                <h2 id="account-panel-name" class="es-text">Profile</h2>
+                                <span id="account-panel-handle" class="es-muted">Not signed in</span>
+                            </div>
+                            <button action="profile-close" class="account-close es-quiet">Close</button>
+                        </div>
+                        <div id="account-panel-signed-in" class="account-panel-body">
+                            <label for="profile-name-input">Display name</label>
+                            <div class="account-row">
+                                <input id="profile-name-input" type="text" maxlength="24" class="es-input" placeholder="Use Discord name"/>
+                                <button action="account-save-name" class="es-control">Apply</button>
+                            </div>
+                            <label>Profile picture</label>
+                            <div class="account-row">
+                                <button action="account-change-avatar" class="es-control">Choose image</button>
+                                <button action="account-reset-avatar" class="es-quiet">Use Discord avatar</button>
+                            </div>
+                            <div class="account-panel-footer">
+                                <button action="account-sign-out" class="es-exit">Sign out</button>
+                            </div>
+                        </div>
+                        <div id="account-panel-signed-out" class="account-panel-body hidden">
+                            <p class="account-panel-copy">Sign in with Discord to save your stats and show up on leaderboards.</p>
+                            <div id="account-panel-signin" class="account-row"></div>
+                        </div>
+                        <div id="account-status" class="account-status es-muted"></div>
+                    </div>
+                </div>
+            </div>
             <span id="ml-hours" class="ml-hours-pill es-raised es-line es-soft">Played 0 min</span>
             <button id="btn-duels-drawer" action="ml-toggle-duels" class="es-control">Duels</button>
             <button id="quick-start" action="quick-start" class="es-primary">Quick start</button>
