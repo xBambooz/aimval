@@ -36,6 +36,8 @@ target_sources(aimval PRIVATE
     ../../game/screens/screen_settings.cpp
     ../../game/screens/screen_import.cpp
     ../../game/screens/screen_collection.cpp
+    ../../game/screens/screen_calibration.cpp
+    ../../engine/calibration/wooting/wooting_adapter.cpp
     ../../game/screens/screen_creator.cpp
     ../../game/screens/screen_duel_setups.cpp
     ../../game/screens/creator_map.cpp
@@ -61,7 +63,7 @@ if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(av_player_settings PRIVATE AIMVAL_DISTRIBUTION_TEST)
     target_compile_definitions(aimval PRIVATE AIMVAL_DISTRIBUTION_TEST)
 endif()
-target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32)
+target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32 hid setupapi)
 if(AIMVAL_TRACY)
     target_link_libraries(aimval PRIVATE Tracy::TracyClient)
     target_compile_definitions(aimval PRIVATE AIMVAL_TRACY)

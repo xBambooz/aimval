@@ -16,6 +16,7 @@
             <button id="nav-creator" action="creator" class="tb-tab"><div class="tb-slant"></div><span id="nav-creator-l">Creator</span></button>
             <button id="nav-online" action="online" class="tb-tab"><div class="tb-slant"></div><span id="nav-online-l">Online</span></button>
             <button id="nav-collection" action="collection" class="tb-tab"><div class="tb-slant"></div><span id="nav-collection-l">Collection</span></button>
+            <button id="nav-calibration" action="calibration" class="tb-tab"><div class="tb-slant"></div><span id="nav-calibration-l">Calibration</span></button>
             <button id="nav-settings" class="tb-tab on"><div class="tb-slant"></div><span id="nav-settings-l">Settings</span></button>
         </div>
         <div class="tb-end">

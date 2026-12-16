@@ -30,7 +30,7 @@ namespace aimval {
 
 class QuickHostSession;
 
-enum class Screen { drills, settings, collection, agent_picker, creator, pause, results,
+enum class Screen { drills, settings, collection, calibration, agent_picker, creator, pause, results,
                     playing, loading, connecting, online, online_hud, duel_setups, duel_lobby,
                     servers, combat_report, match_overlay, buy_menu, duel_summary };
 enum class MenuAction { none, start, resume, finish, leave, quit, connect, update_restart };

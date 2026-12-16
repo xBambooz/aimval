@@ -11,7 +11,7 @@ namespace av::calibration::ui {
 enum class Page { hub, dashboard, setup, gameplay, results, compare, history, recovery };
 inline constexpr const char* document = "calibration_lab.rml";
 inline constexpr const char* stylesheet = "calibration_lab.rcss";
-inline constexpr bool production_route_enabled = false;
+inline constexpr bool production_route_enabled = true;
 inline bool restored(const SessionView& v) { return v.restore == Status::ok; }
 inline bool reveal(const SessionView& v) {
     return restored(v) && (v.state == SessionState::results || v.state == SessionState::completed);
