@@ -166,7 +166,8 @@ void PlayerScreens::update_combat_report()
     const bool has_doll = has_asset("/ui/hud/combat_report/paperdoll_head.png") &&
                           has_asset("/ui/hud/combat_report/paperdoll_body.png") &&
                           has_asset("/ui/hud/combat_report/paperdoll_legs.png");
-    const bool has_grad = has_asset("/ui/hud/combat_report/bar_gradient.png");
+    const bool has_arrow_fill = has_asset("/ui/hud/combat_report/arrow_fill.png");
+    const bool has_arrow_outline = has_asset("/ui/hud/combat_report/arrow_outline.png");
 
     std::string rows;
     for (const auto& opp : r.opponents) {
@@ -210,9 +211,14 @@ void PlayerScreens::update_combat_report()
             if (dmg > 0.0) return " cr-side-dmg";
             return " cr-side-empty";
         };
-        const auto grad_rml = [&](bool kill, double dmg) {
-            if (!has_grad || (!kill && dmg <= 0.0)) return std::string();
-            return std::string("<img class='cr-side-grad' src='/ui/hud/combat_report/bar_gradient.png'/>");
+        const auto arrow_rml = [&](bool kill, double dmg) {
+            if (!kill && dmg <= 0.0) return std::string();
+            std::string out;
+            if (has_arrow_fill)
+                out += "<img class='cr-arrow-fill' src='/ui/hud/combat_report/arrow_fill.png'/>";
+            if (has_arrow_outline)
+                out += "<img class='cr-arrow-outline' src='/ui/hud/combat_report/arrow_outline.png'/>";
+            return out;
         };
         const auto in_kill_tag = opp.is_killer ? "<span class='cr-kill-tag'>KILLED YOU</span>" : "";
         rows += std::format(
@@ -232,13 +238,13 @@ void PlayerScreens::update_combat_report()
             "</div>"
             "</div>",
             side_cls(false, opp.damage_dealt),
-            grad_rml(false, opp.damage_dealt),
+            arrow_rml(false, opp.damage_dealt),
             std::lround(opp.damage_dealt),
             nums_rml(opp.hits_dealt),
             doll_rml("cr-doll-out", opp.hits_dealt),
             portrait_rml, weapon_rml, markup(opp.player_name),
             side_cls(opp.is_killer, opp.damage_taken),
-            grad_rml(opp.is_killer, opp.damage_taken),
+            arrow_rml(opp.is_killer, opp.damage_taken),
             doll_rml("cr-doll-in", opp.hits_taken),
             nums_rml(opp.hits_taken),
             std::lround(opp.damage_taken), in_kill_tag);
