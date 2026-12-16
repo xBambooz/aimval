@@ -257,6 +257,50 @@ void merge_visual(assets::Scene& scene, const json& sidecar,
     }
 }
 
+}  // namespace
+
+std::size_t borrow_light_uvs(assets::Scene& scene)
+{
+    const auto has_uv1 = [](const assets::Mesh& mesh) {
+        return std::ranges::any_of(mesh.primitives, [](const auto& p) {
+            return std::ranges::any_of(p.vertices, [](const auto& v) { return v.uv1[0] != 0 || v.uv1[1] != 0; });
+        });
+    };
+    const auto same_layout = [](const assets::Mesh& a, const assets::Mesh& b) {
+        if (a.primitives.size() != b.primitives.size()) return false;
+        for (std::size_t i = 0; i < a.primitives.size(); ++i) {
+            const auto& x = a.primitives[i];
+            const auto& y = b.primitives[i];
+            if (x.vertices.size() != y.vertices.size() || x.indices != y.indices) return false;
+        }
+        return true;
+    };
+    std::size_t fixed = 0;
+    std::set<std::uint32_t> done;
+    for (const auto& node : scene.nodes) {
+        if (node.mesh >= scene.meshes.size() || done.contains(node.mesh)) continue;
+        auto& mesh = scene.meshes[node.mesh];
+        if (mesh.primitives.empty() || has_uv1(mesh)) continue;
+        auto base = node.name.substr(0, node.name.find('#'));
+        base = base.substr(0, base.find("__c"));
+        if (base.empty()) continue;
+        const auto twin = std::ranges::find_if(scene.meshes, [&](const assets::Mesh& m) {
+            return &m != &mesh && m.name == base && same_layout(m, mesh) && has_uv1(m);
+        });
+        if (twin == scene.meshes.end()) continue;
+        for (std::size_t i = 0; i < mesh.primitives.size(); ++i) {
+            auto& dst = mesh.primitives[i].vertices;
+            const auto& src = twin->primitives[i].vertices;
+            for (std::size_t v = 0; v < dst.size(); ++v) dst[v].uv1 = src[v].uv1;
+        }
+        done.insert(node.mesh);
+        ++fixed;
+    }
+    return fixed;
+}
+
+namespace {
+
 void apply_hires_textures(assets::Scene& scene, const json& manifest,
                           const std::map<std::string, std::uint32_t>& textures)
 {
@@ -449,6 +493,7 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
     pack.blobs = generated;
     if (glb) {
         pack.scene = assets::load_glb(glb->path);
+        borrow_light_uvs(pack.scene);
     }
     if (map_hires) {
         std::map<std::string, std::uint32_t> textures;
