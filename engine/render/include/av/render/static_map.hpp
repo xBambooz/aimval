@@ -14,6 +14,7 @@
 namespace av {
 
 namespace agents { class GroundShadows; }
+namespace render_mt { class RenderJobPool; }
 
 enum class AgentShadowMode { off, blob };
 
@@ -75,6 +76,8 @@ struct MapDrawStats {
     unsigned drawn{};
     unsigned pvs_hidden{};
     unsigned frustum_hidden{};
+    // Hidden by openVaim tiny-cull-v1 (under 5 px on screen) with map culling on.
+    unsigned tiny_hidden{};
     // Drawn only because the batch sits within two PVS cells of the eye, not because the mask
     // says it is visible. Diagnostic for the near-eye safety rule.
     unsigned near_eye{};
@@ -148,6 +151,10 @@ public:
     // {center xyz, extents xyz} of a draw batch, for validation tools.
     [[nodiscard]] std::array<float, 6> batch_bounds(unsigned batch) const;
 
+    // Render MT visibility stage (--render-mt cpu_parallel with bit 1). A non-null pool
+    // classifies the main camera's batches on its workers inside draw(); null keeps the
+    // legacy serial loop. The caller owns the pool and keeps it alive while it is set.
+    void set_render_jobs(render_mt::RenderJobPool* pool);
     [[nodiscard]] MapDrawStats draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                                     unsigned width, unsigned height, const MapCamera& camera,
                                     const MapEnvironment& environment, const MapVideo& video,

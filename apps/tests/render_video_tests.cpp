@@ -353,6 +353,7 @@ TEST_CASE("map occlusion depth attribution separates visible, hidden and zero co
     av::StaticMap map(device.Get(), path);
     av::MapVideo video;
     video.shadows = video.ssao = false;
+    video.map_culling = false;  // The 64 px target would tiny cull the far panels.
     av::MapCamera camera;
     camera.eye = {0, 0, 0};
     camera.yaw = 0;

@@ -13,7 +13,21 @@ struct VisibilityCamera {
     DirectX::XMFLOAT3 forward;
 };
 
+// openVaim tiny-cull-v1 projected size: bounding sphere radius in pixels, where
+// scale is the render height times the projection's y scale.
+inline float tiny_screen_pixels(const DirectX::BoundingBox& box, const DirectX::XMFLOAT3& eye,
+                                float scale) {
+    using namespace DirectX;
+    const float radius = XMVectorGetX(XMVector3Length(XMLoadFloat3(&box.Extents)));
+    const float distance = XMVectorGetX(XMVector3Length(XMLoadFloat3(&box.Center) - XMLoadFloat3(&eye)));
+    return radius * scale / (std::max)(0.1f, distance - radius);
+}
+
 struct NativeVisibilityOps {
+    float screen_pixels(const DirectX::BoundingBox& box, const VisibilityCamera& camera,
+                        float scale) const {
+        return tiny_screen_pixels(box, camera.eye, scale);
+    }
     bool near_eye(const DirectX::BoundingBox& box, const VisibilityCamera& camera,
                   float radius) const {
         using namespace DirectX;
