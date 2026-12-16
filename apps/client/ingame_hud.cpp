@@ -1296,7 +1296,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const auto* sprite = killfeed_portrait(agent.empty() ? "kayo" : agent, color);
             if (sprite && sprite->view) {
                 const auto image = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
-                const float inner = radius * .82f;
+                const float inner = radius * .94f;
                 dl->AddImage(image, {pt.x - inner, pt.y - inner}, {pt.x + inner, pt.y + inner},
                              {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
             }
@@ -1373,7 +1373,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 dl->AddTriangleFilled(tip, left, right, col);
                 dl->AddTriangle(tip, left, right, IM_COL32(23, 36, 43, 255), 1.5f * scale);
             } else if (m.enemy) {
-                draw_portrait_marker(pt, 10.5f * mm_scale, data.enemy_agent, data.enemy_color,
+                draw_portrait_marker(pt, 12.5f * mm_scale, data.enemy_agent, data.enemy_color,
                                      highlight_u32(250), highlight_u32(170), 245);
             } else {
                 dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
