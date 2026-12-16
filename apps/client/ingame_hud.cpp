@@ -261,9 +261,10 @@ constexpr char minimap_shader[] = R"(
             abs(side) < forward * 0.3249197) {
             // rgba(129, 237, 224, .16) over whatever is below, map or world.
             const float cone_a = 0.16;
-            const float merged = out_col.a + cone_a * (1.0 - out_col.a);
-            out_col.rgb = (out_col.rgb * out_col.a +
-                           float3(0.506, 0.929, 0.878) * cone_a * (1.0 - out_col.a)) / merged;
+            const float map_a = out_col.a * (1.0 - cone_a);
+            const float merged = cone_a + map_a;
+            out_col.rgb = (out_col.rgb * map_a +
+                           float3(0.506, 0.929, 0.878) * cone_a) / merged;
             out_col.a = merged;
         }
         out_col.a *= edge_aa;
@@ -886,7 +887,6 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
         data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, rotates,
         hud_scale, minimap_quarter_turns(data.map_id), false);
     const float facing_angle = std::atan2(facing.y, facing.x);
-    (void)facing_angle;
     // Where the player sits relative to the circle centre.
     const auto player_point = fixed_layout
         ? project_minimap_fixed(u0, v0, hud_scale, minimap_quarter_turns(data.map_id), false,
