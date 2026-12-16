@@ -25,7 +25,7 @@
 #include <fstream>
 #include <numbers>
 
-TEST_CASE("viewmodel fallback weapon root matches upstream hip poses")
+TEST_CASE("viewmodel fallback weapon root matches exported weapon socket poses")
 {
     const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
     const auto packs = source / "content/viewmodels";
@@ -37,16 +37,17 @@ TEST_CASE("viewmodel fallback weapon root matches upstream hip poses")
         std::array<float, 3> first_shot;
         std::array<float, 3> second_shot;
     };
-    // DXHU7cEs.js @91eb5be, camera-relative Root at idle and 1/30 s after shots 0.1 s apart.
+    // Camera-relative Root at the exported FP_Core_Skeleton WeaponPoint socket on the animated
+    // R_WeaponMaster bone, at idle and 1/30 s after shots 0.1 s apart.
     const Reference references[] = {
-        {"bandit", {.18127f, -.18021f, -.53343f}, {.18149f, -.18670f, -.49811f},
-            {.18145f, -.18674f, -.49775f}},
-        {"ghost", {.18127f, -.18021f, -.53343f}, {.18107f, -.18036f, -.51698f},
-            {.18103f, -.18040f, -.51663f}},
-        {"default-vandal", {.14167f, -.18044f, -.25247f}, {.14080f, -.18104f, -.25056f},
-            {.14080f, -.18113f, -.25020f}},
-        {"sheriff", {}, {.15855f, -.14405f, -.48098f}, {}},
-        {"knife", {}, {.41735f, -.21408f, -.72528f}, {}},
+        {"bandit", {.18178f, -.15621f, -.54431f}, {.18141f, -.16201f, -.50736f},
+            {.18137f, -.16205f, -.50700f}},
+        {"ghost", {.18178f, -.15620f, -.54431f}, {.18165f, -.15576f, -.52644f},
+            {.18161f, -.15580f, -.52609f}},
+        {"default-vandal", {.13761f, -.19111f, -.26920f}, {.13686f, -.19177f, -.26728f},
+            {.13686f, -.19186f, -.26692f}},
+        {"sheriff", {}, {.15886f, -.13723f, -.47176f}, {}},
+        {"knife", {}, {.41740f, -.21413f, -.72529f}, {}},
     };
     Microsoft::WRL::ComPtr<ID3D11Device> gpu;
     for (const auto& reference : references) {
@@ -133,7 +134,7 @@ TEST_CASE("viewmodel fallback weapon root matches upstream hip poses")
             movement.moving = 1.f;
             movement.zoomable = false;
             movement.warmup_seconds = .6f;
-            check(movement, {.17704f, -.18736f, -.51039f});
+            check(movement, {.17822f, -.16336f, -.52124f});
         }
         if (std::string_view(reference.id) == "default-vandal" &&
             std::filesystem::exists(std::filesystem::path(AV_UPSTREAM_DIR) /
