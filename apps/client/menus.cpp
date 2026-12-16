@@ -13,9 +13,11 @@
 #include "av/render/d3d11_renderer.hpp"
 #include "av/sim/scene_doc.hpp"
 #include "creator_map.hpp"
+#include "lobby_art.hpp"
 #include "updates.hpp"
 
 #include <commctrl.h>
+#include <commdlg.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
@@ -53,6 +55,71 @@ bool capture_duel_panel{};
 bool capture_combat_report_fixture{};
 bool capture_duel_summary_fixture{};
 std::string lobby_capture_view_mode;
+std::string account_capture_view_mode;
+
+std::string menu_utf8(std::wstring_view text)
+{
+    if (text.empty()) return {};
+    const int size = static_cast<int>(text.size());
+    const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), size,
+                                          nullptr, 0, nullptr, nullptr);
+    if (count <= 0) return {};
+    std::string result(count, '\0');
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), size, result.data(), count,
+                        nullptr, nullptr);
+    return result;
+}
+
+std::wstring menu_wide(std::string_view text)
+{
+    if (text.empty()) return {};
+    const int size = static_cast<int>(text.size());
+    const int count = MultiByteToWideChar(CP_UTF8, 0, text.data(), size, nullptr, 0);
+    if (count <= 0) return {};
+    std::wstring result(count, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), size, result.data(), count);
+    return result;
+}
+
+void cache_discord_avatar(const std::filesystem::path& profile_directory, const nlohmann::json& profile)
+{
+    if (profile_directory.empty() || !profile.is_object()) return;
+    const auto id = profile.value("discordId", std::string{});
+    const auto hash = profile.value("discordAvatar", std::string{});
+    if (id.empty() || hash.empty() || id.find_first_not_of("0123456789") != std::string::npos ||
+        hash.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+            std::string::npos) return;
+    const std::wstring path = L"/avatars/" + std::wstring(id.begin(), id.end()) + L"/" +
+        std::wstring(hash.begin(), hash.end()) + L".png?size=128";
+    Http session(WinHttpOpen(L"AimVal", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session || !WinHttpSetTimeouts(session.get(), 3000, 3000, 3000, 5000)) return;
+    Http connection(WinHttpConnect(session.get(), L"cdn.discordapp.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
+    if (!connection) return;
+    Http request(WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr,
+                                    WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                    WINHTTP_FLAG_SECURE));
+    DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+    if (!request || !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
+        !WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) ||
+        !WinHttpReceiveResponse(request.get(), nullptr)) return;
+    DWORD status = 0, length = sizeof(status);
+    if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX) ||
+        status != 200) return;
+    std::vector<unsigned char> bytes;
+    for (;;) {
+        DWORD count = 0;
+        unsigned char buffer[4096];
+        if (!WinHttpReadData(request.get(), buffer, sizeof(buffer), &count) || !count) break;
+        bytes.insert(bytes.end(), buffer, buffer + count);
+        if (bytes.size() > 2 * 1024 * 1024) return;
+    }
+    static constexpr unsigned char signature[]{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    if (bytes.size() <= sizeof(signature) ||
+        !std::equal(std::begin(signature), std::end(signature), bytes.begin())) return;
+    write_account_file(profile_directory / L"discord-avatar.png", bytes.data(), bytes.size());
+}
 std::optional<std::array<int, 2>> menu_capture_size;
 
 ImVec4 ink(COLORREF value)
@@ -175,6 +242,11 @@ void Menus::configure_lobby_capture(std::string view)
     lobby_capture_view_mode = std::move(view);
 }
 
+void Menus::configure_account_capture(std::string view)
+{
+    account_capture_view_mode = std::move(view);
+}
+
 std::string_view Menus::lobby_capture_view()
 {
     return lobby_capture_view_mode;
@@ -251,6 +323,41 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
     duel_name = settings_.duel_name;
     const auto data = av::executable_folder() / "data";
     settings_.profile_directory = default_settings_.profile_directory = path_.parent_path();
+    account_capture_view_ = account_capture_view_mode;
+    if (account_capture_view_.empty()) {
+        account_profile_ = load_account_profile(account_directory());
+        const auto token = TokenStore::load(account_token_path(account_directory()));
+        if (token.empty()) {
+            account_profile_.signed_in = false;
+        } else {
+            const auto endpoint = lobby_url(duel_lobby_override, _wgetenv(L"AIMVAL_LOBBY_URL"));
+            if (!endpoint.empty()) {
+                account_.endpoint = endpoint;
+                lobby_identity.set(endpoint, token);
+            }
+            account_profile_.signed_in = true;
+            if (!account_profile_.discord_id.empty())
+                duel_name = account_profile_.effective_name();
+            account_request({{"op", "me"}});
+        }
+    } else if (account_capture_view_ == "modal") {
+        account_profile_ = {};
+    } else if (account_capture_view_ == "duels-signed-out") {
+        account_profile_ = {};
+        account_profile_.first_launch_seen = true;
+    } else if (account_capture_view_ == "card" || account_capture_view_ == "panel") {
+        account_profile_ = {};
+        account_profile_.discord_id = "123456789012345678";
+        account_profile_.username = "avery";
+        account_profile_.global_name = "Avery";
+        account_profile_.signed_in = true;
+        account_profile_.first_launch_seen = true;
+        std::error_code exists_error;
+        if (std::filesystem::is_regular_file(account_directory() / L"avatar.png", exists_error))
+            account_profile_.avatar_file = "avatar.png";
+        account_panel_open_ = account_capture_view_ == "panel";
+        duel_name = account_profile_.effective_name();
+    }
     const auto duel_rules = av::read_json(data / "rulesets/duels.json");
     buy_data_["armor"] = av::read_json(data / "rulesets/upstream-drills.json")
         .at("combat").at("armor");
@@ -1412,6 +1519,37 @@ bool Menus::quick_host_has_invite() const
            !quick_host->invite().empty();
 }
 
+void Menus::persist_account_profile()
+{
+    if (account_directory().empty()) return;
+    if (!save_account_profile(account_directory(), account_profile_))
+        account_status_ = "Could not save your profile.";
+}
+
+void Menus::apply_account_profile(const nlohmann::json& profile)
+{
+    account_profile_.apply_lobby_profile(profile);
+    account_profile_.first_launch_seen = true;
+    persist_account_profile();
+    if (account_profile_.signed_in) duel_name = account_profile_.effective_name();
+}
+
+void Menus::finish_sign_in()
+{
+    account_profile_.first_launch_seen = true;
+    persist_account_profile();
+    if (account_profile_.signed_in) {
+        duel_name = account_profile_.effective_name();
+        account_status_.clear();
+    }
+}
+
+void Menus::account_refresh_profile()
+{
+    if (account_profile_.signed_in && !account_.request.valid())
+        account_request({{"op", "me"}});
+}
+
 void Menus::account_request(nlohmann::json body, std::string revoke)
 {
     auto& a = account_;
@@ -1429,11 +1567,19 @@ void Menus::account_request(nlohmann::json body, std::string revoke)
             lobby_identity.set({}, {});
             a.owner = a.options = a.draft = a.player = a.board = nullptr;
             a.page = DuelAccount::Page::servers;
+            TokenStore::remove(account_token_path(account_directory()));
+            account_profile_.sign_out();
+            account_panel_open_ = false;
+            persist_account_profile();
         }
     }
     a.request = std::async(std::launch::async, [root = av::executable_folder(), endpoint = a.endpoint,
-            payload = std::move(body), token = std::move(revoke)] {
-        return Lobby(root, endpoint).account(endpoint, payload, token);
+            profile_directory = account_directory(), payload = std::move(body),
+            token = std::move(revoke)] {
+        auto result = Lobby(root, endpoint).account(endpoint, payload, token);
+        if (result.is_object() && result.contains("profile"))
+            cache_discord_avatar(profile_directory, result["profile"]);
+        return result;
     });
     refresh_party();
 }
@@ -1518,6 +1664,8 @@ void Menus::poll_account()
                     account_request({{"op", "logout"}}, token);
                     return;
                 }
+                if (!TokenStore::save(account_token_path(account_directory()), token))
+                    account_status_ = "Could not save your session.";
                 lobby_identity.set(a.endpoint, token);
                 if (!result.contains("options")) {
                     account_request({{"op", "me"}});
@@ -1530,6 +1678,8 @@ void Menus::poll_account()
                 throw std::runtime_error("Invalid profile");
             a.owner = a.draft = profile;
             a.options = result.at("options");
+            apply_account_profile(profile);
+            if (op == "poll") finish_sign_in();
             if (op == "poll" && a.page == Page::servers) a.page = Page::owner;
         } else if (op == "standings" && a.page == Page::standings) {
             const auto period = result.at("period").get<std::string>();
@@ -1546,15 +1696,26 @@ void Menus::poll_account()
         lobby_identity.set({}, {});
         a.owner = a.draft = a.options = a.board = a.player = nullptr;
         a.page = Page::servers;
+        TokenStore::remove(account_token_path(account_directory()));
+        account_profile_.sign_out();
+        account_panel_open_ = false;
+        persist_account_profile();
         a.message = "Session expired. Sign in again.";
     } catch (const std::exception&) {
         a.draft = a.owner;
         if (op == "login" || op == "poll") {
             a.key.clear();
             lobby_identity.set({}, {});
+            TokenStore::remove(account_token_path(account_directory()));
+            account_profile_.sign_out();
+            persist_account_profile();
             if (!a.canceled) a.message = "Discord sign-in failed. Retry or play as a guest.";
         } else if (op == "me" && a.owner.is_null()) {
             lobby_identity.set({}, {});
+            TokenStore::remove(account_token_path(account_directory()));
+            account_profile_.sign_out();
+            account_panel_open_ = false;
+            persist_account_profile();
             a.message = "Could not load your profile. Sign in again.";
         } else if (op == "logout") {
             a.message = "Signed out locally. The service could not confirm revocation.";
