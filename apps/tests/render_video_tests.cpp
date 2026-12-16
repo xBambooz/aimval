@@ -1441,6 +1441,20 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     CHECK(source.find(scale, base + scale.size()) != std::string::npos);
 }
 
+TEST_CASE("Map VFX cards fade at the quad border in both shader sources")
+{
+    constexpr std::string_view fade = "alpha *= smoothstep(0, .22, edge.x) * smoothstep(0, .3, edge.y);";
+    const auto shader = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "engine/render/shaders/static_map.hlsl";
+    std::ifstream input(shader);
+    REQUIRE(input.is_open());
+    const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    CHECK(source.find(fade) != std::string::npos);
+    const std::string_view include =
+#include "../../engine/render/src/map_shader.inc"
+        ;
+    CHECK(include.find(fade) != std::string_view::npos);
+}
+
 TEST_CASE("Phase 02 invalid lightmap atlas falls back explicitly without crashing")
 {
     auto pack = map_fixture("phase02-invalid-atlas");
