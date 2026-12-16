@@ -77,4 +77,17 @@ namespace aimval {
     std::string_view name,
     bool active = false);
 
+// Crops any WIC readable image to its centred square and saves it as a 128x128 PNG.
+[[nodiscard]] bool crop_square_avatar_png(
+    const std::filesystem::path& source,
+    const std::filesystem::path& destination,
+    int size = 128);
+
+// Center-crops a local or cached Discord avatar for the profile card and stores it in
+// the lobby cache. When source is missing, draws a muted silhouette on a dark tile.
+[[nodiscard]] std::string ensure_account_avatar_png(
+    const std::filesystem::path& cache_dir,
+    const std::filesystem::path& source,
+    std::string_view key);
+
 } // namespace aimval
