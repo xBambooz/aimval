@@ -283,9 +283,7 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                     throw std::runtime_error("map hires base color is not an input: " +
                                              entry.at("baseColor").get<std::string>());
                 }
-                if (material.base_color_texture.texture != assets::no_index) {
-                    material.base_color_texture.texture = found->second;
-                }
+                material.base_color_texture.texture = found->second;
             }
             if (entry.contains("baseTint") && entry.at("baseTint").is_array() &&
                 entry.at("baseTint").size() >= 3) {

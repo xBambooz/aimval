@@ -233,6 +233,87 @@ TEST_CASE("map culling keeps a batch within one PVS cell of the eye")
     CHECK(far_view.drawn == 0);
 }
 
+TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
+{
+    constexpr auto id = "material-blend-fixture";
+    auto pack = map_fixture(id);
+    auto& source = pack.scene.materials.front();
+    source.name = "Stone_GrassBlend";
+    source.base_color = {.5f, .5f, .5f, 1};
+    source.base_color_texture.texture = 0;
+    source.double_sided = true;
+    auto& base = pack.scene.textures.emplace_back();
+    base.srgb = true;
+    base.mips.push_back({1, 1, {128, 128, 128, 255}});
+    auto& layer = pack.scene.textures.emplace_back();
+    layer.srgb = true;
+    layer.mips.push_back({2, 1, {255, 0, 0, 255, 0, 255, 0, 255}});
+    auto& grass = pack.images.emplace_back();
+    grass.name = std::string("aim-maps/") + id + ".layer-grass.png";
+    grass.texture.srgb = true;
+    grass.texture.mips.push_back({1, 1, {0, 255, 0, 255}});
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color = {.5f, .25f, 0, .25f};
+        vertex.uv0 = {.125f, .5f};
+    }
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture, staging;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
+
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / (std::string(id) + ".pack");
+    std::filesystem::create_directories(path.parent_path());
+    const auto render = [&](const char* mode, const char* extras) {
+        source.extras = extras;
+        assets::write_pack(path, pack);
+        REQUIRE(_putenv_s("AIMVAL_MAP_DEBUG_VIEW", mode) == 0);
+        av::StaticMap map(device.Get(), path);
+        REQUIRE(_putenv_s("AIMVAL_MAP_DEBUG_VIEW", "") == 0);
+        av::MapVideo video;
+        video.shadows = video.ssao = false;
+        av::MapCamera camera;
+        camera.eye = {0, 0, -2};
+        CHECK(map.draw(context.Get(), target.Get(), size, size, camera, {}, video, false).drawn == 1);
+        context->CopyResource(staging.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* center = static_cast<const unsigned char*>(mapped.pData)
+            + size / 2 * mapped.RowPitch + size / 2 * 4;
+        const std::array<int, 3> rgb{center[0], center[1], center[2]};
+        context->Unmap(staging.Get(), 0);
+        return rgb;
+    };
+    constexpr auto blend = R"({"aimvalBlend":{"layerColor":1,"layerTint":[0.25,0.5,1],
+                                               "layerScale":2,"channel":1,"invert":true}})";
+    const auto mask = render("layer_mask", blend);
+    CHECK(mask == std::array<int, 3>{191, 191, 191});
+    // sRGB 128 decodes to .21586. The linear base tint applies once, and scaled UV
+    // hits the red texel center. The shader uses green vertex data only as a mask.
+    const auto albedo = render("albedo", blend);
+    CHECK(std::abs(albedo[0] - 55) <= 1);
+    CHECK(albedo[1] == 7);
+    CHECK(albedo[2] == 7);
+    const auto legacy = render("albedo", "{}");
+    CHECK(legacy[0] == 14);
+    CHECK(std::abs(legacy[1] - 141) <= 1);
+    CHECK(legacy[2] == 14);
+    CHECK(render("albedo", R"({"aimvalBlend":{"layerColor":8}})") == legacy);
+    source.name = "Stone_M1_RoughStoneTilesGrassBlend_MI";
+    CHECK(render("layer_mask", "{}") == mask);
+}
+
 TEST_CASE("map batch dump records bounds and submitted triangles")
 {
     auto pack = map_fixture("dump-fixture");
