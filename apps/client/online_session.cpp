@@ -1739,7 +1739,7 @@ SessionPresentation OnlineSession::presentation(
         }
         out.hud.killfeed = killfeed::rows(entries, seconds());
     }
-    out.damage_angle = shot_effects_.damage_angle(camera, seconds());
+    out.damage_indicator = shot_effects_.damage_indicator(camera, seconds());
     auto& h = out.hud;
     const auto& kit = ability_view();
     h.agent = kit.agent;
