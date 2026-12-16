@@ -142,7 +142,8 @@ TEST_CASE("baked map occlusion preserves a flat surface and darkens a nearby joi
 
     const std::string_view lights = R"({"lights":[{"kind":"directional",
         "visible":true,"affectsWorld":true,"intensity":7,"loc":[0,0,0],
-        "rot":[-90,0,0],"color":[255,255,255]}],"fogs":[]})";
+        "rot":[-90,0,0],"color":[255,255,255],
+        "mobility":"EComponentMobility::Movable"}],"fogs":[]})";
     const auto* light_begin = reinterpret_cast<const std::byte*>(lights.data());
     pack.blobs.push_back({"aim-maps/fixture.lights.json", {light_begin, light_begin + lights.size()}});
     av::import::bake_map_ao(pack);
