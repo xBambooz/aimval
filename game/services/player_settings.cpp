@@ -333,6 +333,10 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
             }
         }
     }
+    // These effects are always on; legacy saves that turned them off are overridden.
+    value.killBanner = true;
+    value.kayo_arms = true;
+    value.tracers.enabled = true;
     return value;
 }
 
