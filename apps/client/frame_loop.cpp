@@ -3398,6 +3398,10 @@ nlohmann::json run(Options options, const Settings& settings,
                     : (!menus->room_request.bot.empty()
                         ? (menus->settings().duel_color + 1) % 8 : menus->duel_opponent_color);
                 auto& hud = frame.ingame_hud;
+                hud.self_color = own;
+                hud.enemy_color = enemy;
+                hud.self_agent = "kayo";
+                hud.enemy_agent = "kayo";
                 for (auto& portrait : hud.ally_portraits) {
                     if (portrait.kind == HudPortraitKind::kayo) portrait.color = own;
                 }
@@ -3557,6 +3561,7 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.ingame_hud.blinded = frame.blind.active(frame.drill_seconds);
             frame.ingame_hud.minimap_size = menus->settings().minimap_size;
             frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
+            frame.ingame_hud.enemy_highlight = menus->settings().enemy_highlight;
             {
                 const auto& binds = menus->settings().binds;
                 if (online && frame.ingame_hud.abilities_enabled) {
