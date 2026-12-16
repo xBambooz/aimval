@@ -839,12 +839,14 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     if (!has_map_ || !map_srv_) {
         return;
     }
-    // VALORANT MinimapSize scales the whole widget; 1.1 (the game default) is the 190 px circle.
+    // VALORANT MinimapSize scales the whole widget; 1.1 is the 476 px circle at 1080p.
+    constexpr float minimap_canvas_scale = 476.f / 190.f;
     const float mm_scale = scale * data.minimap_size / 1.1f;
-    const float backing_r = 95.f * mm_scale;
-    const float map_r = 93.f * mm_scale;
-    const float cx_px = 12.f * scale + backing_r;
-    const float cy_px = 40.f * scale + backing_r;
+    const float hud_scale = mm_scale * minimap_canvas_scale;
+    const float backing_r = 238.f * mm_scale;
+    const float map_r = 234.f * mm_scale;
+    const float cx_px = 18.f * scale + backing_r;
+    const float cy_px = 10.f * scale + backing_r;
     const bool fixed_layout = !data.minimap_centered;
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
@@ -855,16 +857,17 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const float rotation = minimap_rotation(data.player_yaw, rotates,
                                              minimap_quarter_turns(data.map_id));
     // Centered: 1.5 px per meter times zoom around the player. Fixed: the whole map, 80% wide.
-    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * mm_scale * data.minimap_zoom / 1.5
-        : 1.5 * data.minimap_zoom * mm_scale / scale_u_;
+    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5
+        : 1.5 * data.minimap_zoom * hud_scale / scale_u_;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
         data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, rotates,
-        mm_scale, minimap_quarter_turns(data.map_id), false);
+        hud_scale, minimap_quarter_turns(data.map_id), false);
     const float facing_angle = std::atan2(facing.y, facing.x);
+    (void)facing_angle;
     // Where the player sits relative to the circle centre.
     const auto player_point = fixed_layout
-        ? project_minimap_fixed(u0, v0, mm_scale, minimap_quarter_turns(data.map_id), false,
+        ? project_minimap_fixed(u0, v0, hud_scale, minimap_quarter_turns(data.map_id), false,
                                 data.minimap_zoom, rotates, data.player_yaw)
         : MinimapPoint{};
 
@@ -895,13 +898,6 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     ctx->PSSetSamplers(0, 1, minimap_sampler_.GetAddressOf());
     ctx->Draw(4, 0);
 
-    // The source arrow texture points right.
-    const float arrow_sz = 18.f * mm_scale;
-    draw_sprite(ctx, player_arrow_,
-                {cx_px + player_point.x - arrow_sz * 0.5f, cy_px + player_point.y - arrow_sz * 0.5f,
-                 arrow_sz, arrow_sz},
-                width, height, {0.96f, 0.98f, 1.0f, 0.96f},
-                -facing_angle);
 }
 
 void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
@@ -1244,23 +1240,57 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                            hud_color(theme::text), text.c_str());
     }
 
-    // Minimap enemy dots.
+    // Minimap markers: agent portraits for the local player and visible enemies.
     if (has_map_ && !data.blinded) {
+        constexpr float minimap_canvas_scale = 476.f / 190.f;
         const float mm_scale = scale * data.minimap_size / 1.1f;
-        const float radius_px = 95.f * mm_scale;
-        const float mm_cx = 12.f * scale + radius_px;
-        const float mm_cy = 40.f * scale + radius_px;
-        dl->AddCircle({mm_cx, mm_cy}, 93.5f * mm_scale, IM_COL32(255, 255, 255, 97), 96, scale);
+        const float hud_scale = mm_scale * minimap_canvas_scale;
+        const float radius_px = 238.f * mm_scale;
+        const float mm_cx = 18.f * scale + radius_px;
+        const float mm_cy = 10.f * scale + radius_px;
+        dl->AddCircle({mm_cx, mm_cy}, 235.f * mm_scale, IM_COL32(255, 255, 255, 97), 96, scale);
+        const auto highlight_rgb = [&]() -> std::array<int, 3> {
+            if (data.enemy_highlight == 1) return {196, 112, 255};
+            if (data.enemy_highlight == 2 || data.enemy_highlight == 3) return {255, 214, 0};
+            return {255, 70, 85};
+        };
+        const auto highlight = highlight_rgb();
+        const auto highlight_u32 = [&](int alpha) {
+            return IM_COL32(highlight[0], highlight[1], highlight[2], alpha);
+        };
         const auto project = [&](float x, float z, bool clamp = true) {
             if (!data.minimap_centered) {
                 return project_minimap_fixed(x * scale_u_ + offset_u_, z * scale_v_ + offset_v_,
-                    mm_scale, minimap_quarter_turns(data.map_id), clamp,
+                    hud_scale, minimap_quarter_turns(data.map_id), clamp,
                     data.minimap_zoom, data.minimap_rotates, data.player_yaw);
             }
             return project_minimap(x, z, data.player_x, data.player_z, data.player_yaw,
-                scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, mm_scale,
+                scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, hud_scale,
                 minimap_quarter_turns(data.map_id), clamp);
         };
+        const auto draw_portrait_marker = [&](const ImVec2& pt, float radius, const std::string& agent,
+                                              int color, ImU32 ring, ImU32 backing, int alpha) {
+            dl->AddCircleFilled(pt, radius + 1.5f * scale, backing, 24);
+            const auto* sprite = killfeed_portrait(agent.empty() ? "kayo" : agent, color);
+            if (sprite && sprite->view) {
+                const auto image = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
+                const float inner = radius * .82f;
+                dl->AddImage(image, {pt.x - inner, pt.y - inner}, {pt.x + inner, pt.y + inner},
+                             {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
+            }
+            dl->AddCircle(pt, radius, ring, 24, 2.f * scale * std::max(1.f, mm_scale * .7f));
+        };
+        // Self portrait at the local player position.
+        {
+            const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
+            const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
+            const auto self_point = data.minimap_centered ? MinimapPoint{}
+                : project_minimap_fixed(u0, v0, hud_scale, minimap_quarter_turns(data.map_id), false,
+                                        data.minimap_zoom, data.minimap_rotates, data.player_yaw);
+            const ImVec2 self_at(mm_cx + self_point.x, mm_cy + self_point.y);
+            draw_portrait_marker(self_at, 12.5f * mm_scale, data.self_agent, data.self_color,
+                                 IM_COL32(246, 250, 252, 250), IM_COL32(12, 16, 22, 235), 255);
+        }
         for (const auto& p : data.pulses) {
             const auto point = project(p.x, p.z, false);
             if (std::hypot(point.x, point.y) >= radius_px - 8.f * scale) continue;
@@ -1290,13 +1320,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const float phase = std::fmod(std::max(0.f, p.age_seconds), 1.0f);
             const float fade = 1.0f - phase;
             const auto alpha = static_cast<int>(std::clamp(fade * 200.f, 0.f, 255.f));
-            const ImU32 col = p.enemy ? IM_COL32(255, 70, 85, alpha) : IM_COL32(86, 232, 184, alpha);
+            const ImU32 col = p.enemy ? highlight_u32(alpha) : IM_COL32(86, 232, 184, alpha);
             if (p.radius_meters > 0.f) {
                 const float pixels_per_meter = data.minimap_centered
-                    ? 1.5f * data.minimap_zoom * mm_scale
-                    : static_cast<float>(190.0 * minimap_fixed_fraction * mm_scale * data.minimap_zoom / 1.5 * scale_u_);
+                    ? 1.5f * data.minimap_zoom * hud_scale
+                    : static_cast<float>(190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5 * scale_u_);
                 const float area_px = p.radius_meters * pixels_per_meter;
-                dl->AddCircleFilled(pt, area_px, IM_COL32(255, 70, 85, 36), 32);
+                dl->AddCircleFilled(pt, area_px, highlight_u32(36), 32);
                 dl->AddCircle(pt, area_px * (0.65f + 0.5f * phase), col, 32, 1.5f * scale);
             } else {
                 dl->AddCircle(pt, (4.f + 12.f * phase) * scale, col, 24, 1.6f * scale);
@@ -1308,18 +1338,21 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const ImVec2 pt(mm_cx + point.x, mm_cy + point.y);
             const bool numbered = m.order > 0;
             // port: app/site/next/js/OkAdunfX.js:950 (f() circular minimap bot order dots) @91eb5be
-            const float r_dot = (numbered ? 6.5f : 4.2f) * scale;
-            const ImU32 col = m.enemy ? IM_COL32(255, 70, 85, 240) : IM_COL32(86, 232, 184, 240);
+            const float r_dot = (numbered ? 6.5f : 4.2f) * mm_scale;
+            const ImU32 col = m.enemy ? highlight_u32(240) : IM_COL32(86, 232, 184, 240);
             if (clamped) {
                 const float angle = std::atan2(point.y, point.x);
-                const ImVec2 tip(pt.x + std::cos(angle) * 6.f * scale,
-                                 pt.y + std::sin(angle) * 6.f * scale);
-                const ImVec2 left(pt.x + (-std::cos(angle) * 5.f - std::sin(angle) * 5.f) * scale,
-                                  pt.y + (-std::sin(angle) * 5.f + std::cos(angle) * 5.f) * scale);
-                const ImVec2 right(pt.x + (-std::cos(angle) * 5.f + std::sin(angle) * 5.f) * scale,
-                                   pt.y + (-std::sin(angle) * 5.f - std::cos(angle) * 5.f) * scale);
+                const float tri = 6.f * scale * std::max(1.f, mm_scale * .7f);
+                const ImVec2 tip(pt.x + std::cos(angle) * tri, pt.y + std::sin(angle) * tri);
+                const ImVec2 left(pt.x + (-std::cos(angle) * tri * .8f - std::sin(angle) * tri * .8f),
+                                  pt.y + (-std::sin(angle) * tri * .8f + std::cos(angle) * tri * .8f));
+                const ImVec2 right(pt.x + (-std::cos(angle) * tri * .8f + std::sin(angle) * tri * .8f),
+                                   pt.y + (-std::sin(angle) * tri * .8f - std::cos(angle) * tri * .8f));
                 dl->AddTriangleFilled(tip, left, right, col);
                 dl->AddTriangle(tip, left, right, IM_COL32(23, 36, 43, 255), 1.5f * scale);
+            } else if (m.enemy) {
+                draw_portrait_marker(pt, 10.5f * mm_scale, data.enemy_agent, data.enemy_color,
+                                     highlight_u32(250), highlight_u32(170), 245);
             } else {
                 dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
                 dl->AddCircleFilled(pt, r_dot, col, 16);

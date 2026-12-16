@@ -142,6 +142,11 @@ struct IngameHudData {
     float minimap_size{1.1f};
     bool minimap_cones{true};
     float minimap_zoom{1.5f};
+    std::string self_agent{"kayo"};
+    std::string enemy_agent{"kayo"};
+    int self_color{-1};
+    int enemy_color{-1};
+    int enemy_highlight{};
     std::vector<KillFeedRow> killfeed;
     bool dead{};
     ShotGraphMode shot_graph_mode{};
