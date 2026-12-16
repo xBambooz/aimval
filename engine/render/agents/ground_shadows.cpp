@@ -1,4 +1,5 @@
 #include "ground_shadows.hpp"
+#include "av/render/vfx_cpu_preparation.hpp"
 
 #include "av/core/json.hpp"
 
@@ -59,13 +60,10 @@ void GroundShadows::prepare(ID3D11DeviceContext* context, AgentShadowMode mode,
     }
     casters_.clear();
     for (const auto& instance : instances) {
-        if (instance.corpse_puck) continue;
         const auto& p = instance.position;
-        const float dx = p.x - eye[0], dy = p.y - eye[1], dz = p.z - eye[2];
-        if (dx * dx + dy * dy + dz * dz > 64 * 64) {
-            continue;
-        }
-        casters_.push_back({{p.x, p.y, p.z, instance.scale}});
+        if (const auto caster = vfx_cpu::ground_caster(
+                {p.x, p.y, p.z}, instance.scale, bool(instance.corpse_puck), eye))
+            casters_.push_back({*caster});
     }
     if (casters_.empty()) {
         return;

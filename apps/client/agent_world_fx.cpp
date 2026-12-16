@@ -1,4 +1,5 @@
 #include "agent_world_fx.hpp"
+#include "av/render/vfx_cpu_preparation.hpp"
 
 // agent-world-fx-v1: Iso world effects (shield orb, pop, timeout, timer bar, shield on a bot) and
 // Raze world effects (satchel, LED, blast, rocket trail and blast, cast ring).
@@ -1115,19 +1116,19 @@ void AgentWorldFx::draw_particles(ID3D11DeviceContext* context, const float* vp,
     const float ground_right[3] = {1, 0, 0};
     const float ground_up[3] = {0, 0, 1};
     for (const auto& p : particles_) {
-        const float u01 = p.life > 0.f ? std::clamp(p.age / p.life, 0.f, 1.f) : 1.f;
-        float pos[3] = {p.position.x + p.velocity.x * p.age,
-                        p.position.y + p.velocity.y * p.age + .5f * p.gravity * p.age * p.age,
-                        p.position.z + p.velocity.z * p.age};
-        const float size = p.size0 + (p.size1 - p.size0) * u01;
-        float tint[4] = {p.tint[0], p.tint[1], p.tint[2],
-                         p.tint[3] * (p.mode == 4 ? 1.f : (1.f - u01) * (1.f - u01))};
+        const auto prepared = av::vfx_cpu::prepare_particle({
+            {p.position.x, p.position.y, p.position.z},
+            {p.velocity.x, p.velocity.y, p.velocity.z},
+            p.age, p.life, p.gravity, p.size0, p.size1,
+            {p.tint[0], p.tint[1], p.tint[2], p.tint[3]},
+            p.spin, p.spin_rate, p.seed, static_cast<int>(p.mode)});
         const bool ground = p.mode == 1 && p.texture == &wraith92_;
         context->OMSetBlendState(p.additive ? additive_.Get() : nullptr, nullptr, UINT_MAX);
         context->OMSetDepthStencilState(depth_read_.Get(), 0);
-        quad(context, vp, pos, ground ? ground_right : right_v, ground ? ground_up : up_v, size,
-             tint, p.mode, p.spin + p.spin_rate * p.age, p.mode == 4 ? 1.f - u01 : 1.f,
-             p.mode == 4 ? p.seed : 0.f, p.texture, p.mode == 4 ? &wraith90_ : nullptr);
+        quad(context, vp, prepared.position.data(), ground ? ground_right : right_v,
+             ground ? ground_up : up_v, prepared.size, prepared.tint.data(),
+             p.mode, prepared.spin, prepared.life, prepared.seed, p.texture,
+             p.mode == 4 ? &wraith90_ : nullptr);
     }
 }
 
