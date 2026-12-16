@@ -810,6 +810,13 @@ TEST_CASE("combat_report_layout_matches_export")
         for (std::size_t i = 0; i < 2; ++i)
             CHECK(std::abs(scaled.at(i).get<double>() - raw.at(i).get<double>() * scale) < .005);
     }
+    for (const auto& part : {d_head, d_body, d_legs})
+        CHECK(prop_in(part, "image-color") == C.at("cream").get<std::string>());
+    // ParticipantCombatInteractionWidget_Desktop dims unhit parts to 50% cream and outlines kills in enemyRed.
+    CHECK(css.find("cr-doll-hit") == std::string::npos);
+    CHECK(prop_in(rule_for(".cr-doll-off"), "image-color") == C.at("cream50").get<std::string>());
+    CHECK(prop_in(rule_for(".cr-hit-off"), "color") == C.at("cream50").get<std::string>());
+    CHECK(prop_in(rule_for(".cr-side-kill"), "border-color") == C.at("enemyRed").get<std::string>());
     const auto& paddings = L.at("paperDollRawPaddings");
     CHECK(prop_in(d_body, "margin-top") == px2(paddings.at(0).get<double>() * scale));
     CHECK(prop_in(d_body, "margin-bottom") == px2(paddings.at(1).get<double>() * scale));

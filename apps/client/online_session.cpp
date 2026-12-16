@@ -1231,7 +1231,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio)
         paused_death_tick_.reset();
         scene_fade_hold_ = false;
         kill_streak_ = 0;
-        killfeed_.clear();
+        // Killfeed rows outlive the scene: each one expires on its own timer (session clock).
         last_hit_ = {};
         last_slot_change_seconds_ = seconds();
         inspect_start_.reset();
