@@ -38,7 +38,8 @@ async function fixture(t, rateLimit = 30) {
     const discord = { origin: 'https://example.test', clientId: key(), clientSecret: key(),
         async fetch(url, init) {
             if (url.endsWith('/token')) return Response.json({ access_token: init.body.get('code') });
-            return Response.json({ id: init.headers.Authorization.slice(7), username: '<Test>' });
+            return Response.json({ id: init.headers.Authorization.slice(7), username: '<Test>',
+                avatar: 'abc_123' });
         } };
     async function start() {
         if (lobby) await new Promise(resolve => lobby.server.close(resolve));
@@ -171,6 +172,9 @@ test('Discord cancellation, identity, safe profiles and ownership across restart
     await call('callback?state=' + new URL(url).searchParams.get('state'), null, null, 400);
     const a = await login('101'), b = await login('102');
     assert.notEqual(a.profile.id, b.profile.id);
+    assert.equal(a.profile.discordId, '101');
+    assert.equal(a.profile.username, '<Test>');
+    assert.equal(a.profile.discordAvatar, 'abc_123');
     const update = { ...a.profile, op: 'update', id: b.profile.id, banner: 'Moss', badges: ['Focus'] };
     await account(update, null, 401);
     await account(update, a.token);

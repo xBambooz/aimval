@@ -1174,6 +1174,60 @@ void PlayerScreens::update_lobby()
     set_text(document_, "ml-hours", markup(std::format("Played {}", played)));
 
     const fs::path cache = lobby_cache_dir();
+    const auto& profile = menus_.account_profile_;
+    const auto profile_dir = menus_.account_directory();
+    fs::path avatar_source;
+    if (!profile.avatar_file.empty() && !profile_dir.empty())
+        avatar_source = profile_dir / fs::path(profile.avatar_file);
+    else if (!profile.discord_avatar.empty() && !profile_dir.empty())
+        avatar_source = profile_dir / L"discord-avatar.png";
+    const auto avatar_image = "/" + ensure_account_avatar_png(cache, avatar_source, profile.discord_id);
+    const bool signed_in = profile.signed_in;
+    if (auto* avatar = document_->GetElementById("profile-avatar"))
+        avatar->SetAttribute("src", avatar_image);
+    if (auto* name = document_->GetElementById("profile-name")) {
+        name->SetInnerRML(markup(signed_in ? profile.effective_name()
+            : menus_.account_.signing_in() ? "Signing in..." : "Sign in"));
+    }
+    const bool panel_open = menus_.account_panel_open();
+    toggle_hidden(document_->GetElementById("account-panel"), !panel_open);
+    if (panel_open) {
+        if (auto* avatar = document_->GetElementById("account-panel-avatar"))
+            avatar->SetAttribute("src", avatar_image);
+        if (auto* name = document_->GetElementById("account-panel-name"))
+            name->SetInnerRML(markup(signed_in ? profile.effective_name() : "Profile"));
+        if (auto* handle = document_->GetElementById("account-panel-handle")) {
+            handle->SetInnerRML(markup(signed_in ? "@" + profile.username : "Not signed in"));
+        }
+        toggle_hidden(document_->GetElementById("account-panel-signed-in"), !signed_in);
+        toggle_hidden(document_->GetElementById("account-panel-signed-out"), signed_in);
+        if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(
+                document_->GetElementById("profile-name-input"))) {
+            if (input->GetValue() != profile.display_name_override)
+                input->SetValue(profile.display_name_override);
+        }
+        if (auto* signin = document_->GetElementById("account-panel-signin")) {
+            const auto markup_buttons = menus_.account_.signing_in()
+                ? std::string("<button action='account-cancel-sign-in' class='es-control'>Cancel sign-in</button>")
+                : std::string("<button action='account-sign-in' class='es-primary'>Sign in with Discord</button>");
+            if (signin->GetInnerRML() != markup_buttons) signin->SetInnerRML(markup_buttons);
+        }
+        const auto status = !menus_.account_status().empty() ? menus_.account_status()
+            : menus_.account_.message;
+        if (auto* status_el = document_->GetElementById("account-status"))
+            status_el->SetInnerRML(markup(status));
+    }
+    const bool modal = menus_.account_modal_visible();
+    toggle_hidden(document_->GetElementById("account-modal"), !modal);
+    if (modal) {
+        if (auto* actions = document_->GetElementById("account-modal-actions")) {
+            if (actions->GetInnerRML().empty()) {
+                actions->SetInnerRML(
+                    "<button action='account-sign-in' class='es-primary'>Sign in with Discord</button>"
+                    "<button action='account-later' class='es-control'>Later</button>");
+            }
+        }
+    }
 
     const auto picker_items = av::sim::build_lobby_map_picker(
         lobby_groups_, lobby_by_code_, lobby_playlists_.enabled, lobby_playlists_.count);

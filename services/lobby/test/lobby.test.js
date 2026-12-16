@@ -214,6 +214,33 @@ test('stages a discoverable duel and opens the game room only after both seats a
     assert.notEqual(game.token.slice(32, 64), other.token.slice(32, 64));
 });
 
+test('carries discord ids through party host, join and update and rejects invalid ones', async t => {
+    const { call } = await fixture(t);
+    const party = body => call('/party', body);
+    const hostId = '123456789012345678';
+    const guestId = '987654321098765432';
+    for (const invalid of ['', 'abc', '12 34', 123, true, '1'.repeat(25), '../1']) {
+        assert.equal((await party({ op: 'host', map: 'ascent', name: 'Host',
+            discordId: invalid }))[0], 400);
+    }
+    const [, host] = await party({ op: 'host', map: 'ascent', name: 'Host', discordId: hostId });
+    const { code } = host;
+    assert.equal(host.players[0].discordId, hostId);
+    assert.equal((await party({ op: 'join', code, name: 'Guest', discordId: 'bad-id' }))[0], 400);
+    const [, guest] = await party({ op: 'join', code, name: 'Guest', discordId: guestId });
+    assert.equal(guest.players[1].discordId, guestId);
+    const updatedHostId = '111111111111111111';
+    const [, updated] = await party({ op: 'update', code, ticket: host.ticket, name: 'Host',
+        ready: false, revision: guest.revision, discordId: updatedHostId });
+    assert.equal(updated.players[0].discordId, updatedHostId);
+    assert.equal(updated.players[1].discordId, guestId);
+    assert.equal((await party({ op: 'update', code, ticket: guest.ticket, name: 'Guest',
+        ready: false, revision: updated.revision, discordId: 'not-a-snowflake' }))[0], 400);
+    const [, polled] = await party({ op: 'poll', code, ticket: host.ticket });
+    assert.equal(polled.players[0].discordId, updatedHostId);
+    assert.equal(polled.players[1].discordId, guestId);
+});
+
 test('lists authoritative leader totals once and restores them after restart', async t => {
     const stateDirectory = mkdtempSync(join(tmpdir(), 'aimval-leaderboard-'));
     t.after(() => rmSync(stateDirectory, { recursive: true, force: true }));
