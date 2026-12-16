@@ -19,6 +19,7 @@ struct MapEmitter {
     Point position{}, velocity{};
     float rate{}, lifetime{};
     bool card{};
+    Point spread{};
 };
 struct MapDraw {
     Point position;
@@ -34,21 +35,27 @@ inline void append_map_emitter(const MapEmitter& data, unsigned index,
                                const Point& forward, std::vector<MapDraw>& out)
 {
     if (!(density > 0)) return;
-    const auto append = [&](float age) {
+    const auto append = [&](float age, float birth) {
         MapDraw draw{data.position, age, 0, index};
+        // Stable per particle offset: the birth time hashes to the same point every frame.
+        const float key = birth * 12.9898f + static_cast<float>(index) * 78.233f;
         for (std::size_t axis = 0; axis < draw.position.size(); ++axis) {
+            if (data.spread[axis] != 0) {
+                const float h = std::sin(key + static_cast<float>(axis) * 37.719f) * 43758.5453f;
+                draw.position[axis] += data.spread[axis] * (2 * (h - std::floor(h)) - 1);
+            }
             draw.position[axis] += data.velocity[axis] * age;
             draw.depth += (draw.position[axis] - eye[axis]) * forward[axis];
         }
         out.push_back(draw);
     };
     if (data.card) {
-        append(0);
+        append(0, 0);
     } else {
         const float period = 1 / (data.rate * (std::min)(density, 1.0f));
         const float first_age = std::fmod(seconds, period);
         for (float age = first_age; age < data.lifetime; age += period)
-            append(age);
+            append(age, std::round((seconds - age) / period));
     }
 }
 

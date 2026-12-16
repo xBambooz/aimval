@@ -1,0 +1,551 @@
+{
+  "materials": [],
+  "vfx": [
+    {
+      "system": "ue.VistaSmoke_10.0",
+      "position": [
+        131.3,
+        16.22,
+        -24.688
+      ],
+      "size": [
+        60.64,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_11.0",
+      "position": [
+        25.845,
+        12.275,
+        -113.743
+      ],
+      "size": [
+        60.64,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_12.0",
+      "position": [
+        -13.004,
+        2.235,
+        -75.089
+      ],
+      "size": [
+        44.5,
+        6.688,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_13.0",
+      "position": [
+        -49.413,
+        45.453,
+        -227.19
+      ],
+      "size": [
+        189.0,
+        52.75,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_14.0",
+      "position": [
+        -204.724,
+        32.015,
+        110.337
+      ],
+      "size": [
+        144.004,
+        126.741,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_15.0",
+      "position": [
+        114.444,
+        28.485,
+        16.606
+      ],
+      "size": [
+        56.709,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_16.0",
+      "position": [
+        -158.201,
+        36.969,
+        -119.463
+      ],
+      "size": [
+        77.841,
+        95.53,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_2.0",
+      "position": [
+        -28.421,
+        1.605,
+        -63.973
+      ],
+      "size": [
+        59.375,
+        6.812,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_3.0",
+      "position": [
+        77.919,
+        1.643,
+        -17.608
+      ],
+      "size": [
+        48.839,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_4.0",
+      "position": [
+        -289.341,
+        46.139,
+        -6.213
+      ],
+      "size": [
+        144.004,
+        126.741,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_7.0",
+      "position": [
+        76.349,
+        19.317,
+        -57.43
+      ],
+      "size": [
+        45.865,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_8.0",
+      "position": [
+        8.446,
+        1.445,
+        -15.463
+      ],
+      "size": [
+        86.481,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.VistaSmoke_9.0",
+      "position": [
+        37.827,
+        -0.222,
+        -10.488
+      ],
+      "size": [
+        48.839,
+        13.131,
+        1
+      ],
+      "color": [
+        0.18,
+        0.3,
+        0.36,
+        1.0
+      ],
+      "depthFade": 4,
+      "layers": [
+        {
+          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "speed": [
+            0.0,
+            0.01
+          ]
+        }
+      ],
+      "kind": "card"
+    },
+    {
+      "system": "ue.Amb_SteamFall_VFX2.0",
+      "position": [
+        -90.226,
+        -3.891,
+        -21.178
+      ],
+      "size": [
+        13.734,
+        13.734,
+        1
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        0.96
+      ],
+      "depthFade": 1.5,
+      "layers": [
+        {
+          "texture": "triad.cloudsmoke_a01_diff.png"
+        }
+      ],
+      "kind": "sprite",
+      "rate": 0.5,
+      "lifetime": 3.5,
+      "grow": 1.333,
+      "velocity": [
+        0.0,
+        -0.61,
+        -0.0
+      ],
+      "spread": [
+        12.208,
+        0.203,
+        12.208
+      ]
+    },
+    {
+      "system": "ue.Amb_SteamFall_VFX3.0",
+      "position": [
+        -94.125,
+        -3.891,
+        -22.173
+      ],
+      "size": [
+        13.734,
+        13.734,
+        1
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        0.96
+      ],
+      "depthFade": 1.5,
+      "layers": [
+        {
+          "texture": "triad.cloudsmoke_a01_diff.png"
+        }
+      ],
+      "kind": "sprite",
+      "rate": 0.5,
+      "lifetime": 3.5,
+      "grow": 1.333,
+      "velocity": [
+        0.0,
+        -0.61,
+        -0.0
+      ],
+      "spread": [
+        12.208,
+        0.203,
+        12.208
+      ]
+    },
+    {
+      "system": "ue.Amb_SteamFall_VFX4.0",
+      "position": [
+        -94.69,
+        -3.891,
+        -16.016
+      ],
+      "size": [
+        13.734,
+        13.734,
+        1
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        0.96
+      ],
+      "depthFade": 1.5,
+      "layers": [
+        {
+          "texture": "triad.cloudsmoke_a01_diff.png"
+        }
+      ],
+      "kind": "sprite",
+      "rate": 0.5,
+      "lifetime": 3.5,
+      "grow": 1.333,
+      "velocity": [
+        0.0,
+        -0.61,
+        -0.0
+      ],
+      "spread": [
+        12.208,
+        0.203,
+        12.208
+      ]
+    },
+    {
+      "system": "ue.Amb_SteamFall_VFX_3.0",
+      "position": [
+        -90.451,
+        -3.891,
+        -16.004
+      ],
+      "size": [
+        13.734,
+        13.734,
+        1
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        0.96
+      ],
+      "depthFade": 1.5,
+      "layers": [
+        {
+          "texture": "triad.cloudsmoke_a01_diff.png"
+        }
+      ],
+      "kind": "sprite",
+      "rate": 0.5,
+      "lifetime": 3.5,
+      "grow": 1.333,
+      "velocity": [
+        0.0,
+        -0.61,
+        -0.0
+      ],
+      "spread": [
+        12.208,
+        0.203,
+        12.208
+      ]
+    }
+  ]
+}
