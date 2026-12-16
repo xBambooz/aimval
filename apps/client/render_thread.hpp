@@ -3,6 +3,7 @@
 #include "frame_profile.hpp"
 #include "av/core/clock.hpp"
 #include "av/core/log.hpp"
+#include "av/latency/cpu_frame_backlog.hpp"
 #include "av/platform/window.hpp"
 
 #include <atomic>
@@ -94,6 +95,7 @@ public:
                     }
                     auto frame = std::move(pending_.front());
                     pending_.pop_front();
+                    executing_ = true;
                     lock.unlock();
                     if (tracker_) {
                         tracker_->set(RenderStage::render, frame.id);
@@ -107,6 +109,7 @@ public:
                     }
                     lock.lock();
                     completed_ = frame.id;
+                    executing_ = false;
                     SetEvent(progress_.get());
                 }
             } catch (...) {
@@ -114,6 +117,7 @@ public:
                     tracker_->set(RenderStage::idle);
                 }
                 std::scoped_lock lock(mutex_);
+                executing_ = false;
                 error_ = std::current_exception();
                 SetEvent(progress_.get());
             }
@@ -147,6 +151,7 @@ public:
             std::scoped_lock lock(mutex_);
             pending_.push_back(std::move(frame));
             submitted_ = pending_.back().id;
+            backlog_.observe(pending_.size(), executing_);
         }
         ready_.notify_one();
     }
@@ -185,16 +190,26 @@ private:
             std::_Exit(EXIT_FAILURE);
         }
         worker_.join();
+        av::log(av::LogLevel::info, std::format(
+            "Legacy threaded renderer stopped: submission_workers=1, peak_cpu_frame_backlog={}, "
+            "remaining_cpu_frame_backlog={} (not DXGI queue depth)",
+            backlog_.peak, av::cpu_frame_backlog(pending_.size(), executing_)));
     }
 
     void log_watchdog(const char* context, std::uint64_t frame, std::uint64_t waited_ms)
     {
         std::uint64_t completed{};
         std::uint64_t submitted{};
+        std::size_t queued{};
+        bool executing{};
+        std::size_t peak{};
         {
             std::scoped_lock lock(mutex_);
             completed = completed_;
             submitted = submitted_;
+            queued = pending_.size();
+            executing = executing_;
+            peak = backlog_.peak;
         }
         const auto now = av::monotonic_ns();
         const auto stage = tracker_
@@ -213,8 +228,10 @@ private:
             : std::string("unavailable");
         av::log(av::LogLevel::warning, std::format(
             "RenderThread::{} waited {} ms for frame {} (completed {}, submitted {}); "
+            "CPU backlog={} (queued={}, executing={}, peak={}); "
             "worker stage={} ({} ms, frame {}); recent window msgs: {}",
             context, waited_ms, frame, completed, submitted,
+            av::cpu_frame_backlog(queued, executing), queued, executing, peak,
             stage_name(stage), stage_ms, worker_frame, messages));
     }
 
@@ -259,6 +276,9 @@ private:
     std::uint64_t submitted_{};
     std::uint64_t completed_{};
     bool stopping_{};
+    // Protected by mutex_ until the worker is joined. Not GPU/DXGI queue depth.
+    bool executing_{};
+    av::CpuFrameBacklog backlog_;
 };
 
 } // namespace aimval

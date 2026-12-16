@@ -340,6 +340,25 @@ Options parse(int argc, wchar_t** argv)
             }
             result.threaded = value == L"valorant";
             result.video_overrides.pipeline = true;
+        } else if (flag == L"--render-mt-workers") {
+            const auto value = arg();
+            if (value.empty() || value.size() > 2 ||
+                !std::ranges::all_of(value, [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
+                throw std::runtime_error("--render-mt-workers requires 0 to 16");
+            }
+            unsigned workers = 0;
+            for (const wchar_t ch : value) workers = workers * 10 + static_cast<unsigned>(ch - L'0');
+            if (workers > 16) throw std::runtime_error("--render-mt-workers requires 0 to 16");
+            result.render_mt_workers = workers;
+        } else if (flag == L"--render-mt") {
+            const auto value = arg();
+            if (!std::ranges::all_of(value, [](wchar_t ch) { return ch >= 0 && ch <= 127; })) {
+                throw std::runtime_error("--render-mt requires ASCII mode:mask");
+            }
+            result.render_mt_request = av::render_mt::parse(std::string(value.begin(), value.end()));
+            if (!result.render_mt_request) {
+                throw std::runtime_error("--render-mt requires legacy:0, cpu_parallel:mask or deferred_experimental:mask");
+            }
         } else if (flag == L"--reflex") {
             const auto value = arg();
             if (value == L"off") {
@@ -685,6 +704,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         }
         if (options.map_mode != aimval::MapMode::none &&
             options.map_mode != aimval::MapMode::free_camera) {
+            if (options.render_mt_request) {
+                av::log(av::LogLevel::info, "render-mt requested=" +
+                    av::render_mt::serialize(*options.render_mt_request) +
+                    " effective=legacy:0 fallback=offscreen_not_installed");
+            }
             aimval::run_map_offscreen(options, settings, root);
             return 0;
         }
@@ -747,6 +771,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         if (options.player) {
             if (options.anti_aliasing) options.player->anti_aliasing = *options.anti_aliasing;
             if (options.map_video.anisotropy != 1) options.player->anisotropic_filtering = options.map_video.anisotropy;
+        }
+        if (options.render_mt_request) {
+            // Phase 00 installs no candidate stages. Keep both existing paths intact.
+            const auto config = av::render_mt::resolve(*options.render_mt_request, options.threaded,
+                                                       aimval::render_mt_installed);
+            av::log(av::LogLevel::info, "render-mt requested=" + av::render_mt::serialize(config.requested) +
+                " effective=" + av::render_mt::serialize(config.effective) +
+                " fallback=" + (config.reason == av::render_mt::Fallback::serial_pipeline
+                    ? "serial_pipeline" : config.reason == av::render_mt::Fallback::stage_unavailable
+                    ? "stage_unavailable" : "none"));
         }
         const auto report = aimval::run(options, settings, binds);
         if (options.smoke || options.latency_report || options.menu_flow || options.play_test ||

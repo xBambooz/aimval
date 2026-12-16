@@ -3,7 +3,10 @@
 #include "av/core/clock.hpp"
 #include "av/latency/latency.hpp"
 #include <deque>
+#include <optional>
+#include <cstdint>
 #include <vector>
+#include <utility>
 #include <nlohmann/json_fwd.hpp>
 
 namespace av {
@@ -16,9 +19,67 @@ namespace aimval {
 struct Options;
 struct Settings;
 
+// These are wall-clock spans on the thread executing the named section.
+// Missing spans remain null, not zero. No GPU or worker duration is inferred.
+struct BaselineSpans {
+    using Metric = std::optional<std::uint64_t>;
+    Metric slot_wait_ns, dxgi_wait_ns, queue_wait_ns, prepare_ns, scene_ns,
+        viewmodel_ns, finish_ns, ui_ns, post_present_ns, visible_batches;
+};
+
+// Reads the clock only for enabled capture. Each output belongs to the Frame.
+class BaselineScope {
+public:
+    explicit BaselineScope(BaselineSpans::Metric* out) noexcept
+        : out_(out), start_(out ? av::monotonic_ns() : 0) {}
+    ~BaselineScope() {
+        if (out_) *out_ = av::monotonic_ns() - start_;
+    }
+    BaselineScope(const BaselineScope&) = delete;
+    BaselineScope& operator=(const BaselineScope&) = delete;
+private:
+    BaselineSpans::Metric* out_;
+    std::uint64_t start_;
+};
+
 // Written only by the presenting thread. Read the final report after flush.
 struct Results {
-    explicit Results(unsigned size) : ring(size) {}
+    explicit Results(unsigned size, bool baseline_enabled = false)
+        : baseline_enabled(baseline_enabled), ring(size) {
+        if (baseline_enabled) baseline.reserve(baseline_capacity);
+    }
+    static constexpr std::size_t baseline_capacity = 65536;
+    const bool baseline_enabled;
+    struct BaselineRecord {
+        std::uint64_t id{};
+        av::FrameTrace trace;
+        BaselineSpans spans;
+        std::optional<double> interval_ms;
+        bool visible{}, marker_order_ok{};
+    };
+    std::vector<BaselineRecord> baseline;
+    std::uint64_t baseline_dropped{}, baseline_previous_id{};
+    bool baseline_previous_visible{};
+
+    // Called on the presenting owner after Present/post-Present. Keep an initial
+    // contiguous capture, not a silently overwritten history. Fail comparison if full.
+    void capture_baseline(std::uint64_t id, const av::FrameTrace& trace,
+                          const BaselineSpans& spans, bool threaded, bool visible)
+    {
+        if (!baseline_enabled) return;
+        if (baseline.size() == baseline_capacity) {
+            ++baseline_dropped;
+            return;
+        }
+        const bool consecutive = baseline_previous_visible && id > 0 &&
+            baseline_previous_id == id - 1;
+        BaselineRecord record{id, trace, spans, std::nullopt, visible, trace.valid(threaded)};
+        if (visible && consecutive && last_frame_ms > 0)
+            record.interval_ms = last_frame_ms;
+        baseline.push_back(std::move(record));
+        baseline_previous_id = id;
+        baseline_previous_visible = visible;
+    }
     struct Record {
         std::uint64_t id{};
         av::FrameTrace trace;
