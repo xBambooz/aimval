@@ -135,6 +135,7 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
         const auto kind = entry.value("kind", std::string("slide"));
         door.kind = kind == "rotate" ? DoorKind::rotate : DoorKind::slide;
         door.duration = entry.value("duration", 1.0);
+        door.cycle = entry.value("cycle", false);
         door.useDistance = entry.value("useDistance", 4.0);
         const auto& mapData = maps->at(std::string(map));
         door.sounds = mapData.value("sounds", door.sounds);
@@ -319,8 +320,8 @@ bool MapDoors::update(double seconds)
         if (door.phase == DoorPhase::opening) {
             door.progress = std::min(1.0, door.progress + delta);
             if (door.progress >= 1.0) {
-                door.phase = DoorPhase::open;
-                transitions_.push_back({door.id, true});
+                door.phase = door.cycle ? DoorPhase::closed : DoorPhase::open;
+                transitions_.push_back({door.id, !door.cycle});
             }
         } else {
             door.progress = std::max(0.0, door.progress - delta);
@@ -344,6 +345,7 @@ std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view)
     double bestDistance = 1e30;
     for (std::size_t i = 0; i < doors_.size(); ++i) {
         auto& door = doors_[i];
+        if (door.cycle && door.active()) continue;
         const double dx = feet.x - door.center.x;
         const double dz = feet.z - door.center.z;
         const double horizontal = std::sqrt(dx * dx + dz * dz);
@@ -366,6 +368,11 @@ std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view)
     }
     if (best < 0) return std::nullopt;
     auto& door = doors_[static_cast<std::size_t>(best)];
+    if (door.cycle) {
+        const bool forward = door.progress == 0;
+        door.phase = forward ? DoorPhase::opening : DoorPhase::closing;
+        return DoorTransition{door.id, forward};
+    }
     if (door.phase == DoorPhase::closed || door.phase == DoorPhase::closing) {
         door.phase = DoorPhase::opening;
         return DoorTransition{door.id, true};

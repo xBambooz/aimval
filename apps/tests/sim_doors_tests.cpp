@@ -201,3 +201,39 @@ TEST_CASE("Bind door definitions load from the export collision")
         CHECK(cleared.center.x < door.center.x);
     }
 }
+
+TEST_CASE("Lotus door blocks a player until the middle of each rotation")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto collision = root / ".upstream/open-aim/app/site/aim-maps/jam.collision.json";
+    if (!std::filesystem::exists(collision)) return;
+    auto doors = MapDoors::load(root / "data/map-doors.json", "jam", collision);
+    REQUIRE(doors.doors().size() == 2);
+    CollisionWorld world;
+    for (std::size_t i = 0; i < doors.doors().size(); ++i) {
+        const auto& door = doors.doors()[i];
+        CAPTURE(door.id);
+        REQUIRE(door.kind == DoorKind::rotate);
+        const Vec3 forward = i == 0 ? Vec3{-1, 0, 0} : Vec3{0, 0, -1};
+        const Vec3 aside = i == 0 ? Vec3{0, 0, 1.25} : Vec3{1.25, 0, 0};
+        const Vec3 approach = door.center - forward + aside + Vec3{0, 0.95, 0};
+        const Vec3 feet = door.center - forward * 3.0;
+        const ViewAngles view{i == 0 ? std::numbers::pi / 2 : 0.0, 0};
+        doors.write_collision(world);
+        CHECK(walk_through(world, approach, forward).hitWall);
+
+        for (const double end : {1.0, 0.0}) {
+            REQUIRE(doors.use(feet, view));
+            CHECK_FALSE(doors.use(feet, view));
+            REQUIRE(doors.update(door.duration / 2));
+            CHECK(door.openness() == doctest::Approx(0.5));
+            doors.write_collision(world);
+            CHECK_FALSE(walk_through(world, approach, forward).hitWall);
+            REQUIRE(doors.update(door.duration / 2));
+            CHECK(door.phase == DoorPhase::closed);
+            CHECK(door.progress == end);
+            doors.write_collision(world);
+            CHECK(walk_through(world, approach, forward).hitWall);
+        }
+    }
+}
