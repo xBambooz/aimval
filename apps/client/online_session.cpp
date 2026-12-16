@@ -1727,6 +1727,8 @@ SessionPresentation OnlineSession::presentation(
     auto& h = out.hud;
     const auto& kit = ability_view();
     h.agent = kit.agent;
+    h.self_agent = h.agent != av::sim::AgentId::none ? av::sim::agent_name(h.agent) : "kayo";
+    h.enemy_agent = agent(true) != av::sim::AgentId::none ? av::sim::agent_name(agent(true)) : "kayo";
     h.abilities_enabled = kit.enabled;
     if (kit.enabled) {
         using enum av::sim::AgentId;
