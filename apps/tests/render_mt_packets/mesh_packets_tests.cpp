@@ -55,7 +55,7 @@ int main() {
     auto pin=cache.find(1,0);
     meshes[0].count=999; // cache has no mutable alias
     CHECK(pin->meshes[0].count==3);
-    Visible v{key,true,{0,1,3,5},{0,3,5},{1},{0,1,3,5},{0,3,5},{1},{{5,2},{5,4}}};
+    Visible v{key,true,{0,1,3,5},{0,3,5},{1},{0,1,3,5},{0,3,5},{1},{{5.f,2},{5.f,4}}};
     PacketOptions o{false,false,true,true,true,true,0};
     auto check=[&](MeshPass pass,std::vector<unsigned> expected) {
         const auto& r=w.serial(cache,key,v,pass,o);
