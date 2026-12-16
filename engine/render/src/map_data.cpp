@@ -882,7 +882,7 @@ Lighting read_lighting(const json& metadata)
     result.sun.intensity = 2.24f;
     result.sky.color = color({249, 252, 255});
     result.sky.intensity = .93f;
-    bool found_sun = false;
+    float sun_source_intensity = 0;
     bool found_sky = false;
     for (const auto& src : metadata.at("lights")) {
         if (!src.at("affectsWorld").get<bool>() || !src.at("visible").get<bool>()) {
@@ -899,13 +899,15 @@ Lighting read_lighting(const json& metadata)
                            std::cos(pitch) * std::cos(yaw)};
         light.color = color(src.at("color"));
         light.intensity = src.at("intensity").get<float>();
-        if (kind == "directional" && !found_sun && light.intensity > 0) {
+        // Some maps keep a dim editor directional beside the real sun (Ascent: intensity 1
+        // pointing up, listed before the intensity 7 sun), so the brightest one wins.
+        if (kind == "directional" && light.intensity > sun_source_intensity) {
+            sun_source_intensity = light.intensity;
             light.intensity *= .45f;
             result.sun = light;
             result.sun_static = src.value("mobility", std::string{"EComponentMobility::Static"}) ==
                 "EComponentMobility::Static";
             result.bake_sun_shadows = !result.sun_static && src.value("castShadows", true);
-            found_sun = true;
         } else if (kind == "sky" && !found_sky) {
             light.intensity *= .5f * .45f;
             result.sky = light;

@@ -1478,6 +1478,23 @@ TEST_CASE("Map sun bake uses the active directional light and skips static sunli
     CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
 }
 
+TEST_CASE("Map sun is the brightest directional light, not the first")
+{
+    using av::map_detail::read_lighting;
+    // Ascent lists a dim upward editor directional before its intensity 7 sun.
+    const auto metadata = nlohmann::json::parse(R"({"fogs":[],"lights":[
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":1,
+         "loc":[0,0,0],"rot":[20,-130,0],"color":[255,255,255]},
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":7,
+         "loc":[0,0,0],"rot":[-30,90,0],"color":[255,210,151]},
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":2,
+         "loc":[0,0,0],"rot":[-60,0,0],"color":[255,255,255]}
+    ]})");
+    const auto sun = read_lighting(metadata).sun;
+    CHECK(sun.intensity == doctest::Approx(7 * .45f));
+    CHECK(sun.direction[1] == doctest::Approx(.5f));
+}
+
 TEST_CASE("Phase 02 invalid lightmap atlas falls back explicitly without crashing")
 {
     auto pack = map_fixture("phase02-invalid-atlas");
