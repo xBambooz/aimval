@@ -2,745 +2,3779 @@
   "map": "triad",
   "setups": [
     {
-      "id": "c-site-vs-c-side-path",
-      "name": "C - Site vs C - Side path",
-      "sides": {
-        "attacker": {
-          "spawn": {
-            "area": [
-              [
-                -95.17,
-                1.98,
-                21.13
-              ],
-              [
-                -94.63,
-                2.02,
-                21.67
-              ]
-            ],
-            "yaw": [
-              0.5453,
-              0.7453
-            ]
-          },
-          "loadout": "rifle-heavy"
-        },
-        "defender": {
-          "spawn": {
-            "area": [
-              [
-                -108.55,
-                2.98,
-                3.15
-              ],
-              [
-                -107.65,
-                3.02,
-                4.05
-              ]
-            ],
-            "yaw": [
-              -2.5963,
-              -2.3963
-            ]
-          },
-          "loadout": "rifle-heavy"
-        }
-      },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "c-site",
-        "c-side-path"
-      ],
-      "reason": "attacker area at C - Site callout (triad:c-site), spawner 'C Site 8' in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json, authored pre-aim -1.13 rad; defender area at C - Side path callout (triad:c-side-path), spawner 'C Site 9' in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json, authored pre-aim -1.47 rad; areas are 22.3 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 4.7 m)."
-    },
-    {
-      "id": "a-long-vs-a-side-path",
+      "id": "luna-triad-a-long-vs-a-side-path",
       "name": "A - Long vs A - Side path",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -79.5883,
-                2.98,
-                -56.6829
+                -71.65275866611337,
+                0.9800002165847166,
+                -64.66897332297117
               ],
               [
-                -78.6883,
-                3.02,
-                -55.7829
+                -70.85275866611342,
+                1.0200002165847157,
+                -63.868973322971215
               ]
             ],
             "yaw": [
-              1.8311,
-              2.0311
+              1.3002753413257178,
+              1.460275341325718
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -74.01815515740665,
+                  0.9800000798684809,
+                  -73.37390263120014
+                ],
+                [
+                  -73.2181551574067,
+                  1.0200000798684807,
+                  -72.57390263120018
+                ]
+              ],
+              "yaw": [
+                1.8348991958768655,
+                1.9948991958768652
+              ]
+            }
+          ]
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -99.55,
-                2.98,
-                -48.75
+                -100.03057456912705,
+                2.980000012582555,
+                -64.31030390011856
               ],
               [
-                -99.25,
-                3.02,
-                -48.45
+                -99.2305745691271,
+                3.020000012582554,
+                -63.510303900118544
               ]
             ],
             "yaw": [
-              -1.3105,
-              -1.1105
+              -1.2303,
+              -1.0703
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -91.85877090364242,
+                  2.9800002909125283,
+                  -63.51097593429629
+                ],
+                [
+                  -91.05877090364247,
+                  3.020000290912529,
+                  -62.710975934296336
+                ]
+              ],
+              "yaw": [
+                -1.3971222306562519,
+                -1.2371222306562522
+              ]
+            },
+            {
+              "area": [
+                [
+                  -104.9302084782352,
+                  2.9800003200942133,
+                  -64.74040848596518
+                ],
+                [
+                  -104.13020847823525,
+                  3.0200003200942143,
+                  -63.94040848596522
+                ]
+              ],
+              "yaw": [
+                -1.4894212163742067,
+                -1.3294212163742065
+              ]
+            }
+          ]
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
+      "freezeSeconds": 3,
+      "timeLimit": 45,
       "weight": 1,
-      "tags": [
-        "duel",
-        "a-long",
-        "a-side-path"
-      ],
-      "reason": "attacker area at A - Long callout (triad:a-long), 11.7 m from the dot; defender area at A - Side path callout (triad:a-side-path), spawner 'A Site 6' in scenarios/haven-a-short-attack-pre-aim-easy.json, authored pre-aim -1.9 rad; areas are 21.7 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); attacker side has no drill source."
-    },
-    {
-      "id": "mid-courtyard-vs-b-site",
-      "name": "Mid - Courtyard vs B - Site",
-      "sides": {
-        "attacker": {
-          "spawn": {
-            "area": [
-              [
-                -72.01,
-                1.77,
-                -20.91
-              ],
-              [
-                -71.59,
-                1.81,
-                -20.49
-              ]
-            ],
-            "yaw": [
-              1.4067,
-              1.6067
-            ]
-          },
-          "loadout": "rifle-heavy"
-        },
-        "defender": {
-          "spawn": {
-            "area": [
-              [
-                -94.29,
-                6.98,
-                -23.88
-              ],
-              [
-                -93.99,
-                7.02,
-                -23.58
-              ]
-            ],
-            "yaw": [
-              -1.7349,
-              -1.5349
-            ]
-          },
-          "loadout": "rifle-heavy"
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -84.06478367491572,
+          "y": 3,
+          "z": -58.05097298334135,
+          "delay": 0
         }
-      },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "mid",
-        "b-site"
-      ],
-      "reason": "attacker area at Mid - Courtyard callout (triad:mid-courtyard), spawner 'Mid 5' in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json, authored pre-aim -2.16 rad; defender area at B - Site callout (triad:b-site), 5.2 m from the dot; areas are 22.4 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); defender side has no drill source."
+      ]
     },
     {
-      "id": "a-garden-vs-a-lobby",
-      "name": "A - Garden vs A - Lobby",
-      "sides": {
-        "attacker": {
-          "spawn": {
-            "area": [
-              [
-                -45.95,
-                2.98,
-                -30.85
-              ],
-              [
-                -45.05,
-                3.02,
-                -29.95
-              ]
-            ],
-            "yaw": [
-              1.4314,
-              1.6314
-            ]
-          },
-          "loadout": "rifle-heavy"
-        },
-        "defender": {
-          "spawn": {
-            "area": [
-              [
-                -67.0283,
-                2.98,
-                -31.6229
-              ],
-              [
-                -66.2483,
-                3.02,
-                -30.8429
-              ]
-            ],
-            "yaw": [
-              -1.7102,
-              -1.5102
-            ]
-          },
-          "loadout": "rifle-heavy"
-        }
-      },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "a-garden",
-        "a-lobby"
-      ],
-      "reason": "attacker area at A - Garden callout (triad:a-garden), player spawn in scenarios/haven-a-long-attack-pre-aim-easy.json; defender area at A - Lobby callout (triad:a-lobby), 5.1 m from the dot; areas are 21.2 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); defender side has no drill source."
-    },
-    {
-      "id": "a-site-vs-a-side-path",
+      "id": "luna-triad-a-site-vs-a-side-path",
       "name": "A - Site vs A - Side path",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -94.4383,
-                2.98,
-                -71.5329
+                -102.99795697161825,
+                2.9800000000000004,
+                -67.49768295740671
               ],
               [
-                -93.8383,
-                3.02,
-                -70.9329
+                -102.19795697161824,
+                3.0199999999999996,
+                -66.6976829574067
               ]
             ],
             "yaw": [
-              2.4281,
-              2.6281
+              -3.0420829896238573,
+              -2.882082989623857
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -107.55,
-                2.98,
-                -52.55
+                -103.86145674056715,
+                2.9800003117820397,
+                -54.38490124707001
               ],
               [
-                -107.25,
-                3.02,
-                -52.25
+                -103.06145674056714,
+                3.020000311782039,
+                -53.58490124707003
               ]
             ],
             "yaw": [
-              -0.7135,
-              -0.5135
+              -0.25801436530976973,
+              -0.09801436530976969
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "a-site",
-        "a-side-path"
-      ],
-      "reason": "attacker area at A - Site callout (triad:a-site), 8.4 m from the dot; defender area at A - Side path callout (triad:a-side-path), spawner 'A Site 9' in scenarios/haven-a-long-attack-pre-aim-easy.json, authored pre-aim -1.91 rad; areas are 23 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 4.7 m, defender 5 m); attacker side has no drill source."
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
     },
     {
-      "id": "mid-window-vs-a-garden",
-      "name": "Mid - Window vs A - Garden",
+      "id": "luna-triad-a-long-vs-a-site",
+      "name": "A - Long vs A - Site",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -47.0883,
-                0.98,
-                -11.6829
+                -71.30987796956465,
+                0.9800002364026876,
+                -62.570416860303595
               ],
               [
-                -46.1883,
-                1.02,
-                -10.7829
+                -70.50987796956464,
+                1.020000236402686,
+                -61.770416860303584
               ]
             ],
             "yaw": [
-              -0.1593,
-              0.0407
+              0.9716433638099464,
+              1.1316433638099461
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -45.95,
-                2.98,
-                -30.85
+                -88.06573851732445,
+                2.980000420102443,
+                -73.55622276438129
               ],
               [
-                -45.05,
-                3.02,
-                -29.95
+                -87.26573851732444,
+                3.020000420102442,
+                -72.75622276438128
               ]
             ],
             "yaw": [
-              2.9823,
-              3.1406
+              -2.0912109542163737,
+              -1.9312109542163736
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "mid",
-        "a-garden"
-      ],
-      "reason": "attacker area at Mid - Window callout (triad:mid-window), 12.3 m from the dot; defender area at A - Garden callout (triad:a-garden), player spawn in scenarios/haven-a-long-attack-pre-aim-easy.json; areas are 19.2 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); attacker side has no drill source."
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
     },
     {
-      "id": "mid-doors-vs-c-garage",
-      "name": "Mid - Doors vs C - Garage",
+      "id": "luna-triad-a-garden-vs-a-lobby",
+      "name": "A - Garden vs A - Lobby",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -53.07,
-                1.07,
-                0.23
+                -48.10761184736537,
+                2.980000244193507,
+                -26.959440293496044
               ],
               [
-                -52.53,
-                1.11,
-                0.77
+                -47.30761184736536,
+                3.0200002441935063,
+                -26.159440293496033
               ]
             ],
             "yaw": [
-              1.3891,
-              1.5891
+              1.0409144657226366,
+              1.2009144657226367
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -46.981915638250356,
+                  2.980000397557444,
+                  -32.227617788981505
+                ],
+                [
+                  -46.181915638250345,
+                  3.0200003975574448,
+                  -31.427617788981493
+                ]
+              ],
+              "yaw": [
+                1.056552005998091,
+                1.2165520059980912
+              ]
+            }
+          ]
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -77.0883,
-                0.98,
-                0.8171
+                -64.4999204082535,
+                2.980000239257863,
+                -44.44991551014441
               ],
               [
-                -76.1883,
-                1.02,
-                1.7171
+                -63.69992040825355,
+                3.020000239257862,
+                -43.649915510144396
               ]
             ],
             "yaw": [
-              -1.7525,
-              -1.5525
+              -2.5462178557720256,
+              -2.3862178557720264
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "mid",
-        "c-garage"
-      ],
-      "reason": "attacker area at Mid - Doors callout (triad:mid-doors), spawner 'Mid 3' in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json, authored pre-aim -0.93 rad; defender area at C - Garage callout (triad:c-garage), 4.6 m from the dot; areas are 24.9 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); defender side has no drill source."
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
     },
     {
-      "id": "a-lobby-vs-a-sewer",
+      "id": "luna-triad-a-lobby-vs-a-sewer",
       "name": "A - Lobby vs A - Sewer",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -57.0883,
-                2.98,
-                -31.6829
+                -57.788000000000125,
+                2.9800000000000004,
+                -31.451703575547846
               ],
               [
-                -56.1883,
-                3.02,
-                -30.7829
+                -56.98800000000014,
+                3.0199999999999996,
+                -30.651703575547835
               ]
             ],
             "yaw": [
-              1.3749,
-              1.5749
+              1.3118,
+              1.4718
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -51.83617027664872,
+                  2.9800003089757157,
+                  -32.304013848603255
+                ],
+                [
+                  -51.03617027664874,
+                  3.0200003089757166,
+                  -31.50401384860327
+                ]
+              ],
+              "yaw": [
+                1.4701806911692925,
+                1.6301806911692927
+              ]
+            },
+            {
+              "area": [
+                [
+                  -63.64994912437362,
+                  2.9800001621265744,
+                  -38.885582950249514
+                ],
+                [
+                  -62.84994912437364,
+                  3.0200001621265753,
+                  -38.08558295024953
+                ]
+              ],
+              "yaw": [
+                1.7357749899217647,
+                1.8957749899217644
+              ]
+            }
+          ]
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -85.55,
-                -0.02,
-                -34.15
+                -81.90393483275652,
+                -0.019999735525578637,
+                -39.484768742791324
               ],
               [
-                -85.25,
-                0.02,
-                -33.85
+                -81.10393483275651,
+                0.02000026447442051,
+                -38.68476874279131
               ]
             ],
             "yaw": [
-              -1.7667,
-              -1.5667
+              -2.0492998833085094,
+              -1.8892998833085097
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -81.07204316758697,
+                  -0.019999686590775355,
+                  -31.352999268697772
+                ],
+                [
+                  -80.27204316758696,
+                  0.020000313409224646,
+                  -30.55299926869776
+                ]
+              ],
+              "yaw": [
+                -1.4494792184202547,
+                -1.289479218420255
+              ]
+            }
+          ]
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "a-lobby",
-        "a-sewer"
-      ],
-      "reason": "attacker area at A - Lobby callout (triad:a-lobby), 6.7 m from the dot; defender area at A - Sewer callout (triad:a-sewer), spawner 'A Short 3' in scenarios/haven-a-long-attack-pre-aim-random-hard.json, authored pre-aim -1.66 rad; areas are 28.9 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); attacker side has no drill source."
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
     },
     {
-      "id": "c-side-path-vs-b-back-room",
-      "name": "C - Side path vs B - Back room",
+      "id": "luna-triad-mid-window-vs-a-garden",
+      "name": "Mid - Window vs A - Garden",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -108.55,
-                2.98,
-                3.15
+                -48.81136523134296,
+                0.9800000841688987,
+                -6.659204626712583
               ],
               [
-                -107.65,
-                3.02,
-                4.05
+                -48.01136523134295,
+                1.0200000841688985,
+                -5.859204626712586
               ]
             ],
             "yaw": [
-              0.4507,
-              0.6507
+              -0.20979835650916975,
+              -0.04979835650917
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -47.97531469901453,
+                  0.9800001284644502,
+                  -4.348643497498376
+                ],
+                [
+                  -47.17531469901452,
+                  1.0200001284644493,
+                  -3.5486434974983645
+                ]
+              ],
+              "yaw": [
+                -0.21460766654972727,
+                -0.05460766654972751
+              ]
+            },
+            {
+              "area": [
+                [
+                  -47.975314699014525,
+                  0.9800001284644497,
+                  -13.345433938236475
+                ],
+                [
+                  -47.175314699014514,
+                  1.0200001284644498,
+                  -12.545433938236464
+                ]
+              ],
+              "yaw": [
+                -0.21460766654972727,
+                -0.05460766654972751
+              ]
+            }
+          ]
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -114.5883,
-                2.98,
-                -6.6829
+                -47.698650100825255,
+                2.980000299910123,
+                -25.299214129570718
               ],
               [
-                -113.6883,
-                3.02,
-                -5.7829
+                -46.89865010082527,
+                3.020000299910122,
+                -24.49921412957072
               ]
             ],
             "yaw": [
-              -2.6909,
-              -2.4909
+              -3.109236407957779,
+              -2.9492364079577786
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -47.742237226456545,
+                  2.9800002939718477,
+                  -29.800703500829954
+                ],
+                [
+                  -46.94223722645656,
+                  3.0200002939718487,
+                  -29.00070350082997
+                ]
+              ],
+              "yaw": [
+                -3.109236407957779,
+                -2.9492364079577786
+              ]
+            }
+          ]
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
+      "freezeSeconds": 3,
+      "timeLimit": 45,
       "weight": 1,
-      "tags": [
-        "duel",
-        "c-side-path",
-        "b-back-room"
-      ],
-      "reason": "attacker area at C - Side path callout (triad:c-side-path), spawner 'C Site 9' in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json, authored pre-aim -1.47 rad; defender area at B - Back room callout (triad:b-back-room), 15.4 m from the dot; areas are 11.5 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); defender side has no drill source."
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -42.39877186827831,
+          "y": 3,
+          "z": 2.814459120744873,
+          "delay": 0
+        }
+      ]
     },
     {
-      "id": "a-sewer-vs-b-back-room",
-      "name": "A - Sewer vs B - Back room",
+      "id": "luna-triad-mid-courtyard-vs-b-site",
+      "name": "Mid - Courtyard vs B - Site",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -92.0883,
-                2.98,
-                -39.1829
+                -64.48006101689928,
+                1.0099999713897707,
+                -11.943013233822043
               ],
               [
-                -91.1883,
-                3.02,
-                -38.2829
+                -63.68006101689933,
+                1.0499999713897707,
+                -11.143013233822039
               ]
             ],
             "yaw": [
-              2.5779,
-              2.7779
+              1.3466041904994823,
+              1.5066041904994825
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -65.73089839839847,
+                  1.1428077434824697,
+                  -26.019449817464512
+                ],
+                [
+                  -64.93089839839851,
+                  1.1828077434824689,
+                  -25.21944981746457
+                ]
+              ],
+              "yaw": [
+                1.889756984527918,
+                2.0497569845279178
+              ]
+            }
+          ]
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -102.0883,
-                2.98,
-                -19.1829
+                -88.58611460725447,
+                2.9800002074954213,
+                -14.645453320967984
               ],
               [
-                -101.1883,
-                3.02,
-                -18.2829
+                -87.78611460725452,
+                3.0200002074954204,
+                -13.84545332096803
               ]
             ],
             "yaw": [
-              -0.5636,
-              -0.3636
+              -1.6321502033583912,
+              -1.472150203358391
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -85.43599117499863,
+                  2.980000199455373,
+                  -22.553252774833656
+                ],
+                [
+                  -84.63599117499868,
+                  3.020000199455374,
+                  -21.7532527748337
+                ]
+              ],
+              "yaw": [
+                -1.8440078106427014,
+                -1.6840078106427012
+              ]
+            }
+          ]
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
+      "freezeSeconds": 3,
+      "timeLimit": 45,
       "weight": 1,
-      "tags": [
-        "duel",
-        "a-sewer",
-        "b-back-room"
-      ],
-      "reason": "attacker area at A - Sewer callout (triad:a-sewer), 13.2 m from the dot; defender area at B - Back room callout (triad:b-back-room), 5.1 m from the dot; areas are 22.4 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 4.9 m); callout only: no drill position within 30 m of these areas."
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -56.59741075634458,
+          "y": 3.02,
+          "z": -18.49496430253783,
+          "delay": 0
+        }
+      ]
     },
     {
-      "id": "c-small-room-vs-c-site",
-      "name": "C - Small room vs C - Site",
+      "id": "luna-triad-mid-doors-vs-c-garage",
+      "name": "Mid - Doors vs C - Garage",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -78.75,
-                1.98,
-                14.45
+                -51.02559136837354,
+                0.9700000628240764,
+                -8.46547850563735
               ],
               [
-                -78.45,
-                2.02,
-                14.75
+                -50.22559136837353,
+                1.0100000628240764,
+                -7.665478505637351
               ]
             ],
             "yaw": [
-              3.0093,
-              3.1406
+              1.93357710818037,
+              2.093577108180371
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -48.43976757515035,
+                  0.98000010385685,
+                  -9.361818138247806
+                ],
+                [
+                  -47.63976757515034,
+                  1.020000103856852,
+                  -8.561818138247794
+                ]
+              ],
+              "yaw": [
+                1.93357710818037,
+                2.093577108180371
+              ]
+            },
+            {
+              "area": [
+                [
+                  -47.962344007783614,
+                  0.9800001291516616,
+                  -7.006528539238434
+                ],
+                [
+                  -47.1623440077836,
+                  1.0200001291516618,
+                  -6.206528539238422
+                ]
+              ],
+              "yaw": [
+                1.723610139901635,
+                1.883610139901636
+              ]
+            }
+          ]
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -79.5883,
-                1.98,
-                30.8171
+                -74.07852994991407,
+                0.9800001136308698,
+                -3.0286319687194716
               ],
               [
-                -78.6883,
-                2.02,
-                31.7171
+                -73.27852994991406,
+                1.0200001136308714,
+                -2.228631968719469
               ]
             ],
             "yaw": [
-              -0.1323,
-              0.0677
+              -1.5748990049437286,
+              -1.4148990049437289
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -74.61338614850312,
+                  0.9800001092336406,
+                  -3.7808719107179556
+                ],
+                [
+                  -73.81338614850311,
+                  1.0200001092336417,
+                  -2.980871910717944
+                ]
+              ],
+              "yaw": [
+                -1.5748990049437286,
+                -1.4148990049437289
+              ]
+            }
+          ]
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "c-small-room",
-        "c-site"
-      ],
-      "reason": "attacker area at C - Small room callout (triad:c-small-room), spawner 'C Site 4' in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json, authored pre-aim -1.11 rad; defender area at C - Site callout (triad:c-site), 13.3 m from the dot; areas are 16.7 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); defender side has no drill source."
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
     },
     {
-      "id": "c-garage-vs-c-window",
+      "id": "luna-triad-c-garage-vs-c-window",
       "name": "C - Garage vs C - Window",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -76.9383,
+                -71.79492618223767,
                 0.98,
-                0.9671
+                -0.8721580161476405
               ],
               [
-                -76.3383,
+                -70.99492618223766,
                 1.02,
-                1.5671
+                -0.07215801614764128
               ]
             ],
             "yaw": [
-              1.4708,
-              1.6708
+              1.2977178560034675,
+              1.4577178560034671
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -89.4383,
-                2.98,
-                0.9671
+                -91.45567477215917,
+                2.9800000000000004,
+                1.233636642000901
               ],
               [
-                -88.8383,
-                3.02,
-                1.5671
+                -90.65567477215922,
+                3.0199999999999996,
+                2.0336366420009
               ]
             ],
             "yaw": [
-              -1.6708,
-              -1.4708
+              -1.4232389424766767,
+              -1.2632389424766766
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         }
       },
-      "freezeSeconds": 1.5,
-      "timeLimit": 15,
-      "weight": 1,
-      "tags": [
-        "duel",
-        "c-garage",
-        "c-window"
-      ],
-      "reason": "attacker area at C - Garage callout (triad:c-garage), 4.6 m from the dot; defender area at C - Window callout (triad:c-window), 1.4 m from the dot; areas are 12.5 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 5 m); callout only: no drill position within 30 m of these areas."
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
     },
     {
-      "id": "attacker-spawn-vs-mid-doors",
-      "name": "Attacker spawn vs Mid - Doors",
+      "id": "luna-triad-c-site-vs-c-side-path",
+      "name": "C - Site vs C - Side path",
       "sides": {
         "attacker": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -19.5883,
-                2.98,
-                -11.6829
+                -85.15912214902768,
+                1.9800000322853513,
+                18.95431470773176
               ],
               [
-                -18.6883,
-                3.02,
-                -10.7829
+                -84.35912214902773,
+                2.0200000322853517,
+                19.75431470773176
               ]
             ],
             "yaw": [
-              1.7943,
-              1.9943
+              1.2036257328664504,
+              1.36362573286645
             ]
-          },
-          "loadout": "rifle-heavy"
+          }
         },
         "defender": {
+          "loadout": "rifle-heavy",
           "spawn": {
             "area": [
               [
-                -43.55,
-                0.98,
-                -3.65
+                -107.32774457156802,
+                1.9800001976256771,
+                9.08410372037713
               ],
               [
-                -42.65,
-                1.02,
-                -2.75
+                -106.52774457156801,
+                2.020000197625679,
+                9.88410372037714
               ]
             ],
             "yaw": [
-              -1.3473,
-              -1.1473
+              -2.131346273367019,
+              -1.9713462733670188
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.14488012265639,
+          "y": 3,
+          "z": 28.01535226413679,
+          "delay": 0
+        },
+        {
+          "agent": "clove",
+          "x": -82.98,
+          "y": 3,
+          "z": 10.047336401733112,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "luna-triad-c-small-room-vs-c-site",
+      "name": "C - Small room vs C - Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -66.31441177966342,
+                1.9800002193837818,
+                19.893894284923704
+              ],
+              [
+                -65.51441177966346,
+                2.020000219383779,
+                20.693894284923715
+              ]
+            ],
+            "yaw": [
+              2.3520977851992977,
+              2.512097785199298
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -80.37778697710495,
+                1.9800003467568392,
+                32.410837995883085
+              ],
+              [
+                -79.57778697710494,
+                2.020000346756837,
+                33.2108379958831
+              ]
+            ],
+            "yaw": [
+              -0.850914260608924,
+              -0.6909142606089238
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.17,
+          "y": 3,
+          "z": 27.72,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "luna-triad-c-side-path-vs-b-back-room",
+      "name": "C - Side path vs B - Back room",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -102.2140809138252,
+                2.9800004283141543,
+                4.127388919512422
+              ],
+              [
+                -101.41408091382519,
+                3.0200004283141535,
+                4.927388919512426
+              ]
+            ],
+            "yaw": [
+              -0.20232127493010676,
+              -0.04232127493010694
             ]
           },
-          "loadout": "rifle-heavy"
+          "alts": [
+            {
+              "area": [
+                [
+                  -92.66307529899818,
+                  2.9799999999999995,
+                  3.5413706042341104
+                ],
+                [
+                  -91.86307529899817,
+                  3.0200000000000005,
+                  4.341370604234122
+                ]
+              ],
+              "yaw": [
+                0.13001074337223018,
+                0.29001074337222993
+              ]
+            },
+            {
+              "area": [
+                [
+                  -94.93611799310898,
+                  2.9800003155951176,
+                  -10.716845083097082
+                ],
+                [
+                  -94.13611799310897,
+                  3.0200003155951185,
+                  -9.916845083097071
+                ]
+              ],
+              "yaw": [
+                0.13755411913401222,
+                0.297554119134012
+              ]
+            }
+          ]
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -95.58549250288289,
+                2.9800000000000004,
+                -27.867215686274605
+              ],
+              [
+                -94.78549250288287,
+                3.0199999999999996,
+                -27.067215686274608
+              ]
+            ],
+            "yaw": [
+              2.856108078253763,
+              3.016108078253763
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -95.61009827907561,
+                  2.980000078676328,
+                  -25.227083485707766
+                ],
+                [
+                  -94.8100982790756,
+                  3.020000078676329,
+                  -24.427083485707755
+                ]
+              ],
+              "yaw": [
+                2.7609454975960688,
+                2.920945497596069
+              ]
+            },
+            {
+              "area": [
+                [
+                  -95.1629119748321,
+                  2.980000136898157,
+                  -28.42035442700931
+                ],
+                [
+                  -94.36291197483209,
+                  3.0200001368981577,
+                  -27.6203544270093
+                ]
+              ],
+              "yaw": [
+                2.856108078253763,
+                3.016108078253763
+              ]
+            }
+          ]
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
+    },
+    {
+      "id": "luna-triad-a-sewer-vs-b-back-room",
+      "name": "A - Sewer vs B - Back room",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -92.6721822376007,
+                2.9800000000000004,
+                -36.26666493656295
+              ],
+              [
+                -91.87218223760068,
+                3.0199999999999996,
+                -35.466664936562935
+              ]
+            ],
+            "yaw": [
+              2.53536570980987,
+              2.6953657098098702
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -105.76258362168402,
+                2.9800000000000004,
+                -16.61231084198384
+              ],
+              [
+                -104.962583621684,
+                3.0199999999999996,
+                -15.812310841983859
+              ]
+            ],
+            "yaw": [
+              -0.7777596877745031,
+              -0.6177596877745032
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
+    },
+    {
+      "id": "luna-triad-mid-courtyard-vs-a-lobby",
+      "name": "Mid - Courtyard vs A - Lobby",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -86.35153979238726,
+                2.980000074721773,
+                -14.832517647058804
+              ],
+              [
+                -85.5515397923873,
+                3.0200000747217732,
+                -14.03251764705885
+              ]
+            ],
+            "yaw": [
+              -1.388610180601876,
+              -1.2286101806018759
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -87.17307769340113,
+                  2.980000233410364,
+                  -21.964361734984838
+                ],
+                [
+                  -86.37307769340117,
+                  3.020000233410365,
+                  -21.164361734984883
+                ]
+              ],
+              "yaw": [
+                -1.7524851785579771,
+                -1.592485178557977
+              ]
+            }
+          ]
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -56.002000324978994,
+                2.9800003070830963,
+                -23.890386215280977
+              ],
+              [
+                -55.20200032497898,
+                3.0200003070830954,
+                -23.09038621528098
+              ]
+            ],
+            "yaw": [
+              1.9786235935215264,
+              2.1386235935215248
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -56.772295416332966,
+                  2.9800002254596896,
+                  -14.556284355031941
+                ],
+                [
+                  -55.972295416332955,
+                  3.0200002254596905,
+                  -13.756284355031923
+                ]
+              ],
+              "yaw": [
+                1.4585494443596414,
+                1.6185494443596402
+              ]
+            }
+          ]
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
+    },
+    {
+      "id": "luna-triad-mid-window-vs-a-long",
+      "name": "Mid - Window vs A - Long",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -58.74337238804547,
+                2.9800003492976224,
+                -35.355323146816545
+              ],
+              [
+                -57.94337238804546,
+                3.020000349297625,
+                -34.555323146816534
+              ]
+            ],
+            "yaw": [
+              0.3535071951310366,
+              0.5135071951310364
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -68.96529124083024,
+                  2.980000089836438,
+                  -42.73461078236466
+                ],
+                [
+                  -68.16529124083023,
+                  3.0200000898364388,
+                  -41.93461078236465
+                ]
+              ],
+              "yaw": [
+                -0.044720526406404074,
+                0.11527947359359557
+              ]
+            }
+          ]
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -69.45560720894716,
+                0.9800003435766511,
+                -68.1161735639542
+              ],
+              [
+                -68.65560720894715,
+                1.0200003435766494,
+                -67.3161735639542
+              ]
+            ],
+            "yaw": [
+              -2.9803043756740535,
+              -2.8203043756740542
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -75.06748051101567,
+                  0.9800000192191096,
+                  -67.26288356289277
+                ],
+                [
+                  -74.26748051101566,
+                  1.0200000192191083,
+                  -66.46288356289276
+                ]
+              ],
+              "yaw": [
+                -2.6748389283853475,
+                -2.5148389283853483
+              ]
+            }
+          ]
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
+    },
+    {
+      "id": "luna-triad-mid-doors-vs-b-site",
+      "name": "Mid - Doors vs B - Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -69.50236270797669,
+                1.1547496653474587,
+                -15.086686110263251
+              ],
+              [
+                -68.70236270797673,
+                1.1947496653474587,
+                -14.286686110263254
+              ]
+            ],
+            "yaw": [
+              1.142098005906589,
+              1.3020980059065892
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -96.77042156862743,
+                2.980000057396127,
+                -26.208227797001115
+              ],
+              [
+                -95.97042156862747,
+                3.020000057396126,
+                -25.40822779700116
+              ]
+            ],
+            "yaw": [
+              -2.0081,
+              -1.8481
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -92.9087754470698,
+          "y": 3.09,
+          "z": -32.90646205891497,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "luna-triad-c-garage-vs-c-side-path",
+      "name": "C - Garage vs C - Side path",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -90.09951741637806,
+                2.98,
+                0.5770779700115183
+              ],
+              [
+                -89.29951741637805,
+                3.02,
+                1.3770779700115297
+              ]
+            ],
+            "yaw": [
+              1.6436426281731376,
+              1.8036426281731368
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -115.57060576701278,
+                2.9800000000000004,
+                -3.310557785467136
+              ],
+              [
+                -114.77060576701277,
+                3.0199999999999996,
+                -2.510557785467137
+              ]
+            ],
+            "yaw": [
+              -1.9891765383980273,
+              -1.829176538398028
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -106.89528785810032,
+          "y": 4,
+          "z": 8.061321964525078,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "luna-triad-c-small-room-vs-c-side-path",
+      "name": "C - Small room vs C - Side path",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -66.71889642445252,
+                1.98,
+                21.64988004613607
+              ],
+              [
+                -65.91889642445257,
+                2.0199999999999996,
+                22.449880046136066
+              ]
+            ],
+            "yaw": [
+              1.7674919352036895,
+              1.92749193520369
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -56.356043136464024,
+                  1.0120216558495057,
+                  29.64852044631394
+                ],
+                [
+                  -55.55604313646407,
+                  1.0520216558495057,
+                  30.448520446313893
+                ]
+              ],
+              "yaw": [
+                1.450414251230399,
+                1.6104142512303996
+              ]
+            },
+            {
+              "area": [
+                [
+                  -52.783737230188606,
+                  1.0099999713897705,
+                  21.046783856203444
+                ],
+                [
+                  -51.98373723018865,
+                  1.0499999713897705,
+                  21.8467838562034
+                ]
+              ],
+              "yaw": [
+                1.7674919352036895,
+                1.92749193520369
+              ]
+            }
+          ]
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -99.35697976008524,
+                1.9800001282506363,
+                22.93313979716204
+              ],
+              [
+                -98.55697976008523,
+                2.0200001282506372,
+                23.73313979716205
+              ]
+            ],
+            "yaw": [
+              -1.8091228084649185,
+              -1.6491228084649183
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -98.89468583619097,
+                  1.9800001400073786,
+                  32.79779012684618
+                ],
+                [
+                  -98.09468583619096,
+                  2.0200001400073804,
+                  33.59779012684619
+                ]
+              ],
+              "yaw": [
+                -1.4647381496458958,
+                -1.3047381496458956
+              ]
+            },
+            {
+              "area": [
+                [
+                  -92.20618785018486,
+                  4.00126169204712,
+                  35.559252035560526
+                ],
+                [
+                  -91.40618785018485,
+                  4.041261692047119,
+                  36.35925203556054
+                ]
+              ],
+              "yaw": [
+                -1.3413313307882204,
+                -1.1813313307882203
+              ]
+            }
+          ]
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
+    },
+    {
+      "id": "luna-triad-a-site-vs-a-lobby",
+      "name": "A - Site vs A - Lobby",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -68.23429687984122,
+                0.9800004141664869,
+                -68.916138529617
+              ],
+              [
+                -67.43429687984121,
+                1.020000414166486,
+                -68.11613852961699
+              ]
+            ],
+            "yaw": [
+              3.0043256646392895,
+              3.1643256646392888
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -69.51492502883495,
+                2.9800000000000004,
+                -43.58151095732411
+              ],
+              [
+                -68.71492502883494,
+                3.0199999999999996,
+                -42.7815109573241
+              ]
+            ],
+            "yaw": [
+              -0.29469719372278563,
+              -0.13469719372278566
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1
+    },
+    {
+      "id": "luna-triad-a-sewer-vs-a-site",
+      "name": "A - Sewer vs A - Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -81.43793740762939,
+                2.9491640002545143,
+                -53.242073747557455
+              ],
+              [
+                -80.63793740762938,
+                2.9891640002545135,
+                -52.442073747557444
+              ]
+            ],
+            "yaw": [
+              0.404583402637257,
+              0.564583402637257
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -97.91454728950397,
+                2.9800000000000004,
+                -69.48241637831612
+              ],
+              [
+                -97.11454728950396,
+                3.0199999999999996,
+                -68.6824163783161
+              ]
+            ],
+            "yaw": [
+              -2.3698502560259915,
+              -2.2098502560259914
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 3,
+      "timeLimit": 45,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -78.43727455011667,
+          "y": 3.98,
+          "z": -67.4288241701125,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-site-vs-a-site-17b210c7",
+      "name": "A Site vs A Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -88.82576241993972,
+                2.9800003959191734,
+                -50.09570336198098
+              ],
+              [
+                -87.92576241993969,
+                3.0200003959191726,
+                -49.195703361980975
+              ]
+            ],
+            "yaw": [
+              -0.5829688758565589,
+              -0.3829688758565586
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -80.36983542586559,
+                2.98000028992484,
+                -56.4029374386966
+              ],
+              [
+                -79.46983542586555,
+                3.0200002899248393,
+                -55.50293743869659
+              ]
+            ],
+            "yaw": [
+              1.579457542635485,
+              1.7794575426354862
+            ]
+          }
         }
       },
       "freezeSeconds": 1.5,
       "timeLimit": 15,
       "weight": 1,
-      "tags": [
-        "duel",
-        "attacker-spawn",
-        "mid"
-      ],
-      "reason": "attacker area at Attacker spawn callout (triad:attacker-spawn), 9.6 m from the dot; defender area at Mid - Doors callout (triad:mid-doors), player spawn in scenarios/haven-mid-to-garage-attack-pre-aim-easy.json; areas are 25.3 m apart; spawn points have no line of sight; walkable peek spots within 5 m see the enemy area (attacker 5 m, defender 4.9 m); attacker side has no drill source."
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -105.80821991729998,
+          "y": 4,
+          "z": -55.976472510337494,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-side-path-vs-a-site-e06bad02",
+      "name": "A Side path vs A Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -107.33705284294999,
+                2.9800001326736405,
+                -51.77108708189163
+              ],
+              [
+                -106.43705284295001,
+                3.0200001326736396,
+                -50.87108708189162
+              ]
+            ],
+            "yaw": [
+              -1.401817834908455,
+              -1.2018178349084547
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -81.92477327083338,
+                2.9800002157796257,
+                -53.98345070282576
+              ],
+              [
+                -81.0247732708334,
+                3.020000215779625,
+                -53.08345070282576
+              ]
+            ],
+            "yaw": [
+              1.3303204217771711,
+              1.5303204217771713
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "a-site-vs-a-side-path-a168b0ab",
+      "name": "A Site vs A Side path",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -93.92247981545567,
+                2.9800000000000004,
+                -69.91723760092279
+              ],
+              [
+                -93.0224798154557,
+                3.0199999999999996,
+                -69.01723760092281
+              ]
+            ],
+            "yaw": [
+              2.403506654320951,
+              2.603506654320951
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -101.38186925147502,
+                  2.98000027934832,
+                  -71.46905868764512
+                ],
+                [
+                  -100.48186925147505,
+                  3.02000027934832,
+                  -70.56905868764514
+                ]
+              ],
+              "yaw": [
+                2.8339584162263742,
+                3.0339584162263744
+              ]
+            }
+          ]
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -106.21092560553635,
+                2.9800000000000004,
+                -48.396539792387536
+              ],
+              [
+                -105.31092560553637,
+                3.0199999999999996,
+                -47.49653979238753
+              ]
+            ],
+            "yaw": [
+              -0.5274643130152258,
+              -0.3274643130152258
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "a-tower-vs-a-side-path-c934f4df",
+      "name": "A Tower vs A Side path",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -106.08358419838525,
+                2.98,
+                -57.246767589388696
+              ],
+              [
+                -105.18358419838525,
+                3.02,
+                -56.34676758938869
+              ]
+            ],
+            "yaw": [
+              -2.329362209218622,
+              -2.129362209218622
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -98.5704411764706,
+                2.98,
+                -50.05197808535179
+              ],
+              [
+                -97.67044117647059,
+                3.02,
+                -49.151978085351786
+              ]
+            ],
+            "yaw": [
+              0.5316906343389713,
+              0.7316906343389713
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "a-tower-vs-a-site-31132f31",
+      "name": "A Tower vs A Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -103.83195618798317,
+                8.98,
+                -71.3986255352586
+              ],
+              [
+                -102.93195618798316,
+                9.02,
+                -70.4986255352586
+              ]
+            ],
+            "yaw": [
+              -2.256202280544334,
+              -2.056202280544334
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -82.72307730847845,
+                2.980000177713523,
+                -53.46958643329153
+              ],
+              [
+                -81.82307730847842,
+                3.020000177713522,
+                -52.5695864332915
+              ]
+            ],
+            "yaw": [
+              0.9169004702449146,
+              1.1169004702449143
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -78.86550535932918,
+          "y": 7,
+          "z": -67.46764834022501,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-long-vs-a-tower-84f4a386",
+      "name": "A Long vs A Tower",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -72.27444059976935,
+                0.9800001835423904,
+                -63.48649653979238
+              ],
+              [
+                -71.37444059976934,
+                1.0200001835423904,
+                -62.58649653979237
+              ]
+            ],
+            "yaw": [
+              1.0611502181700563,
+              1.2611502181700565
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -105.89257208765862,
+                8.98,
+                -71.45001730103806
+              ],
+              [
+                -104.99257208765862,
+                9.02,
+                -70.55001730103805
+              ]
+            ],
+            "yaw": [
+              -1.9094056493030986,
+              -1.7094056493030985
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -88.08802213033336,
+          "y": 6,
+          "z": -58.19,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-tower-vs-a-long-3457a690",
+      "name": "A Tower vs A Long",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -101.11726931949245,
+                2.9800000000000004,
+                -69.47154267589394
+              ],
+              [
+                -100.21726931949242,
+                3.0199999999999996,
+                -68.57154267589397
+              ]
+            ],
+            "yaw": [
+              -1.8075520385258148,
+              -1.6075520385258146
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -72.4654527104958,
+                0.9800001725021881,
+                -72.46406574394456
+              ],
+              [
+                -71.56545271049582,
+                1.0200001725021872,
+                -71.56406574394458
+              ]
+            ],
+            "yaw": [
+              1.9778948311872124,
+              2.1778948311872126
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "a-sewer-vs-b-site-61e83f7f",
+      "name": "A Sewer vs B Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -92.13970011534043,
+                2.9800000000000004,
+                -33.56126585928493
+              ],
+              [
+                -91.2397001153404,
+                3.0199999999999996,
+                -32.661265859284924
+              ]
+            ],
+            "yaw": [
+              -3.004385854706128,
+              -2.804385854706128
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -85.45427623990774,
+                2.980000203776191,
+                -13.186640715109585
+              ],
+              [
+                -84.55427623990774,
+                3.02000020377619,
+                -12.286640715109579
+              ]
+            ],
+            "yaw": [
+              0.2690689673674725,
+              0.46906896736747256
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -79.7935094610181,
+          "y": 4,
+          "z": -18.26912263474548,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-garage-vs-a-sewer-c59df763",
+      "name": "C Garage vs A Sewer",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -80.16960784313731,
+                3.0772509962089125,
+                -10.830824682814317
+              ],
+              [
+                -79.26960784313728,
+                3.1172509962089117,
+                -9.930824682814283
+              ]
+            ],
+            "yaw": [
+              0.3236689218775123,
+              0.5236689218775123
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -92.71273644752029,
+                2.9800000000000004,
+                -33.30658304498273
+              ],
+              [
+                -91.81273644752025,
+                3.0199999999999996,
+                -32.406583044982725
+              ]
+            ],
+            "yaw": [
+              -2.703085196878212,
+              -2.503085196878212
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-garage-vs-mid-doors-d3c965f9",
+      "name": "C Garage vs Mid Doors",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -74.8212687427913,
+                0.98,
+                -3.699705882352952
+              ],
+              [
+                -73.92126874279127,
+                1.02,
+                -2.7997058823529533
+              ]
+            ],
+            "yaw": [
+              -2.1557173218197607,
+              -1.9557173218197605
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -61.054161355042915,
+                1.1065303906505188,
+                2.617929187056295
+              ],
+              [
+                -60.15416135504291,
+                1.1465303906505189,
+                3.5179291870563008
+              ]
+            ],
+            "yaw": [
+              0.9265158418489154,
+              1.1265158418489156
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-site-vs-c-lobby-c842675f",
+      "name": "C Site vs C Lobby",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -99.07980680507495,
+                1.9800001365710758,
+                32.84727797001154
+              ],
+              [
+                -98.17980680507497,
+                2.020000136571075,
+                33.74727797001152
+              ]
+            ],
+            "yaw": [
+              -1.5056476493802693,
+              -1.3056476493802691
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -54.63765570934259,
+                1.0099999713897707,
+                21.322880622837353
+              ],
+              [
+                -53.73765570934258,
+                1.0499999713897705,
+                22.22288062283736
+              ]
+            ],
+            "yaw": [
+              1.9533096218173727,
+              2.1533096218173737
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-site-vs-c-long-6213f810",
+      "name": "C Site vs C Long",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -97.29702710495964,
+                1.9800001819095074,
+                21.641234140715106
+              ],
+              [
+                -96.39702710495963,
+                2.0200001819095075,
+                22.541234140715112
+              ]
+            ],
+            "yaw": [
+              -2.039492229452945,
+              -1.839492229452945
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -54.89233852364478,
+                1.0545334263965758,
+                30.618803344867345
+              ],
+              [
+                -53.992338523644776,
+                1.0945334263965758,
+                31.51880334486735
+              ]
+            ],
+            "yaw": [
+              1.1164164076714598,
+              1.31641640767146
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-site-vs-c-site-63c63a3d",
+      "name": "C Site vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -101.753976355248,
+                1.980000068563427,
+                21.322880622837353
+              ],
+              [
+                -100.853976355248,
+                2.020000068563427,
+                22.22288062283736
+              ]
+            ],
+            "yaw": [
+              -2.2230998176631425,
+              -2.0230998176631423
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -85.07225201845448,
+                1.9799999999999998,
+                22.91464821222606
+              ],
+              [
+                -84.17225201845447,
+                2.0199999999999996,
+                23.814648212226057
+              ]
+            ],
+            "yaw": [
+              1.7134439918126354,
+              1.9134439918126356
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -74.65779321168054,
+          "y": 3,
+          "z": 26.457344821573304,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-site-vs-c-site-f17a8c15",
+      "name": "C Site vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -89.45907711121066,
+                1.9800003812388827,
+                32.50190109656746
+              ],
+              [
+                -88.55907711121063,
+                2.0200003812388845,
+                33.401901096567464
+              ]
+            ],
+            "yaw": [
+              0.35569549034330594,
+              0.5556954903433059
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -96.14249716401451,
+                1.9800002112707218,
+                21.996786082223746
+              ],
+              [
+                -95.24249716401454,
+                2.020000211270723,
+                22.896786082223723
+              ]
+            ],
+            "yaw": [
+              -2.5743408828670584,
+              -2.3743408828670582
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "mid-window-vs-c-garage-e0c3cd9c",
+      "name": "Mid Window vs C Garage",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -57.84716632598079,
+                2.980000116860462,
+                -14.714737600922758
+              ],
+              [
+                -56.94716632598078,
+                3.0200001168604613,
+                -13.81473760092276
+              ]
+            ],
+            "yaw": [
+              1.2490153577723015,
+              1.4490153577723017
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -78.38682814302207,
+                3.062760928289254,
+                -11.403861014994261
+              ],
+              [
+                -77.48682814302204,
+                3.102760928289253,
+                -10.503861014994227
+              ]
+            ],
+            "yaw": [
+              -1.296854406811152,
+              -1.0968544068111519
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -81.39097893340274,
+          "y": 4.04,
+          "z": -17.658529275006494,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-garden-vs-c-lobby-adb302b3",
+      "name": "A Garden vs C Lobby",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -47.506536908881245,
+                2.98,
+                -25.411415801614773
+              ],
+              [
+                -46.60653690888124,
+                3.02,
+                -24.511415801614774
+              ]
+            ],
+            "yaw": [
+              -3.0051187818187817,
+              -2.8051187818187815
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -45.405403690888164,
+                1.0099999713897705,
+                11.390250865051884
+              ],
+              [
+                -44.50540369088816,
+                1.0499999713897705,
+                12.29025086505189
+              ]
+            ],
+            "yaw": [
+              -0.18321928431469234,
+              0.016780715685307562
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "mid-courtyard-vs-b-site-c031bbcf",
+      "name": "Mid Courtyard vs B Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -62.947983113522355,
+                1.1659916830980466,
+                -26.947535366795258
+              ],
+              [
+                -62.04798311352232,
+                1.2059916830980457,
+                -26.047535366795252
+              ]
+            ],
+            "yaw": [
+              1.948639259287336,
+              2.1486392592873362
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -98.38435841276424,
+                2.980000028713696,
+                -14.95964388272199
+              ],
+              [
+                -97.48435841276427,
+                3.020000028713695,
+                -14.059643882721991
+              ]
+            ],
+            "yaw": [
+              -1.312666682077548,
+              -1.112666682077548
+            ]
+          },
+          "alts": [
+            {
+              "area": [
+                [
+                  -97.6645163040051,
+                  2.9800001453071396,
+                  -8.8856291791733
+                ],
+                [
+                  -96.76451630400513,
+                  3.0200001453071406,
+                  -7.985629179173323
+                ]
+              ],
+              "yaw": [
+                -1.312666682077548,
+                -1.112666682077548
+              ]
+            }
+          ]
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-side-path-vs-b-site-6e274e69",
+      "name": "C Side path vs B Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -97.74272202998834,
+                2.9800000000000004,
+                -6.4375461361015045
+              ],
+              [
+                -96.84272202998837,
+                3.0199999999999996,
+                -5.537546136101506
+              ]
+            ],
+            "yaw": [
+              -0.7399525268387752,
+              -0.5399525268387753
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -87.30072664359864,
+                2.9800002319862906,
+                -18.28029700115342
+              ],
+              [
+                -86.40072664359863,
+                3.0200002319862906,
+                -17.380297001153416
+              ]
+            ],
+            "yaw": [
+              2.230536575680184,
+              2.430536575680184
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-site-vs-c-garage-a9c3a643",
+      "name": "C Site vs C Garage",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -89.78388408304494,
+                1.9799999999999998,
+                20.940856401384043
+              ],
+              [
+                -88.8838840830449,
+                2.0199999999999996,
+                21.84085640138405
+              ]
+            ],
+            "yaw": [
+              -0.5362912511933231,
+              -0.33629125119332304
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -78.45049884659748,
+                0.98,
+                -1.2802191464821366
+              ],
+              [
+                -77.55049884659745,
+                1.02,
+                -0.3802191464821367
+              ]
+            ],
+            "yaw": [
+              2.6053014023964702,
+              2.8053014023964704
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.18577021279499,
+          "y": 2.5,
+          "z": 28.058577021279504,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-window-vs-c-small-room-d036fc3c",
+      "name": "C Window vs C Small room",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -93.2273310290467,
+                1.9800002854072312,
+                14.652599530076651
+              ],
+              [
+                -92.32733102904672,
+                2.02000028540723,
+                15.552599530076629
+              ]
+            ],
+            "yaw": [
+              -2.131297813425877,
+              -1.9312978134258767
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -74.03250912189725,
+                1.5419148992673097,
+                24.793660767057286
+              ],
+              [
+                -73.13250912189721,
+                1.5819148992673098,
+                25.693660767057292
+              ]
+            ],
+            "yaw": [
+              1.1833517193193974,
+              1.3833517193193976
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.07900558175443,
+          "y": 2.84,
+          "z": 27.989751395438613,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-site-vs-c-garage-c40ebcc9",
+      "name": "C Site vs C Garage",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -91.1992050011785,
+                4.00126169204712,
+                36.0241432316062
+              ],
+              [
+                -90.65920500117848,
+                4.041261692047119,
+                36.564143231606224
+              ]
+            ],
+            "yaw": [
+              -0.46960002974397763,
+              -0.26960002974397757
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -78.38682814302193,
+                0.98,
+                1.202938292964231
+              ],
+              [
+                -77.48682814302192,
+                1.02,
+                2.102938292964231
+              ]
+            ],
+            "yaw": [
+              2.580525165490332,
+              2.780525165490332
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "b-site-vs-c-window-6172ec6f",
+      "name": "B Site vs C Window",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -95.31454251058474,
+                2.980000085013784,
+                -26.230357249946604
+              ],
+              [
+                -94.41454251058474,
+                3.020000085013783,
+                -25.330357249946598
+              ]
+            ],
+            "yaw": [
+              2.826854982272522,
+              3.026854982272522
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -93.03964602331192,
+                2.9800000000000004,
+                3.5430357445246465
+              ],
+              [
+                -92.13964602331194,
+                3.0199999999999996,
+                4.443035744524623
+              ]
+            ],
+            "yaw": [
+              0.10836092898848443,
+              0.30836092898848444
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-long-vs-c-site-e462097c",
+      "name": "C Long vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -58.10518810938767,
+                1.0714715457773718,
+                31.0253183715409
+              ],
+              [
+                -57.20518810938766,
+                1.1114715457773718,
+                31.925318371540907
+              ]
+            ],
+            "yaw": [
+              1.0659045405098138,
+              1.265904540509814
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -82.68818137244934,
+                1.9799999999999998,
+                20.48974983022878
+              ],
+              [
+                -81.78818137244933,
+                2.0199999999999996,
+                21.38974983022878
+              ]
+            ],
+            "yaw": [
+              -2.075688113079979,
+              -1.8756881130799792
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.11084985256595,
+          "y": 2.55,
+          "z": 27.82457507371703,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-lobby-vs-c-site-124be25a",
+      "name": "C Lobby vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -56.24986786311883,
+                1.0099999713897705,
+                21.88124001493037
+              ],
+              [
+                -55.349867863118824,
+                1.0499999713897705,
+                22.781240014930376
+              ]
+            ],
+            "yaw": [
+              1.8289808306613249,
+              2.028980830661325
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -97.40731301822868,
+                1.9800001791047914,
+                34.82001413639095
+              ],
+              [
+                -96.5073130182287,
+                2.020000179104792,
+                35.72001413639096
+              ]
+            ],
+            "yaw": [
+              -1.3126118229284685,
+              -1.1126118229284683
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-site-vs-c-site-7f654f5d",
+      "name": "C Site vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -95.34411590949728,
+                1.9800002315746075,
+                29.50130531210582
+              ],
+              [
+                -94.44411590949727,
+                2.0200002315746075,
+                30.401305312105826
+              ]
+            ],
+            "yaw": [
+              -0.37403399322641717,
+              -0.1740339932264172
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -91.30216823012596,
+                1.980000334366653,
+                14.658743341955365
+              ],
+              [
+                -90.40216823012592,
+                2.020000334366652,
+                15.558743341955399
+              ]
+            ],
+            "yaw": [
+              2.767558660363376,
+              2.9675586603633763
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -74.40112782091724,
+          "y": 3,
+          "z": 26.45885623157071,
+          "delay": 0
+        },
+        {
+          "agent": "clove",
+          "x": -83.14114376842927,
+          "y": 3,
+          "z": 10.130587831726636,
+          "delay": 0
+        },
+        {
+          "agent": "clove",
+          "x": -106.61285942107314,
+          "y": 3,
+          "z": 13.314575073717043,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-site-vs-c-side-path-fd1a621f",
+      "name": "C Site vs C Side path",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -103.2292269561397,
+                1.980000031045864,
+                33.07942292990996
+              ],
+              [
+                -102.32922695613969,
+                2.020000031045864,
+                33.979422929909965
+              ]
+            ],
+            "yaw": [
+              -0.11144114835614723,
+              0.08855885164385278
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -102.30156683300521,
+                2.9800000000000004,
+                2.532900303841398
+              ],
+              [
+                -101.40156683300523,
+                3.0199999999999996,
+                3.4329003038414
+              ]
+            ],
+            "yaw": [
+              3.030151505233646,
+              3.2301515052336462
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.20629072636092,
+          "y": 3.5,
+          "z": 28.026568694712218,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-side-path-vs-c-site-ad7dfd02",
+      "name": "C Side path vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -111.18059944014887,
+                2.98,
+                -0.05129575346157911
+              ],
+              [
+                -110.28059944014886,
+                3.02,
+                0.8487042465384209
+              ]
+            ],
+            "yaw": [
+              -2.962439266846734,
+              -2.7624392668467337
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -102.56661258247225,
+                1.9800000478970192,
+                30.627749747340445
+              ],
+              [
+                -101.66661258247221,
+                2.0200000478970184,
+                31.52774974734048
+              ]
+            ],
+            "yaw": [
+              0.1791533867430595,
+              0.37915338674305954
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.05108884291852,
+          "y": 3.5,
+          "z": 27.992838269051045,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-site-vs-a-site-88a0580c",
+      "name": "A Site vs A Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -97.46448190523307,
+                2.98,
+                -61.07807956823197
+              ],
+              [
+                -96.56448190523307,
+                3.02,
+                -60.178079568231965
+              ]
+            ],
+            "yaw": [
+              -1.9459855759240685,
+              -1.7459855759240683
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -80.6486232167213,
+                2.9800002766312024,
+                -62.54574457229078
+              ],
+              [
+                -79.74862321672127,
+                3.0200002766312015,
+                -61.645744572290745
+              ]
+            ],
+            "yaw": [
+              1.9293678372624052,
+              2.1293678372624045
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -106.25401180433748,
+          "y": 4,
+          "z": -55.68657841253629,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-lobby-vs-a-long-bf83e644",
+      "name": "A Lobby vs A Long",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -58.53892667202092,
+                2.980000303756925,
+                -47.754903939499826
+              ],
+              [
+                -57.638926672020915,
+                3.020000303756925,
+                -46.85490393949982
+              ]
+            ],
+            "yaw": [
+              0.7314648398671282,
+              0.9314648398671281
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -75.1824036315108,
+                0.9800000154666539,
+                -67.77048474227297
+              ],
+              [
+                -74.28240363151082,
+                1.020000015466653,
+                -66.87048474227299
+              ]
+            ],
+            "yaw": [
+              -2.4101278137226654,
+              -2.210127813722665
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "a-garden-vs-a-lobby-fd9a9e9a",
+      "name": "A Garden vs A Lobby",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -47.50335813070879,
+                2.9800000000000004,
+                -27.351007948559733
+              ],
+              [
+                -46.603358130708784,
+                3.0199999999999996,
+                -26.451007948559727
+              ]
+            ],
+            "yaw": [
+              0.7928958374231034,
+              0.9928958374231032
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -64.46628609659507,
+                2.9800000000000004,
+                -44.57898166391294
+              ],
+              [
+                -63.56628609659505,
+                3.0199999999999996,
+                -43.678981663912936
+              ]
+            ],
+            "yaw": [
+              -2.6748634360662886,
+              -2.4748634360662884
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-side-path-vs-c-site-55d927d5",
+      "name": "C Side path vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -107.33743607287778,
+                2.9800000000000004,
+                5.3821421106113405
+              ],
+              [
+                -106.43743607287774,
+                3.0199999999999996,
+                6.282142110611339
+              ]
+            ],
+            "yaw": [
+              -2.7918330405199594,
+              -2.591833040519959
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -91.10338391802574,
+                1.980000339421999,
+                26.519540630602393
+              ],
+              [
+                -90.20338391802574,
+                2.020000339421999,
+                27.4195406306024
+              ]
+            ],
+            "yaw": [
+              0.6853981633974431,
+              0.885398163397443
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "a-site-vs-a-side-path-52044bfc",
+      "name": "A Site vs A Side path",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -89.11554079702341,
+                2.9800000000000004,
+                -62.40330831556679
+              ],
+              [
+                -88.21554079702344,
+                3.0199999999999996,
+                -61.503308315566784
+              ]
+            ],
+            "yaw": [
+              2.019679953831908,
+              2.2196799538319083
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -105.81342301344272,
+                2.98,
+                -52.00026264898816
+              ],
+              [
+                -104.91342301344271,
+                3.02,
+                -51.100262648988156
+              ]
+            ],
+            "yaw": [
+              -1.1219126997578852,
+              -0.9219126997578851
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -83.48522973134402,
+          "y": 4,
+          "z": -58.29,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "a-sewer-vs-a-garden-d3327ad7",
+      "name": "A Sewer vs A Garden",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -83.94714868241749,
+                -0.019999852773452297,
+                -39.34432811194023
+              ],
+              [
+                -83.04714868241749,
+                0.02000014722654774,
+                -38.44432811194022
+              ]
+            ],
+            "yaw": [
+              -1.8732254011811673,
+              -1.6732254011811671
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -53.13558030688197,
+                2.9800000000000004,
+                -32.71818437526591
+              ],
+              [
+                -52.235580306881964,
+                3.0199999999999996,
+                -31.818184375265908
+              ]
+            ],
+            "yaw": [
+              1.2683672524086258,
+              1.468367252408626
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "b-site-vs-b-site-5626f6ca",
+      "name": "B Site vs B Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -81.56173693721473,
+                3.0637008488838022,
+                -22.44766158342074
+              ],
+              [
+                -80.66173693721473,
+                3.1037008488838023,
+                -21.547661583420734
+              ]
+            ],
+            "yaw": [
+              2.0251038229964466,
+              2.225103822996447
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -96.8681289689324,
+                2.98,
+                -12.972276039976487
+              ],
+              [
+                -95.96812896893239,
+                3.02,
+                -12.072276039976488
+              ]
+            ],
+            "yaw": [
+              -1.1164888305933465,
+              -0.9164888305933464
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "mid-doors-vs-mid-window-ea3c8ba5",
+      "name": "Mid Doors vs Mid Window",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -66.91795927916466,
+                1.1093712538873917,
+                2.665423178574841
+              ],
+              [
+                -66.01795927916463,
+                1.1493712538873917,
+                3.565423178574875
+              ]
+            ],
+            "yaw": [
+              -1.1802810686667609,
+              -0.9802810686667611
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -47.76840388017578,
+                0.98,
+                -6.677439490135883
+              ],
+              [
+                -46.86840388017578,
+                1.02,
+                -5.7774394901358805
+              ]
+            ],
+            "yaw": [
+              1.8084185641833277,
+              2.0084185641833283
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1
+    },
+    {
+      "id": "c-site-vs-c-site-85ef7df1",
+      "name": "C Site vs C Site",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -88.05535779915557,
+                1.9799999999999995,
+                19.959658331294815
+              ],
+              [
+                -87.15535779915557,
+                2.0199999999999996,
+                20.859658331294813
+              ]
+            ],
+            "yaw": [
+              0.915800599456311,
+              1.1158005994563112
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -100.3137237120031,
+                1.9800001051909462,
+                20.025919768661595
+              ],
+              [
+                -99.41372371200312,
+                2.0200001051909453,
+                20.925919768661572
+              ]
+            ],
+            "yaw": [
+              -1.1943289073211938,
+              -0.9943289073211936
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.05130056459396,
+          "y": 3,
+          "z": 28.15130056459397,
+          "delay": 0
+        },
+        {
+          "agent": "clove",
+          "x": -106.3082117236833,
+          "y": 3,
+          "z": 13.414226834930394,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-site-vs-c-garage-d35dc43e",
+      "name": "C Site vs C Garage",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -78.18240363151081,
+                1.98,
+                26.917109254802863
+              ],
+              [
+                -77.28240363151083,
+                2.02,
+                27.81710925480287
+              ]
+            ],
+            "yaw": [
+              0.20345991143982267,
+              0.4034599114398226
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -86.398821864987,
+                0.98,
+                1.8702859301739774
+              ],
+              [
+                -85.49882186498697,
+                1.02,
+                2.7702859301739777
+              ]
+            ],
+            "yaw": [
+              -2.9326619096660522,
+              -2.732661909666052
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.33016257057425,
+          "y": 2.5,
+          "z": 27.910812852871214,
+          "delay": 0
+        }
+      ]
+    },
+    {
+      "id": "c-site-vs-c-small-room-a0993d78",
+      "name": "C Site vs C Small room",
+      "sides": {
+        "attacker": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -93.75384141269548,
+                1.9800002720173793,
+                15.12257340352258
+              ],
+              [
+                -92.85384141269547,
+                2.0200002720173793,
+                16.022573403522586
+              ]
+            ],
+            "yaw": [
+              -2.289611093532581,
+              -2.089611093532581
+            ]
+          }
+        },
+        "defender": {
+          "loadout": "rifle-heavy",
+          "spawn": {
+            "area": [
+              [
+                -74.53802457633994,
+                1.6056048641387919,
+                26.18823344376867
+              ],
+              [
+                -73.63802457633996,
+                1.6456048641387915,
+                27.088233443768647
+              ]
+            ],
+            "yaw": [
+              0.7450288765286213,
+              0.9450288765286212
+            ]
+          }
+        }
+      },
+      "freezeSeconds": 1.5,
+      "timeLimit": 15,
+      "weight": 1,
+      "smokes": [
+        {
+          "agent": "clove",
+          "x": -93.12918714712879,
+          "y": 2.81,
+          "z": 27.830650282296972,
+          "delay": 0
+        }
+      ]
     }
   ]
 }

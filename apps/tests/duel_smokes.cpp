@@ -159,6 +159,26 @@ TEST_CASE("A formed smoke occludes the visibility ray and the sight check")
                                   net::active_smokes(inside, table, 1000 + expand)));
 }
 
+TEST_CASE("The pulled Haven draft carries dashboard spawns and smokes")
+{
+    const auto setups = net::load_duel_setups(
+        std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels", "triad", true);
+    REQUIRE(setups.size() >= 40);
+    std::size_t withSmokes = 0;
+    for (const auto& setup : setups) {
+        if (!setup.smokes.empty()) ++withSmokes;
+    }
+    CHECK(withSmokes >= 20);
+    const auto& scene = *std::ranges::find_if(setups, [](const auto& setup) {
+        return setup.id == "luna-triad-c-garage-vs-c-side-path";
+    });
+    REQUIRE(scene.smokes.size() == 1);
+    CHECK(scene.smokes[0].agent == *net::smoke_agent_index("clove"));
+    CHECK(scene.smokes[0].position.x == doctest::Approx(-106.89528785810032).epsilon(1e-6));
+    CHECK(scene.smokes[0].position.y == doctest::Approx(4.0));
+    CHECK(scene.smokes[0].position.z == doctest::Approx(8.061321964525078).epsilon(1e-6));
+}
+
 TEST_CASE("The duel room arms scene smokes at round start and snapshots carry them")
 {
     Floor floor;
