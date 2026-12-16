@@ -1217,10 +1217,8 @@
     margin-top: 8px;
     font-size: 13px;
 }
-.account-panel.hidden, .account-panel-body.hidden {
-    display: none;
-}
-.account-modal.hidden {
+.account-modal.hidden, .account-panel.hidden, .dh-signin.hidden,
+.account-panel-body.hidden {
     display: none;
 }
 .account-modal {
@@ -1268,4 +1266,30 @@
     height: 38px;
     line-height: 36px;
     padding: 0 16px;
+}
+.dh-signin {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-width: 1px;
+    font-size: 13px;
+}
+.dh-signin span {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.dh-signin button {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 10px;
+    font-size: 13px;
+}
+#duels button[disabled],
+#duels button[disabled]:hover {
+    opacity: 0.45;
+    cursor: default;
 }
