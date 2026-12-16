@@ -19,6 +19,8 @@ struct ImportFile {
 
 struct Inputs {
     std::optional<assets::SourceFile> glb;
+    // Optional supplemental GLB (missing DM_Low Vista, Skybox, and in-map props).
+    std::optional<assets::SourceFile> extra_glb;
     std::vector<ImportFile> files;
     std::vector<assets::PackedBlob> generated;
     std::vector<assets::SourceFile> dependencies;
@@ -27,6 +29,9 @@ struct Inputs {
     // Source-size map textures extracted from the game by tools/map/import-map-textures.py.
     std::optional<assets::SourceFile> map_hires;
     std::vector<ImportFile> map_hires_textures;
+    // Optional DM_Low projected DecalComponent definitions clipped onto static map geometry.
+    std::optional<assets::SourceFile> map_decals;
+    std::vector<ImportFile> map_decal_textures;
     // Upstream object-level bake (gzipped). build() folds its object to baked batch lists
     // into <map>.pvs.json so the renderer can map its own batches onto the baked bits.
     std::optional<assets::SourceFile> pvs_objects;

@@ -79,7 +79,9 @@ struct Lighting {
                                                         const json& metadata, int atlas,
                                                         bool srgb);
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
-                                      const json& pvs, bool remove_details = true);
+                                      const json& pvs, bool remove_details = true,
+                                      const json& detail_manifest = {},
+                                      const json& instance_vcolors = {});
 [[nodiscard]] Lighting read_lighting(const json& metadata);
 [[nodiscard]] float srgb_to_linear(float value);
 
