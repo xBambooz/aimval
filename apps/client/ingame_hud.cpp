@@ -900,7 +900,7 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const float backing_r = 238.f * mm_scale;
     const float map_r = 234.f * mm_scale;
     const float cx_px = 18.f * scale + backing_r;
-    const float cy_px = 10.f * scale + backing_r;
+    const float cy_px = minimap_top() * scale + backing_r;
     const bool fixed_layout = !data.minimap_centered;
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
@@ -1300,7 +1300,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         const float hud_scale = mm_scale * minimap_canvas_scale;
         const float radius_px = 238.f * mm_scale;
         const float mm_cx = 18.f * scale + radius_px;
-        const float mm_cy = 10.f * scale + radius_px;
+        const float mm_cy = minimap_top() * scale + radius_px;
         dl->AddCircle({mm_cx, mm_cy}, 235.f * mm_scale, IM_COL32(255, 255, 255, 97), 96, scale);
         const auto highlight_rgb = [&]() -> std::array<int, 3> {
             if (data.enemy_highlight == 1) return {196, 112, 255};
@@ -1343,17 +1343,16 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             }
             if (!callout.site.front()) continue;
             const auto point = project(callout.x, callout.z, false);
-            if (std::hypot(point.x, point.y) >= radius_px - 16.f * mm_scale) continue;
+            if (std::hypot(point.x, point.y) >= radius_px - 18.f * mm_scale) continue;
             const ImVec2 at(mm_cx + point.x, mm_cy + point.y);
-            dl->AddCircleFilled(at, 12.f * mm_scale, IM_COL32(12, 16, 22, 210), 24);
-            draw_centered_text(dl, f_med, 16.f * mm_scale, at,
-                               IM_COL32(246, 250, 252, 250), callout.site.data());
+            draw_centered_text(dl, f_med, 26.f * mm_scale, at,
+                               IM_COL32(77, 79, 75, 255), callout.site.data());
         }
         if (current_callout) {
-            const ImVec2 at(mm_cx, mm_cy + radius_px + 15.f * mm_scale);
-            draw_centered_text(dl, f_med, 15.f * mm_scale, {at.x + scale, at.y + scale},
+            const ImVec2 at(mm_cx, mm_cy - radius_px - 9.f * scale);
+            draw_centered_text(dl, f_med, 20.f * mm_scale, {at.x + scale, at.y + scale},
                                IM_COL32(12, 16, 22, 235), current_callout->name.c_str());
-            draw_centered_text(dl, f_med, 15.f * mm_scale, at,
+            draw_centered_text(dl, f_med, 20.f * mm_scale, at,
                                IM_COL32(246, 250, 252, 250), current_callout->name.c_str());
         }
         // Self portrait at the local player position.

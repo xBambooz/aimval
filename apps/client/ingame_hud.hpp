@@ -308,6 +308,7 @@ private:
         std::array<char, 2> site{};
     };
     std::vector<MinimapCallout> minimap_callouts_;
+    float minimap_top() const { return minimap_callouts_.empty() ? 10.f : 39.f; }
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> map_srv_;
     double scale_u_{1.0}, offset_u_{0.0}, scale_v_{1.0}, offset_v_{0.0};
     bool has_map_{};
