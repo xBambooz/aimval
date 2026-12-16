@@ -10,12 +10,27 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+#include <nlohmann/json_fwd.hpp>
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11RenderTargetView;
 
 namespace av {
+
+namespace vm {
+struct MaterialTrack {
+    struct Key {
+        float time{}, value{}, arrive{}, leave{};
+        enum Mode { linear, constant, cubic } mode{linear};
+    };
+    float duration{};
+    std::vector<Key> keys;
+    std::optional<float> sample(float seconds) const;
+};
+MaterialTrack material_track(const nlohmann::json& data);
+}
 
 struct ViewmodelInput {
     unsigned anisotropy{1};
