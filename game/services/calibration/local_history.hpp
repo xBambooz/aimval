@@ -143,10 +143,18 @@ class LocalHistory final : public HistoryStore {
     }
 public:
     explicit LocalHistory(fs::path root):root_(std::move(root)){}
-    // Controller attests finished restoration (manual confirmation or verified
-    // native separately) and explicit local history consent. Cleared per save.
-    void authorize(const Consent& c,bool restored,unsigned scoring,Mode mode,Vendor source) {
-        consent_=c.local_history; restored_=restored; scoring_version_=scoring; mode_=mode; source_=source;
+    // Attest finished restoration from a verified workflow or controller view
+    // plus explicit local history consent. Cleared per save.
+    void authorize(const Consent& c,const ManualWorkflow& workflow,unsigned scoring,Vendor source) {
+        consent_=c.local_history;
+        restored_=workflow.can_reveal() && !workflow.restore_pending();
+        scoring_version_=scoring; mode_=workflow.mode(); source_=source;
+    }
+    void authorize(const Consent& c,const SessionView& view,unsigned scoring,Vendor source) {
+        consent_=c.local_history;
+        restored_=view.restore==Status::ok &&
+            (view.state==SessionState::results || view.state==SessionState::extend_offer);
+        scoring_version_=scoring; mode_=view.mode; source_=source;
     }
     Status save_session(std::span<const TrialResult> trials) {
         const bool allowed=consent_&&restored_&&scoring_version_;

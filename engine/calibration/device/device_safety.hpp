@@ -134,7 +134,7 @@ inline std::optional<RecoveryRecord> decode(const std::string& data) {
           std::quoted(s.local_recovery_token) >> std::quoted(s.local_integrity_hash)) ||
         version != "AVCAL1" || !get(i,s.original_slot) || !(i >> s.complete) ||
         !r.session || !d.session_device_id || d.capabilities.firmware.empty() ||
-        d.capabilities.transport.empty() || !s.complete || !s.original_slot ||
+        d.capabilities.transport.empty() || !s.complete ||
         s.local_recovery_token.empty() || s.local_integrity_hash.empty()) return {};
     for (auto& k : s.original_keys) {
         if (!get(i,k.ap_um) || !get(i,k.rt_enabled) || !get(i,k.rt_press_um) ||

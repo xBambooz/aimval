@@ -38,6 +38,8 @@ int main(){
     CHECK(!flow.confirm_restore(candidates,true));
     CHECK(flow.state()==ManualState::recovery_required);
     CHECK(flow.confirm_restore(originals,true) && flow.can_reveal());
+    flow.cancel();
+    CHECK(flow.state()==ManualState::restored && flow.can_reveal());
     ManualWorkflow abort(d,c);
     CHECK(abort.begin(originals,true,true,true)&&abort.request(candidate));
     CHECK(abort.confirm(candidates,true,true,true)&&abort.adaptation_done());
@@ -66,9 +68,13 @@ int main(){
     t.metrics.valid_movements=24; t.metrics.rejected_movements=2;
     CHECK(history.append(t)==Status::denied);
     Consent consent; consent.local_history=true;
-    history.authorize(consent,false,1,Mode::manual,Vendor::wooting);
+    ManualWorkflow unrestored(d,c);
+    CHECK(unrestored.begin(originals,true,true,true)&&unrestored.request(candidate));
+    history.authorize(consent,unrestored,1,Vendor::wooting);
     CHECK(history.append(t)==Status::denied);
-    history.authorize(consent,true,1,Mode::manual,Vendor::wooting);
+    history.authorize(consent,abort,1,Vendor::wooting);
+    CHECK(history.append(t)==Status::denied);
+    history.authorize(consent,flow,1,Vendor::wooting);
     auto second=t; second.plan.phase=Phase::finalist; second.plan.requested=candidate;
     std::array trials{t,second};
     CHECK(history.save_session(trials)==Status::ok);
@@ -91,7 +97,11 @@ int main(){
     CHECK(history.export_local((root/"report.txt").string())==Status::ok);
     CHECK(history.export_local((root/"report.txt").string())==Status::unavailable);
     CHECK(history.erase(s.local_id)==Status::ok && history.query().sessions.empty());
-    history.authorize(consent,true,1,Mode::manual,Vendor::generic);
+    SessionView view; view.mode=Mode::manual; view.state=SessionState::restore; view.restore=Status::restore_required;
+    history.authorize(consent,view,1,Vendor::generic);
+    CHECK(history.append(t)==Status::denied);
+    view.state=SessionState::results; view.restore=Status::ok;
+    history.authorize(consent,view,1,Vendor::generic);
     CHECK(history.append(t)==Status::ok);
     CHECK(history.erase_all()==Status::ok&&history.recent(100).empty());
 
