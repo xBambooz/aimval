@@ -2818,6 +2818,16 @@ TEST_CASE("viewmodel indoor lighting uses the map probe instead of collapsing to
     CHECK(warm[0] > warm[1]);
     CHECK(warm[1] > warm[2]);
 
+    // Bright outdoor probes are capped to the sky ambient reference so white skins keep shading.
+    input.map_lighting.ambient_irradiance = {1.25f, 1.25f, 1.25f};
+    const auto cap = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+    input.map_lighting.ambient_irradiance = {8.f, 8.f, 8.f};
+    const auto bright = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+    for (int c = 0; c < 3; ++c) {
+        CHECK(bright[c] == cap[c]);
+        CHECK(bright[c] < 245);
+    }
+
     // A metal surface inside the room also stays visible instead of reflecting a dark sky.
     const nlohmann::json metal_materials = nlohmann::json::array({
         {{"name", "metal"}, {"baseColorFactor", {1, 1, 1, 1}},
