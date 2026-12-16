@@ -1,5 +1,5 @@
 {
-  "note": "Rank benchmarks: Tracker.gg Oct 28–Nov 11 2026 ranked landed-shot median (division 2, Radiant single tier); Offangle replay Vandal bullet shares (division 2, Radiant single tier). Aim intent, error, crouch and deadzone odds are authored starting values, not measured player rates. Actual landed HS% must be calibrated in native duel tests. See docs/duel-bot-calibration.md. Human duel calibration is distinct from ranked headshotBenchmark; sight-to-shot quantiles drive opening reaction timing for the nine standard ranks. Hit and landed-head targets are outcome references, not hit guarantees; NRG profiles retain prior settings.",
+  "note": "Rank benchmarks: Tracker.gg Oct 28 to Nov 11 2026 ranked landed-shot median (division 2, Radiant single tier); Offangle replay Vandal bullet shares (division 2, Radiant single tier). Aim intent, error, crouch and deadzone odds are authored starting values, not measured player rates. Actual landed HS% must be calibrated in native duel tests. See docs/duel-bot-calibration.md. Human duel calibration is distinct from ranked headshotBenchmark; sight-to-shot quantiles drive opening reaction timing for the nine standard ranks. Hit and landed-head targets are outcome references, not hit guarantees; NRG profiles retain prior settings.",
   "ranks": {
     "iron": {
       "name": "Iron",
