@@ -118,7 +118,7 @@ struct Frame {
     std::optional<CombatReport> combat_report;
     std::optional<double> death_age;
     float fade{};
-    std::optional<float> damage_angle;
+    std::optional<DamageIndicator> damage_indicator;
     IngameHudData ingame_hud;
     double drill_seconds{};
     // Render time on the session clock, for agent animation (drill_seconds steps per tick).
@@ -193,7 +193,7 @@ nlohmann::json run(Options options, const Settings& settings,
         : options.smoke && options.play_test ? SIZE{2560, 1440} : SIZE{};
     av::D3D11Renderer renderer(window.handle(), options.stretched, fixed_size);
     auto& latency = latency_owner.emplace(renderer.device());
-    Overlay overlay(renderer, settings.trace_frames);
+    Overlay overlay(renderer, av::executable_folder(), settings.trace_frames);
     const bool solo = !options.online.solo.map.empty();
     const bool duel_smoke = !options.online.smoke_role.empty();
     const bool duel_smoke_host = options.online.smoke_role == L"host";
@@ -814,7 +814,7 @@ nlohmann::json run(Options options, const Settings& settings,
         // S42 performance counter: player choice, shown only while a round runs.
         const int frame_meter = menus ? menus->settings().performance_counter : 1;
         overlay.draw(renderer, latency, results.last_frame_ms, frame.dx, frame.dy,
-                     frame.network_stats, frame.damage_angle, frame_meter,
+                     frame.network_stats, frame.damage_indicator, frame_meter,
                      frame.ingame_hud.active, pass_profiler ? &live_pass_timings : nullptr);
             if (match_overlay_visible) {
                 menus->draw_match_overlay(renderer, settings.fov_16_9, latency.available());
@@ -3398,7 +3398,7 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.kill_skin = active_skin;
             frame.hud = p.crosshair;
             armor_points = presentation->hud.armor.value_or(0);
-            frame.damage_angle = p.damage_angle;
+            frame.damage_indicator = p.damage_indicator;
             frame.ingame_hud = std::move(presentation->hud);
             if (menus && online && online->client().latest().duel) {
                 const int own = options.online.kayo_color ? *options.online.kayo_color
@@ -3783,7 +3783,7 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             frame.hud.scope = 0;
             frame.viewmodel.reset();
-            frame.damage_angle.reset();
+            frame.damage_indicator.reset();
             frame.ingame_hud.dead = true;
             frame.combat_report = std::move(presentation->combat_report);
             if (menus && online && online->client().latest().duel && frame.combat_report) {
