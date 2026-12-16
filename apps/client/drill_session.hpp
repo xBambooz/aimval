@@ -1,6 +1,7 @@
 #pragma once
 
 #include "client.hpp"
+#include "damage_indicator.hpp"
 #include "drill_audio.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/combat_loadout.hpp"
@@ -245,7 +246,8 @@ public:
                      std::optional<av::sim::Vec3> direction, bool human, double seconds,
                      std::uint32_t actor = 0);
     void damage_from(av::sim::Vec3 origin, double seconds);
-    [[nodiscard]] std::optional<float> damage_angle(const av::MapCamera&, double seconds) const;
+    [[nodiscard]] std::optional<DamageIndicator> damage_indicator(const av::MapCamera&,
+                                                                   double seconds) const;
     [[nodiscard]] std::span<const DrillTracer> tracers() const { return tracers_; }
     [[nodiscard]] std::span<const DrillDecal> decals() const { return decals_; }
     [[nodiscard]] std::span<const DrillHitBurst> bursts() const { return bursts_; }
@@ -299,7 +301,7 @@ struct SessionPresentation {
     const DrillShotEffects* effects{};
     std::span<const DrillKillEvent> kills;
     std::optional<Result> result;
-    std::optional<float> damage_angle;
+    std::optional<DamageIndicator> damage_indicator;
     std::optional<CombatReport> combat_report;
     std::optional<double> death_age;
     double fade{};
