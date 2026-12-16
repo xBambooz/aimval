@@ -1124,6 +1124,59 @@ TEST_CASE("D8 last scene plays the death presentation before the summary")
     CHECK(f.state().result.reason == net::DuelEnd::elimination);
 }
 
+TEST_CASE("Duel rounds draw spawns from the primary area and the extra areas")
+{
+    Scenes f;
+    auto scene = Scenes::scene("variety");
+    scene.limit = 4;
+    const sim::Vec3 far(12, 0, 5);
+    scene.sides[0].alts.push_back({far, far, 0, 0, far});
+    REQUIRE(f.publish(1, {scene}));
+    f.start();
+    bool sawPrimary = false, sawExtra = false;
+    std::set<std::uint16_t> rounds;
+    for (net::Tick tick = 1; tick < 200000 && !(sawPrimary && sawExtra); ++tick) {
+        f.at(tick);
+        if (!rounds.insert(f.state().round).second) continue;
+        for (const auto& player : f.players) {
+            if (player.movement.position.z <= 0) continue;
+            (player.movement.position.x > 6 ? sawExtra : sawPrimary) = true;
+        }
+    }
+    CHECK(sawPrimary);
+    CHECK(sawExtra);
+}
+
+TEST_CASE("Duel scene validation keeps good extra spawns and drops bad ones")
+{
+    using Json = nlohmann::json;
+    Scenes f;
+    const auto spawn = [](std::array<double, 3> p) {
+        return Json{{"area", {p, p}}, {"yaw", {0, 0}}};
+    };
+    const Json attacker{{"spawn", spawn({0, 0, 5})},
+        {"alts", Json::array({spawn({6, 0, 5}), spawn({4, 6, 5}), spawn({0, 0, -5})})}};
+    const Json defender{{"spawn", spawn({0, 0, -5})}};
+    const Json doc{{"map", "test"}, {"setups", Json::array({Json{{"id", "extra"},
+        {"freezeSeconds", 0}, {"timeLimit", 3},
+        {"sides", {{"attacker", attacker}, {"defender", defender}}}}})}};
+    std::vector<std::string> reports;
+    const auto list = net::validate_duel_list(doc, "test", *f.map, f.movement,
+        [&](std::string_view id, std::string_view reason) {
+            reports.push_back(std::string(id) + ": " + std::string(reason));
+        });
+    REQUIRE(list.scenes.size() == 1);
+    REQUIRE(list.scenes.front().sides[0].alts.size() == 1);
+    CHECK(list.scenes.front().sides[0].alts.front().low.x == doctest::Approx(6));
+    CHECK(reports.size() == 2);
+    CHECK(list.scenes.front().sides[1].alts.empty());
+
+    Json crowded = doc;
+    crowded["setups"][0]["sides"]["attacker"]["alts"] = Json(std::vector<Json>(17, spawn({6, 0, 5})));
+    CHECK(net::validate_duel_list(crowded, "test", *f.map, f.movement,
+        [](std::string_view, std::string_view) {}).scenes.empty());
+}
+
 TEST_CASE("Duel scene validation skips invalid capsules and awards environmental deaths")
 {
     using enum net::DuelPhase;
