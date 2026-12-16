@@ -1094,3 +1094,53 @@
 .ml-duels-drawer.hidden {
     display: none;
 }
+
+.account-modal.hidden {
+    display: none;
+}
+.account-modal {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.account-modal-scrim {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+.account-modal-card {
+    position: relative;
+    width: 440px;
+    box-sizing: border-box;
+    padding: 24px;
+    z-index: 1;
+}
+.account-modal-card h2 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    font-weight: bold;
+}
+.account-modal-card p {
+    margin: 0;
+    line-height: 1.5;
+}
+.account-modal-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 20px;
+}
+.account-modal-actions button {
+    box-sizing: border-box;
+    height: 38px;
+    line-height: 36px;
+    padding: 0 16px;
+}

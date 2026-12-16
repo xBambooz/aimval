@@ -1905,6 +1905,18 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
 {
     const auto action = element->GetAttribute<Rml::String>("action", {});
     const int index = element->GetAttribute<int>("index", -1);
+    if (screen_ == Screen::drills && (action.starts_with("account-") ||
+        action == "profile-open" || action == "profile-close")) {
+        if (action == "account-save-name") {
+            auto* field = dynamic_cast<Rml::ElementFormControl*>(
+                document_->GetElementById("profile-name-input"));
+            menus_.account_action(action, field ? field->GetValue() : std::string{});
+        } else {
+            menus_.account_action(action);
+        }
+        update_ = true;
+        return;
+    }
     if (screen_ == Screen::pause && action == "leave" && playlist_running_) {
         playlist_paused_ = true;
         lobby_picks_.map = "Playlists";

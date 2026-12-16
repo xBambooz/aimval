@@ -1534,6 +1534,12 @@ void Menus::apply_account_profile(const nlohmann::json& profile)
     if (account_profile_.signed_in) duel_name = account_profile_.effective_name();
 }
 
+bool Menus::account_modal_visible() const
+{
+    return screen_ == Screen::drills && !account_profile_.first_launch_seen &&
+        !account_profile_.signed_in && !account_.signing_in() && account_status_.empty();
+}
+
 void Menus::finish_sign_in()
 {
     account_profile_.first_launch_seen = true;
@@ -1548,6 +1554,37 @@ void Menus::account_refresh_profile()
 {
     if (account_profile_.signed_in && !account_.request.valid())
         account_request({{"op", "me"}});
+}
+
+void Menus::account_action(std::string_view action, const std::string& value)
+{
+    (void)value;
+    if (action == "account-later") {
+        account_profile_.first_launch_seen = true;
+        persist_account_profile();
+        return;
+    }
+    if (action == "account-sign-in") {
+        if (account_.request.valid() || account_.signing_in()) return;
+        account_status_.clear();
+        account_request({{"op", "login"}});
+        return;
+    }
+    if (action == "account-cancel-sign-in") {
+        cancel_login();
+        account_status_.clear();
+        return;
+    }
+    if (action == "account-sign-out") {
+        if (account_profile_.signed_in || !lobby_identity.get(account_.endpoint).empty())
+            account_request({{"op", "logout"}});
+        TokenStore::remove(account_token_path(account_directory()));
+        account_profile_.sign_out();
+        account_panel_open_ = false;
+        account_status_ = "Signed out.";
+        persist_account_profile();
+        return;
+    }
 }
 
 void Menus::account_request(nlohmann::json body, std::string revoke)

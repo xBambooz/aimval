@@ -180,6 +180,14 @@
             </section>
         </div>
     </div>
+    <div id="account-modal" class="account-modal hidden">
+        <div class="account-modal-scrim"></div>
+        <div class="account-modal-card es-panel es-line es-red-top">
+            <h2 class="es-text">Save your AimVal stats</h2>
+            <p class="es-muted">Sign in with Discord to save your stats and show up on leaderboards and other AimVal features.</p>
+            <div id="account-modal-actions" class="account-modal-actions"></div>
+        </div>
+    </div>
     <div id="update-toast" class="update-toast es-panel es-line es-red-top">
         <div id="update-toast-text"></div>
         <div class="update-toast-actions"><button action="update-restart" class="es-primary">Update and restart</button><button action="update-later" class="es-control">Later</button></div>
