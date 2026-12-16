@@ -280,7 +280,7 @@ add_executable(aimval_import_test
     ../import/agent_sources.cpp
     ../import/skin_plan.cpp
 )
-target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio)
+target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio av_render)
 target_compile_definitions(aimval_import_test PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
 
 add_executable(aimval_installer_tests installer_tests.cpp)
