@@ -29,6 +29,7 @@ namespace Rml { class ElementDocument; }
 namespace aimval {
 
 class CreatorDetailed;
+struct CalibrationRuntime;
 void register_creator_detail_element();
 
 bool has_imgui_preference(const std::filesystem::path& settings);
@@ -109,6 +110,7 @@ private:
     void directory_action(const std::string& action, int index = -1);
     void update_settings();
     void update_collection();
+    void update_calibration();
     void update_agent_picker();
     void update_creator();
     void update_duel_setups();
@@ -129,6 +131,7 @@ private:
 
     bool handle_settings_action(const std::string& action, Rml::Element* element);
     bool handle_collection_action(const std::string& action, Rml::Element* element);
+    bool handle_calibration_action(const std::string& action, Rml::Element* element);
     bool handle_agent_action(const std::string& action, Rml::Element* element);
     bool handle_creator_action(const std::string& action, Rml::Element* element);
     void handle_creator_map(Rml::Event& event);
@@ -355,6 +358,7 @@ private:
     std::optional<BuyState> buy_menu_drawn_;
     std::string buy_hover_;
     std::array<unsigned, 2> buy_size_{};
+    std::shared_ptr<CalibrationRuntime> calibration_;
 };
 
 }

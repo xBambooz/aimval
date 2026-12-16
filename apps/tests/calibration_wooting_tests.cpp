@@ -1,5 +1,6 @@
-// Synthetic semantic fixtures only; no HID/SDK calls.
-#include "../../engine/calibration/wooting/wooting_gate.hpp"
+// Synthetic semantic fixtures plus Wooting SDK/HID adapter tests.
+#include "../../engine/calibration/wooting/wooting_adapter.hpp"
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -100,5 +101,90 @@ int main() {
     check(restarted.flash_writes==0 && mock.flash_writes==0,"no flash writes");
     check(restarted.persist_new_slot(board,on,backup,consent)==Status::ok &&
         restarted.aimval_slot.has_value() && restarted.keys==original->original_keys,"mock separate slot");
+
+    // Wooting model classification and HID v2 (0xFF53) / v1 (0xFF54) report decoding.
+    check(w::classify_model(0x31E3, 0x1322) == w::Model::he60_plus, "60HE+ classification");
+    check(w::classify_model(0x31E3, 0x1310) == w::Model::original_60he, "60HE classification");
+    check(w::classify_model(0x31E3, 0x1400) == w::Model::he80, "80HE classification");
+    check(w::classify_model(0x1234, 0x1322) == w::Model::unknown, "non-Wooting VID");
+    check(w::format_bcd_version(0x0250) == "v2.50 (bcd 0250)", "bcd format");
+
+    // 65-byte Windows HID analog v2 report (Report ID 0 + 4-byte records).
+    std::array<std::uint8_t, 65> v2_report{};
+    // Record 0: W (0x1A), standard namespace (packed bits 2..5 == 0), 10-bit pressure = 1023 (0xFF << 2 | 0x03).
+    v2_report[1 + 0] = 0x11;
+    v2_report[1 + 1] = 0x1A;
+    v2_report[1 + 2] = 0xC0; // low 2 bits = 3 in bits 6..7, namespace = 0
+    v2_report[1 + 3] = 0xFF;
+    // Record 1: A (0x04), 10-bit pressure = 512 (0x80 << 2 | 0x00).
+    v2_report[1 + 4] = 0x20;
+    v2_report[1 + 5] = 0x04;
+    v2_report[1 + 6] = 0x00;
+    v2_report[1 + 7] = 0x80;
+    // Record 2: non-standard namespace ((packed >> 2) & 0x0F != 0) must be ignored.
+    v2_report[1 + 8] = 0x22;
+    v2_report[1 + 9] = 0x07;
+    v2_report[1 + 10] = 0x04; // namespace 1
+    v2_report[1 + 11] = 0xFF;
+    std::array<float, 4> decoded{};
+    check(w::decode_analog_v2_report(v2_report, decoded), "v2 decode ok");
+    check(std::fabs(decoded[0] - 1.0f) < 1e-4f, "v2 W full depth");
+    check(std::fabs(decoded[1] - (512.0f / 1023.0f)) < 1e-4f, "v2 A half depth");
+    check(decoded[2] == 0.0f && decoded[3] == 0.0f, "v2 ignores released S and non-HID D");
+
+    // 49-byte Windows HID analog v1 report (Report ID 0 + 3-byte records).
+    std::array<std::uint8_t, 49> v1_report{};
+    v1_report[1 + 0] = 0x00;
+    v1_report[1 + 1] = 0x16; // S
+    v1_report[1 + 2] = 255;
+    v1_report[1 + 3] = 0x00;
+    v1_report[1 + 4] = 0x07; // D
+    v1_report[1 + 5] = 128;
+    check(w::decode_analog_v1_report(v1_report, decoded), "v1 decode ok");
+    check(decoded[0] == 0.0f && decoded[1] == 0.0f &&
+          std::fabs(decoded[2] - 1.0f) < 1e-4f &&
+          std::fabs(decoded[3] - (128.0f / 255.0f)) < 1e-4f, "v1 S/D depths");
+
+    // Injected Wooting Analog SDK C FFI test (verifies SDK path without DLL installed).
+    static bool sdk_inited = false;
+    static w::SdkKeycodeType sdk_mode = w::SdkKeycodeType::VirtualKey;
+    static char sdk_mfg[] = "Wooting";
+    static char sdk_name[] = "Wooting 60HE+";
+    static w::SdkDeviceInfoFFI sdk_dev{0x31E3, 0x1322, sdk_mfg, sdk_name, 777, w::SdkDeviceType::Keyboard};
+    w::SdkApi fake_sdk;
+    fake_sdk.initialise = []() -> int { sdk_inited = true; return 1; };
+    fake_sdk.uninitialise = []() -> int { sdk_inited = false; return 1; };
+    fake_sdk.is_initialised = []() -> bool { return sdk_inited; };
+    fake_sdk.set_keycode_mode = [](w::SdkKeycodeType m) -> int { sdk_mode = m; return 1; };
+    fake_sdk.get_connected_devices_info = [](w::SdkDeviceInfoFFI** buf, unsigned int len) -> int {
+        if (len == 0) return 0;
+        buf[0] = &sdk_dev;
+        return 1;
+    };
+    fake_sdk.read_full_buffer_device = [](std::uint16_t* codes, float* vals, unsigned int len, w::SdkDeviceId id) -> int {
+        if (id != 777 || len < 2) return -1;
+        codes[0] = 0x1A; vals[0] = 0.75f; // W
+        codes[1] = 0x07; vals[1] = 0.25f; // D
+        return 2;
+    };
+    {
+        w::WootingAdapter adapter(fake_sdk);
+        check(sdk_inited && sdk_mode == w::SdkKeycodeType::HID, "sdk init and HID keycode mode");
+        const auto devs = adapter.enumerate();
+        check(devs.size() == 1 && devs[0].session_device_id == 777 &&
+              devs[0].capabilities.vid == 0x31E3 && devs[0].capabilities.pid == 0x1322 &&
+              devs[0].capabilities.analog_read == Support::supported &&
+              devs[0].capabilities.mode == Mode::manual, "sdk enumerate");
+        std::array<InputSample, 4> samples{};
+        unsigned written = 0;
+        check(adapter.poll_analog(devs[0], samples, written) == Status::ok && written == 4, "sdk poll_analog");
+        check(samples[0].key == Key::w && samples[0].normalized_depth && std::fabs(*samples[0].normalized_depth - 0.75) < 1e-4, "sdk W sample");
+        check(samples[3].key == Key::d && samples[3].normalized_depth && std::fabs(*samples[3].normalized_depth - 0.25) < 1e-4, "sdk D sample");
+        check(adapter.apply_volatile(devs[0], on, *original, consent) == Status::denied, "sdk writes stay fail-closed");
+        const auto st = adapter.live_status();
+        check(st.connected && st.sdk_dll_loaded && st.device_name == "Wooting 60HE+" &&
+              std::fabs(st.wasd_depth[0] - 0.75f) < 1e-4f, "sdk live_status");
+    }
+    check(!sdk_inited, "sdk uninitialised on destruction");
     return 0;
 }
