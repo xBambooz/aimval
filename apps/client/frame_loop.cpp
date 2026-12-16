@@ -661,6 +661,8 @@ nlohmann::json run(Options options, const Settings& settings,
             if (map) {
                 const bool use_pvs = (menus && !legacy_video_controls_enabled)
                     ? true : (options.pvs && video.map_culling);
+                if (drill) map->set_doors(map_door_transforms(drill->map_doors()));
+                else if (online) map->set_doors(map_door_transforms(online->map_doors()));
                 map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);
                 map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
                                        layout.scene_height, frame.map_camera, map_environment,

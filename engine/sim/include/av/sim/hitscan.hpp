@@ -45,6 +45,7 @@ public:
     [[nodiscard]] static ProjectileWorld load_map(const std::filesystem::path& collision,
                                                   std::span<const Triangle> blocks = {});
     [[nodiscard]] std::size_t triangle_count() const { return triangles_.size(); }
+    void set_dynamic_triangles(std::span<const ProjectileTriangle> triangles);
     // Art and volume triangles in load order (art first, then the projectile volumes).
     [[nodiscard]] std::span<const ProjectileTriangle> triangles() const { return triangles_; }
     [[nodiscard]] std::vector<SurfaceCrossing> crossings(Vec3 origin, Vec3 direction,
@@ -77,6 +78,7 @@ private:
     std::vector<ProjectileTriangle> triangles_;
     std::vector<std::uint32_t> order_;
     std::vector<Node> nodes_;
+    std::shared_ptr<const ProjectileWorld> dynamic_;
 };
 
 enum class HitShapeKind { sphere, capsule, box };

@@ -75,6 +75,23 @@ void DrillAudio::positioned(av::audio::Cue cue, std::string_view weapon,
     play(cue, weapon, {}, 1, point, bank_.spatial_mix(cue, listener_, point, occluded, weapon));
 }
 
+void DrillAudio::map_doors(const av::sim::MapDoors& doors)
+{
+    if (doors.empty()) door_phases_.clear();
+    for (const auto& door : doors.doors()) {
+        const auto [it, inserted] = door_phases_.try_emplace(door.id, av::sim::DoorPhase::closed);
+        const auto previous = std::exchange(it->second, door.phase);
+        if (door.phase == previous || (inserted && !door.active())) continue;
+        const auto& path = door.sounds[static_cast<std::size_t>(door.phase)];
+        if (path.empty()) continue;
+        const auto point = position(door.center);
+        const float gain = effects_volume_ / (1.f + glm::length(point - listener_) / 12.f);
+        if (const auto clip = bank_.resolve(path)) {
+            (void)mixer.play(*clip, gain, 1.f, point, av::audio::VoiceGroup::general);
+        }
+    }
+}
+
 void DrillAudio::positioned_step(av::audio::Cue cue, std::string_view weapon,
                                 av::sim::Vec3 source, av::StepSurface surface, bool occluded)
 {

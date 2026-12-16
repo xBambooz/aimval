@@ -569,6 +569,19 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
         std::array{default_width, default_height});
     Offscreen output(options.d3d_debug, width, height);
     av::StaticMap map(output.device.Get(), path, map_sky(root, options.map));
+    // Capture aid: AIMVAL_MAP_DOORS="bind-a:1" poses a door using the live geometry.
+    if (const char* spec = std::getenv("AIMVAL_MAP_DOORS"); spec && *spec) {
+        const auto map_id = fs::path(options.map).string();
+        auto doors = av::sim::MapDoors::load(root / "data/map-doors.json", map_id,
+                                            map_collision_path(root, map_id));
+        const std::string_view pose(spec);
+        const auto colon = pose.find(':');
+        if (colon == std::string_view::npos ||
+            !doors.set_progress(pose.substr(0, colon), std::stod(std::string(pose.substr(colon + 1))))) {
+            throw std::runtime_error("AIMVAL_MAP_DOORS requires a door id and progress");
+        }
+        map.set_doors(map_door_transforms(doors));
+    }
     const auto label = path.stem().string();
     if (options.map_mode == MapMode::bench) {
         av::AllocDelta warmup_alloc{};
