@@ -1,0 +1,8 @@
+{
+  "materials": [],
+  "doors": [
+    { "id": "lotus-a", "model": "jam.door.jamdoora.glb", "center": [-16.5, 0.5, -48.0], "yaw": 90.0 },
+    { "id": "lotus-b", "model": "jam.door.jamdoora.glb", "center": [52.04, 2.0, -55.75], "yaw": 0.0 }
+  ],
+  "vfx": []
+}

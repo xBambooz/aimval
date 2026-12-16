@@ -38,6 +38,7 @@ struct MapDoor {
     DoorPhase phase = DoorPhase::closed;
     double progress = 0; // 0 closed, 1 open
     double duration = 1.0;
+    bool cycle = false;
     double useDistance = 2.8;
     // World-space pivot (centre of the doorway) and bounds radius for the use prompt.
     Vec3 center{};
