@@ -1,4 +1,5 @@
 #include "distribution.hpp"
+#include "notes_history.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -462,6 +463,10 @@ struct Window {
     int notes_scroll{};
     int notes_drag{-1};
     bool notes_thumb_hot{};
+    static constexpr std::size_t notes_page = 2;
+    std::vector<NotesVersion> notes_history;
+    std::size_t notes_shown{};
+    std::wstring notes_text;
     std::thread worker;
 
     ~Window() {
@@ -569,21 +574,29 @@ struct Window {
         if (!setup) {
             load_play_check();
             auto shown = state.version;
-            auto message_text = state.notes;
+            std::string primary = options.notes_requested && options.updates.empty()
+                ? saved_notes(options, options.updates) : saved_notes(options, shown);
             if (options.notes_requested) {
                 if (!options.updates.empty()) shown = options.updates;
-                message_text = saved_notes(options, options.updates);
-                if (!options.updates.empty() && message_text.empty()) {
-                    message_text = "No patch notes are saved for version " + shown + ".";
-                }
+                primary = saved_notes(options, options.updates);
             }
             SetWindowTextW(control(version), shown.empty() ? L"No installed version" :
                            (L"Version " + wide(shown)).c_str());
-            auto message = wide(message_text);
-            for (size_t next = 0; (next = message.find(L'\n', next)) != message.npos; next += 2) {
-                if (next == 0 || message[next - 1] != L'\r') message.insert(next, 1, L'\r');
+            notes_history.clear();
+            if (!shown.empty() && primary.empty() && options.notes_requested &&
+                !options.updates.empty()) {
+                primary = "No patch notes are saved for version " + shown + ".";
             }
-            SetWindowTextW(control(notes), message.c_str());
+            if (!shown.empty() && !primary.empty()) notes_history.push_back({shown, primary});
+            for (auto& entry : load_notes_history(options.root / L"notes")) {
+                if (entry.version == shown) continue;
+                if (!shown.empty() && compare_versions(entry.version, shown) > 0) continue;
+                notes_history.push_back(std::move(entry));
+            }
+            notes_shown = std::min(notes_history.size(), notes_page);
+            notes_scroll = 0;
+            notes_text = wide(notes_history_text(notes_history, 0, notes_shown));
+            InvalidateRect(control(notes), nullptr, FALSE);
         }
         playable = !state.slot.empty();
         if (setup) EnableWindow(control(primary), !busy || waiting);
@@ -697,7 +710,7 @@ struct Window {
     // Patch notes: "- " lines become bullets with a hanging indent, "## " lines a bold line.
     // Returns the content height; draws only when draw is set.
     int render_notes(HDC dc, int width, int offset, bool draw) const {
-        const auto text = value(control(notes));
+        const auto& text = notes_text;
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, body);
         TEXTMETRICW metrics{};
@@ -761,9 +774,22 @@ struct Window {
         return bar;
     }
 
+    void load_more_notes(HWND item) {
+        if (notes_shown >= notes_history.size()) return;
+        notes_shown = std::min(notes_history.size(), notes_shown + notes_page);
+        notes_text = wide(notes_history_text(notes_history, 0, notes_shown));
+        InvalidateRect(item, nullptr, FALSE);
+    }
+
     void scroll_notes(HWND item, int to) {
-        const auto bar = notes_bar(item);
-        const int clamped = std::clamp(to, 0, bar.max_scroll);
+        auto bar = notes_bar(item);
+        int clamped = std::clamp(to, 0, bar.max_scroll);
+        if (notes_shown < notes_history.size() &&
+            bar.max_scroll - clamped <= px(90)) {
+            load_more_notes(item);
+            bar = notes_bar(item);
+            clamped = std::clamp(to, 0, bar.max_scroll);
+        }
         if (clamped == notes_scroll) return;
         notes_scroll = clamped;
         InvalidateRect(item, nullptr, FALSE);
