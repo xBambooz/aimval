@@ -15,8 +15,9 @@ async function manage(action, settings) {
         if (key !== credential) return;
         if (!response.ok) throw Error(data.error);
         const first = find('#controls').hidden;
-        find('#connect').hidden = true;
+        find('#connect-card').hidden = true;
         find('#controls').hidden = false;
+        find('#status').dataset.state = !data.online ? 'offline' : data.pending ? 'pending' : data.running ? 'running' : 'stopped';
         find('#status').textContent = !data.online ? 'Manager offline' : data.pending ?
             'Waiting for ' + data.pending : data.running ? 'Running ' + (data.room ?
                 data.room.code + ' · ' + data.room.count + '/' + data.room.capacity : 'privately') : 'Stopped';
@@ -24,8 +25,9 @@ async function manage(action, settings) {
         if (first || !form.dataset.dirty && !data.pending) {
             for (const [name, value] of Object.entries(data.settings || {})) {
                 const field = form.elements.namedItem(name);
-                if (field.multiple) {
-                    for (const option of field.options) option.selected = value.includes(option.value);
+                if (!field) continue;
+                if (Array.isArray(value)) {
+                    for (const input of form.querySelectorAll('[name="' + name + '"]')) input.checked = value.includes(input.value);
                 } else if (field.type === 'checkbox') field.checked = value;
                 else field.value = value;
             }

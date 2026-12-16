@@ -145,7 +145,7 @@ test('owner commands require confirmation, expire and keep previous settings on 
     const [start] = (await send(poll)).commands;
     advance(61000);
     await send({ op: 'ack', id: start.id, ok: true }, host, 409);
-    assert.match(await call('host'), /<option value="iso">Iso/);
+    assert.match(await call('host'), /name="allowedAgents" value="iso">[^]*<span>Iso<\/span>/);
     assert.match(await call('me'), /Sign in with Discord/);
 });
 
