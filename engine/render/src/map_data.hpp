@@ -14,6 +14,8 @@ using namespace DirectX;
 struct Atlas {
     const assets::Texture* irradiance{};
     const assets::Texture* sh{};
+    // Offline baked ambient occlusion image packed beside the lightmap atlas, if present.
+    const assets::Texture* ao{};
     float k{};
     float range{};
     float l0{};
