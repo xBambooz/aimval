@@ -166,6 +166,7 @@ void PlayerScreens::update_combat_report()
     const bool has_doll = has_asset("/ui/hud/combat_report/paperdoll_head.png") &&
                           has_asset("/ui/hud/combat_report/paperdoll_body.png") &&
                           has_asset("/ui/hud/combat_report/paperdoll_legs.png");
+    const bool has_grad = has_asset("/ui/hud/combat_report/bar_gradient.png");
 
     std::string rows;
     for (const auto& opp : r.opponents) {
@@ -178,40 +179,69 @@ void PlayerScreens::update_combat_report()
         const auto weapon_rml = !has_asset(weapon)
             ? std::string()
             : std::format("<img class='cr-opp-weapon' src='{}'/>", weapon);
-        // VALORANT keeps every doll region cream; hits only change the counts beside it.
-        const auto doll_rml = [&](const char* side_cls) {
+        // ParticipantCombatInteractionWidget_Desktop keeps doll regions cream: 100% when hit, 50% when unhit.
+        const auto off_cls = [](int hits, const char* cls) { return hits > 0 ? "" : cls; };
+        const auto doll_rml = [&](const char* side_cls, const CombatHitBreakdown& hits) {
             if (!has_doll) {
                 return std::string();
             }
             return std::format(
                 "<div class='cr-doll {}'>"
-                "<img class='cr-doll-head' src='/ui/hud/combat_report/paperdoll_head.png'/>"
-                "<img class='cr-doll-body' src='/ui/hud/combat_report/paperdoll_body.png'/>"
-                "<img class='cr-doll-legs' src='/ui/hud/combat_report/paperdoll_legs.png'/>"
+                "<img class='cr-doll-head{}' src='/ui/hud/combat_report/paperdoll_head.png'/>"
+                "<img class='cr-doll-body{}' src='/ui/hud/combat_report/paperdoll_body.png'/>"
+                "<img class='cr-doll-legs{}' src='/ui/hud/combat_report/paperdoll_legs.png'/>"
                 "</div>",
-                side_cls);
+                side_cls, off_cls(hits.head, " cr-doll-off"), off_cls(hits.body, " cr-doll-off"),
+                off_cls(hits.legs, " cr-doll-off"));
         };
+        const auto nums_rml = [&](const CombatHitBreakdown& hits) {
+            return std::format(
+                "<div class='cr-hit-nums'>"
+                "<span class='{}'>{}</span>"
+                "<span class='{}'>{}</span>"
+                "<span class='{}'>{}</span>"
+                "</div>",
+                off_cls(hits.head, "cr-hit-off"), hits.head,
+                off_cls(hits.body, "cr-hit-off"), hits.body,
+                off_cls(hits.legs, "cr-hit-off"), hits.legs);
+        };
+        const auto side_cls = [](bool kill, double dmg) {
+            if (kill) return " cr-side-kill";
+            if (dmg > 0.0) return " cr-side-dmg";
+            return " cr-side-empty";
+        };
+        const auto grad_rml = [&](bool kill, double dmg) {
+            if (!has_grad || (!kill && dmg <= 0.0)) return std::string();
+            return std::string("<img class='cr-side-grad' src='/ui/hud/combat_report/bar_gradient.png'/>");
+        };
+        const auto in_kill_tag = opp.is_killer ? "<span class='cr-kill-tag'>KILLED YOU</span>" : "";
         rows += std::format(
             "<div class='cr-row'>"
+            "<div class='cr-side cr-side-out{}'>"
+            "{}"
             "<div class='cr-bar-out'></div>"
-            "<div class='cr-dmg-out'>{}</div>"
-            "<div class='cr-hits-group'>"
-            "<div class='cr-hit-nums'><span>{}</span><span>{}</span><span>{}</span></div>"
-            "{}</div>"
-            "<div class='cr-center'>{}<div class='cr-opp-meta'>{}<span class='cr-opp-name'>{}</span></div></div>"
-            "<div class='cr-hits-group'>{}"
-            "<div class='cr-hit-nums'><span>{}</span><span>{}</span><span>{}</span></div>"
+            "<div class='cr-dmg-col'><div class='cr-dmg-out'>{}</div></div>"
+            "<div class='cr-hits-group'>{}{}</div>"
             "</div>"
-            "<div class='cr-dmg-in'>{}</div>"
+            "<div class='cr-center'>{}<div class='cr-opp-meta'>{}<span class='cr-opp-name'>{}</span></div></div>"
+            "<div class='cr-side cr-side-in{}'>"
+            "{}"
+            "<div class='cr-hits-group'>{}{}</div>"
+            "<div class='cr-dmg-col'><div class='cr-dmg-in'>{}</div>{}</div>"
             "<div class='cr-bar-in'></div>"
+            "</div>"
             "</div>",
+            side_cls(false, opp.damage_dealt),
+            grad_rml(false, opp.damage_dealt),
             std::lround(opp.damage_dealt),
-            opp.hits_dealt.head, opp.hits_dealt.body, opp.hits_dealt.legs,
-            doll_rml("cr-doll-out"),
+            nums_rml(opp.hits_dealt),
+            doll_rml("cr-doll-out", opp.hits_dealt),
             portrait_rml, weapon_rml, markup(opp.player_name),
-            doll_rml("cr-doll-in"),
-            opp.hits_taken.head, opp.hits_taken.body, opp.hits_taken.legs,
-            std::lround(opp.damage_taken));
+            side_cls(opp.is_killer, opp.damage_taken),
+            grad_rml(opp.is_killer, opp.damage_taken),
+            doll_rml("cr-doll-in", opp.hits_taken),
+            nums_rml(opp.hits_taken),
+            std::lround(opp.damage_taken), in_kill_tag);
     }
     set_text(document_, "cr-body", rows);
 }
