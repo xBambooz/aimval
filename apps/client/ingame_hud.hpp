@@ -302,6 +302,12 @@ private:
     std::array<std::array<Sprite, 4>, 6> ability_icons_;
 
     std::string loaded_map_;
+    struct MinimapCallout {
+        std::string name;
+        float x, z;
+        std::array<char, 2> site{};
+    };
+    std::vector<MinimapCallout> minimap_callouts_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> map_srv_;
     double scale_u_{1.0}, offset_u_{0.0}, scale_v_{1.0}, offset_v_{0.0};
     bool has_map_{};

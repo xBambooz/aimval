@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -766,8 +767,11 @@ void IngameHud::set_map(std::string_view map_id)
         return;
     }
     loaded_map_ = std::string(map_id);
+    minimap_callouts_.clear();
     map_srv_.Reset();
     has_map_ = false;
+    scale_u_ = scale_v_ = 1.0;
+    offset_u_ = offset_v_ = 0.0;
     if (map_id.empty() || map_id == "range") {
         return;
     }
@@ -812,6 +816,33 @@ void IngameHud::set_map(std::string_view map_id)
                 offset_u_ = t.value("offsetU", 0.0);
                 scale_v_ = t.value("scaleV", 1.0);
                 offset_v_ = t.value("offsetV", 0.0);
+            }
+            if (const auto callouts = json.find("callouts");
+                callouts != json.end() && callouts->is_array()) {
+                for (const auto& entry : *callouts) {
+                    if (!entry.is_object() || !entry.contains("name") || !entry["name"].is_string() ||
+                        !entry.contains("x") || !entry["x"].is_number() ||
+                        !entry.contains("z") || !entry["z"].is_number()) continue;
+                    MinimapCallout callout{entry["name"].get<std::string>(),
+                                          entry["x"].get<float>(), entry["z"].get<float>()};
+                    if (callout.name.empty() || !std::isfinite(callout.x) ||
+                        !std::isfinite(callout.z)) continue;
+                    constexpr std::string_view source_separator = " \xE2\x80\x93 ";
+                    if (const auto pos = callout.name.find(source_separator); pos != std::string::npos) {
+                        callout.name.replace(pos, source_separator.size(), " ");
+                    }
+                    if (const auto id = entry.find("id"); id != entry.end() && id->is_string()) {
+                        const auto& value = id->get_ref<const std::string&>();
+                        if (value.size() >= 7 && value.ends_with("-site") &&
+                            value[value.size() - 7] == ':') {
+                            const char letter = value[value.size() - 6];
+                            if (letter >= 'a' && letter <= 'c') {
+                                callout.site[0] = static_cast<char>('A' + letter - 'a');
+                            }
+                        }
+                    }
+                    minimap_callouts_.push_back(std::move(callout));
+                }
             }
             break;
         }
@@ -1302,6 +1333,29 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             }
             dl->AddCircle(pt, radius, ring, 24, 2.f * scale * std::max(1.f, mm_scale * .7f));
         };
+        const MinimapCallout* current_callout = nullptr;
+        float nearest_distance = std::numeric_limits<float>::infinity();
+        for (const auto& callout : minimap_callouts_) {
+            const float distance = std::hypot(callout.x - data.player_x, callout.z - data.player_z);
+            if (distance < nearest_distance) {
+                nearest_distance = distance;
+                current_callout = &callout;
+            }
+            if (!callout.site.front()) continue;
+            const auto point = project(callout.x, callout.z, false);
+            if (std::hypot(point.x, point.y) >= radius_px - 16.f * mm_scale) continue;
+            const ImVec2 at(mm_cx + point.x, mm_cy + point.y);
+            dl->AddCircleFilled(at, 12.f * mm_scale, IM_COL32(12, 16, 22, 210), 24);
+            draw_centered_text(dl, f_med, 16.f * mm_scale, at,
+                               IM_COL32(246, 250, 252, 250), callout.site.data());
+        }
+        if (current_callout) {
+            const ImVec2 at(mm_cx, mm_cy + radius_px + 15.f * mm_scale);
+            draw_centered_text(dl, f_med, 15.f * mm_scale, {at.x + scale, at.y + scale},
+                               IM_COL32(12, 16, 22, 235), current_callout->name.c_str());
+            draw_centered_text(dl, f_med, 15.f * mm_scale, at,
+                               IM_COL32(246, 250, 252, 250), current_callout->name.c_str());
+        }
         // Self portrait at the local player position.
         {
             const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
