@@ -812,8 +812,11 @@ TEST_CASE("combat_report_layout_matches_export")
     }
     for (const auto& part : {d_head, d_body, d_legs})
         CHECK(prop_in(part, "image-color") == C.at("cream").get<std::string>());
-    // ParticipantCombatInteractionWidget_Desktop never retints the doll; hits only change the counts.
+    // ParticipantCombatInteractionWidget_Desktop dims unhit parts to 50% cream and outlines kills in enemyRed.
     CHECK(css.find("cr-doll-hit") == std::string::npos);
+    CHECK(prop_in(rule_for(".cr-doll-off"), "image-color") == C.at("cream50").get<std::string>());
+    CHECK(prop_in(rule_for(".cr-hit-off"), "color") == C.at("cream50").get<std::string>());
+    CHECK(prop_in(rule_for(".cr-side-kill"), "border-color") == C.at("enemyRed").get<std::string>());
     const auto& paddings = L.at("paperDollRawPaddings");
     CHECK(prop_in(d_body, "margin-top") == px2(paddings.at(0).get<double>() * scale));
     CHECK(prop_in(d_body, "margin-bottom") == px2(paddings.at(1).get<double>() * scale));
