@@ -178,18 +178,18 @@ void PlayerScreens::update_combat_report()
         const auto weapon_rml = !has_asset(weapon)
             ? std::string()
             : std::format("<img class='cr-opp-weapon' src='{}'/>", weapon);
-        const auto hit_class = [](int hits) { return hits > 0 ? " cr-doll-hit" : ""; };
-        const auto doll_rml = [&](const char* side_cls, const CombatHitBreakdown& hits) {
+        // VALORANT keeps every doll region cream; hits only change the counts beside it.
+        const auto doll_rml = [&](const char* side_cls) {
             if (!has_doll) {
                 return std::string();
             }
             return std::format(
                 "<div class='cr-doll {}'>"
-                "<img class='cr-doll-head{}' src='/ui/hud/combat_report/paperdoll_head.png'/>"
-                "<img class='cr-doll-body{}' src='/ui/hud/combat_report/paperdoll_body.png'/>"
-                "<img class='cr-doll-legs{}' src='/ui/hud/combat_report/paperdoll_legs.png'/>"
+                "<img class='cr-doll-head' src='/ui/hud/combat_report/paperdoll_head.png'/>"
+                "<img class='cr-doll-body' src='/ui/hud/combat_report/paperdoll_body.png'/>"
+                "<img class='cr-doll-legs' src='/ui/hud/combat_report/paperdoll_legs.png'/>"
                 "</div>",
-                side_cls, hit_class(hits.head), hit_class(hits.body), hit_class(hits.legs));
+                side_cls);
         };
         rows += std::format(
             "<div class='cr-row'>"
@@ -207,9 +207,9 @@ void PlayerScreens::update_combat_report()
             "</div>",
             std::lround(opp.damage_dealt),
             opp.hits_dealt.head, opp.hits_dealt.body, opp.hits_dealt.legs,
-            doll_rml("cr-doll-out", opp.hits_dealt),
+            doll_rml("cr-doll-out"),
             portrait_rml, weapon_rml, markup(opp.player_name),
-            doll_rml("cr-doll-in", opp.hits_taken),
+            doll_rml("cr-doll-in"),
             opp.hits_taken.head, opp.hits_taken.body, opp.hits_taken.legs,
             std::lround(opp.damage_taken));
     }
