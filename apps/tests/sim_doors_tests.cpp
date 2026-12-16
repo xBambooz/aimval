@@ -209,6 +209,9 @@ TEST_CASE("Lotus door blocks a player until the middle of each rotation")
     if (!std::filesystem::exists(collision)) return;
     auto doors = MapDoors::load(root / "data/map-doors.json", "jam", collision);
     REQUIRE(doors.doors().size() == 2);
+    // Door bottoms rest on the floor: actor root Z + 100 cm (switches at Z 150 and 299).
+    CHECK(doors.doors()[0].center.y == doctest::Approx(1.5));
+    CHECK(doors.doors()[1].center.y == doctest::Approx(3.0));
     CollisionWorld world;
     for (std::size_t i = 0; i < doors.doors().size(); ++i) {
         const auto& door = doors.doors()[i];

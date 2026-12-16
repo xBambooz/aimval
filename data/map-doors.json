@@ -40,7 +40,7 @@
           "duration": 10.0,
           "useDistance": 4.5,
           "name": "Prop_0_JamDoorA",
-          "center": [-16.5, 0.5, -48.0],
+          "center": [-16.5, 1.5, -48.0],
           "yaw": 90.0,
           "angle": 180.0,
           "cycle": true
@@ -51,7 +51,7 @@
           "duration": 10.0,
           "useDistance": 4.5,
           "name": "Prop_0_JamDoorA",
-          "center": [52.04, 2.0, -55.75],
+          "center": [52.04, 3.0, -55.75],
           "yaw": 0.0,
           "angle": 180.0,
           "cycle": true
