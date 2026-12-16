@@ -11,6 +11,7 @@
 #include "lobby_chat.hpp"
 #include "duel_account.hpp"
 #include "duel_directory.hpp"
+#include "account_profile.hpp"
 #include "match_overlay.hpp"
 
 #include <array>
@@ -148,7 +149,19 @@ public:
     static void configure_combat_report_fixture(bool enabled);
     static void configure_duel_summary_fixture(bool enabled);
     static void configure_lobby_capture(std::string view);
+    static void configure_account_capture(std::string view);
     bool directory_capture_ready();
+    [[nodiscard]] const AccountProfile& account_profile() const { return account_profile_; }
+    [[nodiscard]] bool account_signed_in() const { return account_profile_.signed_in; }
+    [[nodiscard]] bool account_modal_visible() const;
+    [[nodiscard]] bool account_panel_open() const { return account_panel_open_; }
+    [[nodiscard]] const std::string& account_status() const { return account_status_; }
+    [[nodiscard]] std::filesystem::path account_directory() const { return path_.parent_path(); }
+    [[nodiscard]] std::string duel_identity_name() const;
+    void account_action(std::string_view action, const std::string& value = {});
+    void account_refresh_profile();
+    void account_choose_avatar();
+    void account_reset_avatar();
     static std::string_view lobby_capture_view();
     static void configure_startup_import(StartupImport);
     static StartupImport startup_import();
@@ -277,6 +290,9 @@ private:
     void account_request(nlohmann::json body, std::string revoke = {});
     void poll_account();
     void cancel_login();
+    void finish_sign_in();
+    void apply_account_profile(const nlohmann::json& profile);
+    void persist_account_profile();
     void server_back();
     MenuAction launch_panel_duel(bool solo);
     void duel_lobby_settings(nlohmann::json changes);
@@ -328,6 +344,11 @@ private:
     directory::Probes probes_;
     std::future<DuelPanelUpdate> duel_list_request_;
     DuelAccount account_;
+    AccountProfile account_profile_;
+    bool account_panel_open_{};
+    std::string account_status_;
+    std::string account_capture_view_;
+    std::future<void> avatar_download_;
     Screen server_caller_{Screen::online};
     std::string server_map_, server_sort_{"name"}, selected_code_;
     int server_abilities_{};

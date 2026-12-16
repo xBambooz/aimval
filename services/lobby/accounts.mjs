@@ -153,9 +153,17 @@ export function accountsService({ now, stateDirectory, discord = {
             const provider = hash('discord:' + person.id);
             const existing = users.get(providers.get(provider));
             const name = (person.global_name || person.username).replace(/\p{C}/gu, '').slice(0, 32);
+            const discordAvatar = typeof person.avatar === 'string'
+                && /^[A-Za-z0-9_]{1,128}$/.test(person.avatar) ? person.avatar : '';
+            const identity = { discordId: person.id,
+                username: (person.username || '').replace(/\p{C}/gu, '').slice(0, 64),
+                globalName: (person.global_name || '').replace(/\p{C}/gu, '').slice(0, 64),
+                discordAvatar };
             const user = { ...(existing ?? { id: id().slice(0, 24), avatar: options.avatars[0],
-                banner: options.banners[0], title: options.titles[0], badges: [] }), name };
-            if (existing?.name !== name) save({ provider, user });
+                banner: options.banners[0], title: options.titles[0], badges: [] }), name, ...identity };
+            if (!existing || existing.name !== name || existing.discordId !== identity.discordId
+                || existing.username !== identity.username || existing.globalName !== identity.globalName
+                || existing.discordAvatar !== identity.discordAvatar) save({ provider, user });
             login.account = user.id;
         } catch {
             login.failed = true;
