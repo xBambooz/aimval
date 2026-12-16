@@ -362,14 +362,14 @@ InstanceVColors parse_instance_vcolors(const json& data)
 }
 
 void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
-                     const InstanceVColors& vcolors)
+                     const InstanceVColors& vcolors, bool apply_vcolors = true)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
     const auto normals = XMMatrixTranspose(XMMatrixInverse(nullptr, matrix));
     const bool mirrored = instance.determinant < 0;
     const auto base = static_cast<unsigned>(output.vertices.size());
-    const auto* color_override = vcolors.find(instance.name);
+    const auto* color_override = apply_vcolors ? vcolors.find(instance.name) : nullptr;
     for (std::size_t vi = 0; vi < primitive.vertices.size(); ++vi) {
         auto vertex = primitive.vertices[vi];
         transform_vector(vertex.position, [&](FXMVECTOR value) {
@@ -442,6 +442,16 @@ json map_json(const assets::Pack& pack, const std::string& name)
     const auto it = std::ranges::find(pack.blobs, "aim-maps/" + name, &assets::PackedBlob::name);
     if (it == pack.blobs.end()) {
         throw std::runtime_error("Map pack is missing " + name);
+    }
+    const auto* bytes = reinterpret_cast<const char*>(it->bytes.data());
+    return json::parse(bytes, bytes + it->bytes.size());
+}
+
+json optional_map_json(const assets::Pack& pack, const std::string& name)
+{
+    const auto it = std::ranges::find(pack.blobs, "aim-maps/" + name, &assets::PackedBlob::name);
+    if (it == pack.blobs.end()) {
+        return json{};
     }
     const auto* bytes = reinterpret_cast<const char*>(it->bytes.data());
     return json::parse(bytes, bytes + it->bytes.size());
@@ -1020,8 +1030,10 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             batch.label = first.name + " | " +
                 (id < scene.materials.size() ? scene.materials[id].name : std::string{"none"});
         }
+        const bool apply_vcolors = material >= scene.materials.size() ||
+            scene.materials[material].name.find("__vc") == std::string::npos;
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance, vcolors);
+            append_geometry(result, batch, *instance, vcolors, apply_vcolors);
         }
         result.batches.push_back(std::move(batch));
     }

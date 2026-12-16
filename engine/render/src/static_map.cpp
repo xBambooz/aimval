@@ -970,8 +970,8 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     const auto pack = assets::read_pack(path);
     const auto lightmap = map_json(pack, id + ".lightmaps.json");
     const auto pvs_data = map_json(pack, id + ".pvs.json");
-    const auto detail_data = map_json(pack, id + ".detail.json");
-    const auto vcolors_data = map_json(pack, id + ".vcolors.json");
+    const auto detail_data = optional_map_json(pack, id + ".detail.json");
+    const auto vcolors_data = optional_map_json(pack, id + ".vcolors.json");
     const auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
                                          detail_data, vcolors_data);
     if (geometry.indices.empty()) {
@@ -1492,6 +1492,9 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     }
     if (extras.is_object() && extras.value("aimvalVista", false)) {
         draw.cast_shadow = false;
+    }
+    if (extras.is_object() && extras.value("aimvalIgnoreVertexColor", false)) {
+        data.flags[0] |= 512;
     }
     if (const char* dbg = std::getenv("AIMVAL_MAP_DEBUG_VIEW"); dbg && *dbg) {
         const std::string_view mode(dbg);

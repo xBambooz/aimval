@@ -338,6 +338,14 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 extras["aimvalBlend"] = std::move(blend);
                 material.extras = extras.dump();
             }
+            if (entry.value("ignoreVertexColor", false)) {
+                auto extras = json::parse(material.extras, nullptr, false);
+                if (!extras.is_object()) {
+                    extras = json::object();
+                }
+                extras["aimvalIgnoreVertexColor"] = true;
+                material.extras = extras.dump();
+            }
         }
     }
 }

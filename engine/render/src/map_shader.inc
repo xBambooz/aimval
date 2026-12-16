@@ -373,7 +373,9 @@ float4 shade(Pixel input, bool front, bool masked) {
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
     // Cutout and blended surfaces keep their textures, as upstream does.
     bool flat = lightingParams.z > 0 && !masked && flags.y == 0;
-    float4 color = baseColor * input.color;
+    float4 color = (flags.x & 576)
+        ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
+        : baseColor * input.color;
     if (flags.x & 1) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
@@ -505,7 +507,9 @@ float4 coverage_ps(Pixel input) : SV_Target {
 // Alpha-tested coverage keeps the colour pass clip and writes the same constant, so cutout
 // texels that the frame discards do not count as covered geometry.
 float4 cutout_coverage_ps(Pixel input) : SV_Target {
-    float4 color = baseColor * input.color;
+    float4 color = (flags.x & 576)
+        ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
+        : baseColor * input.color;
     if (flags.x & 1) {
         color *= albedo.Sample(colorSampler, uv_for(input, 0));
     }
@@ -523,7 +527,9 @@ float4 copy_ps(ScreenVertex input) : SV_Target {
 
 // Depth pass for the sun shadow map: alpha cutouts clip like the colour pass.
 void shadow_ps(Pixel input) {
-    float4 color = baseColor * input.color;
+    float4 color = (flags.x & 576)
+        ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
+        : baseColor * input.color;
     if (flags.x & 1) {
         color *= albedo.Sample(colorSampler, uv_for(input, 0));
     }
