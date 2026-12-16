@@ -719,6 +719,7 @@ int wmain(int argc, wchar_t** argv) {
             require(read_manifest(envelope).version == manifest.version, "Invalid default key");
         }
         rejects([&] { read_manifest(envelope + "!", key); }, "signature rejected");
+        rejects([&] { read_server_manifest(envelope, key); }, "Not a server manifest");
         rejects([&] { read_manifest(envelope, std::string(64, '0')); }, "signature rejected");
         for (const auto* name :
              {"traversal", "doubleDot", "absolute", "drive", "backslash", "reserved"}) {

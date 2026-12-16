@@ -25,5 +25,40 @@
       ]
     }
   ],
-  "vfx": []
+  "vfx": [
+    {
+      "kind": "card",
+      "system": "plummet.godray.courtyard.roofline",
+      "position": [97.5, 8.8, -79.5],
+      "size": [3.4, 8.5, 1],
+      "color": [1.25, 1.7, 2.2, 0.24],
+      "depthFade": 1.2,
+      "displacement": 0.07,
+      "frequency": 0.28,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.004, 0.011]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "plummet.godray.courtyard.pillars",
+      "position": [103, 12, -83.5],
+      "size": [4.2, 10, 1],
+      "color": [1.25, 1.7, 2.2, 0.17],
+      "depthFade": 1.5,
+      "displacement": 0.09,
+      "frequency": 0.24,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [-0.003, 0.009]
+        }
+      ]
+    }
+  ]
 }
