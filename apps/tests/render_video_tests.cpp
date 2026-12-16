@@ -1587,4 +1587,44 @@ TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance v
         }
     }
     CHECK(found_painted);
+
+    // optional_map_json returns null when absent and parses cleanly when present.
+    av::assets::Pack pack;
+    CHECK(optional_map_json(pack, "triad.detail.json").is_null());
+    const std::string payload = R"({"version":1,"mode":"dm_low","keep":["Papers_1_Ground"]})";
+    pack.blobs.push_back({"aim-maps/triad.detail.json",
+                          std::vector<std::byte>(
+                              reinterpret_cast<const std::byte*>(payload.data()),
+                              reinterpret_cast<const std::byte*>(payload.data()) + payload.size())});
+    const auto parsed = optional_map_json(pack, "triad.detail.json");
+    REQUIRE(parsed.is_object());
+    CHECK(parsed.at("mode") == "dm_low");
+
+    // vertex_array mode passes linear values through once without sRGB conversion.
+    const json array_vcolors = {
+        {"version", 1},
+        {"instances", {
+            {"Floor_Garden#3", {
+                {"mode", "vertex_array"},
+                {"colors", {
+                    {0.25f, 0.5f, 0.75f, 1.0f},
+                    {0.25f, 0.5f, 0.75f, 1.0f},
+                    {0.25f, 0.5f, 0.75f, 1.0f},
+                }},
+            }},
+        }},
+    };
+    const auto linear_geom = build_geometry(scene, nullptr, nullptr, true, detail, array_vcolors);
+    bool found_linear = false;
+    for (const auto& v : linear_geom.vertices) {
+        if (std::abs(v.surface.position[0] - 10.f) < 0.01f &&
+            std::abs(v.surface.position[2]) < 0.01f) {
+            CHECK(v.surface.color[0] == doctest::Approx(0.25f));
+            CHECK(v.surface.color[1] == doctest::Approx(0.5f));
+            CHECK(v.surface.color[2] == doctest::Approx(0.75f));
+            CHECK(v.surface.color[3] == doctest::Approx(1.0f));
+            found_linear = true;
+        }
+    }
+    CHECK(found_linear);
 }
