@@ -1174,6 +1174,17 @@ void PlayerScreens::update_lobby()
     set_text(document_, "ml-hours", markup(std::format("Played {}", played)));
 
     const fs::path cache = lobby_cache_dir();
+    const bool modal = menus_.account_modal_visible();
+    toggle_hidden(document_->GetElementById("account-modal"), !modal);
+    if (modal) {
+        if (auto* actions = document_->GetElementById("account-modal-actions")) {
+            if (actions->GetInnerRML().empty()) {
+                actions->SetInnerRML(
+                    "<button action='account-sign-in' class='es-primary'>Sign in with Discord</button>"
+                    "<button action='account-later' class='es-control'>Later</button>");
+            }
+        }
+    }
 
     const auto picker_items = av::sim::build_lobby_map_picker(
         lobby_groups_, lobby_by_code_, lobby_playlists_.enabled, lobby_playlists_.count);
