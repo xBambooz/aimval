@@ -105,7 +105,29 @@ struct FrameTrace {
     unsigned size{};
 
     void record(FrameStep step) noexcept;
-    [[nodiscard]] bool valid(bool threaded) const noexcept;
+    [[nodiscard]] bool valid(bool threaded) const noexcept
+    {
+        if (size != step_count && size != step_count - 1) {
+            return false;
+        }
+        constexpr auto flash = static_cast<unsigned>(FrameStep::trigger_flash);
+        constexpr auto render = static_cast<unsigned>(FrameStep::render_submit_start);
+        const unsigned game_thread = entries[0].thread;
+        const unsigned render_thread = entries[render - (size != step_count)].thread;
+        if (!game_thread || !render_thread || (game_thread != render_thread) != threaded) {
+            return false;
+        }
+    
+        for (unsigned i = 0; i < size; ++i) {
+            const unsigned expected = i + (size != step_count && i >= flash);
+            if (static_cast<unsigned>(entries[i].step) != expected ||
+                entries[i].thread != (expected < render ? game_thread : render_thread) ||
+                (i && entries[i - 1].time_ns > entries[i].time_ns)) {
+                return false;
+            }
+        }
+        return true;
+    }
 };
 
 }

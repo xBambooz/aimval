@@ -29,6 +29,7 @@ struct FrameTimingSummary {
     double p50_ms{};
     double p95_ms{};
     double p99_ms{};
+    double p99_9_ms{};
     double worst_ms{};
     double mean_ms{};
     double native_fps{};
@@ -79,6 +80,7 @@ struct FrameTimingSummary {
     summary.p50_ms = median_ms;
     summary.p95_ms = percentile(0.95);
     summary.p99_ms = percentile(0.99);
+    summary.p99_9_ms = percentile(0.999);
     summary.worst_ms = sorted.back();
     summary.mean_ms = mean_ms;
     summary.native_fps = 1000.0 / mean_ms;

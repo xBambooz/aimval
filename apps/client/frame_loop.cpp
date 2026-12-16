@@ -3,6 +3,7 @@
 #include "screen_layout.hpp"
 #include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
+#include "av/render/render_mt/render_jobs.hpp"
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
 #include "agent_death_presentation.hpp"
@@ -65,6 +66,8 @@ using av::LatencyMarker;
 struct Frame {
     std::uint64_t id;
     av::FrameTrace trace;
+    BaselineSpans baseline;
+    std::uint64_t baseline_enqueued_ns{};
     double yaw{};
     double pitch{};
     std::int64_t dx{};
@@ -215,10 +218,31 @@ nlohmann::json run(Options options, const Settings& settings,
     av::RoundPriority priority;
     av::ViewAngles view;
     const unsigned pass_window = options.profile_passes ? 2400u : 240u;
-    Results results(std::max({pass_window, settings.trace_frames}));
+    const bool baseline_enabled = options.latency_report &&
+        Options::env_flag_true(std::getenv("AIMVAL_RENDER_BASELINE"));
+    if (baseline_enabled && (options.frames < 2 || options.frames > Results::baseline_capacity))
+        throw std::runtime_error("AIMVAL_RENDER_BASELINE requires --frames 2..65536");
+    Results results(std::max({pass_window, settings.trace_frames}), baseline_enabled);
     results.window = pass_window;
     std::unique_ptr<av::MapGpuProfiler> pass_profiler;
     nlohmann::json live_pass_timings;
+    // Render MT visibility stage. Declared before every map so it outlives them; the
+    // draw site hands it to the map only while the threaded pipeline is active.
+    std::unique_ptr<av::render_mt::RenderJobPool> visibility_jobs;
+    if (options.render_mt_request) {
+        const auto config = av::render_mt::resolve(*options.render_mt_request, options.threaded,
+                                                   render_mt_installed);
+        if (av::render_mt::enabled(config.effective, av::render_mt::Stage::visibility)) {
+            av::render_mt::JobPoolConfig pool;
+            pool.workers = options.render_mt_workers;
+            pool.max_tasks = std::max(1u, options.render_mt_workers) * 2;
+            pool.min_grain = 256;
+            pool.inline_threshold = 512;
+            visibility_jobs = std::make_unique<av::render_mt::RenderJobPool>(pool);
+            av::log(av::LogLevel::info, std::format("render-mt visibility stage active: workers={}",
+                                                    options.render_mt_workers));
+        }
+    }
     std::unique_ptr<av::StaticMap> map;
     std::string loaded_map;
     std::string expected_drill_map;
@@ -446,7 +470,10 @@ nlohmann::json run(Options options, const Settings& settings,
     av::InputSample late_input;
 #endif
     const auto draw = [&](Frame& frame) {
+        if (baseline_enabled && frame.baseline_enqueued_ns)
+            frame.baseline.queue_wait_ns = av::monotonic_ns() - frame.baseline_enqueued_ns;
         if (options.threaded) {
+            BaselineScope sample(baseline_enabled ? &frame.baseline.dxgi_wait_ns : nullptr);
             stage_tracker.set(RenderStage::wait_latency, frame.id);
             AV_TRACY_ZONE("Render::wait_for_frame");
             renderer.wait_for_frame();
@@ -567,6 +594,7 @@ nlohmann::json run(Options options, const Settings& settings,
         video.samples = 1;
         const av::agents::GroundShadows* agent_shadows = nullptr;
         {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.prepare_ns : nullptr);
             AV_TRACY_ZONE("Render::prepare");
             if (drill_draw) {
                 const auto effective_agent_shadows = (menus && !legacy_video_controls_enabled)
@@ -627,10 +655,12 @@ nlohmann::json run(Options options, const Settings& settings,
             }
         };
         {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.scene_ns : nullptr);
             AV_TRACY_ZONE("Render::scene");
             if (map) {
                 const bool use_pvs = (menus && !legacy_video_controls_enabled)
                     ? true : (options.pvs && video.map_culling);
+                map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);
                 map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
                                        layout.scene_height, frame.map_camera, map_environment,
                                        video, use_pvs, -1,
@@ -687,6 +717,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
 #endif
         if (frame.viewmodel && frame.hud.scope == 0) {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.viewmodel_ns : nullptr);
             AV_TRACY_ZONE("Render::viewmodel");
             gpu_pass(av::MapPass::viewmodel);
             auto weapon = frame.weapon;
@@ -707,6 +738,7 @@ nlohmann::json run(Options options, const Settings& settings,
         ID3D11RenderTargetView* hud_target = renderer.target();
         unsigned hud_w = renderer.width(), hud_h = renderer.height();
         {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.finish_ns : nullptr);
             AV_TRACY_ZONE("Render::finish");
             gpu_pass(av::MapPass::finish);
         if (barred) {
@@ -733,6 +765,7 @@ nlohmann::json run(Options options, const Settings& settings,
             gpu_pass_end();
         }
         {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.ui_ns : nullptr);
             AV_TRACY_ZONE("Render::ui");
             gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
@@ -936,6 +969,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
+        const auto baseline_post_start = baseline_enabled ? av::monotonic_ns() : 0;
         if (visible && !frame.room_status.empty()) {
             std::scoped_lock lock(displayed_mutex);
             displayed = frame.remote_view;
@@ -1015,6 +1049,11 @@ nlohmann::json run(Options options, const Settings& settings,
                     Sleep(250);
                 }
             }
+        }
+        if (baseline_enabled) {
+            frame.baseline.post_present_ns = av::monotonic_ns() - baseline_post_start;
+            if (map) frame.baseline.visible_batches = map_stats.drawn;
+            results.capture_baseline(frame.id, frame.trace, frame.baseline, options.threaded, visible);
         }
         if (options.threaded) {
             AV_TRACY_FRAME_MARK_NAMED("Render");
@@ -2345,6 +2384,7 @@ nlohmann::json run(Options options, const Settings& settings,
         Frame frame{id};
         frame.viewmodel = viewmodel;
         if (!pace_online && render_thread) {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.slot_wait_ns : nullptr);
             if (!render_thread->wait_for_slot(id)) {
                 if (window.closed()) {
                     break;
@@ -2354,6 +2394,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 continue;
             }
         } else if (!pace_online && !minimized) {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.dxgi_wait_ns : nullptr);
             AV_TRACY_ZONE("Main::wait_for_frame");
             renderer.wait_for_frame();
         }
@@ -3855,6 +3896,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
 #endif
         if (render_thread) {
+            if (baseline_enabled) frame.baseline_enqueued_ns = av::monotonic_ns();
             render_thread->submit(std::move(frame));
         } else {
             draw(frame);
@@ -3901,6 +3943,18 @@ nlohmann::json run(Options options, const Settings& settings,
     }
 #endif
     if (pass_profiler) report["passTimings"] = pass_timings(*pass_profiler, results);
+    if (baseline_enabled) {
+        auto& baseline = report["render_baseline"];
+        baseline["scene"] = loaded_map;
+        // GPU samples have a profiler-local ID, not a client frame ID. Report
+        // diagnostics separately rather than inventing a correlation.
+        if (pass_profiler) baseline["gpu_diagnostics"] = {
+            {"begun", pass_profiler->begun_frames()}, {"recorded", pass_profiler->recorded_frames()},
+            {"skipped", pass_profiler->skipped_frames()}, {"disjoint", pass_profiler->disjoint_frames()},
+            {"wait_failures", pass_profiler->wait_failures()},
+            {"correlation", "not_available"}
+        };
+    }
     if (duel_smoke) report["duel_image"] = std::move(duel_smoke_image);
     const bool device_open = audio && audio->mixer.playback_device_open();
     report["background"] = {{"foreground", foreground}, {"cap_fps", background_cap}};
