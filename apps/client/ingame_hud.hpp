@@ -303,9 +303,15 @@ private:
     // Indexed by [agent: 0=jett, 1=neon, 2=chamber, 3=reyna, 4=iso][slot: 0=C, 1=Q, 2=E, 3=X].
     std::array<std::array<Sprite, 4>, 6> ability_icons_;
 
+    struct MapCallout {
+        std::string name;
+        float x{}, z{};
+    };
+
     std::string loaded_map_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> map_srv_;
     double scale_u_{1.0}, offset_u_{0.0}, scale_v_{1.0}, offset_v_{0.0};
+    std::vector<MapCallout> map_callouts_;
     bool has_map_{};
 };
 

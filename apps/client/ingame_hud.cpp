@@ -254,7 +254,7 @@ constexpr char minimap_shader[] = R"(
         const float inside = all(uv >= 0) && all(uv <= 1) ? 1.0 : 0.0;
         float4 out_col = float4(saturate(map_col.rgb * 1.3), map_col.a * .9 * inside);
         // VALORANT vision cone: bright light-gray/white fan masked strictly to opaque map floor
-        // (never drawn onto empty/transparent space outside the map).
+        // and raymarched in minimap UV space so it stops at walls instead of bleeding through them.
         const float map_mask = saturate(map_col.a * inside);
         const float2 from_player = vertex.local - mode.yz;
         const float forward = dot(from_player, scale_uv.yz);
@@ -262,9 +262,26 @@ constexpr char minimap_shader[] = R"(
         const float dist = length(from_player);
         if (mode.w > 0.5 && map_mask > 0.05 && dist < scale_uv.w && forward > 0.0 &&
             abs(side) < forward * 0.55) {
-            const float edge_soft = smoothstep(scale_uv.w, scale_uv.w * 0.88, dist);
-            const float cone_a = 0.42 * edge_soft * smoothstep(0.05, 0.35, map_mask);
-            out_col.rgb = lerp(out_col.rgb, float3(0.94, 0.96, 0.98), cone_a);
+            const float2 pl = mode.yz;
+            const float pwx = pl.x * cos_y + pl.y * sin_y;
+            const float pwz = -pl.x * sin_y + pl.y * cos_y;
+            const float2 p_uv = player_uv.xy + float2(pwx, pwz) * scale_uv.x;
+            float visible = 1.0;
+            [unroll]
+            for (int i = 1; i <= 24; ++i) {
+                const float t = (float)i / 25.0;
+                const float2 step_uv = lerp(p_uv, uv, t);
+                const float step_a = map_tex.SampleLevel(map_samp, step_uv, 0).a;
+                if (step_a < 0.35) {
+                    visible = 0.0;
+                    break;
+                }
+            }
+            if (visible > 0.5) {
+                const float edge_soft = smoothstep(scale_uv.w, scale_uv.w * 0.88, dist);
+                const float cone_a = 0.42 * edge_soft * smoothstep(0.05, 0.35, map_mask);
+                out_col.rgb = lerp(out_col.rgb, float3(0.94, 0.96, 0.98), cone_a);
+            }
         }
         out_col.a *= edge_aa;
         return out_col;
@@ -768,6 +785,7 @@ void IngameHud::set_map(std::string_view map_id)
     }
     loaded_map_ = std::string(map_id);
     map_srv_.Reset();
+    map_callouts_.clear();
     has_map_ = false;
     if (map_id.empty() || map_id == "range") {
         return;
@@ -813,6 +831,21 @@ void IngameHud::set_map(std::string_view map_id)
                 offset_u_ = t.value("offsetU", 0.0);
                 scale_v_ = t.value("scaleV", 1.0);
                 offset_v_ = t.value("offsetV", 0.0);
+            }
+            if (!json.is_discarded() && json.contains("callouts") && json["callouts"].is_array()) {
+                for (const auto& c : json["callouts"]) {
+                    std::string label = c.value("name", std::string{});
+                    // Normalize upstream "A <dash> Main" labels to VALORANT's "A Main".
+                    for (const std::string_view sep : {" \xe2\x80\x93 ", " - "}) {
+                        for (std::size_t pos = label.find(sep); pos != std::string::npos;
+                             pos = label.find(sep, pos)) {
+                            label.replace(pos, sep.size(), " ");
+                        }
+                    }
+                    if (!label.empty()) {
+                        map_callouts_.push_back({std::move(label), c.value("x", 0.f), c.value("z", 0.f)});
+                    }
+                }
             }
             break;
         }
@@ -1274,6 +1307,26 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         const float mm_cx = 18.f * scale + radius_px;
         const float mm_cy = 42.f * scale + radius_px;
         dl->AddCircle({mm_cx, mm_cy}, 178.f * mm_scale, IM_COL32(255, 255, 255, 72), 96, scale);
+        // AresMinimap_V2 CalloutRegionName_Main: nearest map callout centered above the minimap ring.
+        if (!map_callouts_.empty()) {
+            const MapCallout* nearest = nullptr;
+            float best_d2 = FLT_MAX;
+            for (const auto& c : map_callouts_) {
+                const float dx = c.x - data.player_x;
+                const float dz = c.z - data.player_z;
+                const float d2 = dx * dx + dz * dz;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    nearest = &c;
+                }
+            }
+            if (nearest) {
+                auto* callout_font = roster_medium_ ? roster_medium_ : f_med;
+                draw_centered_text(dl, callout_font, 18.f * scale,
+                                   {mm_cx, mm_cy - radius_px - 11.f * scale},
+                                   IM_COL32(255, 255, 255, 245), nearest->name.c_str());
+            }
+        }
         const auto highlight_rgb = [&]() -> std::array<int, 3> {
             if (data.enemy_highlight == 1) return {196, 112, 255};
             if (data.enemy_highlight == 2 || data.enemy_highlight == 3) return {255, 214, 0};
@@ -1315,16 +1368,35 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                               int color, ImU32 ring, ImU32 backing, int alpha,
                                               std::optional<float> caret_angle = std::nullopt) {
             const bool drew_caret = caret_angle && draw_caret_container(pt, radius, *caret_angle, ring);
-            dl->AddCircleFilled(pt, drew_caret ? radius * .86f : radius + 1.5f * scale, backing, 24);
+            const float inner = drew_caret ? radius * .84f : radius * .9f;
+            dl->AddCircleFilled(pt, inner, backing, 24);
             const auto* sprite = scoreboard_portrait(agent.empty() ? "kayo" : agent, color);
             if (sprite && sprite->view) {
-                const auto image = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
-                const float inner = radius * .78f;
-                dl->AddImage(image, {pt.x - inner, pt.y - inner}, {pt.x + inner, pt.y + inner},
-                             {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
+                // Circular-masked portrait via a 24-segment textured fan so square corners never
+                // clip outside the minimap marker ring.
+                constexpr int segs = 24;
+                const auto image = static_cast<ImTextureID>(
+                    reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
+                const ImU32 tint = IM_COL32(255, 255, 255, alpha);
+                dl->PushTextureID(image);
+                dl->PrimReserve(segs * 3, segs + 1);
+                const ImDrawIdx center_idx = static_cast<ImDrawIdx>(dl->_VtxCurrentIdx);
+                dl->PrimWriteVtx(pt, {0.5f, 0.5f}, tint);
+                for (int i = 0; i < segs; ++i) {
+                    const float a = static_cast<float>(i) * (2.f * std::numbers::pi_v<float> / segs);
+                    const float ca = std::cos(a), sa = std::sin(a);
+                    dl->PrimWriteVtx({pt.x + inner * ca, pt.y + inner * sa},
+                                     {0.5f + 0.5f * ca, 0.5f + 0.5f * sa}, tint);
+                }
+                for (int i = 0; i < segs; ++i) {
+                    dl->PrimWriteIdx(center_idx);
+                    dl->PrimWriteIdx(static_cast<ImDrawIdx>(center_idx + 1 + i));
+                    dl->PrimWriteIdx(static_cast<ImDrawIdx>(center_idx + 1 + ((i + 1) % segs)));
+                }
+                dl->PopTextureID();
             }
             if (!drew_caret)
-                dl->AddCircle(pt, radius, ring, 24, 2.f * scale * std::max(1.f, mm_scale * .7f));
+                dl->AddCircle(pt, radius, ring, 24, 1.5f * scale);
         };
         // Self portrait + directional caret (LocalPlayerIcon: #FFFFA4 in ShooterCharacterMinimapWidget).
         {
@@ -1339,7 +1411,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 hud_scale, minimap_quarter_turns(data.map_id), false);
             const float facing_angle = std::atan2(facing.y, facing.x);
             const ImVec2 self_at(mm_cx + self_point.x, mm_cy + self_point.y);
-            draw_portrait_marker(self_at, 11.5f * mm_scale, data.self_agent, data.self_color,
+            draw_portrait_marker(self_at, 10.5f * mm_scale, data.self_agent, data.self_color,
                                  IM_COL32(255, 255, 164, 255), IM_COL32(15, 25, 35, 240), 255,
                                  facing_angle);
         }
@@ -1411,8 +1483,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 dl->AddTriangleFilled(tip, left, right, col);
                 dl->AddTriangle(tip, left, right, IM_COL32(23, 36, 43, 255), 1.5f * scale);
             } else if (m.enemy) {
-                draw_portrait_marker(pt, 10.5f * mm_scale, data.enemy_agent, data.enemy_color,
-                                     highlight_u32(250), highlight_u32(170), 245);
+                draw_portrait_marker(pt, 9.5f * mm_scale, data.enemy_agent, data.enemy_color,
+                                     highlight_u32(245), IM_COL32(15, 25, 35, 230), 245);
             } else {
                 dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
                 dl->AddCircleFilled(pt, r_dot, col, 16);
