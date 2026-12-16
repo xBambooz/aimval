@@ -1,0 +1,82 @@
+{
+  "vfx": [
+    {
+      "system": "overhead-steam-01",
+      "kind": "sprite",
+      "position": [
+        -45.65,
+        10.29,
+        -25.89
+      ],
+      "size": [
+        0.35,
+        0.25,
+        1
+      ],
+      "color": [
+        0.93,
+        0.94,
+        0.93,
+        0.47
+      ],
+      "depthFade": 0.4,
+      "layers": [
+        {
+          "texture": "duality.sand-puff.png"
+        }
+      ],
+      "rate": 8,
+      "lifetime": 1.45,
+      "grow": 3.6,
+      "velocity": [
+        -0.15,
+        -0.94,
+        0.43
+      ],
+      "spread": [
+        0.15,
+        0.05,
+        0.08
+      ]
+    },
+    {
+      "system": "overhead-steam-02",
+      "kind": "sprite",
+      "position": [
+        -44.86,
+        10.29,
+        -25.89
+      ],
+      "size": [
+        0.35,
+        0.25,
+        1
+      ],
+      "color": [
+        0.93,
+        0.94,
+        0.93,
+        0.47
+      ],
+      "depthFade": 0.4,
+      "layers": [
+        {
+          "texture": "duality.sand-puff.png"
+        }
+      ],
+      "rate": 8,
+      "lifetime": 1.45,
+      "grow": 3.6,
+      "velocity": [
+        0.13,
+        -0.76,
+        0.45
+      ],
+      "spread": [
+        0.15,
+        0.05,
+        0.08
+      ]
+    }
+  ]
+}
