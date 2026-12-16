@@ -191,12 +191,43 @@ float sample_arm_mask(float2 uv) {
 }
 
 float3 display_emission(float3 emitTint, float3 emitMask) {
-    float3 energy = emissive.rgb * emitTint;
-    if (armMaskInfo.y > 0) {
-        // Keep the panel hue when its exported HDR gain exceeds display white.
-        energy /= 1 + max(energy.r, max(energy.g, energy.b));
+    return emissive.rgb * emitTint * emitMask;
+}
+
+float3 kayo_hue_tint(float3 tint, float degrees, float saturation, float value) {
+    // Rotate a linear team color around the luminance axis in YIQ space.
+    float angle = degrees * .01745329252;
+    float c = cos(angle);
+    float s = sin(angle);
+    float y = dot(tint, float3(.299, .587, .114));
+    float i = dot(tint, float3(.596, -.274, -.322)) * saturation;
+    float q = dot(tint, float3(.211, -.523, .312)) * saturation;
+    float i2 = i * c - q * s;
+    float q2 = i * s + q * c;
+    float3 rotated = float3(y + .956 * i2 + .621 * q2,
+                            y - .272 * i2 - .647 * q2,
+                            y - 1.106 * i2 + 1.703 * q2);
+    return max(rotated, 0) * value;
+}
+
+float3 kayo_arm_emission(float3 albedo, float orm_g, float arm_mask, float3 tint, float ndv,
+                         float3 emissive_rgb) {
+    // FP_Base_Skin_V5_S0_MI_PS: saturate(MRAE.g * 2 - 1.05) * Albedo * EmissiveBrightness.
+    float mrae_emit = saturate(orm_g * 2.0 - 1.05);
+    float panel = arm_mask * mrae_emit;
+    if (panel <= 0) {
+        return float3(0, 0, 0);
     }
-    return energy * emitMask;
+    float lum = dot(albedo, float3(.2126, .7152, .0722));
+    float depth = saturate(.50 * saturate(lum * 3.0) + .25 * saturate(mrae_emit * 5.0)
+                           + .25 * saturate(ndv));
+    // A subtle depth shift: deeper cooler edge tint into a slightly lifted adjacent-hue core.
+    float3 deep_tint = kayo_hue_tint(tint, -12.0, 1.05, .84);
+    float3 core_tint = kayo_hue_tint(tint, 3.0, 1.06, 1.10);
+    float3 panel_tint = lerp(deep_tint, core_tint, depth);
+    // Lift the Vulcan DF albedo ramp into ACES range while keeping its internal detail.
+    float3 detail = .03 + pow(max(albedo, 0), .70);
+    return panel_tint * emissive_rgb * detail * panel;
 }
 
 float3 skin_emission(Pixel i, float3 n, float3 v, float3 glow, float3 base_emit, float3 ch_emit) {
@@ -272,11 +303,17 @@ float4 weapon_body(Pixel i, bool candidate) {
         color.rgb = pow(max(color.rgb, 0), surface.x);
     }
     float mask = sample_arm_mask(i.uv);
+    float3 panel_albedo = color.rgb;
     if (armTint.w > 0 && armMaskInfo.y <= 0) {
         color.rgb = lerp(color.rgb, color.rgb * armTint.rgb * 1.4, .45);
     }
     float3 n = sample_normal(i);
     float3 orm = ormMap.Sample(materialSampler, i.uv).rgb;
+    if (armMaskInfo.y > 0 && armTint.w > 0) {
+        float mrae_emit = saturate(orm.g * 2.0 - 1.05);
+        float panel_weight = mask * saturate(mrae_emit * 8.0);
+        color.rgb *= lerp(float3(1, 1, 1), armTint.rgb, panel_weight);
+    }
     float3 glow = glowMap.Sample(materialSampler, i.uv).rgb;
     // three.js alphaMap multiplies diffuseColor.a (sampled from green) before blending, so the
     // additive Edge overlays fade their whole outgoing color by the mask.
@@ -444,18 +481,25 @@ float4 weapon_body(Pixel i, bool candidate) {
             if (iridescence.w > 1.5) {
                 glow *= blend_iridescence_grad(n, i.p);
             }
-            float3 emitTint = armTint.w > 0 ? armTint.rgb : float3(1, 1, 1);
-            float3 emitMask = armMaskInfo.y > 0 ? (armTint.w > 0 ? mask.xxx : float3(0, 0, 0)) : glow;
-            if (glowMask.x > .5) {
-                float m = glowMask.x < 1.5 ? glow.g : color.a;
-                emitMask = m.xxx;
+            float3 emitBase;
+            if (armMaskInfo.y > 0) {
+                emitBase = kayo_arm_emission(panel_albedo, orm.g, mask,
+                    armTint.w > 0 ? armTint.rgb : float3(0, 0, 0), ndv, emissive.rgb);
+            } else {
+                float3 emitTint = armTint.w > 0 ? armTint.rgb : float3(1, 1, 1);
+                float3 emitMask = glow;
+                if (glowMask.x > .5) {
+                    float m = glowMask.x < 1.5 ? glow.g : color.a;
+                    emitMask = m.xxx;
+                }
+                // The alpha map already scales the whole outgoing color through alpha_out, so the
+                // additive overlay's constant emissive must not be masked a second time.
+                if (albedo.z > .5) {
+                    emitMask = float3(1, 1, 1);
+                }
+                emitBase = display_emission(emitTint, emitMask);
             }
-            // The alpha map already scales the whole outgoing color through alpha_out, so the
-            // additive overlay's constant emissive must not be masked a second time.
-            if (albedo.z > .5) {
-                emitMask = float3(1, 1, 1);
-            }
-            rgb += skin_emission(i, n, v, glow, display_emission(emitTint, emitMask), ch_emit);
+            rgb += skin_emission(i, n, v, glow, emitBase, ch_emit);
         }
         if (armTint.w > 0 && armMaskInfo.y <= 0) {
             float armRim = pow(1 - saturate(dot(n, v)), 3);
@@ -495,16 +539,23 @@ float4 weapon_body(Pixel i, bool candidate) {
         if (iridescence.w > 1.5) {
             glow *= blend_iridescence_grad(n, i.p);
         }
-        float3 emitTint = armTint.w > 0 ? armTint.rgb : float3(1, 1, 1);
-        float3 emitMask = armMaskInfo.y > 0 ? (armTint.w > 0 ? mask.xxx : float3(0, 0, 0)) : glow;
-        if (glowMask.x > .5) {
-            float m = glowMask.x < 1.5 ? glow.g : color.a;
-            emitMask = m.xxx;
+        float3 emitBase;
+        if (armMaskInfo.y > 0) {
+            emitBase = kayo_arm_emission(panel_albedo, orm.g, mask,
+                armTint.w > 0 ? armTint.rgb : float3(0, 0, 0), nv, emissive.rgb);
+        } else {
+            float3 emitTint = armTint.w > 0 ? armTint.rgb : float3(1, 1, 1);
+            float3 emitMask = glow;
+            if (glowMask.x > .5) {
+                float m = glowMask.x < 1.5 ? glow.g : color.a;
+                emitMask = m.xxx;
+            }
+            if (albedo.z > .5) {
+                emitMask = float3(1, 1, 1);
+            }
+            emitBase = display_emission(emitTint, emitMask);
         }
-        if (albedo.z > .5) {
-            emitMask = float3(1, 1, 1);
-        }
-        lit += skin_emission(i, n, v, glow, display_emission(emitTint, emitMask), ch_emit);
+        lit += skin_emission(i, n, v, glow, emitBase, ch_emit);
     }
     if (armTint.w > 0 && armMaskInfo.y <= 0) {
         float armRim = pow(1 - saturate(dot(n, v)), 3);
@@ -533,20 +584,24 @@ float4 ps_emissive(Pixel i) : SV_Target {
     if (surface.w > .5) {
         glow = color.rgb * glow.g;
     }
+    if (armMaskInfo.y > 0) {
+        float3 n = sample_normal(i);
+        float ndv = saturate(dot(n, -normalize(i.p)));
+        float orm_g = ormMap.Sample(materialSampler, i.uv).g;
+        float3 emission = kayo_arm_emission(color.rgb, orm_g, sample_arm_mask(i.uv),
+            armTint.a > 0.5 ? armTint.rgb : float3(0, 0, 0), ndv, emissive.rgb);
+        return float4(emission, 0);
+    }
     if (iridescence.w > 1.5) {
         float3 n = sample_normal(i);
         glow *= blend_iridescence_grad(n, i.p);
     }
     float3 emitTint = armTint.a > 0.5 ? armTint.rgb : float3(1, 1, 1);
-    float3 emitMask = armMaskInfo.y > 0
-        ? (armTint.a > 0.5 ? sample_arm_mask(i.uv).xxx : float3(0, 0, 0))
-        : glow;
+    float3 emitMask = glow;
     if (glowMask.x > .5) {
         float m = glowMask.x < 1.5 ? glow.g : color.a;
         emitMask = m.xxx;
     }
-    // Arm panels share the main pass normalization: the raw HDR gain would bloom a picked
-    // team color to white on skins that run the effects pass.
     return float4(display_emission(emitTint, emitMask), 0);
 }
 
