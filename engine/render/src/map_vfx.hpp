@@ -2,6 +2,7 @@
 
 #include "av/assets/map_visual.hpp"
 #include "av/assets/pack.hpp"
+#include "av/render/vfx_cpu_preparation.hpp"
 
 namespace av::map_detail {
 
@@ -18,12 +19,7 @@ public:
         unsigned count{};
     };
 
-    struct Draw {
-        std::array<float, 3> position;
-        float age{};
-        float depth{};
-        unsigned emitter{};
-    };
+    using Draw = vfx_cpu::MapDraw;
 
     MapVfxSystem(const assets::Pack&, const std::string& map);
     void update(float seconds, float density, const std::array<float, 3>& eye,
