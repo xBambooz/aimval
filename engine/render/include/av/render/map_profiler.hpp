@@ -21,8 +21,6 @@ enum class MapPass : unsigned {
     cascade0,
     cascade1,
     cascade2,
-    ssao_depth,
-    ssao_ao,
     map_draw,
     // Client passes after the map, timed when the frame loop owns the profiler frame.
     viewmodel,
@@ -37,7 +35,7 @@ enum class MapPass : unsigned {
     map_post,
 };
 
-inline constexpr unsigned map_pass_count = 15;
+inline constexpr unsigned map_pass_count = 13;
 inline constexpr unsigned map_first_detail_pass = static_cast<unsigned>(MapPass::map_sky);
 
 [[nodiscard]] const char* map_pass_name(MapPass pass);
@@ -92,15 +90,13 @@ enum class PassResource : unsigned {
     sky_texture,
     shadow_map,
     shadow_cascades,
-    ssao_depth,
-    ssao_occlusion,
     scene_color,
     scene_depth,
     hud_target,
     back_buffer,
 };
 
-inline constexpr unsigned pass_resource_count = 10;
+inline constexpr unsigned pass_resource_count = 8;
 
 [[nodiscard]] constexpr const char* pass_resource_name(PassResource resource) noexcept
 {
@@ -109,8 +105,6 @@ inline constexpr unsigned pass_resource_count = 10;
     case PassResource::sky_texture: return "sky_texture";
     case PassResource::shadow_map: return "shadow_map";
     case PassResource::shadow_cascades: return "shadow_cascades";
-    case PassResource::ssao_depth: return "ssao_depth";
-    case PassResource::ssao_occlusion: return "ssao_occlusion";
     case PassResource::scene_color: return "scene_color";
     case PassResource::scene_depth: return "scene_depth";
     case PassResource::hud_target: return "hud_target";
@@ -455,30 +449,6 @@ private:
             {{MapPass::cascade1, false}},
         });
         r.add_pass({
-            MapPass::ssao_depth,
-            "ssao_depth",
-            PassScope::map,
-            true,
-            false,
-            {},
-            4,
-            {{PassResource::scene_geometry, PassAccess::read},
-             {PassResource::ssao_depth, PassAccess::write}},
-            {},
-        });
-        r.add_pass({
-            MapPass::ssao_ao,
-            "ssao_ao",
-            PassScope::map,
-            true,
-            false,
-            {},
-            5,
-            {{PassResource::ssao_depth, PassAccess::read},
-             {PassResource::ssao_occlusion, PassAccess::write}},
-            {{MapPass::ssao_depth, true}},
-        });
-        r.add_pass({
             MapPass::map_draw,
             "map_draw",
             PassScope::map,
@@ -490,14 +460,12 @@ private:
              {PassResource::sky_texture, PassAccess::read},
              {PassResource::shadow_map, PassAccess::read},
              {PassResource::shadow_cascades, PassAccess::read},
-             {PassResource::ssao_occlusion, PassAccess::read},
              {PassResource::scene_color, PassAccess::write},
              {PassResource::scene_depth, PassAccess::write}},
             {{MapPass::full_shadow, false},
              {MapPass::cascade0, false},
              {MapPass::cascade1, false},
-             {MapPass::cascade2, false},
-             {MapPass::ssao_ao, false}},
+             {MapPass::cascade2, false}},
         });
         r.add_pass({
             MapPass::map_sky,
@@ -534,7 +502,6 @@ private:
             {{PassResource::scene_geometry, PassAccess::read},
              {PassResource::shadow_map, PassAccess::read},
              {PassResource::shadow_cascades, PassAccess::read},
-             {PassResource::ssao_occlusion, PassAccess::read},
              {PassResource::scene_depth, PassAccess::read_write},
              {PassResource::scene_color, PassAccess::read_write}},
             {{MapPass::map_draw, true},
@@ -542,8 +509,7 @@ private:
              {MapPass::full_shadow, false},
              {MapPass::cascade0, false},
              {MapPass::cascade1, false},
-             {MapPass::cascade2, false},
-             {MapPass::ssao_ao, false}},
+             {MapPass::cascade2, false}},
         });
         r.add_pass({
             MapPass::map_blend,
@@ -556,7 +522,6 @@ private:
             {{PassResource::scene_geometry, PassAccess::read},
              {PassResource::shadow_map, PassAccess::read},
              {PassResource::shadow_cascades, PassAccess::read},
-             {PassResource::ssao_occlusion, PassAccess::read},
              {PassResource::scene_depth, PassAccess::read},
              {PassResource::scene_color, PassAccess::read_write}},
             {{MapPass::map_draw, true}, {MapPass::map_lit, true}},

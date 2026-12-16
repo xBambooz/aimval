@@ -129,8 +129,6 @@ TEST_CASE("default map pass registry validates and preserves execution order")
         av::MapPass::cascade0,
         av::MapPass::cascade1,
         av::MapPass::cascade2,
-        av::MapPass::ssao_depth,
-        av::MapPass::ssao_ao,
         av::MapPass::map_draw,
         av::MapPass::map_sky,
         av::MapPass::map_prepass,
@@ -147,7 +145,7 @@ TEST_CASE("default map pass registry validates and preserves execution order")
 
     CHECK_FALSE(registry.find(av::MapPass::map_draw)->optional);
     CHECK(registry.find(av::MapPass::full_shadow)->optional);
-    CHECK(registry.find(av::MapPass::ssao_ao)->optional);
+    CHECK(registry.find(av::MapPass::cascade0)->optional);
     CHECK_FALSE(registry.find(av::MapPass::finish)->optional);
     CHECK_FALSE(registry.find(av::MapPass::ui)->optional);
 }
@@ -165,16 +163,16 @@ TEST_CASE("map pass registry detects cycles, ordering errors, duplicates and unp
     CHECK_FALSE(duplicate.validate(false).valid);
 
     av::MapPassRegistry cycle;
-    cycle.add_pass({av::MapPass::ssao_depth, "ssao_depth", av::PassScope::map, true, false, {}, 0,
-                    {}, {{av::MapPass::ssao_ao, true}}});
-    cycle.add_pass({av::MapPass::ssao_ao, "ssao_ao", av::PassScope::map, true, false, {}, 1,
-                    {}, {{av::MapPass::ssao_depth, true}}});
+    cycle.add_pass({av::MapPass::cascade0, "cascade0", av::PassScope::map, true, false, {}, 0,
+                    {}, {{av::MapPass::cascade1, true}}});
+    cycle.add_pass({av::MapPass::cascade1, "cascade1", av::PassScope::map, true, false, {}, 1,
+                    {}, {{av::MapPass::cascade0, true}}});
     CHECK_FALSE(cycle.validate(false).valid);
 
     av::MapPassRegistry bad_resource;
-    bad_resource.add_pass({av::MapPass::ssao_ao, "ssao_ao", av::PassScope::map, true, false, {}, 0,
-                           {{av::PassResource::ssao_depth, av::PassAccess::read},
-                            {av::PassResource::ssao_occlusion, av::PassAccess::write}},
+    bad_resource.add_pass({av::MapPass::map_draw, "map_draw", av::PassScope::map, false, false, {}, 0,
+                           {{av::PassResource::shadow_map, av::PassAccess::read},
+                            {av::PassResource::scene_color, av::PassAccess::write}},
                            {}});
     CHECK_FALSE(bad_resource.validate(false).valid);
 }
@@ -197,9 +195,9 @@ TEST_CASE("map pass registry validates runtime pass samples")
     detail_and_client.pass_ms[static_cast<unsigned>(av::MapPass::ui)] = 0.4f;
     CHECK(registry.validate_sample(detail_and_client, true, true).valid);
 
-    av::MapPassSample bad_ssao = minimal;
-    bad_ssao.pass_ms[static_cast<unsigned>(av::MapPass::ssao_ao)] = 0.5f;
-    CHECK_FALSE(registry.validate_sample(bad_ssao, false, false).valid);
+    auto orphan_blend = detail_and_client;
+    orphan_blend.pass_ms[static_cast<unsigned>(av::MapPass::map_lit)] = -1.0f;
+    CHECK_FALSE(registry.validate_sample(orphan_blend, true, true).valid);
 
     av::MapPassSample detail_while_disabled = minimal;
     detail_while_disabled.pass_ms[static_cast<unsigned>(av::MapPass::map_sky)] = 0.1f;
@@ -212,7 +210,7 @@ TEST_CASE("map pass registry validates runtime pass samples")
     CHECK_FALSE(registry.validate_sample(orphan_child, true, false).valid);
 
     av::MapPassSample non_finite = minimal;
-    non_finite.pass_ms[static_cast<unsigned>(av::MapPass::ssao_depth)] =
+    non_finite.pass_ms[static_cast<unsigned>(av::MapPass::cascade0)] =
         std::numeric_limits<float>::quiet_NaN();
     CHECK_FALSE(registry.validate_sample(non_finite, false, false).valid);
 
@@ -233,7 +231,7 @@ TEST_CASE("map pass registry validates runtime pass samples")
     CHECK_FALSE(registry.validate_sample(neg_inf_span, false, false).valid);
 
     av::MapPassRegistry dup_order;
-    dup_order.add_pass({av::MapPass::ssao_depth, "ssao_depth", av::PassScope::map, true, false, {}, 0});
+    dup_order.add_pass({av::MapPass::cascade0, "cascade0", av::PassScope::map, true, false, {}, 0});
     dup_order.add_pass({av::MapPass::map_draw, "map_draw", av::PassScope::map, false, false, {}, 0});
     CHECK_FALSE(dup_order.validate(false).valid);
 }
