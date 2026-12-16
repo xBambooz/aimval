@@ -489,14 +489,25 @@ float4 ps_gaia_projector(Pixel i) : SV_Target {
     return float4(srgb(emissive.rgb * .65 * alpha), alpha);
 }
 
-// Primordium (Hellfire) fiery reflex sight reticle on the Lens bone: emissive is sourceHue and visibility.
+// Primordium (Hellfire) fiery reflex sight: material.x selects the Lens ring (0) or the Root
+// flame panels (1). emissive is sourceHue and visibility; glowMap carries the fire noise.
 float4 ps_primordium_sight(Pixel i) : SV_Target {
     float clock = viewTime.x;
     float2 drift = ormMap.Sample(materialSampler, i.uv * .5 + float2(0., clock * .045)).rg * 2. - 1.;
     float noise = normalMap.Sample(materialSampler, i.uv * float2(.7, 2.) + float2(0., -clock * .4)).r;
-    float field = colorMap.Sample(clampedSampler, i.uv + drift * .004).r;
-    field *= .78 + .22 * noise;
-    float alpha = smoothstep(.015, .34, field) * i.t.w;
+    float field;
+    float alpha;
+    if (material.x < .5) {
+        field = colorMap.Sample(clampedSampler, i.uv + drift * .004).r;
+        field *= .78 + .22 * noise;
+        alpha = smoothstep(.015, .34, field) * i.t.w;
+    } else {
+        float crawl = glowMap.Sample(materialSampler,
+            i.uv * float2(1.4, 1.8) + float2(clock * .035, -clock * .3)).r;
+        float edge = pow(max(sin(clamp(i.uv.y, 0., 1.) * 3.14159265), 0.), .65);
+        field = lerp(noise, crawl, .45) * edge;
+        alpha = smoothstep(.10, .58, field) * i.t.w;
+    }
     float peak = max(max(emissive.r, emissive.g), emissive.b);
     float3 hue = emissive.rgb / max(peak, .001);
     float3 hot = emissive.r > emissive.b ? float3(1., .48, .018) : float3(.08, .65, 1.);

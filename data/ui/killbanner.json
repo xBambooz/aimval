@@ -60,6 +60,42 @@
       },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.664
+    },
+    "hellfire": {
+      "primaryColor": [0.991102, 0.152926, 0.052861],
+      "layers": {
+        "frame": "primary",
+        "ring": "primary",
+        "pip": "texture",
+        "emblem": "texture"
+      },
+      "headshot": "default/headshot.png",
+      "pipRadiusFraction": 0.59375
+    },
+    "ninja": {
+      "primaryColor": [0.093059, 0.527115, 1.0],
+      "layers": {
+        "frame": "primary",
+        "ring": "primary",
+        "pip": "texture",
+        "emblem": "texture"
+      },
+      "headshot": "default/headshot.png",
+      "pipRadiusFraction": 0.703125
+    },
+    "rose": {
+      "primaryColor": [0.947307, 0.0, 0.01033],
+      "layers": {
+        "frame": "primary",
+        "ring": "primary",
+        "pip": "texture",
+        "emblem": "texture"
+      },
+      "headshot": "default/headshot.png",
+      "pipRadiusFraction": 0.546875
     }
+  },
+  "skinBanners": {
+    "primordium-vandal": "hellfire"
   }
 }

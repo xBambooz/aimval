@@ -487,6 +487,11 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
     }
     compact_textures(pack.scene);
     for (const auto& file : files) {
+        if (std::ranges::any_of(generated, [&](const assets::PackedBlob& blob) {
+                return blob.name == file.name;
+            })) {
+            continue;
+        }
         auto bytes = assets::read_asset_bytes(file.source.path);
         if (!file.usage) {
             if (pvs_objects && file.name.ends_with(".pvs.json")) {
@@ -663,7 +668,7 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
     return pack;
 }
 
-Sources::Sources(const fs::path& repo) : layers_(FileLayers::from_content(repo))
+Sources::Sources(const fs::path& repo) : repo_(repo), layers_(FileLayers::from_content(repo))
 {
     auto upstream = environment("AIMVAL_UPSTREAM", L"AIMVAL_UPSTREAM");
     if (upstream.empty()) {
@@ -823,7 +828,33 @@ Inputs Sources::viewmodel(const std::string& id) const
 {
     const std::string dir = "aim-viewmodel/";
     Inputs inputs;
-    append(inputs, require(dir + id + ".json"));
+    const auto manifest_source = require(dir + id + ".json");
+    auto manifest = read_json(manifest_source.path);
+    append(inputs, manifest_source);
+    const auto attach_rule_path = repo_ / "data/render/viewmodel-attach.json";
+    if (fs::is_regular_file(attach_rule_path)) {
+        inputs.dependencies.push_back(
+            assets::SourceFile{"render/viewmodel-attach.json", attach_rule_path});
+        const auto rule = read_json(attach_rule_path);
+        const auto replaces = rule.value("replaces", std::string{});
+        const auto bone = rule.value("bone", std::string{});
+        const auto& arms = manifest.at("arms").at("skeleton").at("names");
+        const bool has_bone = std::any_of(arms.begin(), arms.end(),
+            [&](const json& name) { return name == bone; });
+        if (!replaces.empty() && !bone.empty() && manifest.contains("attach") &&
+            manifest.at("attach").value("bone", std::string{}) == replaces && has_bone) {
+            // The exported FP_Core_Skeleton socket WeaponPoint sits on the animated
+            // R_WeaponMaster bone. Upstream attaches to its parent MasterWeapon and misses
+            // that bone's per animation offset.
+            manifest["attach"]["bone"] = bone;
+            auto text = manifest.dump();
+            inputs.generated.push_back(
+                {dir + id + ".json",
+                 std::vector<std::byte>(reinterpret_cast<const std::byte*>(text.data()),
+                                        reinterpret_cast<const std::byte*>(text.data()) +
+                                            text.size())});
+        }
+    }
     const std::string family(av::skin::shared_stem(id));
     auto bin = resolve(dir + id + ".bin");
     if (!bin && family != id) {
@@ -874,7 +905,7 @@ Inputs Sources::viewmodel(const std::string& id) const
         append(inputs, std::move(*aux_json));
         append(inputs, std::move(*aux_bin));
     };
-    const auto vm_json = read_json(require(dir + id + ".json").path);
+    const auto& vm_json = manifest;
     // The module supplies its default noise path outside the manifest.
     if (const auto fx = vm_json.find("skinFx"); fx != vm_json.end() && fx->is_object() &&
         fx->value("module", "") == "soulstrife-fx.mjs" && !fx->contains("noise")) {
