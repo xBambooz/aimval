@@ -915,10 +915,7 @@ void PlayerScreens::update_settings()
             t("Minimap size"), menus_.settings_.minimap_size, menus_.settings_.minimap_size);
         body += toggle_row("minimap-cones", "", "Minimap vision cones",
                            menus_.settings_.minimap_vision_cones);
-        body += toggle_row("vid-killbanner", "", "Kill banner",
-                           menus_.settings_.killBanner);
         auto& tracers = menus_.settings_.tracers;
-        body += toggle_row("tracer-master", "", "Bullet tracers", tracers.enabled);
         body += std::format(
             "<button action='tracer-expand' class='st-tracer-heading es-control'>{}</button>",
             t("Advanced bullet tracers"));
@@ -989,8 +986,6 @@ void PlayerScreens::update_settings()
         video_choices("Headshot effect", "vid-headshot-effect",
                       static_cast<int>(menus_.settings_.headshot_effect),
                       std::array{"Flash", "Blood", "Sparks"}, std::array{0, 1, 2});
-        body += toggle_row("vid-kayo-arms", "", "KAY/O arms in Duels",
-                           menus_.settings_.kayo_arms);
         if constexpr (legacy_video_controls_enabled) {
         body += toggle_row("vid-valorant-lighting", "", "Valorant lighting",
                            menus_.settings_.valorant_lighting);
@@ -1043,12 +1038,15 @@ void PlayerScreens::update_settings()
         const int master_pct = int(std::lround(menus_.settings_.volume * 100.0f));
         const int sfx_pct = int(std::lround(menus_.ui_prefs_.sfx_volume * 100.0f));
         const int announcer_pct = int(std::lround(menus_.settings_.announcer_volume * 100.0f));
+        const int ambience_pct = int(std::lround(menus_.settings_.ambience_volume * 100.0f));
         body += num_row("vol-master", "Master volume",
                         std::format("{}%", master_pct), std::format("{}", master_pct), -10, 10);
         body += num_row("vol-sfx", "SFX volume",
                         std::format("{}%", sfx_pct), std::format("{}", sfx_pct), -10, 10);
         body += num_row("vol-announcer", "Announcer volume",
                         std::format("{}%", announcer_pct), std::format("{}", announcer_pct), -10, 10);
+        body += num_row("vol-ambience", "Map ambience",
+                        std::format("{}%", ambience_pct), std::format("{}", ambience_pct), -10, 10);
     } else if (active_tab == 5) {
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Interface language"));
         body += "<div class='lang-grid'>";
@@ -1129,14 +1127,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         return true;
     }
     if (action.starts_with("tracer-")) {
-        if (action == "tracer-master") {
-            s.tracers.enabled = !s.tracers.enabled;
-        } else if (action == "tracer-mode") {
+        if (action == "tracer-mode") {
             s.tracers.custom = index == 1;
         } else if (action == "tracer-reset") {
-            const bool enabled = s.tracers.enabled;
             s.tracers = {};
-            s.tracers.enabled = enabled;
+            s.tracers.enabled = true;
         } else {
             double target{};
             if (!parse_double(field, target) || target < 0 ||
@@ -1192,6 +1187,9 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         } else if (field == "vol-announcer") {
             s.announcer_volume = std::clamp(
                 s.announcer_volume + float(delta) / 100.0f, 0.0f, 1.0f);
+        } else if (field == "vol-ambience") {
+            s.ambience_volume = std::clamp(
+                s.ambience_volume + float(delta) / 100.0f, 0.0f, 1.0f);
         } else if (field.starts_with("xh:")) {
             const auto key = field.substr(3);
             auto& target = (key == "sniperDotThickness" || key == "sniperDotOpacity")
@@ -1495,19 +1493,9 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
-    if (action == "vid-killbanner") {
-        s.killBanner = !s.killBanner;
-        menus_.save();
-        return true;
-    }
     if (action == "vid-headshot-effect" && (index == 0 || index == 1 || index == 2)) {
         s.headshot_effect = index == 1 ? HeadshotEffect::blood
             : index == 2 ? HeadshotEffect::sparks : HeadshotEffect::flash;
-        menus_.save();
-        return true;
-    }
-    if (action == "vid-kayo-arms") {
-        s.kayo_arms = !s.kayo_arms;
         menus_.save();
         return true;
     }
@@ -1727,6 +1715,8 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
         return;
     } else if (field == "vol-announcer") {
         s.announcer_volume = std::clamp(float(val) / 100.0f, 0.0f, 1.0f);
+    } else if (field == "vol-ambience") {
+        s.ambience_volume = std::clamp(float(val) / 100.0f, 0.0f, 1.0f);
     } else if (field.starts_with("xh:")) {
         const auto key = field.substr(3);
         auto& target = (key == "sniperDotThickness" || key == "sniperDotOpacity")
