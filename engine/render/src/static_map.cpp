@@ -909,6 +909,7 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> frame;
     ComPtr<ID3D11Buffer> door_constants;
     std::map<std::string, MapDoorTransform, std::less<>> door_poses;
+    std::map<std::string, Float3, std::less<>> door_irradiance;
     std::vector<MaterialTexture> textures;
     std::vector<assets::TextureFormat> texture_formats;
     std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 2>> baked_textures;
@@ -1096,6 +1097,14 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         probe_atlases.push_back(std::move(probe));
     }
     build_probe(geometry, pack.scene);
+    for (const auto& batch : batches) {
+        if (batch.door.empty() || door_irradiance.contains(batch.door)) continue;
+        const auto& center = batch.box.Center;
+        ViewmodelLighting sample;
+        if (sample_probe({center.x, center.y, center.z}, sample)) {
+            door_irradiance.try_emplace(batch.door, sample.ambient_irradiance);
+        }
+    }
 #if !AV_COMPETITIVE_LOW_LEGACY_LIGHTING
     build_spatial_probe(geometry, pack.scene);
 #endif
@@ -2460,6 +2469,10 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         active_door = batch.door;
         DoorConstants data;
         if (!batch.door.empty()) {
+            if (const auto sample = m.door_irradiance.find(batch.door); sample != m.door_irradiance.end()) {
+                const auto& irradiance = sample->second;
+                data.params = {0, irradiance[0], irradiance[1], irradiance[2]};
+            }
             const auto it = m.door_poses.find(batch.door);
             if (it != m.door_poses.end()) {
                 const auto& pose = it->second;
@@ -2477,7 +2490,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                     XMStoreFloat4x4(&data.world, XMMatrixTranslation(pose.slide[0] * amount, 0,
                                                                      pose.slide[1] * amount));
                 }
-                data.params = {1, 0, 0, 0};
+                data.params[0] = 1;
             }
         } else if (!was_door) {
             return;

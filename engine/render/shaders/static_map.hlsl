@@ -90,6 +90,7 @@ struct Pixel {
     float4 color : COLOR;
     float2 lightUV : TEXCOORD2;
     float depth : TEXCOORD3;
+    nointerpolation float3 doorIrradiance : TEXCOORD4;
 };
 
 Pixel map_vs(Vertex input) {
@@ -111,6 +112,7 @@ Pixel map_vs(Vertex input) {
     output.color = input.color;
     output.lightUV = input.lightUV;
     output.depth = output.position.w;
+    output.doorIrradiance = doorParams.yzw;
     return output;
 }
 
@@ -267,8 +269,9 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 toEye = eye.xyz - input.world;
     float3 view = toEye * rsqrt(max(dot(toEye, toEye), 1e-8));
     float ndv = saturate(dot(normal, view));
-    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) :
+    float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
         skyLight.rgb * (.5 + .5 * normal.y);
+    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
     float3 rgb = diffuseColor * (light * ao / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
            sunColor.rgb * sun_shadow(input.world, input.depth, geometric);
@@ -295,7 +298,10 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 environment = skyLight.rgb * (reflection.y >= 0 ? sky : ground) +
                          sunColor.rgb * (.10 * sun);
     float bounce = clamp(dot(light / pi, luminance), .18, 1);
-    return rgb + environment * bounce * ao * env_brdf_approx(f0, roughness, ndv);
+    // Use the local baked probe for indirect specular on moving panels.
+    float3 indirectSpecular = any(input.doorIrradiance > 0)
+        ? light / pi : environment * bounce;
+    return rgb + indirectSpecular * ao * env_brdf_approx(f0, roughness, ndv);
 }
 
 float arena_shadow(uint index, float3 world, float3 normal) {
@@ -469,10 +475,17 @@ float4 shade(Pixel input, bool front, bool masked) {
                 diffuse += lerp(.04, color.rgb, rm.y) * spec;
             }
         }
-        float3 ambient = skyLight.rgb * (.5 + .5 * normal.y);
+        float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
+            skyLight.rgb * (.5 + .5 * normal.y);
         float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
         float3 lit = (light * ao + illuminate(input, normal, geometric)) / 3.14159265;
         rgb = diffuse * lit;
+        if (any(input.doorIrradiance > 0)) {
+            // Legacy map shading has no environment reflection for unbaked panels.
+            float3 view = normalize(eye.xyz - input.world);
+            float ndv = saturate(dot(normal, view));
+            rgb += light * ao / pi * env_brdf_approx(.08, .6, ndv);
+        }
         if (lightmap.x > 0 && !texturedGlow) {
             glow = diffuse * emissive.rgb;
         }
