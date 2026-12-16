@@ -32,6 +32,7 @@ enum class Device {
     oni,
     champions,
     mystbloom,
+    blackthorn,
 };
 
 // Devices whose red-dot holo reticle is projected on the Lens bone (upstream glow-runtime.mjs).
@@ -45,6 +46,7 @@ enum class Device {
     case Device::evori:
     case Device::oni:
     case Device::champions:
+    case Device::blackthorn:
         return true;
     default:
         return false;
@@ -65,6 +67,7 @@ enum class Device {
     case Device::oni:
     case Device::champions:
     case Device::mystbloom:
+    case Device::blackthorn:
         return true;
     default:
         return false;
@@ -80,9 +83,12 @@ struct Route {
     std::string normal_texture;
     std::string emissive_texture;  // skin emissive map, empty when the device has none
     std::string orm_texture;
-    std::string reticle_texture;   // Kuronami's and Primordium's lens reticle mask
+    std::string reticle_texture;   // Kuronami's, Primordium's and Blackthorn's lens reticle mask
+    std::string thorns_texture;    // Blackthorn's thorn parts use their own material maps
+    std::string thorns_normal_texture;
+    std::string thorns_orm_texture;
     std::string ring_texture;      // Mystbloom's soft ADS ring mask on the Lens bone
-    std::string projector_texture; // Gaia's crystal reticle and wing projector mask
+    std::string projector_texture; // Gaia's crystal reticle and wing projector mask, Blackthorn's rays
     std::string fire_texture;      // Primordium's fire noise texture
     std::string smoke_texture;     // Primordium's smoke noise texture
     std::string flow_texture;      // Primordium's flow distortion texture
@@ -142,6 +148,22 @@ struct Route {
 [[nodiscard]] inline bool kuronami_skinned(std::string_view skin) noexcept
 {
     return skin == "kuronami-vandal-standard" || skin == "kuronami-vandal-black-red";
+}
+
+// Blackthorn Vandal (VALORANT Rose): the Rose skeletal red dot with its thorn parts, open and close
+// clips shared with the S0 red dot, a Lens reticle and Root projector rays. Built by
+// tools/skins/lib/blackthorn-sight.cjs; there is no upstream runtime for it.
+[[nodiscard]] inline std::string blackthorn_variant(std::string_view skin)
+{
+    constexpr std::string_view prefix = "blackthorn-vandal-";
+    if (!skin.starts_with(prefix)) {
+        return {};
+    }
+    const auto variant = skin.substr(prefix.size());
+    if (variant == "standard" || variant == "gold" || variant == "blue" || variant == "purple") {
+        return std::string(variant);
+    }
+    return {};
 }
 
 // app/site/aim-ads/reflex/primordium-runtime.mjs:22 (variants "base" and "cobalt")
@@ -208,6 +230,7 @@ struct Route {
     const auto evori = stem == "viewmodel" ? evori_variant(skin) : std::string{};
     const auto primordium = stem == "viewmodel" ? primordium_variant(skin) : std::string{};
     const bool vandal_stem = stem == "viewmodel" || stem == "vandal";
+    const auto blackthorn = vandal_stem ? blackthorn_variant(skin) : std::string{};
     // app/site/aim-ads/reflex/gaia-runtime.mjs:13-22, in upstream's order.
     if (vandal_stem && champions_skinned(skin)) {
         out.device = Device::champions;
@@ -218,6 +241,9 @@ struct Route {
         out.device = Device::mystbloom;
         constexpr std::string_view base = "mystbloom-phantom";
         out.variant = skin.size() > base.size() ? skin.substr(base.size() + 1) : "";
+    } else if (!blackthorn.empty()) {
+        out.device = Device::blackthorn;
+        out.variant = blackthorn;
     } else if (vandal_stem && kuronami_skinned(skin)) {
         out.device = Device::kuronami;
         out.variant = skin.substr(std::string_view{"kuronami-vandal-"}.size());
@@ -254,6 +280,7 @@ struct Route {
         case Device::oni: return std::string{"oni-reflex"};
         case Device::champions: return std::string{"champions-2021-reflex"};
         case Device::mystbloom: return std::string{"mystbloom-reflex"};
+        case Device::blackthorn: return std::string{"blackthorn-reflex"};
         default: return std::string{};
         }
     }();
@@ -290,6 +317,14 @@ struct Route {
     }
     if (out.device == Device::kuronami) {
         out.reticle_texture = out.manifest + "-reticle.png";
+    }
+    if (out.device == Device::blackthorn) {
+        const std::string suffix = "-" + out.variant;
+        out.reticle_texture = out.manifest + "-reticle.png";
+        out.projector_texture = out.manifest + "-projector.png";
+        out.thorns_texture = out.manifest + suffix + "-thorns-color.png";
+        out.thorns_normal_texture = out.manifest + suffix + "-thorns-normal.png";
+        out.thorns_orm_texture = out.manifest + suffix + "-thorns-orm.png";
     }
     if (out.device == Device::primordium) {
         out.reticle_texture = out.manifest + "-reticle.png";
@@ -398,7 +433,9 @@ struct DevicePack {
                                 &route.orm_texture, &route.emissive_texture,
                                 &route.reticle_texture, &route.ring_texture,
                                 &route.projector_texture, &route.fire_texture,
-                                &route.smoke_texture, &route.flow_texture}) {
+                                &route.smoke_texture, &route.flow_texture,
+                                &route.thorns_texture, &route.thorns_normal_texture,
+                                &route.thorns_orm_texture}) {
         if (!texture->empty()) {
             files.push_back(*texture);
         }
@@ -437,6 +474,10 @@ struct DevicePack {
         {"phantom", "mystbloom-phantom-purple"},
         {"viewmodel", "champions-vandal"},
         {"viewmodel", "champions-vandal-mvp"},
+        {"viewmodel", "blackthorn-vandal-standard"},
+        {"viewmodel", "blackthorn-vandal-gold"},
+        {"viewmodel", "blackthorn-vandal-blue"},
+        {"viewmodel", "blackthorn-vandal-purple"},
     };
     std::vector<DevicePack> packs;
     for (const auto& entry : skins) {
