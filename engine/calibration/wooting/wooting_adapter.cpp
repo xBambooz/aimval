@@ -99,7 +99,10 @@ HMODULE try_load_wooting_sdk_dll() {
     if (auto env_path = get_env_wide(L"AIMVAL_WOOTING_SDK_DLL"); !env_path.empty()) {
         candidates.push_back(std::move(env_path));
     }
+    // The bundled SDK 0.9 distributable comes first; it delegates to a newer system install.
+    // The older wrapper names stay as fallbacks for installs from before 0.9.
     if (auto exe_dir = get_exe_dir_wide(); !exe_dir.empty()) {
+        candidates.push_back(exe_dir + L"\\wooting_analog_sdk_dist.dll");
         candidates.push_back(exe_dir + L"\\wooting_analog_wrapper.dll");
     }
     if (auto pf = get_env_wide(L"ProgramFiles"); !pf.empty()) {

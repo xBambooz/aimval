@@ -90,5 +90,32 @@ add_custom_target(aimval_copy_quick_host
     DEPENDS aimval_quick_host
     VERBATIM
 )
+# Wooting Analog SDK distributable (MPL-2.0), shipped next to aimval.exe so the calibration lab
+# reads analog keys without a system SDK install. Offline configures skip it and fall back to HID.
+set(AIMVAL_WOOTING_SDK_VERSION 0.9.1)
+set(AIMVAL_WOOTING_SDK_DIR "${PROJECT_BINARY_DIR}/_deps/wooting-analog-sdk-${AIMVAL_WOOTING_SDK_VERSION}")
+set(AIMVAL_WOOTING_SDK_DLL "${AIMVAL_WOOTING_SDK_DIR}/release/wooting_analog_sdk_dist.dll")
+if(NOT EXISTS "${AIMVAL_WOOTING_SDK_DLL}")
+    set(_wooting_zip "${AIMVAL_WOOTING_SDK_DIR}.zip")
+    file(DOWNLOAD
+        "https://github.com/WootingKb/wooting-analog-sdk/releases/download/v${AIMVAL_WOOTING_SDK_VERSION}/wooting-analog-sdk-v${AIMVAL_WOOTING_SDK_VERSION}-x86_64-pc-windows-msvc.zip"
+        "${_wooting_zip}"
+        EXPECTED_HASH SHA256=27b3b868f4005018d3638e0f485942272134e1e09be1db1747ccc63f33fc187a
+        STATUS _wooting_status)
+    list(GET _wooting_status 0 _wooting_code)
+    if(_wooting_code EQUAL 0)
+        file(ARCHIVE_EXTRACT INPUT "${_wooting_zip}" DESTINATION "${AIMVAL_WOOTING_SDK_DIR}"
+            PATTERNS release/wooting_analog_sdk_dist.dll)
+    else()
+        message(WARNING "Wooting Analog SDK download failed (${_wooting_status}); calibration uses HID only")
+    endif()
+    file(REMOVE "${_wooting_zip}")
+endif()
+if(EXISTS "${AIMVAL_WOOTING_SDK_DLL}")
+    add_custom_command(TARGET aimval POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AIMVAL_WOOTING_SDK_DLL}" "$<TARGET_FILE_DIR:aimval>"
+        VERBATIM)
+endif()
+
 target_include_directories(aimval PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
 add_dependencies(aimval quick_host_digest aimval_data aimval_copy_quick_host)
