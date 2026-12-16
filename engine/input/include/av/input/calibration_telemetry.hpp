@@ -53,6 +53,7 @@ struct KeyDiagnostics {
 struct SessionConfig {
     std::uint64_t session{}, device{};
     bool offline{}, focused{}, mapping_verified{}, initially_released{};
+    bool contiguous_sequence{true};
     Consent consent;
     std::array<Action,4> actions{Action::forward,Action::left,Action::backward,Action::right};
     Evidence evidence{Evidence::unavailable};
@@ -83,19 +84,19 @@ public:
     Evidence evidence() const;
 private:
     struct Ring {
-        explicit Ring(unsigned n): data(n) {}
+        explicit Ring(unsigned n): data(std::size_t(n) + 1) {}
         std::vector<Record> data;
-        std::size_t head{}, count{};
+        std::atomic<std::size_t> head{0}, tail{0};
         bool push(const Record&) noexcept;
         std::size_t drain(std::span<Record>) noexcept;
         void clear() noexcept;
     };
     struct Cursor { bool seen{}; TimeNs arrival{}; std::uint64_t seq{}; };
     bool check(std::uint64_t session, std::uint64_t device, Key, Action, unsigned&) noexcept;
-    bool ordered(Cursor&, TimeNs, std::uint64_t, bool check_sequence) noexcept;
+    bool ordered(Cursor&, TimeNs, std::uint64_t, bool check_sequence, bool track_gaps=false) noexcept;
     bool push(Ring&, const Record&) noexcept;
     void lose(Fault) noexcept;
-    mutable std::mutex mutex_;
+    mutable std::mutex config_mutex_, input_mutex_, sim_mutex_;
     Ring input_, sim_;
     SessionConfig config_{};
     std::array<bool,4> held_{};

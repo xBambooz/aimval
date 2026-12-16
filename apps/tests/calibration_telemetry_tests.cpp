@@ -81,5 +81,45 @@ int main() {
     Telemetry overflow(1,1); CHECK(overflow.begin(c)); CHECK(overflow.analog(analog(1,1)));
     CHECK(!overflow.analog(analog(2,2))); CHECK(overflow.stats().fault==Fault::overflow);
     CHECK(!overflow.active() && overflow.stats().dropped==1);
+    // Sequence gap detection trips input_to_sim_ms; non-contiguous opt-out skips input gaps only.
+    Telemetry gapped(16,16); CHECK(gapped.begin(c));
+    CHECK(gapped.edge(edge(Key::a,Action::left,true,1,100)));
+    CHECK(gapped.edge(edge(Key::a,Action::left,false,3,200)));
+    CHECK(gapped.sim(sim(1,250),3));
+    CHECK(gapped.stats().sequence_gaps==1 && gapped.stats().fault==Fault::none);
+    gapped.stop();
+    CHECK(gapped.drain_input(ir)==2 && gapped.drain_sim(sr)==1);
+    CHECK(!input_to_sim_ms(ir[1],sr[0],gapped.stats()));
+    auto noncontig=c; noncontig.contiguous_sequence=false;
+    Telemetry nc(16,16); CHECK(nc.begin(noncontig));
+    CHECK(nc.edge(edge(Key::a,Action::left,true,1,100)));
+    CHECK(nc.edge(edge(Key::a,Action::left,false,5,200)));
+    CHECK(nc.stats().sequence_gaps==0);
+    CHECK(nc.sim(sim(1,250),5));
+    CHECK(nc.sim(sim(3,350),5));
+    CHECK(nc.stats().sequence_gaps==1);
+    // Concurrent producer and consumer drain must never collide into overflow.
+    Telemetry live(4096,4096); CHECK(live.begin(c));
+    constexpr unsigned total=2000;
+    std::atomic<bool> ready{false}, done{false};
+    unsigned drained_in=0, drained_sim=0;
+    std::thread consumer([&]{
+        ready.store(true,std::memory_order_release);
+        std::array<Record,64> bi{}, bs{};
+        while(!done.load(std::memory_order_acquire)) {
+            drained_in+=static_cast<unsigned>(live.drain_input(bi));
+            drained_sim+=static_cast<unsigned>(live.drain_sim(bs));
+        }
+        while(auto k=live.drain_input(bi)) drained_in+=static_cast<unsigned>(k);
+        while(auto k=live.drain_sim(bs)) drained_sim+=static_cast<unsigned>(k);
+    });
+    while(!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    for(unsigned i=1;i<=total;++i) {
+        CHECK(live.analog(analog(i,i*1000ull)));
+        CHECK(live.sim(sim(i,i*1000ull)));
+    }
+    live.stop(); done.store(true,std::memory_order_release); consumer.join();
+    CHECK(live.stats().fault==Fault::none && live.stats().dropped==0);
+    CHECK(drained_in==total && drained_sim==total);
     std::cout<<"synthetic telemetry tests passed\n";
 }

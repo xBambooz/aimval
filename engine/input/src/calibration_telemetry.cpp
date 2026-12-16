@@ -49,19 +49,30 @@ std::optional<TimeNs> QpcEpoch::convert(std::int64_t qpc) const noexcept {
 Telemetry::Telemetry(unsigned a,unsigned b): input_(std::clamp(a,1u,max_input_samples)),
     sim_(std::clamp(b,1u,max_sim_samples)) {}
 bool Telemetry::Ring::push(const Record& r) noexcept {
-    if(count==data.size()) return false;
-    data[(head+count)%data.size()]=r; ++count; return true;
+    const auto t=tail.load(std::memory_order_relaxed);
+    const auto next=(t+1)%data.size();
+    if(next==head.load(std::memory_order_acquire)) return false;
+    data[t]=r;
+    tail.store(next,std::memory_order_release);
+    return true;
 }
 std::size_t Telemetry::Ring::drain(std::span<Record> out) noexcept {
-    const auto n=std::min(count,out.size());
-    for(std::size_t i=0;i<n;++i) {
-        out[i]=data[head]; data[head]={}; head=(head+1)%data.size(); --count;
+    auto h=head.load(std::memory_order_relaxed);
+    const auto t=tail.load(std::memory_order_acquire);
+    std::size_t n=0;
+    while(n<out.size() && h!=t) {
+        out[n++]=data[h]; data[h]={}; h=(h+1)%data.size();
     }
+    if(n>0) head.store(h,std::memory_order_release);
     return n;
 }
-void Telemetry::Ring::clear() noexcept { std::fill(data.begin(),data.end(),Record{}); head=count=0; }
+void Telemetry::Ring::clear() noexcept {
+    std::fill(data.begin(),data.end(),Record{});
+    head.store(0,std::memory_order_relaxed);
+    tail.store(0,std::memory_order_relaxed);
+}
 bool Telemetry::begin(const SessionConfig& c) {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(config_mutex_,input_mutex_,sim_mutex_);
     if(active() || !c.session || !c.device || !c.offline || !c.focused || !c.mapping_verified ||
        !c.initially_released || !c.consent.local_capture || c.evidence==Evidence::unavailable) return false;
     for(unsigned i=0;i<4;++i) {
@@ -81,7 +92,7 @@ void Telemetry::lose(Fault f) noexcept {
 }
 void Telemetry::stop(Fault f) noexcept { lose(f); }
 void Telemetry::revoke() {
-    lose(Fault::revoked); std::lock_guard lock(mutex_);
+    lose(Fault::revoked); std::scoped_lock lock(config_mutex_,input_mutex_,sim_mutex_);
     input_.clear(); sim_.clear(); config_={}; held_={};
     digital_=analog_=sim_cursor_=shot_cursor_=cue_cursor_=attempt_cursor_={};
     dropped_=ignored_=repeats_=missing_=gaps_=0;
@@ -93,12 +104,11 @@ bool Telemetry::check(std::uint64_t s,std::uint64_t d,Key k,Action a,unsigned& i
     if(!n || config_.actions[*n]!=a) return false;
     i=*n; return true;
 }
-bool Telemetry::ordered(Cursor& c,TimeNs t,std::uint64_t seq,bool sequence) noexcept {
+bool Telemetry::ordered(Cursor& c,TimeNs t,std::uint64_t seq,bool sequence,bool track_gaps) noexcept {
     if(c.seen && (t<c.arrival || (sequence && seq<=c.seq))) {
         ++missing_; lose(Fault::clock); return false;
     }
-    // Sequence gaps are meaningful only if adapter supplies a contiguous target-stream
-    // sequence. Existing global RawInput acquisition sequence is not contiguous.
+    if(c.seen && sequence && track_gaps && seq>c.seq+1) ++gaps_;
     c={true,t,seq}; return true;
 }
 bool Telemetry::push(Ring& q,const Record& r) noexcept {
@@ -107,15 +117,14 @@ bool Telemetry::push(Ring& q,const Record& r) noexcept {
     if(r.missing) ++missing_;
     return true;
 }
-#define AV_CAPTURE_GUARD() if(!active()) return false; \
-    std::unique_lock lock(mutex_,std::try_to_lock); \
-    if(!lock) { ++dropped_; lose(Fault::overflow); return false; } \
+#define AV_CAPTURE_GUARD(mtx) if(!active()) return false; \
+    std::lock_guard lock(mtx); \
     if(!active()) return false
 bool Telemetry::edge(const DigitalEdge& e) noexcept {
     if(!index(e.key) || !movement(e.action)) return false;
-    AV_CAPTURE_GUARD();
+    AV_CAPTURE_GUARD(input_mutex_);
     unsigned i{}; if(!check(e.session_id,e.session_device_id,e.key,e.action,i)) return false;
-    if(!ordered(digital_,e.arrival_ns,e.sequence,true)) return false;
+    if(!ordered(digital_,e.arrival_ns,e.sequence,true,config_.contiguous_sequence)) return false;
     if(e.missing) { ++missing_; lose(Fault::lost_packet); return false; }
     if(held_[i]==e.down) { ++repeats_; return false; }
     held_[i]=e.down;
@@ -125,9 +134,9 @@ bool Telemetry::edge(const DigitalEdge& e) noexcept {
 }
 bool Telemetry::analog(const InputSample& s,bool verified) noexcept {
     if(!index(s.key) || !movement(s.action)) return false;
-    AV_CAPTURE_GUARD();
+    AV_CAPTURE_GUARD(input_mutex_);
     unsigned i{}; if(!check(s.session_id,s.session_device_id,s.key,s.action,i)) return false;
-    if(!ordered(analog_,s.arrival_ns,s.sequence,true)) return false;
+    if(!ordered(analog_,s.arrival_ns,s.sequence,true,config_.contiguous_sequence)) return false;
     Record r{}; r.kind=RecordKind::analog; r.arrival=s.arrival_ns; r.sequence=s.sequence;
     r.key=s.key; r.action=s.action; r.cue=s.cue_id; r.missing=s.missing;
     if(verified && s.sample_ns && *s.sample_ns<=s.arrival_ns) r.sample_time=s.sample_ns;
@@ -146,13 +155,13 @@ bool Telemetry::analog(const InputSample& s,bool verified) noexcept {
     return push(input_,r);
 }
 bool Telemetry::sim(const SimSample& s,std::optional<std::uint64_t> consumed) noexcept {
-    AV_CAPTURE_GUARD();
-    if(s.session_id!=config_.session || !ordered(sim_cursor_,s.consumed_ns,s.tick,true)) return false;
+    AV_CAPTURE_GUARD(sim_mutex_);
+    if(s.session_id!=config_.session || !ordered(sim_cursor_,s.consumed_ns,s.tick,true,true)) return false;
     auto r=from_sim(s); r.consumed_edge=consumed;
     return push(sim_,r);
 }
 bool Telemetry::shot(const ShotEvent& s) noexcept {
-    AV_CAPTURE_GUARD();
+    AV_CAPTURE_GUARD(sim_mutex_);
     if(s.sim.session_id!=config_.session || !ordered(shot_cursor_,s.sim.consumed_ns,s.sim.tick,false)) return false;
     auto r=from_sim(s.sim); r.kind=RecordKind::shot; r.cue=s.cue_id; r.hit=s.hit;
     r.intended=s.intended_shot; r.base_error=s.base_error_deg; r.movement_error=s.movement_error_deg;
@@ -163,13 +172,13 @@ bool Telemetry::shot(const ShotEvent& s) noexcept {
     return push(sim_,r);
 }
 bool Telemetry::cue(std::uint64_t session,TimeNs arrival,const Cue& c) noexcept {
-    AV_CAPTURE_GUARD();
+    AV_CAPTURE_GUARD(sim_mutex_);
     if(session!=config_.session || !ordered(cue_cursor_,arrival,c.id,false)) return false;
     Record r{}; r.kind=RecordKind::cue; r.arrival=arrival; r.cue=c.id; r.action=c.action;
     r.cue_kind=c.kind; return push(sim_,r);
 }
 bool Telemetry::attempt(std::uint64_t session,TimeNs arrival,const CueAttempt& a) noexcept {
-    AV_CAPTURE_GUARD();
+    AV_CAPTURE_GUARD(sim_mutex_);
     if(session!=config_.session || !ordered(attempt_cursor_,arrival,a.cue_id,false)) return false;
     Record r{}; r.kind=RecordKind::attempt; r.arrival=arrival; r.cue=a.cue_id;
     r.invalid=a.invalid; r.valid=a.valid && a.invalid==InvalidReason::none; r.warmup=a.warmup;
@@ -177,16 +186,16 @@ bool Telemetry::attempt(std::uint64_t session,TimeNs arrival,const CueAttempt& a
 }
 #undef AV_CAPTURE_GUARD
 std::size_t Telemetry::drain_input(std::span<Record> out) {
-    std::lock_guard lock(mutex_); return input_.drain(out.first(std::min<std::size_t>(out.size(),256)));
+    return input_.drain(out.first(std::min<std::size_t>(out.size(),256)));
 }
 std::size_t Telemetry::drain_sim(std::span<Record> out) {
-    std::lock_guard lock(mutex_); return sim_.drain(out.first(std::min<std::size_t>(out.size(),256)));
+    return sim_.drain(out.first(std::min<std::size_t>(out.size(),256)));
 }
 CaptureStats Telemetry::stats() const noexcept {
     return {dropped_.load(),ignored_.load(),repeats_.load(),missing_.load(),gaps_.load(),fault_.load()};
 }
-CaptureContext Telemetry::context() const { std::lock_guard lock(mutex_); return config_.context; }
-Evidence Telemetry::evidence() const { std::lock_guard lock(mutex_); return config_.evidence; }
+CaptureContext Telemetry::context() const { std::lock_guard lock(config_mutex_); return config_.context; }
+Evidence Telemetry::evidence() const { std::lock_guard lock(config_mutex_); return config_.evidence; }
 std::optional<double> input_to_sim_ms(const Record& e,const Record& s,const CaptureStats& stats) noexcept {
     if(stats.fault!=Fault::none || stats.dropped || stats.sequence_gaps ||
        e.kind!=RecordKind::edge || s.kind!=RecordKind::sim || e.missing || s.missing ||

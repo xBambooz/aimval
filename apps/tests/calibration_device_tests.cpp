@@ -176,6 +176,15 @@ int main() {
     CHECK(!reopened.clear({98,d,s}));
     CHECK(reopened.clear(record));
     CHECK(reopened.load().state == JournalState::empty);
+    // Slotless devices (original_slot absent) must round-trip through the journal.
+    auto slotless_snap = s; slotless_snap.original_slot.reset();
+    RecoveryRecord slotless{100,d,slotless_snap};
+    CHECK(reopened.begin(slotless));
+    const auto loaded_slotless = reopened.load();
+    CHECK(loaded_slotless.record && equal_record(*loaded_slotless.record,slotless) &&
+          !loaded_slotless.record->original.original_slot);
+    CHECK(reopened.clear(slotless));
+    CHECK(reopened.load().state == JournalState::empty);
     CHECK(std::filesystem::remove(root));
     std::cout << "synthetic calibration device tests passed\n";
 }
