@@ -2101,6 +2101,13 @@ nlohmann::json run(Options options, const Settings& settings,
                 try {
                     auto connection = connecting.get();
                     if (!connection.token.expires || connection.local || connection.quick_peer) {
+                        const auto connect_ready_ns = av::monotonic_ns();
+                        if (connect_started) {
+                            av::log(av::LogLevel::info, std::format(
+                                "Connect: lobby and handshake {:.0f} ms (room {})",
+                                (connect_ready_ns - *connect_started) / 1'000'000.0,
+                                connection.code));
+                        }
                         const std::wstring map_id(connection.map.begin(), connection.map.end());
                         const auto pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
                         stop_render_thread();
@@ -2153,6 +2160,9 @@ nlohmann::json run(Options options, const Settings& settings,
                                 [&](int slot) { return loadout.viewmodel_weapon(slot); });
                             warm_buy_viewmodels(preferences);
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
+                            av::log(av::LogLevel::info, std::format(
+                                "Connect: map and assets {:.0f} ms after connect start",
+                                (av::monotonic_ns() - waited_from) / 1'000'000.0));
                         }, {}, [&] {
                             pump_loading_screen(waited_from, 1, true, false);
                         });
