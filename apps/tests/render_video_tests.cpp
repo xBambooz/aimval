@@ -497,7 +497,7 @@ TEST_CASE("viewmodel lighting carries a baked indoor probe even when the sun and
     }
 }
 
-TEST_CASE("Map VFX sprites spawn inside their spread and keep each particle in place")
+TEST_CASE("Map VFX sprites keep their spawn offsets as particles age and new ones spawn")
 {
     auto pack = map_fixture("sprite-fixture");
     fixture_blob(pack, "sprite-fixture", "visual.json", R"({"vfx":[
@@ -518,16 +518,19 @@ TEST_CASE("Map VFX sprites spawn inside their spread and keep each particle in p
         xs.push_back(draw.position[0]);
     }
     CHECK(std::ranges::any_of(xs, [&](float x) { return std::abs(x - xs.front()) > 0.01f; }));
-    // A particle keeps its spawn offset while it ages.
-    const auto oldest = std::ranges::max_element(effects.draws, {}, &av::vfx_cpu::MapDraw::age);
-    const auto x = oldest->position[0];
-    const auto age = oldest->age;
-    effects.update(5.35f, 1, {}, {0, 0, -1});
+    // Track a surviving particle across the next spawn boundary.
+    const auto youngest = std::ranges::min_element(effects.draws, {}, &av::vfx_cpu::MapDraw::age);
+    const auto position = youngest->position;
+    const auto age = youngest->age;
+    effects.update(5.65f, 1, {}, {0, 0, -1});
+    REQUIRE(effects.draws.size() == 6);
     const auto same = std::ranges::find_if(effects.draws, [&](const auto& draw) {
-        return std::abs(draw.age - age - 0.1f) < 1e-3f;
+        return std::abs(draw.age - age - 0.4f) < 1e-3f;
     });
     REQUIRE(same != effects.draws.end());
-    CHECK(same->position[0] == doctest::Approx(x));
+    CHECK(same->position[0] == doctest::Approx(position[0]));
+    CHECK(same->position[1] == doctest::Approx(position[1] - 0.4f));
+    CHECK(same->position[2] == doctest::Approx(position[2]));
 }
 
 TEST_CASE("Map VFX cards fade against scene depth and switch off at either sample count")

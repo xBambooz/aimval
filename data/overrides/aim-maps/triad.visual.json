@@ -22,7 +22,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -52,7 +52,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -82,7 +82,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -112,7 +112,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -142,7 +142,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -172,7 +172,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -202,7 +202,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -232,7 +232,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -262,7 +262,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -292,7 +292,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -322,7 +322,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -352,7 +352,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -382,7 +382,7 @@
       "depthFade": 4,
       "layers": [
         {
-          "texture": "triad.uv_noise_cellular_blurred_tex.png",
+          "texture": "duality.sand-puff.png",
           "speed": [
             0.0,
             0.01
@@ -412,7 +412,7 @@
       "depthFade": 1.5,
       "layers": [
         {
-          "texture": "triad.cloudsmoke_a01_diff.png"
+          "texture": "duality.sand-puff.png"
         }
       ],
       "kind": "sprite",
@@ -451,7 +451,7 @@
       "depthFade": 1.5,
       "layers": [
         {
-          "texture": "triad.cloudsmoke_a01_diff.png"
+          "texture": "duality.sand-puff.png"
         }
       ],
       "kind": "sprite",
@@ -490,7 +490,7 @@
       "depthFade": 1.5,
       "layers": [
         {
-          "texture": "triad.cloudsmoke_a01_diff.png"
+          "texture": "duality.sand-puff.png"
         }
       ],
       "kind": "sprite",
@@ -529,7 +529,7 @@
       "depthFade": 1.5,
       "layers": [
         {
-          "texture": "triad.cloudsmoke_a01_diff.png"
+          "texture": "duality.sand-puff.png"
         }
       ],
       "kind": "sprite",
