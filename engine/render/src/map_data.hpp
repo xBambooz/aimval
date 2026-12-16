@@ -29,6 +29,8 @@ struct Batch {
     unsigned count{};
     std::vector<unsigned> pvs_bits;
     std::string label;
+    // Non-empty for a moving door batch, named "AimValDoor:<id>".
+    std::string door;
 };
 
 struct Geometry {

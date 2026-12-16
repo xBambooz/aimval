@@ -7,6 +7,7 @@ add_executable(aimval_tests
     rope_visual_tests.cpp
     weapon_wheel_tests.cpp
     sim_collision.cpp
+    sim_doors_tests.cpp
     sim_step_surface_tests.cpp
     sim_movement.cpp
     sim_trace.cpp
