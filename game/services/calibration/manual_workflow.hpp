@@ -52,6 +52,7 @@ public:
     ManualWorkflow(Device d, ManualCapabilities caps)
         : adapter_(std::move(d),caps.adjustable), caps_(caps) {}
     ManualState state() const { return state_; }
+    Mode mode() const { return caps_.adjustable ? Mode::manual : Mode::benchmark_only; }
     Evidence evidence() const { return adapter_.evidence(); }
     Blinding blinding() const { return Blinding::manual_partial; }
     bool can_reveal() const { return state_ == ManualState::restored && !aborting_; }
@@ -107,11 +108,13 @@ public:
     }
     void finish() {
         if (state_==ManualState::benchmark) state_=ManualState::restored;
-        if (original_ && state_ == ManualState::ready) state_=ManualState::restore;
+        if (original_ && state_ == ManualState::ready)
+            state_ = restore_pending() ? ManualState::restore : ManualState::restored;
     }
     void cancel() {
+        if (state_ == ManualState::restored) return;
         aborting_=true;
-        state_=original_ ? ManualState::restore : ManualState::restored;
+        state_=restore_pending() ? ManualState::restore : ManualState::restored;
     }
     bool confirm_restore(const std::array<MovementProfile,4>& values, bool original_profile) {
         if (!focused_ || !original_profile ||

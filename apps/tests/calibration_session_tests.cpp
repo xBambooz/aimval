@@ -168,6 +168,10 @@ void controller_tests() {
 void failure_tests() {
     auto s=snapshot();Device d{123,caps()};
     FixtureSession denied(d);CHECK(denied.start(setup(),{})==Status::invalid);
+    FixtureSession bad_snap(d);CHECK(bad_snap.start(setup(),consent())==Status::ok);
+    auto incomplete=s;incomplete.original_keys[2].ap_um.reset();
+    CHECK(bad_snap.accept_snapshot(123,incomplete)==Status::restore_required);
+    CHECK(bad_snap.view().state==SessionState::aborted);
     FixtureSession no_snapshot(d);CHECK(no_snapshot.start(setup(),consent())==Status::ok);
     CHECK(no_snapshot.abort()==Status::restore_required&&no_snapshot.view().state==SessionState::aborted);
     for(unsigned stop=0;stop<5;++stop) {

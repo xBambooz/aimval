@@ -3,8 +3,13 @@
 #include "scheduler.hpp"
 
 namespace av::calibration::session {
+inline bool snapshot_valid(const Snapshot& s) {
+    if(!s.complete||s.local_recovery_token.empty()||s.local_integrity_hash.empty()) return false;
+    for(const auto& k:s.original_keys) if(!k.ap_um||!k.rt_enabled) return false;
+    return true;
+}
 inline bool same_snapshot(const Snapshot& a,const Snapshot& b) {
-    return a.complete&&b.complete&&!a.local_recovery_token.empty()&&!a.local_integrity_hash.empty()&&
+    return snapshot_valid(a)&&snapshot_valid(b)&&
            a.local_recovery_token==b.local_recovery_token&&a.local_integrity_hash==b.local_integrity_hash&&
            a.original_slot==b.original_slot&&a.original_keys==b.original_keys;
 }
@@ -158,7 +163,7 @@ public:
     Status compare() override {return Status::denied;} // no implicit comparison profiles.
     Status accept_snapshot(std::uint64_t id,const Snapshot& s) {
         if(step_!=FixtureStep::snapshot) return Status::denied;
-        if(id!=device_.session_device_id||!same_snapshot(s,s)) {
+        if(id!=device_.session_device_id||!snapshot_valid(s)) {
             if(extension_pending_) {step_=FixtureStep::recovery;restored_=Status::restore_required;return Status::restore_required;}
             return enter_restore(true);
         }
