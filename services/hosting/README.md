@@ -8,7 +8,7 @@ I agree to run approved scenes only, protect player data and host credentials, a
 
 Install the Microsoft Visual C++ v14 x64 Redistributable matching the build or later. Keep the bundled DLLs beside the server.
 
-Dev testers can run AimValServerSetup.exe from bambooz.dev/aimval/setup instead. It asks for the Dev access code, installs the server with its runtime and keeps it on the newest Dev build, installing updates when no players are connected.
+Hosts can run AimValServerSetup.exe from bambooz.dev/aimval/setup instead. It asks for the Live or Dev channel (Dev also asks for the Dev access code), installs the server with its runtime and keeps it on the newest build of that channel, installing updates when no players are connected. Run AimValServer.exe --channel live or --channel dev to switch an install.
 
 Extract the entire folder. Run start.bat and accept the terms in your browser. Choose a map and settings, apply them, then start. Keep the console open. On subsequent launches use Start. Save a named preset to reuse settings. Load it, edit values and save under the same name to replace it. Apply settings to activate changes.
 
