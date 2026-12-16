@@ -188,6 +188,37 @@ if(AIMVAL_REQUIRE_REPLAYS)
     set_property(TEST ${registered_tests} PROPERTY SKIP_RETURN_CODE)
 endif()
 
+# Calibration lab: portable, synthetic-only checks; no runtime activation.
+find_package(Threads REQUIRED)
+function(aimval_calibration_test name)
+    add_executable(${name} ${ARGN})
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    target_include_directories(${name} PRIVATE
+        "${PROJECT_SOURCE_DIR}"
+        "${PROJECT_SOURCE_DIR}/engine/core/include"
+        "${PROJECT_SOURCE_DIR}/engine/input/include"
+        "${PROJECT_SOURCE_DIR}/engine/sim/include")
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES LABELS "calibration;replay" TIMEOUT 60)
+    add_dependencies(aimval_tests ${name})
+endfunction()
+aimval_calibration_test(aimval_calibration_contracts_smoke calibration_contracts_smoke.cpp)
+aimval_calibration_test(aimval_calibration_mechanics_tests calibration_mechanics_tests.cpp)
+aimval_calibration_test(aimval_calibration_telemetry_tests calibration_telemetry_tests.cpp
+    ../../engine/input/src/calibration_telemetry.cpp)
+target_link_libraries(aimval_calibration_telemetry_tests PRIVATE Threads::Threads)
+aimval_calibration_test(aimval_calibration_device_tests calibration_device_tests.cpp)
+aimval_calibration_test(aimval_calibration_scenario_tests calibration_scenario_tests.cpp
+    ../../engine/sim/src/calibration_scenarios.cpp)
+
+aimval_calibration_test(aimval_calibration_wooting_tests calibration_wooting_tests.cpp)
+aimval_calibration_test(aimval_calibration_history_tests calibration_history_tests.cpp)
+aimval_calibration_test(aimval_calibration_replay_tests calibration_replay_tests.cpp)
+aimval_calibration_test(aimval_calibration_optimizer_tests calibration_optimizer_tests.cpp)
+aimval_calibration_test(aimval_calibration_session_tests calibration_session_tests.cpp)
+aimval_calibration_test(aimval_calibration_ui_tests calibration_ui_tests.cpp)
+set_tests_properties(aimval_calibration_ui_tests PROPERTIES LABELS "calibration;ui")
+
 if(AIMVAL_HEADLESS)
     return()
 endif()
