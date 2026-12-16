@@ -2177,7 +2177,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     online.emplace(std::move(connection), root);
                     online->set_opponent_name(menus->room_request.opponent_name);
-                    online->set_own_name(menus->duel_name);
+                    online->set_own_name(menus->duel_identity_name());
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                     online->set_inspect_clips(inspect_clip_flags());
                     attempted_online_load = 0;
@@ -3418,7 +3418,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (scoreboardMode == ScoreboardMode::drill && drill) {
                     const int own_color = menus ? menus->settings().duel_color : -1;
                     hud.scoreboard = drill->scoreboard_hud(
-                        menus ? std::string_view(menus->duel_name) : std::string_view{}, own_color,
+                        menus ? std::string_view(menus->duel_identity_name()) : std::string_view{}, own_color,
                         menus ? std::string_view(menus->selected().name) : std::string_view{});
                 } else if ((scoreboardMode == ScoreboardMode::duel || scoreboardMode == ScoreboardMode::pvp)
                            && online) {

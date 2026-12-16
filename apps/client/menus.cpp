@@ -1215,8 +1215,10 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
         }
         refresh_duel_panel();
     } else if (action == "host") {
-        party_command = {{"op", "host"}, {"map", room_request.map}, {"name", duel_name},
+        party_command = {{"op", "host"}, {"map", room_request.map}, {"name", duel_identity_name()},
                          {"color", settings_.duel_color}};
+        if (account_profile_.signed_in && !account_profile_.discord_id.empty())
+            party_command["discordId"] = account_profile_.discord_id;
         if (!room_request.weapon.empty()) party_command["weapon"] = room_request.weapon;
     } else if (action == "join") {
         if (valid_quick_invite(value)) {
@@ -1231,8 +1233,10 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
         }
         selected_code_ = code;
         error({});
-        party_command = {{"op", "join"}, {"code", code}, {"name", duel_name},
+        party_command = {{"op", "join"}, {"code", code}, {"name", duel_identity_name()},
                          {"color", settings_.duel_color}};
+        if (account_profile_.signed_in && !account_profile_.discord_id.empty())
+            party_command["discordId"] = account_profile_.discord_id;
     } else if (action == "color") {
         int picked = settings_.duel_color;
         try {
@@ -1252,9 +1256,11 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
         const auto me = std::ranges::find_if(players, [](const auto& p) { return p.at("you") == true; });
         const bool ready = me != players.end() && me->at("ready") == true;
         party_command = {{"op", "update"}, {"code", party_state.at("code")},
-                         {"ticket", party_state.at("ticket")}, {"name", duel_name},
+                         {"ticket", party_state.at("ticket")}, {"name", duel_identity_name()},
                          {"revision", party_state.at("revision")},
                          {"color", settings_.duel_color}, {"ready", ready}};
+        if (account_profile_.signed_in && !account_profile_.discord_id.empty())
+            party_command["discordId"] = account_profile_.discord_id;
     } else {
         if (party_state.is_null()) return;
         party_command = {{"code", party_state.at("code")}, {"ticket", party_state.at("ticket")}};
@@ -1270,7 +1276,9 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
             const auto me = std::ranges::find_if(players, [](const auto& p) { return p.at("you") == true; });
             const bool ready = me != players.end() && me->at("ready") == true;
             party_command["op"] = "update";
-            party_command["name"] = value;
+            party_command["name"] = value.empty() ? duel_identity_name() : value;
+            if (account_profile_.signed_in && !account_profile_.discord_id.empty())
+                party_command["discordId"] = account_profile_.discord_id;
             duel_name_apply_pending_ = !value.empty();
             party_command["revision"] = party_state.at("revision");
             party_command["color"] = settings_.duel_color;
@@ -1459,7 +1467,7 @@ void Menus::start_quick_host()
     quick_host = std::make_unique<QuickHostSession>();
     quick_host->start_host(av::executable_folder(),
                            RoomRequest{{}, std::move(map), "duels", {}, std::move(weapon)},
-                           duel_name, settings_.duel_color, duel_lobby_override,
+                           duel_identity_name(), settings_.duel_color, duel_lobby_override,
                            duel_quick_relay_only_);
     if (quick_host->state() == QuickHostSession::State::failed) {
         error(quick_host->error());
@@ -1477,7 +1485,7 @@ void Menus::start_quick_join(const std::string& invite)
     if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
     error({});
     quick_host = std::make_unique<QuickHostSession>();
-    quick_host->start_join(av::executable_folder(), invite, duel_name, settings_.duel_color,
+    quick_host->start_join(av::executable_folder(), invite, duel_identity_name(), settings_.duel_color,
                            duel_lobby_override, duel_quick_relay_only_);
     if (quick_host->state() == QuickHostSession::State::failed) {
         error(quick_host->error());
@@ -1538,6 +1546,11 @@ bool Menus::account_modal_visible() const
 {
     return screen_ == Screen::drills && !account_profile_.first_launch_seen &&
         !account_profile_.signed_in && !account_.signing_in() && account_status_.empty();
+}
+
+std::string Menus::duel_identity_name() const
+{
+    return account_profile_.signed_in ? account_profile_.effective_name() : duel_name;
 }
 
 void Menus::finish_sign_in()
@@ -2129,11 +2142,8 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
                 duel_lobby_action("color", std::to_string(i));
             }
         }
-        ImGui::InputText("Display name", duel_name_input_.data(), duel_name_input_.size());
-        if (button("Save name")) duel_lobby_action("name", duel_name_input_.data());
-        ImGui::SameLine();
         if (button(ready ? "Unready" : "Ready")) {
-            duel_lobby_action("ready", duel_name_input_.data());
+            duel_lobby_action("ready", duel_identity_name());
         }
         ImGui::SameLine();
         if (button("Leave lobby") || (esc && !connecting)) duel_lobby_action("leave");
