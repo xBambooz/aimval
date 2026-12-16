@@ -34,9 +34,12 @@ Overlay::Overlay(const av::D3D11Renderer& renderer, const std::filesystem::path&
     ImGui::StyleColorsDark();
     io.Fonts->AddFontDefault();
     if (const auto* windows = std::getenv("WINDIR")) {
-        const auto font = std::filesystem::path(windows) / "Fonts/arialbd.ttf";
+        // PlayerFacingPerfTextStyle uses DINNext_Font (Bahnschrift is the Windows DIN equivalent).
+        const auto bahn = std::filesystem::path(windows) / "Fonts/bahnschrift.ttf";
+        const auto arial = std::filesystem::path(windows) / "Fonts/arialbd.ttf";
+        const auto& font = std::filesystem::exists(bahn) ? bahn : arial;
         if (std::filesystem::exists(font)) {
-            fps_font_ = io.Fonts->AddFontFromFileTTF(font.string().c_str(), 32.f);
+            fps_font_ = io.Fonts->AddFontFromFileTTF(font.string().c_str(), 28.f);
         }
     }
     if (!ImGui_ImplDX11_Init(renderer.device(), renderer.context())) {
@@ -127,8 +130,9 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
     ImGui_ImplDX11_NewFrame();
     ImGui::NewFrame();
     const float scale = renderer.height() / 1080.f;
-    // Stat text sits 1.5x smaller than upstream's 24 px to match VALORANT's own counters.
-    const float stat = scale / 1.5f;
+    // PlayerFacingPerfTextStyle: DINNext 10 pt (~13.33 px at 1080p), #E9E9E9 label, #86EFFF value,
+    // and translucent #33FFFFFF backing (over a subtle dark tint for bright-sky contrast).
+    const float stat = scale * (10.f * 4.f / 3.f) / 24.f;
     const float size = 24.f * stat;
     auto* font = fps_font_ ? fps_font_ : ImGui::GetFont();
     auto* draw = ImGui::GetForegroundDrawList();
@@ -193,10 +197,11 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
         compact);
     const auto draw_box = [&](const OverlayBox& box, float label_width,
                               const char* label, const std::string& number) {
-        draw->AddRectFilled({box.x0, box.y0}, {box.x1, box.y1}, IM_COL32(15, 18, 18, 120));
+        draw->AddRectFilled({box.x0, box.y0}, {box.x1, box.y1}, IM_COL32(15, 18, 22, 72));
+        draw->AddRectFilled({box.x0, box.y0}, {box.x1, box.y1}, IM_COL32(255, 255, 255, 42));
         const ImVec2 pos(box.x0 + 4.f * stat, box.y0 + 3.f * stat);
-        text(pos, IM_COL32(255, 255, 255, 255), label);
-        text({pos.x + label_width, pos.y}, IM_COL32(114, 242, 235, 255), number.c_str());
+        text(pos, IM_COL32(233, 233, 233, 255), label);
+        text({pos.x + label_width, pos.y}, IM_COL32(134, 239, 255, 255), number.c_str());
     };
     if (compact) draw_box(row.fps, fps_w.first, "Client FPS: ", fps_text);
     if (row.rtt) draw_box(*row.rtt, rtt_w.first, "Network RTT: ", rtt_text);
