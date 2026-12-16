@@ -792,6 +792,19 @@ TEST_CASE("Lightmap chart prefilter smooths inside each chart and keeps alpha an
         CHECK(prefilter_lightmap_charts(source, meta, 1, false).mips.front().bytes ==
               source.mips.front().bytes);
     }
+    // The narrow static-sun filter softens the edge without spreading it two texels.
+    {
+        auto source = make_texture(32, 32);
+        auto& bytes = source.mips.front().bytes;
+        for (unsigned y = 0; y < 16; ++y) {
+            for (unsigned x = 8; x < 16; ++x) bytes[(y * 32 + x) * 4] = 180;
+        }
+        const auto narrow = prefilter_lightmap_charts(source, metadata, 0, false, 1);
+        const auto wide = prefilter_lightmap_charts(source, metadata, 0, false);
+        CHECK(narrow.mips.front().bytes[7 * 4] == 60);
+        CHECK(narrow.mips.front().bytes[6 * 4] == 0);
+        CHECK(wide.mips.front().bytes[6 * 4] > 0);
+    }
 }
 
 TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap")

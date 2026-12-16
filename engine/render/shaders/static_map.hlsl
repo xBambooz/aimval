@@ -485,7 +485,12 @@ float4 shade(Pixel input, bool front, bool masked) {
             albedo.Sample(colorSampler, uv_for(input, 0)).rgb : float3(1, 1, 1));
     }
     float visibility = agent_ground_visibility(input.world, geometric, agentShadows);
-    rgb = aces(highlight_response(rgb * visibility) + glow);
+    rgb *= visibility;
+    // Protect dark rooms while leaving the baked sun contrast to the ACES shoulder.
+    float3 exposed = has_baked_sun()
+        ? rgb * lerp(1, .65, smoothstep(.08, .30, dot(rgb, luminance)))
+        : highlight_response(rgb);
+    rgb = aces(exposed + glow);
     if (valorant) {
         float gray = dot(rgb, luminance);
         rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));

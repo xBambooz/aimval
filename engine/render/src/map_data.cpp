@@ -329,7 +329,7 @@ std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata)
 }
 
 assets::Texture prefilter_lightmap_charts(const assets::Texture& source, const json& metadata,
-                                          int atlas, bool srgb)
+                                          int atlas, bool srgb, int max_radius)
 {
     assets::Texture result = source;
     if (result.format != assets::TextureFormat::rgba8 || result.mips.empty()) {
@@ -365,7 +365,7 @@ assets::Texture prefilter_lightmap_charts(const assets::Texture& source, const j
             !seen.emplace(x, y, w, h).second) {
             continue;
         }
-        const int radius = std::clamp(std::min(w, h) / 4, 1, 3);
+        const int radius = std::clamp(std::min(w, h) / 4, 1, max_radius);
         const auto to_linear = [&](std::uint8_t value) {
             if (!srgb) {
                 return static_cast<float>(value);
