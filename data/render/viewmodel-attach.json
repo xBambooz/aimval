@@ -1,0 +1,6 @@
+{
+  "replaces": "MasterWeapon",
+  "bone": "R_WeaponMaster",
+  "socket": "WeaponPoint",
+  "note": "VALORANT FP_Core_Skeleton exports the WeaponPoint socket on the animated R_WeaponMaster bone. Upstream manifests attach to its parent MasterWeapon, which skips the per animation R_WeaponMaster offset."
+}
