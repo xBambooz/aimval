@@ -435,17 +435,18 @@ float4 shade(Pixel input, bool front, bool masked) {
             ? layerColor.SampleLevel(linearWrap, uv, 16).rgb
             : layerColor.Sample(linearWrap, uv).rgb) * layerTint.rgb;
         color.rgb = lerp(color.rgb, layerRgb, blend);
+        float3 layer = geometric;
         if (layerParams.z > 0.5) {
             float3 bump = layerNormal.Sample(linearWrap, uv).xyz * 2 - 1;
             if (flags.x & 128) {
                 bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));
             }
             bump.xy *= surface.z * .25;
-            float3 layer = valorant
+            layer = valorant
                 ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))
                 : mapped_normal(input, geometric, uv, bump);
-            normal = normalize(lerp(normal, layer, blend));
         }
+        normal = normalize(lerp(normal, layer, blend));
     }
     if (layerParams.w > 0.5) {
         if (layerParams.w < 1.5) return float4(color.rgb, color.a);

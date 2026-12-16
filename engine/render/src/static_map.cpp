@@ -1092,10 +1092,11 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
 #if !AV_COMPETITIVE_LOW_LEGACY_LIGHTING
     build_spatial_probe(geometry, pack.scene);
 #endif
-    const auto grass = find_image(pack, id + ".layer-grass.png");
-    const auto grass_normal = find_image(pack, id + ".layer-cnormal.png");
-    if (grass && grass_normal) {
-        layers = {upload_material(dev, *grass, true), upload_material(dev, *grass_normal, false)};
+    if (const auto grass = find_image(pack, id + ".layer-grass.png")) {
+        layers[0] = upload_material(dev, *grass, true);
+    }
+    if (const auto grass_normal = find_image(pack, id + ".layer-cnormal.png")) {
+        layers[1] = upload_material(dev, *grass_normal, false);
     }
     if (!sky.path.empty()) {
         std::optional<assets::Texture> texture;
@@ -1480,11 +1481,16 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
                 0.0f,
             };
         }
-    } else if (terrain && (src.name.find("GrassBlend") != std::string::npos ||
-                           src.name.find("DirtGrass") != std::string::npos)) {
+    }
+    if (!draw.views[7] && terrain && (src.name.find("GrassBlend") != std::string::npos ||
+                                     src.name.find("DirtGrass") != std::string::npos)) {
         data.flags[0] |= 64;
         data.layer_tint = {1, 1, 1, 4.0f};
-        data.layer_params = {0.0f, 1.0f, 1.0f, 0.0f};
+        // The Haven garden material instances and their parent use vertex alpha for Layer B.
+        const bool garden_alpha = src.name == "Stone_M1_RoughStoneTilesGrassBlend_MI" ||
+                                  src.name == "Stone_M1_RoughStoneTilesGrassBlendST_MI";
+        data.layer_params = {garden_alpha ? 3.0f : 0.0f, 1.0f,
+                             layers[1].legacy ? 1.0f : 0.0f, 0.0f};
         draw.views[7] = layers[0].legacy.Get();
         draw.views[8] = layers[1].legacy.Get();
         draw.valorant_views[7] = layers[0].enhanced();
