@@ -17,11 +17,6 @@ struct ImportFile {
     std::uint32_t height{};
 };
 
-// Upstream map GLBs carry some placements (node ids from 1000000) on an unnamed copy of a mesh
-// without TEXCOORD_1, so their lightmap chart sampled one texel. Copies uv1 from the named mesh
-// whose primitives match vertex for vertex. Returns the number of meshes fixed.
-std::size_t borrow_light_uvs(assets::Scene& scene);
-
 struct Inputs {
     std::optional<assets::SourceFile> glb;
     std::vector<ImportFile> files;

@@ -211,27 +211,3 @@ TEST_CASE("Map visual sidecar material panner survives a pack round trip")
     std::ofstream(source) << R"({"materials":[{"name":"missing"}]})";
     CHECK_THROWS_WITH((void)inputs.build(inputs.key()), doctest::Contains("Unknown map visual"));
 }
-
-TEST_CASE("Map import borrows light UVs for an unnamed mesh copy without TEXCOORD_1")
-{
-    assets::Scene scene;
-    assets::Primitive named;
-    named.indices = {0, 1, 2};
-    for (int i = 0; i < 3; ++i) {
-        assets::Vertex v;
-        v.uv1 = {0.1f * static_cast<float>(i + 1), 0.9f - 0.2f * static_cast<float>(i)};
-        named.vertices.push_back(v);
-    }
-    auto bare = named;
-    for (auto& v : bare.vertices) v.uv1 = {};
-    auto other = bare;
-    other.indices = {0, 2, 1};
-    scene.meshes = {{"BFloor_4_DefSpawnDestruction", {named}}, {"", {bare}}, {"", {other}}};
-    scene.nodes = {{"BFloor_4_DefSpawnDestruction__c4556#4556", 0, assets::no_index, {}, {}, {}},
-                   {"BFloor_4_DefSpawnDestruction#1004590", 1, assets::no_index, {}, {}, {}},
-                   {"BFloor_4_DefSpawnDestruction#1004591", 2, assets::no_index, {}, {}, {}}};
-    CHECK(av::import::borrow_light_uvs(scene) == 1);
-    for (int i = 0; i < 3; ++i) CHECK(scene.meshes[1].primitives[0].vertices[i].uv1 == named.vertices[i].uv1);
-    // A copy whose triangles differ keeps its UVs untouched.
-    CHECK(scene.meshes[2].primitives[0].vertices[1].uv1 == std::array<float, 2>{});
-}
