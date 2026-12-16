@@ -565,7 +565,7 @@ void PlayerScreens::update_calibration() {
         set_text(document_, "cal-notice", markup(
             st.sdk_dll_loaded
                 ? "Wooting Analog SDK active. Live per-key analog travel is streaming."
-                : "Wooting HID Analog stream active (0xFF53). Install wooting_analog_wrapper.dll optionally for SDK DLL routing."));
+                : "Wooting HID Analog stream active (0xFF53)."));
     } else {
         set_text(document_, "cal-device", "No Wooting keyboard detected (standard digital mode)");
         set_text(document_, "cal-capabilities",
