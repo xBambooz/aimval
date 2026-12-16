@@ -216,6 +216,7 @@ struct SurfaceTask {
     Vec3 normal;
     std::uint32_t pixel;  // y * width + x
     std::uint16_t target;
+    float texel;  // world size of one atlas texel, in meters
 };
 
 struct AoTarget {
@@ -397,6 +398,7 @@ void bake_map_ao(assets::Pack& pack)
             const Vec3 nb = length(point(vb.surface.normal)) > .5f ? point(vb.surface.normal) : face;
             const Vec3 nc = length(point(vc.surface.normal)) > .5f ? point(vc.surface.normal) : face;
             const auto target_index = target_map[static_cast<std::size_t>(batch.atlas)];
+            const float texel = std::sqrt(length(cross(b - a, c - a)) / std::abs(area));
             for (int y = y0; y <= y1; ++y) {
                 const float py = static_cast<float>(y) + 0.5f;
                 for (int x = x0; x <= x1; ++x) {
@@ -421,7 +423,7 @@ void bake_map_ao(assets::Pack& pack)
                     }
                     const Vec3 p = a * w0 + b * w1 + c * w2;
                     target->coverage[pixel] = 1;
-                    tasks.push_back({p, n, static_cast<std::uint32_t>(pixel), target_index});
+                    tasks.push_back({p, n, static_cast<std::uint32_t>(pixel), target_index, texel});
                 }
             }
         }
@@ -431,10 +433,15 @@ void bake_map_ao(assets::Pack& pack)
     bvh.build(std::move(raw_tris));
 
     // Cosine weighted hemisphere directions, rotated per texel to break up banding.
+    // Bind atlas texels average 0.29 m and reach 0.5 m on floors, so the texel nearest a
+    // join sits 0.14 to 0.25 m from it and a fixed 0.5 m reach left it at 0.92 to 0.97.
+    // Coarse texels get a reach of three texels and a stronger falloff, which keeps that
+    // texel near 0.78. Texels under 0.1 m, most of Haven, keep the original short bake.
     constexpr int ray_count = 48;
-    constexpr float reach = 0.5f;
+    constexpr float min_reach = 0.5f;
+    constexpr float max_reach = 1.5f;
+    constexpr float reach_texels = 3.0f;
     constexpr float normal_bias = 0.01f;
-    constexpr float strength = .55f;
     std::array<Vec3, ray_count> rays;
     for (int i = 0; i < ray_count; ++i) {
         const float u1 = (static_cast<float>(i) + 0.5f) / static_cast<float>(ray_count);
@@ -462,6 +469,10 @@ void bake_map_ao(assets::Pack& pack)
                 for (std::size_t i = begin; i < end; ++i) {
                     const auto& task = tasks[i];
                     const Vec3 n = task.normal;
+                    const float reach = std::clamp(task.texel * reach_texels, min_reach, max_reach);
+                    const float coarse = std::clamp((task.texel - 0.1f) / 0.15f, 0.0f, 1.0f);
+                    const float strength = .55f + .2f * coarse;
+                    const float falloff = 1.0f - .5f * coarse;
                     const Vec3 origin = task.position + n * normal_bias;
                     const Vec3 up = std::abs(n.y) < .95f ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
                     const Vec3 tangent = normalize(cross(up, n));
@@ -478,7 +489,7 @@ void bake_map_ao(assets::Pack& pack)
                         const float rz = ray.x * sn + ray.z * cs;
                         const Vec3 direction = tangent * rx + bitangent * rz + n * ray.y;
                         const float distance = bvh.hit_distance(origin, direction, reach);
-                        occlusion += 1.0f - distance / reach;
+                        occlusion += std::pow(1.0f - distance / reach, falloff);
                     }
                     const float ao = 1.0f - strength * occlusion / ray_count;
                     const auto value = static_cast<std::uint8_t>(std::lround(ao * 255.0f));
