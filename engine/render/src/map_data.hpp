@@ -72,6 +72,12 @@ struct Lighting {
 [[nodiscard]] json map_json(const assets::Pack& pack, const std::string& name);
 [[nodiscard]] const assets::Texture* find_image(const assets::Pack& pack, const std::string& name);
 [[nodiscard]] std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata);
+// The packed lightmap previews keep each instance chart at one eighth of the authored
+// resolution with single texel shadow detail. Filtering inside each chart's own rectangle
+// removes that aliasing before upload without bleeding between packed charts.
+[[nodiscard]] assets::Texture prefilter_lightmap_charts(const assets::Texture& source,
+                                                        const json& metadata, int atlas,
+                                                        bool srgb);
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
                                       const json& pvs, bool remove_details = true);
 [[nodiscard]] Lighting read_lighting(const json& metadata);
