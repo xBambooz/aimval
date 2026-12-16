@@ -242,6 +242,7 @@ private:
     void draw_killfeed(ImDrawList*, ImFont*, const IngameHudData&, unsigned width, unsigned height,
                        float scale);
     const Sprite* killfeed_portrait(const std::string& agent, int color);
+    const Sprite* scoreboard_portrait(const std::string& agent, int color);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::filesystem::path root_;
@@ -284,8 +285,10 @@ private:
     // Vulcan/glitched KAY/O portrait per picked color (ui/kayo_colors/kayo_<n>.png).
     std::array<Sprite, 8> kayo_colors_;
     Sprite weapon_ornament_;
+    Sprite scoreboard_backer_;
     Sprite killfeed_point_, killfeed_headshot_, killfeed_wallpen_, killfeed_me_border_, killfeed_gradient_;
     std::unordered_map<std::string, Sprite> killfeed_portraits_;
+    std::unordered_map<std::string, Sprite> scoreboard_portraits_;
     std::unordered_map<std::string, Sprite> killfeed_weapons_;
     std::unordered_map<std::string, Sprite> weapon_icons_;
     // charge_segs_[count - 1][idx] for count in 1..4.

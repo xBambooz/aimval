@@ -16,6 +16,7 @@
 #include <imgui_impl_dx11.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -496,6 +497,7 @@ void IngameHud::load_sprites()
         (void)load_sprite(std::format("ui/kayo_colors/kayo_{}.png", i), kayo_colors_[i]);
     }
     (void)load_sprite("ui/hud/frames/weapon_ornament.png", weapon_ornament_);
+    (void)load_sprite("ui/hud/frames/scoreboard_backer.png", scoreboard_backer_);
     (void)load_sprite("ui/hud/killfeed/point.png", killfeed_point_);
     (void)load_sprite("ui/hud/killfeed/headshot.png", killfeed_headshot_);
     (void)load_sprite("ui/hud/killfeed/wallpen.png", killfeed_wallpen_);
@@ -549,6 +551,26 @@ const IngameHud::Sprite* IngameHud::killfeed_portrait(const std::string& agent, 
         Sprite sprite;
         (void)load_sprite(std::format("ui/hud/killfeed/portraits/{}.png", agent), sprite);
         it = killfeed_portraits_.emplace(agent, std::move(sprite)).first;
+    }
+    return it->second.view ? &it->second : nullptr;
+}
+
+const IngameHud::Sprite* IngameHud::scoreboard_portrait(const std::string& agent, int color)
+{
+    if (agent.empty()) return nullptr;
+    std::string id = agent;
+    std::ranges::transform(id, id.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (id == "grenadier") id = "kayo";
+    if (id == "kayo" && color >= 0 && color < static_cast<int>(kayo_colors_.size()) &&
+        kayo_colors_[static_cast<std::size_t>(color)].view) {
+        return &kayo_colors_[static_cast<std::size_t>(color)];
+    }
+    auto it = scoreboard_portraits_.find(id);
+    if (it == scoreboard_portraits_.end()) {
+        Sprite sprite;
+        (void)load_sprite(std::format("ui/hud/portraits/{}.png", id), sprite);
+        it = scoreboard_portraits_.emplace(id, std::move(sprite)).first;
     }
     return it->second.view ? &it->second : nullptr;
 }
@@ -1518,15 +1540,23 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     }
 
     if (!data.scoreboard.empty()) {
+        // Layout and colors in 1080p UMG pixels from scoreboardPlayerCardAllyExtended3 and
+        // scoreboardPlayerCardEnemyExtended3 (UI/InGame/TacticalTabAndScoreboard): each card is a
+        // 775x40 UI_ScoreboardBacker2 tinted 56DEC4 at 70% for allies and F15B56 for enemies, a
+        // 34x34 agent thumbnail on a 1E2328 40% square, EDEDED text (name Med12, KDA Medium 11,
+        // ping Default 9) and, for the local player, a 1 px E9ED96 outline with an E9ED96 35%
+        // portrait well. scoreboardContent puts the list on a blur whose fallback is 1E2328 at 25%
+        // and the column header on 1E2328 at 60% over a 1 px white 50% line.
         const auto& board = data.scoreboard;
-        constexpr float panel_w = 980.f;
-        constexpr float header_h = 26.f, team_h = 32.f, row_h = 44.f, gap_h = 10.f;
-        constexpr float info_h = 30.f, info_row_h = 26.f, footer_h = 28.f;
-        float inner_h = header_h;
+        constexpr float panel_w = 775.f;
+        constexpr float header_h = 24.f, team_h = 30.f, row_h = 40.f, row_gap = 2.f, gap_h = 10.f;
+        constexpr float info_h = 28.f, info_row_h = 26.f, footer_h = 26.f;
+        constexpr float pt = 4.f / 3.f; // UMG font points to 1080p pixels
+        float inner_h = header_h + row_gap;
         for (std::size_t i = 0; i < board.teams.size(); ++i) {
             const auto& team = board.teams[i];
-            if (!team.name.empty()) inner_h += team_h;
-            inner_h += static_cast<float>(team.rows.size()) * row_h;
+            if (!team.name.empty()) inner_h += team_h + row_gap;
+            inner_h += static_cast<float>(team.rows.size()) * (row_h + row_gap);
             if (i + 1 < board.teams.size() || !board.info.empty() || !board.footer.empty())
                 inner_h += gap_h;
         }
@@ -1535,16 +1565,21 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             if (!board.footer.empty()) inner_h += gap_h;
         }
         if (!board.footer.empty()) inner_h += footer_h;
-        inner_h = std::max(inner_h, 80.f) + 8.f;
-        const float unit = std::min({scale * 1.15f, width / 1120.f, height / (inner_h + 40.f)});
+        const float unit = std::min({scale, width / (panel_w + 80.f), height / (inner_h + 40.f)});
         const float left = cx - panel_w * .5f * unit;
         const float right = left + panel_w * unit;
         const float top = (height - inner_h * unit) * .5f;
         const auto px = [&](float base) { return left + base * unit; };
         auto* regular = roster_regular_ ? roster_regular_ : f_small;
         auto* medium = roster_medium_ ? roster_medium_ : f_med;
-        const ImU32 muted = hud_color(theme::muted);
-        const ImU32 text = hud_color(theme::text);
+        const auto rgba = [](std::uint32_t rgb, float alpha) {
+            return IM_COL32((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff,
+                            static_cast<int>(std::lround(std::clamp(alpha, 0.f, 1.f) * 255.f)));
+        };
+        constexpr std::uint32_t ink = 0xEDEDED, slate = 0x1E2328, self_gold = 0xE9ED96;
+        constexpr std::uint32_t ally_tint = 0x56DEC4, enemy_tint = 0xF15B56;
+        const ImU32 text = rgba(ink, 1.f);
+        const ImU32 label = rgba(ink, .6f);
         const auto clipped_left = [&](ImFont* font, float size, float x, float cy, float x_end,
                                       ImU32 color, const std::string& value) {
             if (value.empty()) return;
@@ -1552,107 +1587,109 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             dl->AddText(font, size, {x, cy - size * .55f}, color, value.c_str());
             dl->PopClipRect();
         };
-        const auto portrait_kind_for = [](std::string_view id) -> HudPortraitKind {
-            if (id == "jett") return HudPortraitKind::jett;
-            if (id == "neon") return HudPortraitKind::neon;
-            if (id == "chamber") return HudPortraitKind::chamber;
-            if (id == "reyna") return HudPortraitKind::reyna;
-            if (id == "kayo" || id == "grenadier") return HudPortraitKind::kayo;
-            if (id == "bot") return HudPortraitKind::bot;
-            if (id == "iso") return HudPortraitKind::iso;
-            if (id == "raze") return HudPortraitKind::raze;
-            return HudPortraitKind::none;
+        const auto image = [](const Sprite& sprite) {
+            return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite.view.Get()));
         };
+        // Columns: portrait 0..40, name 48..290, KDA 290..430, loadout 430..610, stat 610..700,
+        // ping right aligned at 763.
+        constexpr float name_x = 50.f, name_end = 286.f, kda_k = 322.f, kda_d = 360.f, kda_a = 398.f;
+        constexpr float loadout_x = 520.f, stat_x = 655.f, ping_right = 763.f;
 
-        dl->AddRectFilled({0.f, 0.f}, {static_cast<float>(width), static_cast<float>(height)},
-                          IM_COL32(0, 0, 0, 72));
-        dl->AddRectFilled({left, top}, {right, top + inner_h * unit},
-                          hud_color(theme::background, 232));
-        dl->AddRect({left, top}, {right, top + inner_h * unit}, hud_color(theme::border, 210),
-                    0.f, 0, 1.f * unit);
+        dl->AddRectFilled({left, top}, {right, top + inner_h * unit}, rgba(slate, .25f));
 
         float y = top;
         const float hdr_cy = y + header_h * unit * .5f;
-        dl->AddRectFilled({left, y}, {right, y + header_h * unit}, hud_color(theme::panel, 240));
-        const float hdr_size = 10.f * unit;
-        clipped_left(regular, hdr_size, px(56), hdr_cy, px(314), muted, "Player");
-        draw_centered_text(dl, regular, hdr_size, {px(330), hdr_cy}, muted, "K");
-        draw_centered_text(dl, regular, hdr_size, {px(384), hdr_cy}, muted, "D");
-        draw_centered_text(dl, regular, hdr_size, {px(438), hdr_cy}, muted, "A");
-        draw_centered_text(dl, regular, hdr_size, {px(512), hdr_cy}, muted, board.stat_label.c_str());
-        clipped_left(regular, hdr_size, px(570), hdr_cy, px(900), muted, "Loadout");
-        draw_right_text(dl, regular, hdr_size, {px(966), hdr_cy}, muted, "Ping");
-        y += header_h * unit;
+        dl->AddRectFilled({left, y}, {right, y + header_h * unit}, rgba(slate, .6f));
+        dl->AddLine({left, y + header_h * unit}, {right, y + header_h * unit},
+                    IM_COL32(255, 255, 255, 128), 1.f);
+        const float hdr_size = 9.f * pt * unit;
+        clipped_left(regular, hdr_size, px(name_x), hdr_cy, px(name_end), label, "Name");
+        draw_centered_text(dl, regular, hdr_size, {px(kda_d), hdr_cy}, label, "KDA");
+        draw_centered_text(dl, regular, hdr_size, {px(loadout_x), hdr_cy}, label, "Loadout");
+        draw_centered_text(dl, regular, hdr_size, {px(stat_x), hdr_cy}, label, board.stat_label.c_str());
+        draw_right_text(dl, regular, hdr_size, {px(ping_right), hdr_cy}, label, "Ping");
+        y += (header_h + row_gap) * unit;
 
         for (std::size_t ti = 0; ti < board.teams.size(); ++ti) {
             const auto& team = board.teams[ti];
-            const auto tone = team.tone == ScoreboardTeamTone::ally ? hud_color(theme::green)
-                : team.tone == ScoreboardTeamTone::enemy ? hud_color(theme::accent)
-                : hud_color(theme::platinum);
-            const auto tint = team.tone == ScoreboardTeamTone::ally ? hud_color(theme::green, 36)
-                : team.tone == ScoreboardTeamTone::enemy ? hud_color(theme::accent, 36)
-                : hud_color(theme::platinum, 30);
+            const std::uint32_t tint = team.tone == ScoreboardTeamTone::ally ? ally_tint
+                : team.tone == ScoreboardTeamTone::enemy ? enemy_tint : ink;
+            const float tint_alpha = team.tone == ScoreboardTeamTone::ally ? .7f
+                : team.tone == ScoreboardTeamTone::enemy ? 1.f : .35f;
             if (!team.name.empty()) {
                 const float th = team_h * unit;
-                dl->AddRectFilled({left, y}, {right, y + th}, hud_color(theme::panel, 242));
-                dl->AddRectFilled({left, y}, {right, y + th}, tint);
-                dl->AddRectFilled({left, y}, {left + 4.f * unit, y + th}, tone);
-                clipped_left(medium, 13.f * unit, px(16), y + th * .5f, px(820), text, team.name);
+                dl->AddRectFilled({left, y}, {right, y + th}, rgba(slate, .6f));
+                clipped_left(medium, 12.f * pt * unit, px(12), y + th * .5f, px(640), text, team.name);
                 if (team.score >= 0) {
                     const auto score = std::to_string(team.score);
-                    draw_right_text(dl, medium, 20.f * unit, {px(966), y + th * .5f}, text, score.c_str());
+                    draw_right_text(dl, medium, 16.f * pt * unit, {px(ping_right), y + th * .5f},
+                                    rgba(tint, 1.f), score.c_str());
                 }
-                y += th;
+                y += (team_h + row_gap) * unit;
             }
             for (const auto& row : team.rows) {
                 const float rh = row_h * unit;
                 const float cy = y + rh * .5f;
-                dl->AddRectFilled({left, y}, {right, y + rh}, hud_color(theme::panel, 234));
-                if (row.self) {
-                    dl->AddRectFilled({left, y}, {right, y + rh}, hud_color(theme::green, 40));
-                    dl->AddRectFilled({left, y}, {left + 3.f * unit, y + rh}, hud_color(theme::green, 230));
-                }
-                if (row.selected)
-                    dl->AddRect({left, y}, {right, y + rh}, hud_color(theme::text, 200),
-                                0.f, 0, 1.5f * unit);
-                dl->AddLine({left, y + rh}, {right, y + rh}, hud_color(theme::border, 80), 1.f * unit);
+                // Dead players keep the backer but lose the team color, as in VALORANT.
+                const ImU32 backer = row.alive ? rgba(tint, tint_alpha) : rgba(slate, .9f);
+                if (scoreboard_backer_.view)
+                    dl->AddImage(image(scoreboard_backer_), {left, y}, {right, y + rh}, {0.f, 0.f},
+                                 {1.f, 1.f}, backer);
+                else
+                    dl->AddRectFilled({left, y}, {right, y + rh},
+                                      row.alive ? rgba(tint, tint_alpha * .45f) : rgba(slate, .45f));
+                const float well = 40.f * unit;
+                dl->AddRectFilled({left, y}, {left + well, y + rh},
+                                  row.self ? rgba(self_gold, .35f) : rgba(slate, .4f));
+                if (row.self)
+                    dl->AddRect({left, y}, {right, y + rh}, rgba(self_gold, 1.f), 0.f, 0, 1.f);
+                else if (row.selected)
+                    dl->AddRect({left, y}, {right, y + rh}, rgba(ink, .9f), 0.f, 0, 1.5f * unit);
 
-                const int alpha = row.alive ? 255 : 108;
-                const ImU32 row_text = hud_color(theme::text, alpha);
-                const ImU32 row_muted = hud_color(theme::muted, alpha);
+                const float alpha = row.alive ? 1.f : .5f;
+                const ImU32 row_text = rgba(ink, alpha);
                 const float ps = 34.f * unit;
-                const float portrait_x = px(14);
-                dl->AddRectFilled({portrait_x, cy - ps * .5f}, {portrait_x + ps, cy + ps * .5f},
-                                  hud_color(row.alive ? theme::raised : theme::background, 255));
-                const HudPortrait portrait{portrait_kind_for(row.agent), row.alive, row.agent_color};
-                if (const auto* sprite = portrait_sprite(portrait); sprite && sprite->view) {
-                    const auto image = static_cast<ImTextureID>(
-                        reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
-                    dl->AddImage(image, {portrait_x + 2.f * unit, cy - (ps - 4.f * unit) * .5f},
-                                 {portrait_x + ps - 2.f * unit, cy + (ps - 4.f * unit) * .5f},
-                                 {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
+                const float portrait_x = left + (well - ps) * .5f;
+                if (const auto* sprite = scoreboard_portrait(row.agent, row.agent_color)) {
+                    const int shade = row.alive ? 255 : 110;
+                    dl->AddImage(image(*sprite), {portrait_x, cy - ps * .5f}, {portrait_x + ps, cy + ps * .5f},
+                                 {0.f, 0.f}, {1.f, 1.f}, IM_COL32(shade, shade, shade, 255));
                 }
-                const float name_size = 12.5f * unit;
-                const float name_x = px(56);
-                const float name_end = px(314);
+                const float name_size = 12.f * pt * unit;
                 const ImVec2 name_dim = medium->CalcTextSizeA(name_size, FLT_MAX, 0.f, row.name.c_str());
-                clipped_left(medium, name_size, name_x, cy, name_end, row_text, row.name);
-                if (!row.status.empty() && name_x + name_dim.x + 6.f * unit < name_end)
-                    clipped_left(regular, 10.f * unit, name_x + name_dim.x + 6.f * unit, cy + 1.f * unit,
-                                 name_end, row_muted, row.status);
-                const auto cell = [&](int value) {
+                clipped_left(medium, name_size, px(name_x), cy, px(name_end), row_text, row.name);
+                if (!row.status.empty() && px(name_x) + name_dim.x + 6.f * unit < px(name_end))
+                    clipped_left(regular, 9.f * pt * unit, px(name_x) + name_dim.x + 6.f * unit,
+                                 cy + 1.f * unit, px(name_end), rgba(ink, .6f * alpha), row.status);
+                const auto cell = [](int value) {
                     return value < 0 ? std::string("-") : std::to_string(value);
                 };
-                const auto draw_stat = [&](float center, const std::string& value) {
-                    draw_centered_text(dl, medium, 12.5f * unit, {px(center), cy}, row_text, value.c_str());
-                };
-                draw_stat(330, cell(row.kills));
-                draw_stat(384, cell(row.deaths));
-                draw_stat(438, cell(row.assists));
-                draw_stat(512, row.stat);
-                clipped_left(regular, 11.5f * unit, px(570), cy, px(900), row_muted, row.loadout);
-                draw_right_text(dl, regular, 11.f * unit, {px(966), cy}, row_muted, row.ping.c_str());
-                y += rh;
+                const float stat_size = 11.f * pt * unit;
+                for (const auto& [x, value] : {std::pair{kda_k, cell(row.kills)},
+                                               std::pair{kda_d, cell(row.deaths)},
+                                               std::pair{kda_a, cell(row.assists)}})
+                    draw_centered_text(dl, medium, stat_size, {px(x), cy}, row_text, value.c_str());
+                draw_centered_text(dl, medium, stat_size, {px(stat_x), cy}, row_text, row.stat.c_str());
+
+                std::string weapon_id = row.loadout;
+                std::ranges::transform(weapon_id, weapon_id.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const auto icon = weapon_icons_.find(weapon_id);
+                if (icon != weapon_icons_.end() && icon->second.view && icon->second.height) {
+                    // bestGunImage: 73x50 brush scaled into the 120 wide weapon container.
+                    const float box_w = 110.f * unit, box_h = 26.f * unit;
+                    const float aspect = static_cast<float>(icon->second.width) /
+                                         static_cast<float>(icon->second.height);
+                    const float w = std::min(box_w, box_h * aspect);
+                    const float h = w / aspect;
+                    dl->AddImage(image(icon->second), {px(loadout_x) - w * .5f, cy - h * .5f},
+                                 {px(loadout_x) + w * .5f, cy + h * .5f}, {0.f, 0.f}, {1.f, 1.f}, row_text);
+                } else {
+                    draw_centered_text(dl, regular, 10.f * pt * unit, {px(loadout_x), cy}, row_text,
+                                       row.loadout.c_str());
+                }
+                draw_right_text(dl, regular, 9.f * pt * unit, {px(ping_right), cy}, row_text, row.ping.c_str());
+                y += (row_h + row_gap) * unit;
             }
             if (ti + 1 < board.teams.size() || !board.info.empty() || !board.footer.empty())
                 y += gap_h * unit;
@@ -1660,23 +1697,22 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
 
         if (!board.info.empty()) {
             const float ih = info_h * unit;
-            dl->AddRectFilled({left, y}, {right, y + ih}, hud_color(theme::panel, 242));
-            dl->AddRectFilled({left, y}, {left + 4.f * unit, y + ih}, hud_color(theme::platinum));
-            clipped_left(medium, 13.f * unit, px(16), y + ih * .5f, px(900), text, "Session");
+            dl->AddRectFilled({left, y}, {right, y + ih}, rgba(slate, .6f));
+            clipped_left(medium, 12.f * pt * unit, px(12), y + ih * .5f, px(760), text, "Session");
             y += ih;
             for (const auto& info : board.info) {
                 const float rh = info_row_h * unit;
-                dl->AddRectFilled({left, y}, {right, y + rh}, hud_color(theme::background, 226));
-                dl->AddLine({left, y + rh}, {right, y + rh}, hud_color(theme::border, 70), 1.f * unit);
-                clipped_left(regular, 11.f * unit, px(16), y + rh * .5f, px(180), muted, info.label);
-                clipped_left(medium, 12.f * unit, px(190), y + rh * .5f, px(960), text, info.value);
+                dl->AddRectFilled({left, y}, {right, y + rh}, rgba(slate, .4f));
+                dl->AddLine({left, y + rh}, {right, y + rh}, rgba(ink, .1f), 1.f);
+                clipped_left(regular, 9.f * pt * unit, px(12), y + rh * .5f, px(170), label, info.label);
+                clipped_left(medium, 10.f * pt * unit, px(180), y + rh * .5f, px(763), text, info.value);
                 y += rh;
             }
             if (!board.footer.empty()) y += gap_h * unit;
         }
         if (!board.footer.empty()) {
-            clipped_left(regular, 10.5f * unit, px(12), y + footer_h * unit * .5f,
-                         px(968), muted, board.footer);
+            draw_centered_text(dl, regular, 9.f * pt * unit, {cx, y + footer_h * unit * .5f}, label,
+                               board.footer.c_str());
             y += footer_h * unit;
         }
     }
