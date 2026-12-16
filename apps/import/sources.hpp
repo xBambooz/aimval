@@ -4,6 +4,8 @@
 #include "av/assets/pack.hpp"
 #include "av/core/file_layers.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <optional>
 #include <set>
 
@@ -30,6 +32,9 @@ struct Inputs {
     // Upstream object-level bake (gzipped). build() folds its object to baked batch lists
     // into <map>.pvs.json so the renderer can map its own batches onto the baked bits.
     std::optional<assets::SourceFile> pvs_objects;
+    // Optional moving door model GLBs (FModel exports staged under aim-maps).
+    nlohmann::json map_doors = nlohmann::json::array();
+    std::vector<assets::SourceFile> map_door_models;
 
     [[nodiscard]] std::uint64_t key() const;
     [[nodiscard]] assets::Pack build(std::uint64_t source_key) const;

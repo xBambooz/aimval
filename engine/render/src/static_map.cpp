@@ -404,6 +404,15 @@ struct FrameConstants {
     std::array<Float4, 22> arena_footprints{};
 };
 
+struct DoorConstants {
+    XMFLOAT4X4 world{
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1};
+    Float4 params{0, 0, 0, 0};
+};
+
 // openVaim training-arena-style.mjs and training-arena-config.mjs (e2f5531).
 // The Fast Reflex footprint axes are all aligned with the map axes.
 constexpr std::array<Float3, 4> fastreflex_suns{{
@@ -898,6 +907,8 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> vb;
     ComPtr<ID3D11Buffer> ib;
     ComPtr<ID3D11Buffer> frame;
+    ComPtr<ID3D11Buffer> door_constants;
+    std::map<std::string, MapDoorTransform, std::less<>> door_poses;
     std::vector<MaterialTexture> textures;
     std::vector<assets::TextureFormat> texture_formats;
     std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 2>> baked_textures;
@@ -980,6 +991,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         create_vfx(pack);
     }
     frame = make_buffer(dev, D3D11_BIND_CONSTANT_BUFFER, sizeof(FrameConstants));
+    door_constants = make_buffer(dev, D3D11_BIND_CONSTANT_BUFFER, sizeof(DoorConstants));
     vb = make_buffer(dev, D3D11_BIND_VERTEX_BUFFER,
                      geometry.vertices.size() * sizeof(Geometry::Vertex), geometry.vertices.data());
     ib = make_buffer(dev, D3D11_BIND_INDEX_BUFFER, geometry.indices.size() * sizeof(unsigned),
@@ -1715,6 +1727,12 @@ void StaticMap::Impl::render_shadow(ID3D11DeviceContext* context, const XMFLOAT4
     ID3D11Buffer* frame_buffer = shadow_frame.Get();
     context->VSSetConstantBuffers(0, 1, &frame_buffer);
     context->PSSetConstantBuffers(0, 1, &frame_buffer);
+    {
+        const DoorConstants identity;
+        context->UpdateSubresource(door_constants.Get(), 0, nullptr, &identity, 0, 0);
+        ID3D11Buffer* door_buffer = door_constants.Get();
+        context->VSSetConstantBuffers(4, 1, &door_buffer);
+    }
     context->OMSetRenderTargets(0, nullptr, target);
     context->ClearDepthStencilView(target, D3D11_CLEAR_DEPTH, 1, 0);
     viewport(context, size, size);
@@ -1899,6 +1917,15 @@ StaticMap::StaticMap(ID3D11Device* device, const std::filesystem::path& pack,
 }
 
 StaticMap::~StaticMap() = default;
+
+void StaticMap::set_doors(std::span<const MapDoorTransform> doors)
+{
+    auto& poses = impl_->door_poses;
+    poses.clear();
+    for (const auto& door : doors) {
+        poses.insert_or_assign(door.id, door);
+    }
+}
 
 void StaticMap::set_render_jobs(render_mt::RenderJobPool* pool)
 {
@@ -2398,6 +2425,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     ID3D11Buffer* frame = m.frame.Get();
     context->VSSetConstantBuffers(0, 1, &frame);
     context->PSSetConstantBuffers(0, 1, &frame);
+    ID3D11Buffer* door_buffer = m.door_constants.Get();
+    context->VSSetConstantBuffers(4, 1, &door_buffer);
     ID3D11Buffer* sun_shadow = m.shadow_constants.Get();
     context->PSSetConstantBuffers(3, 1, &sun_shadow);
     ID3D11SamplerState* samplers[]{m.linear_clamp, m.linear_wrap, m.shadow_sampler.Get()};
@@ -2416,6 +2445,44 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
         context->IASetIndexBuffer(m.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
         context->VSSetShader(m.vs.Get(), nullptr, 0);
+    };
+    const DoorConstants identity_door;
+    context->UpdateSubresource(m.door_constants.Get(), 0, nullptr, &identity_door, 0, 0);
+    std::string active_door;
+    const auto apply_door = [&](unsigned index) {
+        const auto& batch = m.batches[index];
+        if (batch.door == active_door) {
+            if (batch.door.empty()) return;
+            const auto same = m.door_poses.find(batch.door);
+            if (same == m.door_poses.end() || same->second.rotate) return;
+        }
+        const bool was_door = !active_door.empty();
+        active_door = batch.door;
+        DoorConstants data;
+        if (!batch.door.empty()) {
+            const auto it = m.door_poses.find(batch.door);
+            if (it != m.door_poses.end()) {
+                const auto& pose = it->second;
+                if (pose.rotate) {
+                    const float cx = pose.center[0], cy = pose.center[1], cz = pose.center[2];
+                    const auto matrix = XMMatrixTranslation(-cx, -cy, -cz)
+                        * XMMatrixRotationY(pose.angle * pose.progress)
+                        * XMMatrixTranslation(cx, cy, cz);
+                    XMStoreFloat4x4(&data.world, matrix);
+                } else {
+                    const float dx = batch.box.Center.x - pose.center[0];
+                    const float dz = batch.box.Center.z - pose.center[2];
+                    const float direction = dx * pose.slide[0] + dz * pose.slide[1] < 0 ? -1.f : 1.f;
+                    const float amount = direction * pose.progress;
+                    XMStoreFloat4x4(&data.world, XMMatrixTranslation(pose.slide[0] * amount, 0,
+                                                                     pose.slide[1] * amount));
+                }
+                data.params = {1, 0, 0, 0};
+            }
+        } else if (!was_door) {
+            return;
+        }
+        context->UpdateSubresource(m.door_constants.Get(), 0, nullptr, &data, 0, 0);
     };
 
     m.transparent.clear();
@@ -2456,6 +2523,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             context->OMSetDepthStencilState(m.depth[state.blend != 0].Get(), 0);
         }
         const auto& batch = m.batches[i];
+        apply_door(i);
         context->DrawIndexed(batch.count, batch.start, 0);
         if (!depth_only) {
             ++stats.drawn;
@@ -2484,7 +2552,13 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                 context->RSSetState(raster);
                 active = raster;
             }
+            apply_door(index);
             context->DrawIndexed(m.batches[index].count, m.batches[index].start, 0);
+        }
+        if (!active_door.empty()) {
+            active_door.clear();
+            DoorConstants identity;
+            context->UpdateSubresource(m.door_constants.Get(), 0, nullptr, &identity, 0, 0);
         }
     };
     // openVaim tiny-cull-v1: main camera only, so shadow casters keep every batch.

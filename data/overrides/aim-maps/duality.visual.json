@@ -1,5 +1,11 @@
 {
   "materials": [],
+  "doors": [
+    { "id": "bind-a", "model": "duality.door.b2.glb", "matrix": [0, 0.01, 0, 50.4411, 0, 0, 0.0105, 1.0239, -0.0105, 0, 0, -76.5846] },
+    { "id": "bind-a", "model": "duality.door.a2.glb", "matrix": [0, 0.01, 0, 50.455, 0, 0, 0.0105, 1.0239, -0.0105, 0, 0, -76.6071] },
+    { "id": "bind-b", "model": "duality.door.b1.glb", "matrix": [0, 0.01, 0, -24.6507, 0, 0, 0.0105, 4.9052, -0.0105, 0, 0, -89.1386] },
+    { "id": "bind-b", "model": "duality.door.a1.glb", "matrix": [0, 0.01, 0, -24.6585, 0, 0, 0.0105, 4.906, -0.0105, 0, 0, -89.1796] }
+  ],
   "vfx": [
     {
       "kind": "card",

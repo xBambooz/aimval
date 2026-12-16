@@ -36,6 +36,11 @@ struct Mapping {
     float4 rotationUv;
 };
 
+cbuffer Door : register(b4) {
+    row_major float4x4 doorWorld;
+    float4 doorParams;
+};
+
 cbuffer Material : register(b1) {
     float4 baseColor;
     float4 emissive;
@@ -89,10 +94,18 @@ struct Pixel {
 
 Pixel map_vs(Vertex input) {
     Pixel output;
-    output.position = mul(float4(input.world, 1), viewProjection);
-    output.world = input.world;
-    output.normal = input.normal;
-    output.tangent = input.tangent;
+    float3 world = input.world;
+    float3 normal = input.normal;
+    float4 tangent = input.tangent;
+    if (doorParams.x != 0) {
+        world = mul(float4(input.world, 1), doorWorld).xyz;
+        normal = mul(float4(input.normal, 0), doorWorld).xyz;
+        tangent = float4(mul(float4(input.tangent.xyz, 0), doorWorld).xyz, input.tangent.w);
+    }
+    output.position = mul(float4(world, 1), viewProjection);
+    output.world = world;
+    output.normal = normal;
+    output.tangent = tangent;
     output.uv = input.uv;
     output.uv1 = input.uv1;
     output.color = input.color;
@@ -108,7 +121,9 @@ struct DepthVertex {
 };
 
 float4 depth_vs(DepthVertex input) : SV_Position {
-    return mul(float4(input.world, 1), viewProjection);
+    float3 world = doorParams.x != 0
+        ? mul(float4(input.world, 1), doorWorld).xyz : input.world;
+    return mul(float4(world, 1), viewProjection);
 }
 
 float2 uv_for(Pixel input, uint index) {

@@ -113,6 +113,24 @@ fs::path map_pack(const fs::path& root, const std::wstring& map)
     throw std::runtime_error("Map pack was not found: " + file.string());
 }
 
+std::vector<av::MapDoorTransform> map_door_transforms(const av::sim::MapDoors& doors)
+{
+    std::vector<av::MapDoorTransform> result;
+    for (const auto& door : doors.doors()) {
+        const auto slide = door.parts.empty() ? av::sim::Vec3{} : door.parts.front().translation;
+        result.push_back({
+            .id = door.id,
+            .center = {static_cast<float>(door.center.x), static_cast<float>(door.center.y),
+                       static_cast<float>(door.center.z)},
+            .progress = static_cast<float>(door.openness()),
+            .angle = static_cast<float>(-door.angle),
+            .slide = {static_cast<float>(slide.x), static_cast<float>(slide.z)},
+            .rotate = door.kind == av::sim::DoorKind::rotate,
+        });
+    }
+    return result;
+}
+
 fs::path map_collision_path(const fs::path& root, std::string_view map)
 {
     const auto name = fs::path("aim-maps") / (std::string(map) + ".collision.json");

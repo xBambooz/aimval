@@ -11,7 +11,7 @@
           "profile": "vs_5_0",
           "expected_bindings": {
             "inputs": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD0", "TEXCOORD1"],
-            "cbuffers": [{ "name": "Frame", "slot": 0 }]
+            "cbuffers": [{ "name": "Frame", "slot": 0 }, { "name": "Door", "slot": 4 }]
           }
         },
         {
@@ -26,7 +26,7 @@
           "profile": "vs_5_0",
           "expected_bindings": {
             "inputs": ["POSITION"],
-            "cbuffers": [{ "name": "Frame", "slot": 0 }]
+            "cbuffers": [{ "name": "Frame", "slot": 0 }, { "name": "Door", "slot": 4 }]
           }
         },
         {
