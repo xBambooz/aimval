@@ -265,6 +265,9 @@ Options parse(int argc, wchar_t** argv)
                 result.menu_capture = Screen::settings;
             } else if (value == L"collection") {
                 result.menu_capture = Screen::collection;
+            } else if (value == L"calibration" || value == L"calibration-dashboard") {
+                result.menu_capture = Screen::calibration;
+                result.rml_ui = true;
             } else if (value == L"creator") {
                 result.menu_capture = Screen::creator;
             } else if (value == L"online") {
@@ -608,7 +611,7 @@ Options parse(int argc, wchar_t** argv)
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
-         menu_screen_name == L"playlist-result")
+         menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard")
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
     Menus::configure_combat_report_fixture(result.menu_capture == Screen::combat_report);

@@ -26,7 +26,7 @@ int main(){
     require(escape_rml("<&>\"")=="&lt;&amp;&gt;&quot;","untrusted text escaped");
     SessionView v;
     require(project(v).keyboard_locked&&project(v).sensitivity_locked,"runtime locked");
-    require(!production_route_enabled&&!lab_enabled&&!aggregate_network_enabled,"release gates");
+    require(production_route_enabled&&lab_enabled&&!aggregate_network_enabled,"release gates");
     MockController controller; MockUi ui(controller);
     require(ui.navigate(Page::setup)==Status::ok,"setup navigation");
     require(ui.start()==Status::denied,"consent required");
