@@ -56,7 +56,7 @@ int main() {
     meshes[0].count=999; // cache has no mutable alias
     CHECK(pin->meshes[0].count==3);
     Visible v{key,true,{0,1,3,5},{0,3,5},{1},{0,1,3,5},{0,3,5},{1},{{5.f,2},{5.f,4}}};
-    PacketOptions o{false,false,true,true,true,true,0};
+    PacketOptions o{false,false,true,true,true,0};
     auto check=[&](MeshPass pass,std::vector<unsigned> expected) {
         const auto& r=w.serial(cache,key,v,pass,o);
         CHECK(r.complete && r.metrics.draws==expected.size() && r.metrics.cache_hits==1);
@@ -73,20 +73,16 @@ int main() {
             CHECK(p.complete && p.packets==reference);
         }
     };
-    check(MeshPass::ssao_depth,{0,3,5,1});
-    auto& ssao=w.serial(cache,key,v,MeshPass::ssao_depth,o);
-    CHECK(ssao.packets[0].state.stream==PacketStream::positions);
-    CHECK(ssao.packets[3].state.shader==PacketShader::shadow_cutout);
-    CHECK(ssao.packets[3].state.stream==PacketStream::full);
     check(MeshPass::prepass,{0,3,5});
     check(MeshPass::opaque,{0,1,3,5}); // decal order is not material-sorted
     check(MeshPass::transparent,{4,2});
     check(MeshPass::shadow,{0,3,5,1});
+    const auto& shadow = w.serial(cache, key, v, MeshPass::shadow, o);
+    CHECK(shadow.packets[0].state.stream == PacketStream::positions);
+    CHECK(shadow.packets[3].state.shader == PacketShader::shadow_cutout);
+    CHECK(shadow.packets[3].state.stream == PacketStream::full);
     o.depth_stream=false; o.depth_lean=false;
-    check(MeshPass::ssao_depth,{0,1,3,5});
     check(MeshPass::shadow,{0,1,3,5});
-    o.depth_lean=true; check(MeshPass::ssao_depth,{0,3,5,1});
-    o.ssao=false; check(MeshPass::ssao_depth,{});
     o.prepass=false; check(MeshPass::prepass,{});
     o.visual=true; o.valorant=true;
     auto& visual=w.serial(cache,key,v,MeshPass::opaque,o);

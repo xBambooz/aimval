@@ -1,6 +1,5 @@
 #include "color_pipeline.hlsli"
 #include "ground_shadow.hlsli"
-#include "ssao.hlsli"
 #include "sun_shadow.hlsli"
 
 struct LocalLight {
@@ -25,7 +24,6 @@ cbuffer Frame : register(b0) {
     float4 lightingParams;
     float4 skyParams;
     float4 skyTint;
-    SsaoParams ssaoParams;
     AgentShadowParams agentShadows;
     float4 arenaSuns[4];
     float4 arenaFootprints[22];
@@ -472,8 +470,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         glow = emissive.rgb * ((flags.x & 1) ?
             albedo.Sample(colorSampler, uv_for(input, 0)).rgb : float3(1, 1, 1));
     }
-    float visibility = sample_ssao(input.position.xy, input.depth, ssaoParams) *
-                       agent_ground_visibility(input.world, geometric, agentShadows);
+    float visibility = agent_ground_visibility(input.world, geometric, agentShadows);
     rgb = aces(highlight_response(rgb * visibility) + glow);
     if (valorant) {
         float gray = dot(rgb, luminance);
@@ -507,8 +504,16 @@ float4 cutout_coverage_ps(Pixel input) : SV_Target {
     return float4(1, 1, 1, 1);
 }
 
-float ssao_ps(ScreenVertex input) : SV_Target {
-    return horizon_ssao(input.position.xy, ssaoParams);
+struct ScreenVertex {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+ScreenVertex screen_vs(uint vertex : SV_VertexID) {
+    ScreenVertex output;
+    output.uv = float2((vertex << 1) & 2, vertex & 2);
+    output.position = float4(output.uv * float2(2, -2) + float2(-1, 1), 1, 1);
+    return output;
 }
 
 float4 copy_ps(ScreenVertex input) : SV_Target {

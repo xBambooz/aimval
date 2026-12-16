@@ -110,7 +110,6 @@ TEST_CASE("Map, arena and agent shadow shaders compile")
 {
     constexpr char source[] =
 #include "agents/ground_shadow_shader.inc"
-#include "src/ssao_shader.inc"
 #include "src/sun_shadow_shader.inc"
 #include "../../engine/render/src/map_shader.inc"
     ;
@@ -133,7 +132,7 @@ TEST_CASE("Map, arena and agent shadow shaders compile")
         CHECK(SUCCEEDED(hr));
     };
     for (const char* entry : {"map_vs", "screen_vs", "map_ps", "cutout_ps", "shadow_ps",
-                              "copy_ps", "sky_ps", "decode_ps", "ssao_ps", "map_vfx_vs",
+                              "copy_ps", "sky_ps", "decode_ps", "map_vfx_vs",
                               "map_vfx_ps", "coverage_ps", "cutout_coverage_ps"}) {
         compile(source, entry, std::string_view(entry).ends_with("_vs") ? "vs_5_0" : "ps_5_0");
     }
@@ -219,7 +218,7 @@ TEST_CASE("map culling keeps a batch within one PVS cell of the eye")
     REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
     REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
     av::MapVideo video;
-    video.shadows = video.ssao = false;
+    video.shadows = false;
     av::MapCamera camera;
     camera.eye = {0, 0, -2};
     const auto close_view = map.draw(context.Get(), target.Get(), size, size, camera, {}, video,
@@ -258,7 +257,7 @@ TEST_CASE("map batch dump records bounds and submitted triangles")
     REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
     REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
     av::MapVideo video;
-    video.shadows = video.ssao = false;
+    video.shadows = false;
     av::MapCamera camera;
     camera.eye = {0, 0, 0};
     camera.yaw = 0;
@@ -352,7 +351,7 @@ TEST_CASE("map occlusion depth attribution separates visible, hidden and zero co
     REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
     av::StaticMap map(device.Get(), path);
     av::MapVideo video;
-    video.shadows = video.ssao = false;
+    video.shadows = false;
     video.map_culling = false;  // The 64 px target would tiny cull the far panels.
     av::MapCamera camera;
     camera.eye = {0, 0, 0};
@@ -535,7 +534,7 @@ TEST_CASE("Map VFX cards fade against scene depth and switch off at either sampl
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
     av::MapVideo video;
-    video.shadows = video.ssao = false;
+    video.shadows = false;
     const auto sample_green = [&](float density, bool enabled) {
         video.map_vfx_density = density;
         video.map_vfx = enabled;

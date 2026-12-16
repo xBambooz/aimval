@@ -21,7 +21,6 @@
 #include "av/render/render_mt/render_jobs.hpp"
 #include "map_vfx.hpp"
 #include "shadow_cascades.hpp"
-#include "ssao_targets.hpp"
 
 #include "shader_bytecode.hpp"
 
@@ -399,7 +398,6 @@ struct FrameConstants {
     Float4 lighting_params{};
     Float4 sky_params{};
     Float4 sky_tint{1, 1, 1, 0};
-    SsaoParams ssao{};
     agents::GroundShadowParams ground_shadows{};
     std::array<Float4, 4> arena_suns{};
     std::array<Float4, 22> arena_footprints{};
@@ -886,8 +884,6 @@ struct StaticMap::Impl {
     Float3 far_eye{};
     std::optional<Float3> cascade_sun;
     std::vector<BoundingBox> cascade_batch_bounds;
-    ComPtr<ID3D11PixelShader> ao_ps;
-    SsaoTargets ao;
     std::vector<unsigned> visible_opaque;
     unsigned pvs_names{};
     unsigned pvs_missing{};
@@ -1519,7 +1515,6 @@ void StaticMap::Impl::create_pipeline()
     create_ps("sky_ps", sky_ps);
     create_ps("decode_ps", decode_ps);
     create_ps("shadow_ps", shadow_ps);
-    create_ps("ssao_ps", ao_ps);
     using V = assets::Vertex;
     const D3D11_INPUT_ELEMENT_DESC elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(V, position)},
@@ -2254,7 +2249,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                 }
                 if (profiler) {
                     static_assert(static_cast<unsigned>(MapPass::cascade0) + 3 ==
-                                  static_cast<unsigned>(MapPass::ssao_depth),
+                                  static_cast<unsigned>(MapPass::map_draw),
                         "Profiler cascade passes assume three cascades");
                     profiler->begin_pass(context, static_cast<MapPass>(
                         static_cast<unsigned>(MapPass::cascade0) + i));
@@ -2303,113 +2298,6 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         }
     }
     context->PSSetShaderResources(14, 1, &agent_view);
-    ID3D11ShaderResourceView* ao_views[2]{};
-    context->PSSetShaderResources(12, 2, ao_views);
-    const bool screen_space_ao = video.ssao && !m.fastreflex;
-    // Capture aid (AIMVAL_AO_TRACE): one line per frame with the SSAO pass state, the camera
-    // step and the AO image mean, so a skipped pass and a pass with an empty depth input differ.
-    struct AoTraceState {
-        std::FILE* file{};
-        unsigned index{};
-        Float3 eye{};
-        float yaw{}, pitch{};
-    };
-    static AoTraceState ao_trace = [] {
-        AoTraceState state;
-        if (const char* path = std::getenv("AIMVAL_AO_TRACE"); path && *path) {
-            state.file = std::fopen(path, "w");
-        }
-        return state;
-    }();
-    const auto trace_ao = [&](bool ran) {
-        if (!ao_trace.file) {
-            return;
-        }
-        const auto dx = camera.eye[0] - ao_trace.eye[0];
-        const auto dy = camera.eye[1] - ao_trace.eye[1];
-        const auto dz = camera.eye[2] - ao_trace.eye[2];
-        const auto dyaw = camera.yaw - ao_trace.yaw;
-        const auto dpitch = camera.pitch - ao_trace.pitch;
-        ao_trace.eye = camera.eye;
-        ao_trace.yaw = camera.yaw;
-        ao_trace.pitch = camera.pitch;
-        double sum = 0, darkest = 1;
-        unsigned probes = 0;
-        unsigned depth_valid = 0;
-        double depth_sum = 0;
-        float depth_nearest = 1;
-        if (ran && m.ao.width > 0 && m.ao.height > 0) {
-            // Staging textures live for this call only, so no GPU resource outlives the device.
-            const D3D11_TEXTURE2D_DESC desc{m.ao.width, m.ao.height, 1, 1, DXGI_FORMAT_R8_UNORM,
-                {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
-            auto depth_desc = desc;
-            depth_desc.Format = DXGI_FORMAT_R32_TYPELESS;
-            ComPtr<ID3D11Texture2D> staging, depth_staging;
-            m.device->CreateTexture2D(&desc, nullptr, staging.GetAddressOf());
-            m.device->CreateTexture2D(&depth_desc, nullptr, depth_staging.GetAddressOf());
-            ComPtr<ID3D11Resource> image;
-            m.ao.target->GetResource(&image);
-            D3D11_MAPPED_SUBRESOURCE mapped{};
-            if (staging && image) {
-                context->CopyResource(staging.Get(), image.Get());
-            }
-            if (staging &&
-                SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
-                const auto* row = static_cast<const std::uint8_t*>(mapped.pData);
-                for (unsigned y = 0; y < m.ao.height; y += 4) {
-                    const auto* pixels = row + static_cast<std::size_t>(y) * mapped.RowPitch;
-                    for (unsigned x = 0; x < m.ao.width; x += 4) {
-                        const double value = pixels[x] / 255.0;
-                        sum += value;
-                        darkest = std::min(darkest, value);
-                        ++probes;
-                    }
-                }
-                context->Unmap(staging.Get(), 0);
-            }
-            ComPtr<ID3D11Resource> depth_image;
-            m.ao.depth->GetResource(&depth_image);
-            D3D11_MAPPED_SUBRESOURCE depth_mapped{};
-            if (depth_staging && depth_image) {
-                context->CopyResource(depth_staging.Get(), depth_image.Get());
-            }
-            if (depth_staging &&
-                SUCCEEDED(context->Map(depth_staging.Get(), 0, D3D11_MAP_READ, 0, &depth_mapped))) {
-                const auto* row = static_cast<const std::uint8_t*>(depth_mapped.pData);
-                for (unsigned y = 0; y < m.ao.height; y += 4) {
-                    const auto* pixels = row + static_cast<std::size_t>(y) * depth_mapped.RowPitch;
-                    const auto* values = reinterpret_cast<const float*>(pixels);
-                    for (unsigned x = 0; x < m.ao.width; x += 4) {
-                        const double value = values[x];
-                        depth_nearest = std::min(depth_nearest, values[x]);
-                        if (value < 1) {
-                            ++depth_valid;
-                            depth_sum += value;
-                        }
-                    }
-                }
-                context->Unmap(depth_staging.Get(), 0);
-            }
-        }
-        std::fprintf(ao_trace.file,
-            "ao %u ran=%d eye %.3f %.3f %.3f yaw %.4f pitch %.4f move %.4f turn %.4f "
-            "size %ux%u ao %ux%u visible %zu depth_valid %u depth_mean %.4f depth_near %.4f "
-            "extent %.3f %.3f ao_mean %.4f ao_darkest %.4f\n",
-            ao_trace.index++, ran ? 1 : 0, camera.eye[0], camera.eye[1], camera.eye[2],
-            camera.yaw, camera.pitch, std::sqrt(dx * dx + dy * dy + dz * dz),
-            std::sqrt(dyaw * dyaw + dpitch * dpitch), w, h, m.ao.width, m.ao.height,
-            m.visible_opaque.size(), depth_valid,
-            depth_valid ? depth_sum / depth_valid : 1.0, depth_nearest,
-            constants.ssao.extent[0], constants.ssao.extent[1],
-            probes ? sum / probes : 1.0, darkest);
-        std::fflush(ao_trace.file);
-    };
-    if (screen_space_ao) {
-        m.ao.reset(m.device.Get(), (w + 1) / 2, (h + 1) / 2);
-        XMFLOAT4X4 proj;
-        XMStoreFloat4x4(&proj, projection);
-        constants.ssao = m.ao.parameters(proj, w, h);
-    }
     context->UpdateSubresource(m.frame.Get(), 0, nullptr, &constants, 0, 0);
 
     ID3D11Buffer* frame = m.frame.Get();
@@ -2565,48 +2453,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             }
         }
     }
-    if (screen_space_ao) {
-        if (profiler) profiler->begin_pass(context, MapPass::ssao_depth);
-        context->OMSetRenderTargets(0, nullptr, m.ao.depth.Get());
-        context->ClearDepthStencilView(m.ao.depth.Get(), D3D11_CLEAR_DEPTH, 1, 0);
-        viewport(context, m.ao.width, m.ao.height);
-        if (depth_lean) {
-            if (depth_stream) {
-                m.bind_depth_stream(context);
-            } else {
-                bind_geometry();
-            }
-            draw_solid_depth();
-            bind_geometry();
-            previous = UINT_MAX;
-            for (const auto index : m.visible_opaque) {
-                if (m.materials[m.material_index(index)].mask) {
-                    draw_batch(index, true);
-                }
-            }
-        } else {
-            bind_geometry();
-            for (const auto index : m.visible_opaque) {
-                draw_batch(index, true);
-            }
-        }
-        if (profiler) profiler->end_pass(context);
-        if (profiler) profiler->begin_pass(context, MapPass::ssao_ao);
-        ID3D11RenderTargetView* ao_target = m.ao.target.Get();
-        context->OMSetRenderTargets(1, &ao_target, nullptr);
-        ao_views[0] = m.ao.depth_view.Get();
-        context->PSSetShaderResources(12, 1, ao_views);
-        m.fullscreen(context, m.ao_ps.Get(), nullptr);
-        if (profiler) profiler->end_pass(context);
-        ao_views[1] = m.ao.view.Get();
-        previous = UINT_MAX;
-        trace_ao(true);
-    } else {
-        trace_ao(false);
-    }
     if (profiler) profiler->begin_pass(context, MapPass::map_draw);
     context->OMSetRenderTargets(1, &render_target, m.target.dsv.Get());
-    context->PSSetShaderResources(12, 2, ao_views);
     viewport(context, w, h);
     context->ClearRenderTargetView(render_target, clear.data());
     context->ClearDepthStencilView(m.target.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
@@ -2930,8 +2778,6 @@ const char* map_pass_name(MapPass pass)
     case MapPass::cascade0: return "cascade0";
     case MapPass::cascade1: return "cascade1";
     case MapPass::cascade2: return "cascade2";
-    case MapPass::ssao_depth: return "ssao_depth";
-    case MapPass::ssao_ao: return "ssao_ao";
     case MapPass::map_draw: return "map_draw";
     case MapPass::viewmodel: return "viewmodel";
     case MapPass::finish: return "finish";

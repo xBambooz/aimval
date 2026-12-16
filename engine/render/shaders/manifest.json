@@ -54,7 +54,6 @@
         { "entry": "sky_ps", "profile": "ps_5_0" },
         { "entry": "decode_ps", "profile": "ps_5_0" },
         { "entry": "shadow_ps", "profile": "ps_5_0" },
-        { "entry": "ssao_ps", "profile": "ps_5_0" },
         { "entry": "map_vfx_ps", "profile": "ps_5_0" }
       ]
     },

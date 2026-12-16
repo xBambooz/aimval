@@ -45,7 +45,7 @@ struct MapVideo {
     bool valorant_lighting{false};
     bool skybox{true};
     bool shadow_cascades{true};
-    bool ssao{true};
+    bool ssao{true}; // Used by unmapped drill arenas.
     bool map_vfx{true};
     float map_vfx_density{1};
     bool cache_far_shadow{true};
