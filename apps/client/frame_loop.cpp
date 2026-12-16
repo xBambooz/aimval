@@ -2779,12 +2779,17 @@ nlohmann::json run(Options options, const Settings& settings,
             }
         }
         const bool was_overlay = movement_overlay;
-        movement_overlay = (buy_menu || showRoster) && !match_overlay && options.capture && window.focused();
+        const bool roster_overlay = scoreboard_suppresses_combat(scoreboardMode, showRoster, showArenaRoster);
+        movement_overlay = (buy_menu || roster_overlay) && !match_overlay && options.capture && window.focused();
         const bool restore_movement = was_overlay && first_game_input && !match_overlay &&
             options.capture && window.focused();
-        const auto movement = movement_overlay || restore_movement
+        auto movement = movement_overlay || restore_movement
             ? overlay_movement(player.binds, [](unsigned key) { return (GetAsyncKeyState(key) & 0x8000) != 0; })
             : av::InputSample{};
+        if (roster_overlay && !buy_menu && !suppress_game_input) {
+            movement.dx = sample.dx;
+            movement.dy = sample.dy;
+        }
         if (movement_overlay && !was_overlay && drill) drill->resume();
         if (restore_movement) input.sync_movement(movement);
         av::InputSample melee_test_sample;
