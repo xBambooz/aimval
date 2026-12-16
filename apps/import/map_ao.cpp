@@ -398,6 +398,12 @@ void bake_map_ao(assets::Pack& pack)
             target.width > 16384 || target.height > 16384) {
             continue;
         }
+        // Full resolution game lightmaps reach 8192 texels a side. AO is low frequency and
+        // sampled by normalized UV, so bake it at half size until it fits 4096 x 4096 texels.
+        while (static_cast<std::uint64_t>(target.width) * target.height > 4096ull * 4096) {
+            target.width = (target.width + 1) / 2;
+            target.height = (target.height + 1) / 2;
+        }
         target.image_name = "aim-maps/" + ao_image_name(atlas.at("irr").get<std::string>());
         target.pixels.assign(static_cast<std::size_t>(target.width) * target.height * 4, 255);
         target.coverage.resize(static_cast<std::size_t>(target.width) * target.height);
