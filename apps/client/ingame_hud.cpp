@@ -878,9 +878,9 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const bool rotates = data.minimap_rotates;
     const float rotation = minimap_rotation(data.player_yaw, rotates,
                                              minimap_quarter_turns(data.map_id));
-    // Centered: 1.5 px per meter times zoom around the player. Fixed: the whole map, 80% wide.
-    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5
-        : 1.5 * data.minimap_zoom * hud_scale / scale_u_;
+    const double pixels_per_uv = fixed_layout
+        ? 190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5
+        : minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale / scale_u_;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
         data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, rotates,
@@ -1345,7 +1345,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const ImU32 col = p.enemy ? highlight_u32(alpha) : IM_COL32(86, 232, 184, alpha);
             if (p.radius_meters > 0.f) {
                 const float pixels_per_meter = data.minimap_centered
-                    ? 1.5f * data.minimap_zoom * hud_scale
+                    ? minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale
                     : static_cast<float>(190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5 * scale_u_);
                 const float area_px = p.radius_meters * pixels_per_meter;
                 dl->AddCircleFilled(pt, area_px, highlight_u32(36), 32);
