@@ -37,14 +37,31 @@ cbuffer Effect : register(b0) {
     float4 post_mask;    // xyz: 1 multiplies that layer into alpha after the LUT, w: vertex RGB
     float4 layer_channel; // per-layer texture channel selector (0 r, 1 g, 2 b, 3 a)
     float4 ramp_range;    // x LUT_Min, y LUT_Max
+    // Material programs (run_program below).
+    float4 program;       // x id, y clock seconds, z normalized age, w LUT nearest
+    float4 particle;      // x particle alpha (unclamped), yzw particle rgb
+    float4 dyn;           // Cascade ParameterDynamic 0..3
+    float4 tracks;        // FXC timeline tracks 0..3
+    float4 lut_map;       // LUT_Min, LUT_Max, u scale, u bias
+    float4 sprite_geo;    // x rotation (radians), yz pivot, w lock (0 camera, 1 plane normal x, 2 normal y)
+    float4 ptex_srgb[2];  // 1 linearizes program texture i
+    float4 ptex_address[2]; // 0 wrap, 1 clamp, 2 clip
+    float4 params[12];
 };
 Texture2D layer0 : register(t0);
 Texture2D layer1 : register(t1);
 Texture2D layer2 : register(t2);
 Texture2D ramp : register(t3);
 Texture2D distortMap : register(t4);
+Texture2D ptex0 : register(t5);
+Texture2D ptex1 : register(t6);
+Texture2D ptex2 : register(t7);
+Texture2D ptex3 : register(t8);
+Texture2D ptex4 : register(t9);
+Texture2D ptex5 : register(t10);
 SamplerState wrap : register(s0);
 SamplerState clamped : register(s1);
+SamplerState nearest : register(s2);
 
 struct Vertex {
     float3 p : POSITION;
@@ -87,6 +104,24 @@ Pixel vs_main(Vertex v) {
     } else if (mode.y < .5) {
         view_p = mul(world, float4(v.p, 1)).xyz;
         normal = normalize(mul((float3x3)world, v.n));
+    } else if (program.x > .5 && mode.y < 1.5) {
+        // Cascade sprite: PivotOffset, StartRotation, then either facing the camera or locked to
+        // the bone plane whose normal is x or y (EPAL_X, EPAL_Y).
+        float2 q = float2(v.uv.x - .5 - sprite_geo.y, .5 - v.uv.y - sprite_geo.z) * extent.xy;
+        float s = sin(sprite_geo.x);
+        float k = cos(sprite_geo.x);
+        q = float2(q.x * k - q.y * s, q.x * s + q.y * k);
+        float3 right = float3(1, 0, 0);
+        float3 up = float3(0, 1, 0);
+        if (sprite_geo.w > 1.5) {
+            right = normalize(mul((float3x3)world, float3(1, 0, 0)));
+            up = normalize(mul((float3x3)world, float3(0, 0, 1)));
+        } else if (sprite_geo.w > .5) {
+            right = normalize(mul((float3x3)world, float3(0, 1, 0)));
+            up = normalize(mul((float3x3)world, float3(0, 0, 1)));
+        }
+        view_p = center + right * q.x + up * q.y;
+        normal = normalize(cross(right, up));
     } else {
         float3 eye = normalize(center);
         float3 along;
@@ -214,7 +249,265 @@ float radial_gradient(float dist, float radius, float density) {
     return 1.0 - exp2(-pow(t * density, 2.0));
 }
 
+// ---- material programs: decoded Cascade particle materials, parameters from the parsed facts ----
+// Every program reads the mesh or sprite uv as Unreal and D3D do (v down). Texture k is bound at
+// t5 + k with its Unreal sampler address and SRGB flag. The baker (tools/skins/lib/cascade-bake.cjs)
+// writes params[] in the layouts listed per program below.
+
+float4 ptex_raw(int k, SamplerState s, float2 uv) {
+    return k == 0 ? ptex0.Sample(s, uv) : k == 1 ? ptex1.Sample(s, uv) : k == 2 ? ptex2.Sample(s, uv)
+         : k == 3 ? ptex3.Sample(s, uv) : k == 4 ? ptex4.Sample(s, uv) : ptex5.Sample(s, uv);
+}
+
+float4 psample(int k, float2 uv) {
+    float address = ptex_address[k / 4][k % 4];
+    float4 value = address < .5 ? ptex_raw(k, wrap, uv) : ptex_raw(k, clamped, uv);
+    if (address > 1.5 && (uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1)) {
+        value = 0;
+    }
+    if (ptex_srgb[k / 4][k % 4] > .5) {
+        value.rgb = linear_from_srgb(value.rgb);
+    }
+    return value;
+}
+
+// u = sat(sat(LUT_Min + (LUT_Max - LUT_Min) * x) * scale + bias) on the effect's LUT row.
+float lut_u(float x) {
+    return saturate(lerp(lut_map.x, lut_map.y, x));
+}
+
+float3 lut(float x) {
+    float2 at = float2(saturate(lut_u(x) * lut_map.z + lut_map.w), .5);
+    return program.w > .5 ? ramp.Sample(nearest, at).rgb : ramp.Sample(clamped, at).rgb;
+}
+
+// Blender's Map Range smoothstep: a constant edge pair keeps its sign, a texture edge does not.
+float smooth_edges(float lo, float hi, float x) {
+    float t = saturate((x - lo) / (abs(hi - lo) > 1e-5 ? hi - lo : 1e-5));
+    return t * t * (3 - 2 * t);
+}
+
+float smooth_texture_edge(float lo, float hi, float x) {
+    float t = saturate((x - lo) / max(abs(hi - lo), 1e-4));
+    return t * t * (3 - 2 * t);
+}
+
+float4 translucent(float3 color, float strength, float alpha) {
+    alpha = saturate(alpha);
+    return float4(max(color, 0) * strength * alpha, alpha);
+}
+
+float facing(Pixel i) {
+    return saturate(abs(dot(normalize(i.n), normalize(-i.p))));
+}
+
+float4 run_program(Pixel i) {
+    const int id = (int)program.x;
+    const float clock = program.y;
+    const float pa = particle.x;
+    const float3 pc = particle.yzw;
+    const float U = i.uv.x;
+    const float V = i.uv.y;
+
+    if (id == 1) {
+        // Rose_AK_Equip_Reveal_MAT. p0 (UTile, VTile, UOffset, VOffset), p1 (Multiply,
+        // EdgeThickness, DissolveOpacity), p2 (Rim_Fresnel * Rim_Power, Rim_Multiply).
+        float noise = psample(0, float2(U * params[0].x + params[0].z,
+                                        1 - ((1 - V) * params[0].y + params[0].w))).r;
+        float base = U - dyn.x + noise * params[1].x;
+        float eth = params[1].y;
+        float edge = saturate(base * (2 * eth + 1) - eth);
+        float dis = params[1].z;
+        float inner = saturate(edge * 2) * (1 - dis) + dis;
+        float comb = (1 - inner) * edge + inner;
+        float m = (1 - U) * pa * max(comb, 0);
+        clip(m - .3333);
+        float rim = saturate(pow(max(1 - facing(i), 1e-5), params[2].x) * params[2].y);
+        float e2 = saturate(edge * 2);
+        float e2_hi = saturate((edge - .5) * 2);
+        float r_ch = .5 + (1 - rim) * (.5 - e2 + (e2_hi - (1 - e2)) * edge);
+        float g_ch = .5 + (1 - rim) * .5;
+        float tip = saturate(1 - abs(edge * 2 - 1));
+        float strength = .45 + 2.2 * max(rim, tip);
+        return float4(lut(r_ch * .41 + g_ch * .59) * strength, 1);
+    }
+    if (id == 2) {
+        // Rose_AK_Equip_Ribbon_MAT. p0 (Scale U, Scale V, Offset U, Offset V), p1 (U Scale,
+        // V Scale, Ribbon Fill).
+        float su = params[0].x;
+        float sv = params[0].y;
+        float u0 = dyn.y + .5 + params[0].z + U * su - .5 * su;
+        float v0 = V * sv + .5 - .5 * sv + params[0].w;
+        float t0 = psample(0, float2(u0, v0)).r;
+        float t1 = psample(1, float2(U * params[1].x, V * params[1].y)).r;
+        float t2 = psample(2, float2(U, V)).r;
+        float p = t1 * t0;
+        float lerp_tp = (p - t0) * dyn.x + t0;
+        float extra = p * (1 - t1 * (1 - t0));
+        float raw = saturate(t2 * 5) * (lerp_tp + extra) * params[1].z;
+        return translucent(lut(raw), .55 + 2.2 * lut_u(raw), saturate(raw) * pa);
+    }
+    if (id == 3) {
+        // Rose_AK_Idle_WispRibbons_MAT. p0 (Scale U, Scale V, Speed U, Speed V), p1 (Edge Break
+        // Scale U, Edge Break Scale V * Scale V, Top Fill, Cap Fade), p2 (Blend Amount,
+        // LUT Intensity), p3 Variant Color.
+        float t0 = psample(0, float2(U, V)).r;
+        float t1 = psample(1, float2(U * params[0].x + clock * params[0].z, V * params[0].y + clock * params[0].w)).r;
+        float t2 = psample(2, float2(1 - V, U)).r;
+        float t3 = psample(3, float2(1 - V, U)).r;
+        float t4 = psample(4, float2(U * params[1].x + clock * params[0].z, V * params[1].y + clock * params[0].w)).r;
+        float t5 = psample(5, float2(U, V)).r;
+        float v94 = t2 * params[1].z + saturate(t1 + .3);
+        float v117 = saturate(t4 - 1 + t3 * 2);
+        float v130 = v117 * v94 * pow(max(t5, 1e-5), params[1].w);
+        float v134 = saturate(max(v130, 0) * max(v130, 0));
+        float v136 = t2 * 2 - t1;
+        float v139 = saturate(v136 + dyn.x) * v134;
+        float boost = (v136 + .8) * t0;
+        float boost_mix = boost + (1 - boost) * params[2].x;
+        return translucent(lut(v139) * params[3].rgb, max(boost_mix, 0) * params[2].y, v139 * pa);
+    }
+    if (id == 4) {
+        // Rose_AK_Idle_GunMask_MI. p0.x LUT Intensity.
+        return translucent(lut(.6), params[0].x, psample(0, float2(U, V)).r * pa);
+    }
+    if (id == 5) {
+        // Rose_AK_MFlash_CoreMuzzle_MI. p0.x Radius.
+        float2 core = psample(0, float2(V, U)).rg;
+        float rad_t = saturate(1 - distance(float2(U, V), float2(.45, .5)) / max(params[0].x, .05));
+        float rad_fall = saturate(3 - 3 / exp(rad_t * rad_t * 1.4427));
+        float lut_in = saturate(1 + core.r * (rad_fall * .25 - 1));
+        return translucent(lut(lut_in), 2.6, core.g * pa);
+    }
+    if (id == 6) {
+        // Rose_AK_MFlash_HorizontalLineFlash_MI. p0.x Mask Amount.
+        float t0 = psample(0, float2(V, U)).r;
+        float t1 = psample(1, float2(V, U)).r;
+        float lut_in = saturate(2 * pow(max(1 - V, 1e-5), params[0].x) * lerp(t0, t1, .7));
+        return translucent(lut(lut_in), 1, t1);
+    }
+    if (id == 7) {
+        // Rose_AK_MFlash_HorizontalLineCover_MI.
+        float4 flare = psample(0, float2(U, V));
+        return translucent(lut(flare.r), 1.6, flare.a * pa);
+    }
+    if (id == 8) {
+        // Rose_AK_MFlash_MuzzleTr_MI.
+        float w = psample(0, float2(V, U * .5 - clock)).r;
+        float taper = pow(saturate(1 - U), 1.5);
+        float m = saturate(w * taper * max(dyn.y, 0));
+        return translucent(lut(w * w), 1.3, m * pa);
+    }
+    if (id == 9) {
+        // Rose_AK_MFlash_Petals_MI. p0 (Texture Contrast, SubUV cell).
+        float cell = params[0].y;
+        float col = fmod(cell, 2);
+        float row = floor(cell / 2);
+        float2 petal = psample(0, float2(U * .5 + col * .5, .5 + .5 * V - .5 * row)).rg;
+        return translucent(lut(saturate(petal.r * params[0].x)), 1, petal.g);
+    }
+    if (id == 10 || id == 11) {
+        // Rose_AK_*_WispCircle_MAT and Rose_AK_MFlash_Wisp_MAT. p0 (Flowmap, Radius).
+        float2 flow = psample(0, float2(U, 1 - V)).rg;
+        float f = saturate(dyn.x * params[0].x);
+        float fu = U + (flow.r - U) * f;
+        float fv = V + (flow.g - V) * f;
+        float a;
+        if (id == 10) {
+            float tr = psample(1, float2(fu, 1 - fv)).r;
+            float cmask = saturate(1 - distance(float2(U, V), float2(.5, .5)) / params[0].y);
+            a = cmask * tr * saturate(1 - dyn.y * .8) * pa;
+        } else {
+            float wm = psample(1, float2(fu, 1 - fv)).r;
+            float sm = psample(2, float2(U, 1 - V)).r;
+            float pm = psample(3, float2(fu, 1 - fv)).r;
+            a = wm * sm * saturate(pm * 2.5) * saturate(1 - dyn.y * .7) * pa;
+        }
+        return translucent(pc.x * float3(.05, .35, .25), 1, a);
+    }
+    if (id == 12) {
+        // Glow fallback. p0.x: 0 LUT glow, 1 Reload_Debris (LUT times particle RGB), 2 BasePistolGlow.
+        float g = psample(0, float2(U, V)).g;
+        float a = g * pa;
+        if (params[0].x > 1.5) {
+            return translucent(pc.x * float3(.1, .8, .5), 1, a);
+        }
+        if (params[0].x > .5) {
+            return translucent(lut(g) * pc, 1.4, a);
+        }
+        return translucent(lut(g), max(pc.x, .4) * 1.4, a);
+    }
+    if (id == 13) {
+        // Rose_AK_Insp_GunBody_MI. tracks.x _AppearWithFoam, tracks.y Wave_Dir time.
+        // p0 (cos, sin of Wave_Rotation, Tex_distortion, Layer_distortion), p1 Distortion,
+        // p2 Wave, p3 Layer tiling panners, p4 (Foam_backward_Area, Foam_Forward_Area,
+        // Foam_Main_Trans, Foam_Fresnel_Pow), p5 (Foam_Fresnel_Scale, Foam_Detail_Trans,
+        // Foam_Detail_Area, MagicColor_Backward), p6 (MagicColor_Forward, Foam_Contrast_Max,
+        // Foam_Mask_Midtones, Foam_Mask_Opacity), p7 (Foam_Custom_Contrast, Foam_Softness,
+        // Wave_Opacity_Softness, Opacity), p8 preshader (28.y, 27.z, 28.w, 28.z), p9 (29.x, 11.w,
+        // 12.y), p10 preshader 14.xyzw. Textures: Wave, Masks, Water_Custom_Tex.
+        float appear = tracks.x;
+        float t = tracks.y;
+        float du = U - .5;
+        float dv = V - .5;
+        float ru = du * params[0].x - dv * params[0].y + .5;
+        float rv = du * params[0].y + dv * params[0].x + .5;
+        float2 d = psample(0, float2(ru * params[1].x + t * params[1].z, rv * params[1].y + t * params[1].w)).rg;
+        float2 smoke = float2(ru * params[2].x + d.r * params[0].z + t * params[2].z,
+                              rv * params[2].y + d.g * params[0].z + t * params[2].w);
+        float4 masks = psample(1, smoke);
+        float wave2_b = psample(0, smoke).b;
+        float noise_raw = psample(2, float2(U, V)).r;
+        float lay_r = psample(2, float2(ru * params[3].x + d.r * params[0].w + t * params[3].z,
+                                        rv * params[3].y + d.g * params[0].w + t * params[3].w)).r;
+
+        float x = 1 - U;
+        float t0_in = saturate((x - abs(appear)) / max(x, 1e-4));
+        float t0 = t0_in * t0_in * (3 - 2 * t0_in);
+        float base_step = t0 > 0 ? 1 : 0;
+        float b2 = frac(appear + x) * 2;
+        float f2 = frac(b2);
+        float second = b2 > 1 ? 1 : 0;
+        float cut = abs((appear + .5) * 2);
+        float fwd_s = smooth_texture_edge(cut, 1, (1 - second) * (1 - f2));
+        float bwd_s = smooth_texture_edge(cut, 1, second * f2);
+        float fwd_p = pow(fwd_s, 1 / max(params[4].x, 1e-4));
+        float bwd_p = pow(bwd_s, 1 / max(params[4].y, 1e-4));
+        float i29 = saturate(base_step + fwd_p + bwd_p);
+        float i30 = saturate((fwd_p + bwd_p) * params[4].z);
+        float fres = saturate(pow(max(1 - facing(i), 1e-5), params[4].w) / max(params[5].x, .1));
+        float i31 = fres * fres * (3 - 2 * fres);
+        float i32 = params[5].y * pow(max(1 - t0, 1e-5), 1 / max(params[5].z, .1));
+        float i26 = pow(max(fwd_s, 1e-5), 1 / max(params[5].w, 1e-4))
+                  + pow(max(bwd_s, 1e-5), 1 / max(params[6].x, 1e-4));
+
+        float dissolve = params[8].x == params[8].y ? (wave2_b > params[8].x ? 1 : 0)
+                                                    : smooth_edges(params[8].x, params[8].y, wave2_b);
+        float mask_c = params[8].z == params[8].w ? (wave2_b > params[8].z ? 1 : 0)
+                                                  : smooth_edges(params[8].z, params[8].w, wave2_b);
+        float ps92 = dissolve + (mask_c - dissolve) * params[9].x;
+        float vt = saturate((x - params[9].y) / max(x, 1e-4));
+        float vfade = pow(max(1 - vt * vt * (3 - 2 * vt), 0), params[9].z);
+        float vdot = U * params[10].x + V * params[10].y + (1 - V) * params[10].z;
+        float vertex_m = (1 - vdot) * vfade * params[10].w;
+
+        float s102 = smooth_texture_edge(masks.r, params[6].y, ps92 * (i31 + i30 + masks.b * i32));
+        float s121 = smooth_edges(0, params[7].x,
+                                  noise_raw * pow(max(wave2_b, 1e-5), params[6].z) * params[6].w);
+        float v123 = (s121 + s102) * i29;
+        float v130 = smooth_edges(0, params[7].y, v123);
+        float v148 = smooth_texture_edge(masks.r, params[7].z, i29);
+        float a = saturate(v148 * ps92 * vertex_m * params[7].w);
+        float lut_in = v130 * .5 + v123 * .25 + i26 * .125 + lay_r * .0625 + a * .0625;
+        return translucent(lut(lut_in), 1, a);
+    }
+    return 0;
+}
+
 float4 ps_main(Pixel i) : SV_Target {
+    if (program.x > .5) {
+        return run_program(i);
+    }
     float2 uv = i.uv;
     float2 ddx_uv = ddx_coarse(i.uv);
     float2 ddy_uv = ddy_coarse(i.uv);

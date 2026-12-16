@@ -68,7 +68,19 @@ struct Constants {
     glm::vec4 post_mask; // xyz: 1 multiplies that layer into alpha after the LUT; w: vertex RGB
     glm::vec4 layer_channel; // per-layer texture channel selector (0 r, 1 g, 2 b, 3 a)
     glm::vec4 ramp_range;    // x LUT_Min, y LUT_Max
+    // Material programs (vfx.hlsl run_program).
+    glm::vec4 program;       // x id, y clock seconds, z normalized age, w LUT nearest
+    glm::vec4 particle;      // x particle alpha (unclamped), yzw particle rgb
+    glm::vec4 dynamic;       // Cascade ParameterDynamic 0..3
+    glm::vec4 tracks;        // FXC timeline tracks 0..3
+    glm::vec4 lut_map;       // LUT_Min, LUT_Max, u scale, u bias
+    glm::vec4 sprite_geo;    // x rotation (radians), yz pivot, w lock plane
+    std::array<glm::vec4, 2> ptex_srgb;
+    std::array<glm::vec4, 2> ptex_address;
+    std::array<glm::vec4, 12> params;
 };
+
+constexpr int program_textures = 6;
 
 struct PostConstants {
     glm::vec4 a;  // texel size xy, threshold, strength
@@ -244,6 +256,38 @@ float smooth_window(float edge0, float edge1, float x)
     return t * t * (3.f - 2.f * t);
 }
 
+// [t, x, y, z] keys: linear between keys, held past the ends.
+glm::vec3 curve3_at(const std::vector<glm::vec4>& points, float t, glm::vec3 fallback)
+{
+    if (points.empty()) return fallback;
+    if (t <= points.front().x) return glm::vec3{points.front().y, points.front().z, points.front().w};
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        if (t <= points[i].x) {
+            const float span = points[i].x - points[i - 1].x;
+            const float mix = span > 1e-6f ? (t - points[i - 1].x) / span : 0.f;
+            const glm::vec4 value = glm::mix(points[i - 1], points[i], mix);
+            return {value.y, value.z, value.w};
+        }
+    }
+    return {points.back().y, points.back().z, points.back().w};
+}
+
+// Program track values by seconds since the event (the particle clock plus its delay).
+float program_track(const Effect& effect, std::size_t track, float seconds)
+{
+    const auto& points = effect.program.tracks[track];
+    return points.empty() ? 0.f : curve_at(points, seconds + effect.delay);
+}
+
+glm::vec3 program_size(const Effect& effect, float age, float seconds)
+{
+    glm::vec3 size = curve3_at(effect.program.size, age, glm::vec3{1});
+    if (effect.program.scale_track >= 0 && effect.program.scale_track < 4) {
+        size *= program_track(effect, static_cast<std::size_t>(effect.program.scale_track), seconds);
+    }
+    return size;
+}
+
 bool timed_active(const Effect& effect, float seconds)
 {
     if (seconds < 0) {
@@ -283,8 +327,16 @@ Playback playback(const Effect& effect, const Frame& frame)
         return {false};
     }
     if (effect.on_ads) return {frame.ads > 0, frame.ads, 1 - frame.ads};
-    if (effect.on_idle) return {};
     float elapsed;
+    if (effect.on_idle) {
+        // A looping Cascade emitter respawns its particle every period; the baked particle keeps
+        // its birth as the delay inside that period.
+        if (effect.program.loop <= 0) return {};
+        elapsed = std::fmod((std::max)(frame.seconds, 0.f), effect.program.loop);
+        return {timed_active(effect, elapsed), timed_life(effect, elapsed),
+                std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f),
+                (std::max)(elapsed - effect.delay, 0.f)};
+    }
     if (effect.on_fire || effect.on_heavy_fire) {
         if ((effect.primary_only && frame.fire_heavy) ||
             (!effect.on_fire && !frame.fire_heavy)) return {false};
@@ -318,6 +370,19 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
         scaled.location *= scale;
     }
     glm::mat4 local = local_matrix(scaled);
+    if (effect.program.active() && effect.kind == Kind::mesh) {
+        // Cascade SizeOverLife and an FXC scale track scale the mesh about its own origin.
+        const float age = std::clamp(motion_seconds / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f);
+        local = local * glm::scale(glm::mat4{1}, program_size(effect, age, motion_seconds));
+        const float spin = glm::length(effect.program.spin);
+        if (spin > 1e-6f) {
+            // MeshRotationRate turns the particle about its own origin, before its start rotation.
+            const glm::vec4 origin = local[3];
+            local[3] = glm::vec4{0, 0, 0, 1};
+            local = glm::rotate(glm::mat4{1}, spin * motion_seconds, effect.program.spin / spin) * local;
+            local[3] = origin;
+        }
+    }
     if (effect.motion.moves()) {
         // Births move in the bone frame they spawned in (Cascade local space emitters).
         const glm::vec3 drift = effect.motion.offset(motion_seconds) * scale;
@@ -340,6 +405,14 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
             world[3] = glm::vec4(glm::mix(glm::vec3(world[3]), target, blend), 1.f);
         }
     }
+    if (effect.program.camera_offset != 0.f) {
+        // Cascade CameraOffset: slide toward the camera at the view origin, in cm.
+        const glm::vec3 at{world[3]};
+        const float distance = glm::length(at);
+        if (distance > 1e-5f) {
+            world[3] -= glm::vec4(at / distance * (effect.program.camera_offset * .01f), 0.f);
+        }
+    }
     return world;
 }
 
@@ -353,6 +426,7 @@ struct System::Impl {
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11SamplerState> clamped;
+    ComPtr<ID3D11SamplerState> nearest;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11RasterizerState> cull_back;
     ComPtr<ID3D11RasterizerState> cull_front;
@@ -443,6 +517,8 @@ System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json
     require(device->CreateSamplerState(&sampling, &s.sampler), "Create VFX sampler");
     sampling.AddressU = sampling.AddressV = sampling.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     require(device->CreateSamplerState(&sampling, &s.clamped), "Create VFX clamp sampler");
+    sampling.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    require(device->CreateSamplerState(&sampling, &s.nearest), "Create VFX nearest sampler");
     D3D11_RASTERIZER_DESC rasterizer{};
     rasterizer.FillMode = D3D11_FILL_SOLID;
     rasterizer.CullMode = D3D11_CULL_NONE;
@@ -505,6 +581,9 @@ System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json
         }
         if (!effect.distort.texture.empty()) {
             s.views.try_emplace("m:" + effect.distort.texture, textures(effect.distort.texture, false));
+        }
+        for (const auto& texture : effect.program.textures) {
+            s.views.try_emplace("m:" + texture, textures(texture, false));
         }
         const auto& ramp = effect.color.lut.empty() ? effect.color.gradient : effect.color.lut;
         s.views.try_emplace("c:" + ramp, textures(ramp, true));
@@ -703,8 +782,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
     context->PSSetShader(s.ps.Get(), nullptr, 0);
     context->VSSetConstantBuffers(0, 1, s.constants.GetAddressOf());
     context->PSSetConstantBuffers(0, 1, s.constants.GetAddressOf());
-    const std::array<ID3D11SamplerState*, 2> samplers{s.sampler.Get(), s.clamped.Get()};
-    context->PSSetSamplers(0, 2, samplers.data());
+    const std::array<ID3D11SamplerState*, 3> samplers{s.sampler.Get(), s.clamped.Get(), s.nearest.Get()};
+    context->PSSetSamplers(0, 3, samplers.data());
 
     for (const auto& effect : s.descriptor.effects) {
         if (effect.kind == Kind::material) continue;
@@ -722,6 +801,10 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             continue;
         }
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
+        const auto& program = effect.program;
+        const glm::vec3 program_scale = program.active()
+            ? program_size(effect, state.age, state.seconds) : glm::vec3{1};
+        if (glm::any(glm::lessThanEqual(glm::abs(program_scale), glm::vec3{1e-5f}))) continue;
         const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds);
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)
                          : effect.kind == Kind::sprite ? s.sprite : s.beam;
@@ -808,19 +891,45 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                              (static_cast<float>(column) + .5f) / effect.flipbook.x - .5f,
                              (static_cast<float>(row) + .5f) / effect.flipbook.y - .5f};
         }
+        if (program.active()) {
+            const float clock = program.game_time ? frame.seconds : state.seconds;
+            cb.program = {static_cast<float>(program.id), clock, state.age, program.lut_nearest ? 1.f : 0.f};
+            const glm::vec3 rgb = curve3_at(program.color, state.age, effect.color.rgb);
+            cb.particle = {program.alpha.empty() ? effect.alpha : curve_at(program.alpha, state.age), rgb};
+            for (std::size_t d = 0; d < 4; ++d) {
+                cb.dynamic[static_cast<int>(d)] = curve_at(program.dynamic[d], state.age);
+                cb.tracks[static_cast<int>(d)] = program_track(effect, d, state.seconds);
+            }
+            cb.lut_map = effect.color.lut_map.value_or(program.lut);
+            cb.sprite_geo = {program.sprite_rotation * glm::two_pi<float>(), program.sprite_pivot,
+                             static_cast<float>(program.lock)};
+            for (int t = 0; t < program_textures; ++t) {
+                const auto at = static_cast<std::size_t>(t);
+                cb.ptex_srgb[at / 4][static_cast<int>(at % 4)] = program.srgb[at] ? 1.f : 0.f;
+                cb.ptex_address[at / 4][static_cast<int>(at % 4)] = static_cast<float>(program.address[at]);
+            }
+            cb.params = program.params;
+            if (effect.kind != Kind::mesh) {
+                cb.extent.x *= program_scale.x;
+                cb.extent.y *= program_scale.y;
+            }
+        }
         context->UpdateSubresource(s.constants.Get(), 0, nullptr, &cb, 0, 0);
         context->RSSetState(effect.cull == "back" ? s.cull_back.Get()
                            : effect.cull == "front" ? s.cull_front.Get()
                                                     : s.raster.Get());
 
-        std::array<ID3D11ShaderResourceView*, 5> views{};
+        std::array<ID3D11ShaderResourceView*, 5 + program_textures> views{};
         for (std::size_t i = 0; i < 3; ++i) {
             const auto name = i < effect.layers.size() ? effect.layers[i].texture : std::string{};
             views[i] = s.views.at("m:" + name);
         }
         views[3] = s.views.at("c:" + (lut ? effect.color.lut : effect.color.gradient));
         views[4] = s.views.at("m:" + effect.distort.texture);
-        context->PSSetShaderResources(0, 5, views.data());
+        for (std::size_t i = 0; i < program_textures; ++i) {
+            views[5 + i] = s.views.at("m:" + (i < program.textures.size() ? program.textures[i] : std::string{}));
+        }
+        context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
 
         const UINT stride = sizeof(Vertex);
         const UINT offset = 0;

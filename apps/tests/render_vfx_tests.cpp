@@ -149,6 +149,43 @@ TEST_CASE("vfx descriptor overrides fields per chroma and reads material paramet
                             "color": [1, 1, 1] } } })"), "standard"));
 }
 
+TEST_CASE("vfx descriptor reads material programs, per chroma LUT maps and mesh spin")
+{
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["wisp"] },
+      "effects": { "wisp": { "type": "mesh", "mesh": "ribbon", "bone": "Root", "on": ["idle"],
+        "color": { "standard": { "lut": "s.png", "lutMap": [0.2, 0.4, 0.95, 0.00625] },
+                   "gold": { "lut": "g.png", "lutMap": [0.2, 0.4, 0.95, 0.01875] } },
+        "program": { "id": "wisp_ribbons", "params": [[0.3, 1, -0.02, 0]],
+          "textures": [ { "name": "a.png", "srgb": true, "address": "clip" },
+                        { "name": "b.png", "address": "clamp" } ],
+          "lut": [0.2, 0.4, 0.95, 0.025], "lutNearest": true, "gameTime": true,
+          "alpha": [[0, 1], [1, 0]], "tracks": [[[0, 0], [2, 1]]], "scaleTrack": 0,
+          "lock": "y", "loop": 2.5, "spin": [0, 0, 3.14] } } } })");
+    const auto gold = av::vfx::parse_descriptor(document, "gold").effects[0];
+    REQUIRE(gold.program.active());
+    CHECK(gold.program.id == av::vfx::Program::wisp_ribbons);
+    CHECK(gold.program.params[0].z == doctest::Approx(-0.02));
+    REQUIRE(gold.program.textures.size() == 2);
+    CHECK(gold.program.srgb[0]);
+    CHECK_FALSE(gold.program.srgb[1]);
+    CHECK(gold.program.address[0] == 2);
+    CHECK(gold.program.address[1] == 1);
+    CHECK(gold.program.lut_nearest);
+    CHECK(gold.program.game_time);
+    CHECK(gold.program.lock == 2);
+    CHECK(gold.program.loop == doctest::Approx(2.5));
+    CHECK(gold.program.spin.z == doctest::Approx(3.14));
+    CHECK(gold.program.scale_track == 0);
+    REQUIRE(gold.color.lut_map.has_value());
+    CHECK(gold.color.lut_map->w == doctest::Approx(0.01875));
+    const auto standard = av::vfx::parse_descriptor(document, "standard").effects[0];
+    CHECK(standard.color.lut_map->w == doctest::Approx(0.00625));
+    auto bad = document;
+    bad["effects"]["wisp"]["program"]["id"] = "unknown";
+    CHECK_THROWS((void)av::vfx::parse_descriptor(bad, "standard"));
+}
+
 TEST_CASE("vfx placement mirrors Unreal locations into the gun skeleton")
 {
     av::vfx::Effect effect;
