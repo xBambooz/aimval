@@ -243,6 +243,36 @@ TEST_CASE("Local VALORANT crosshair picker reads every saved profile per account
     CHECK(aimval::read_local_crosshair_profiles({}).empty());
 }
 
+TEST_CASE("Local VALORANT crosshair picker only returns the current account")
+{
+    const auto root = fs::path(AV_TEST_SCRATCH) / "local-crosshair-current-account";
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+    const std::string current = "3875be5d-1111-2222-3333-444444444444";
+    const std::string other = "aaaaaaaa-1111-2222-3333-444444444444";
+    const auto write_profile = [&](const std::string& folder, const char* name) {
+        const auto windows = root / folder / "Windows";
+        fs::create_directories(windows);
+        std::ofstream(windows / "RiotUserSettings.ini", std::ios::binary)
+            << "[Settings]\n"
+               "EAresStringSettingName::SavedCrosshairProfileData="
+               "{\"profiles\":[{\"profileName\":\"" << name <<
+               "\",\"primary\":{\"innerLines\":{\"bShowLines\":true,\"lineLength\":5}}}],"
+               "\"currentProfile\":0}\n";
+    };
+    write_profile(current + "-na", "Current");
+    write_profile(other + "-na", "Other");
+    write_profile("Ryan-PC-0123456789-na", "Machine");
+    fs::create_directories(root / "WindowsClient");
+    std::ofstream(root / "WindowsClient" / "RiotLocalMachine.ini", std::ios::binary)
+        << "[UserInfo]\nLastKnownUser=" << current << "\n";
+
+    const auto profiles = aimval::read_local_crosshair_profiles(root);
+    REQUIRE(profiles.size() == 1);
+    CHECK(profiles.front().profile.name == "Current");
+    CHECK(profiles.front().account == current + "-na");
+}
+
 TEST_CASE("Collection catalog includes registry skins, melee, agents and UI prefs persist")
 {
     const auto source_data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
