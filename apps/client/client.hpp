@@ -18,6 +18,10 @@ namespace aimval {
 
 enum class MapMode { none, free_camera, shot, bench, verify_pvs };
 
+// Render MT stages wired into the live renderer. Others fall back to legacy.
+inline constexpr av::render_mt::StageMask render_mt_installed =
+    av::render_mt::bit(av::render_mt::Stage::visibility);
+
 struct Options {
     av::WindowOptions window;
     av::ReflexMode reflex{av::ReflexMode::on};
@@ -27,6 +31,8 @@ struct Options {
     bool threaded{true};
     // Session-only experimental request; never persisted in player settings.
     std::optional<av::render_mt::Config> render_mt_request;
+    // Job pool workers for the render MT visibility stage (--render-mt-workers, 0 to 16).
+    unsigned render_mt_workers{3};
     bool stretched{};
     bool vsync{};
     bool smoke{};

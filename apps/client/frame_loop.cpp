@@ -3,6 +3,7 @@
 #include "screen_layout.hpp"
 #include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
+#include "av/render/render_mt/render_jobs.hpp"
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
 #include "agent_death_presentation.hpp"
@@ -225,6 +226,23 @@ nlohmann::json run(Options options, const Settings& settings,
     results.window = pass_window;
     std::unique_ptr<av::MapGpuProfiler> pass_profiler;
     nlohmann::json live_pass_timings;
+    // Render MT visibility stage. Declared before every map so it outlives them; the
+    // draw site hands it to the map only while the threaded pipeline is active.
+    std::unique_ptr<av::render_mt::RenderJobPool> visibility_jobs;
+    if (options.render_mt_request) {
+        const auto config = av::render_mt::resolve(*options.render_mt_request, options.threaded,
+                                                   render_mt_installed);
+        if (av::render_mt::enabled(config.effective, av::render_mt::Stage::visibility)) {
+            av::render_mt::JobPoolConfig pool;
+            pool.workers = options.render_mt_workers;
+            pool.max_tasks = std::max(1u, options.render_mt_workers) * 2;
+            pool.min_grain = 256;
+            pool.inline_threshold = 512;
+            visibility_jobs = std::make_unique<av::render_mt::RenderJobPool>(pool);
+            av::log(av::LogLevel::info, std::format("render-mt visibility stage active: workers={}",
+                                                    options.render_mt_workers));
+        }
+    }
     std::unique_ptr<av::StaticMap> map;
     std::string loaded_map;
     std::string expected_drill_map;
@@ -642,6 +660,7 @@ nlohmann::json run(Options options, const Settings& settings,
             if (map) {
                 const bool use_pvs = (menus && !legacy_video_controls_enabled)
                     ? true : (options.pvs && video.map_culling);
+                map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);
                 map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
                                        layout.scene_height, frame.map_camera, map_environment,
                                        video, use_pvs, -1,
