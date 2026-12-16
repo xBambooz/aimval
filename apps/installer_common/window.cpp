@@ -1,4 +1,5 @@
 #include "distribution.hpp"
+#include "notes_history.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -6,6 +7,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <objidl.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include "theme.hpp"
@@ -29,7 +31,9 @@ namespace av::installer {
 namespace {
 constexpr UINT refresh = WM_APP + 1;
 constexpr UINT complete = WM_APP + 2;
-enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play };
+enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play,
+          discord_icon = 111 };
+constexpr wchar_t discord_url[] = L"https://discord.bambooz.dev";
 constexpr wchar_t notes_class[] = L"AimValNotes";
 
 struct Result {
@@ -129,6 +133,33 @@ void add_mark(Gdiplus::GraphicsPath& reticle, Gdiplus::GraphicsPath& v_shape) {
     reticle.AddEllipse(232.0f, 232.0f, 48.0f, 48.0f);
     polygon(v_shape, {{64, 108}, {196, 174}, {212, 218}, {167, 200}, {256, 368}, {345, 200},
                       {300, 218}, {316, 174}, {448, 108}, {256, 472}});
+}
+
+// Simple Discord mark: a wide rounded controller face with two eye cutouts.
+void draw_discord(HDC dc, const RECT& box, COLORREF color) {
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    const auto width = static_cast<Gdiplus::REAL>(box.right - box.left);
+    const auto height = static_cast<Gdiplus::REAL>(box.bottom - box.top);
+    const auto left = static_cast<Gdiplus::REAL>(box.left);
+    const auto top = static_cast<Gdiplus::REAL>(box.top);
+    const auto at = [&](float x, float y) {
+        return Gdiplus::PointF(left + x * width / 100.0f, top + y * height / 100.0f);
+    };
+    Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+    const Gdiplus::PointF body[] = {
+        at(14, 24), at(32, 12), at(50, 10), at(68, 12), at(86, 24), at(97, 46),
+        at(99, 68), at(94, 86), at(79, 95), at(63, 86), at(37, 86), at(21, 95),
+        at(6, 86), at(1, 68), at(3, 46)
+    };
+    path.AddClosedCurve(body, static_cast<INT>(std::size(body)), 0.35f);
+    path.AddEllipse(left + 28.0f * width / 100.0f, top + 42.0f * height / 100.0f,
+                    16.0f * width / 100.0f, 17.0f * height / 100.0f);
+    path.AddEllipse(left + 56.0f * width / 100.0f, top + 42.0f * height / 100.0f,
+                    16.0f * width / 100.0f, 17.0f * height / 100.0f);
+    const Gdiplus::SolidBrush brush(gdi_color(color));
+    graphics.FillPath(&brush, &path);
 }
 
 // Draws the red reticle with white V mark at (x, y), size px square, then the white wordmark
@@ -410,7 +441,7 @@ struct Window {
     bool setup;
     std::string_view verification_key;
     HWND hwnd{};
-    HWND controls[check_on_play - channel + 1]{};
+    HWND controls[discord_icon - channel + 1]{};
     HFONT body{}, heading{};
     HBRUSH panel{CreateSolidBrush(theme::panel)};
     HBRUSH raised{CreateSolidBrush(theme::raised)};
@@ -432,6 +463,10 @@ struct Window {
     int notes_scroll{};
     int notes_drag{-1};
     bool notes_thumb_hot{};
+    static constexpr std::size_t notes_page = 2;
+    std::vector<NotesVersion> notes_history;
+    std::size_t notes_shown{};
+    std::wstring notes_text;
     std::thread worker;
 
     ~Window() {
@@ -497,6 +532,7 @@ struct Window {
             place(check_on_play, 24, 270, 218, 38);
             place(repair, 254, 270, 108, 38);
             place(primary, 374, 270, 132, 38);
+            place(discord_icon, 346, 30, 30, 30);
         }
         InvalidateRect(hwnd, nullptr, TRUE);
     }
@@ -538,21 +574,29 @@ struct Window {
         if (!setup) {
             load_play_check();
             auto shown = state.version;
-            auto message_text = state.notes;
+            std::string primary = options.notes_requested && options.updates.empty()
+                ? saved_notes(options, options.updates) : saved_notes(options, shown);
             if (options.notes_requested) {
                 if (!options.updates.empty()) shown = options.updates;
-                message_text = saved_notes(options, options.updates);
-                if (!options.updates.empty() && message_text.empty()) {
-                    message_text = "No patch notes are saved for version " + shown + ".";
-                }
+                primary = saved_notes(options, options.updates);
             }
             SetWindowTextW(control(version), shown.empty() ? L"No installed version" :
                            (L"Version " + wide(shown)).c_str());
-            auto message = wide(message_text);
-            for (size_t next = 0; (next = message.find(L'\n', next)) != message.npos; next += 2) {
-                if (next == 0 || message[next - 1] != L'\r') message.insert(next, 1, L'\r');
+            notes_history.clear();
+            if (!shown.empty() && primary.empty() && options.notes_requested &&
+                !options.updates.empty()) {
+                primary = "No patch notes are saved for version " + shown + ".";
             }
-            SetWindowTextW(control(notes), message.c_str());
+            if (!shown.empty() && !primary.empty()) notes_history.push_back({shown, primary});
+            for (auto& entry : load_notes_history(options.root / L"notes")) {
+                if (entry.version == shown) continue;
+                if (!shown.empty() && compare_versions(entry.version, shown) > 0) continue;
+                notes_history.push_back(std::move(entry));
+            }
+            notes_shown = std::min(notes_history.size(), notes_page);
+            notes_scroll = 0;
+            notes_text = wide(notes_history_text(notes_history, 0, notes_shown));
+            InvalidateRect(control(notes), nullptr, FALSE);
         }
         playable = !state.slot.empty();
         if (setup) EnableWindow(control(primary), !busy || waiting);
@@ -653,6 +697,7 @@ struct Window {
             SetWindowLongPtrW(control(notes), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             add(repair, L"BUTTON", L"Repair", WS_TABSTOP | BS_OWNERDRAW);
             add(check_on_play, L"BUTTON", L"Check for updates on Play", WS_TABSTOP | BS_OWNERDRAW);
+            add(discord_icon, L"BUTTON", L"Join the AimVal Discord", WS_TABSTOP | BS_OWNERDRAW);
         }
         add(primary, L"BUTTON", setup ? L"Install" : L"Play", WS_TABSTOP | BS_OWNERDRAW);
         add(status, L"STATIC", L"", SS_NOPREFIX);
@@ -665,7 +710,7 @@ struct Window {
     // Patch notes: "- " lines become bullets with a hanging indent, "## " lines a bold line.
     // Returns the content height; draws only when draw is set.
     int render_notes(HDC dc, int width, int offset, bool draw) const {
-        const auto text = value(control(notes));
+        const auto& text = notes_text;
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, body);
         TEXTMETRICW metrics{};
@@ -729,9 +774,22 @@ struct Window {
         return bar;
     }
 
+    void load_more_notes(HWND item) {
+        if (notes_shown >= notes_history.size()) return;
+        notes_shown = std::min(notes_history.size(), notes_shown + notes_page);
+        notes_text = wide(notes_history_text(notes_history, 0, notes_shown));
+        InvalidateRect(item, nullptr, FALSE);
+    }
+
     void scroll_notes(HWND item, int to) {
-        const auto bar = notes_bar(item);
-        const int clamped = std::clamp(to, 0, bar.max_scroll);
+        auto bar = notes_bar(item);
+        int clamped = std::clamp(to, 0, bar.max_scroll);
+        if (notes_shown < notes_history.size() &&
+            bar.max_scroll - clamped <= px(90)) {
+            load_more_notes(item);
+            bar = notes_bar(item);
+            clamped = std::clamp(to, 0, bar.max_scroll);
+        }
         if (clamped == notes_scroll) return;
         notes_scroll = clamped;
         InvalidateRect(item, nullptr, FALSE);
@@ -954,6 +1012,20 @@ struct Window {
             }
         }
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        if (item.CtlID == discord_icon) {
+            const auto color = disabled ? theme::panel :
+                (pressed ? theme::border : hovered ? theme::hover : theme::raised);
+            fill(dc, rect, focused ? theme::accent_hover : theme::border);
+            InflateRect(&rect, -1, -1);
+            fill(dc, rect, color);
+            const int size = px(17);
+            RECT glyph{rect.left + (rect.right - rect.left - size) / 2,
+                       rect.top + (rect.bottom - rect.top - size) / 2,
+                       rect.left + (rect.right - rect.left - size) / 2 + size,
+                       rect.top + (rect.bottom - rect.top - size) / 2 + size};
+            draw_discord(dc, glyph, disabled ? theme::muted : theme::text);
+            return;
+        }
         const bool accent = item.CtlID == primary && !disabled;
         const auto color = disabled ? theme::panel : accent ?
             (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
@@ -1264,6 +1336,8 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (LOWORD(wp) == desktop) {
             window->shortcut = !window->shortcut;
             InvalidateRect(window->control(desktop), nullptr, FALSE);
+        } else if (LOWORD(wp) == discord_icon && HIWORD(wp) == BN_CLICKED) {
+            ShellExecuteW(hwnd, L"open", discord_url, nullptr, nullptr, SW_SHOWNORMAL);
         } else if (LOWORD(wp) == check_on_play && HIWORD(wp) == BN_CLICKED && !window->busy) {
             const auto item = window->control(check_on_play);
             const auto checked = window->play_check = !window->play_check;

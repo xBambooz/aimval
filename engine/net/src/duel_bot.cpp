@@ -44,6 +44,11 @@ BotProfile::Range read_range_or(const nlohmann::json& json, std::string_view key
     return json.contains(key) ? read_range(json.at(key)) : fallback;
 }
 
+double planar_distance(sim::Vec3 a, sim::Vec3 b)
+{
+    return std::hypot(a.x - b.x, a.z - b.z);
+}
+
 sim::ViewAngles look(sim::Vec3 delta)
 {
     return {std::atan2(-delta.x, -delta.z), std::atan2(delta.y, std::hypot(delta.x, delta.z))};
@@ -282,6 +287,11 @@ double bot_clear_yaw(const sim::CollisionWorld* collision, sim::Vec3 eye,
     return selected;
 }
 
+sim::Vec3 bot_prefire_target(const DuelBotHint& hint, bool holding)
+{
+    return holding && hint.enemyPeek ? *hint.enemyPeek : hint.enemySpawn;
+}
+
 DuelBot::DuelBot(BotProfile profile, std::uint32_t seed)
     : profile_(profile), random_(seed) {}
 
@@ -307,8 +317,92 @@ void DuelBot::move_toward(sim::PlayerInput& input, sim::Vec3 delta, double yaw) 
                       axis(std::cos(yaw) * direction.x - std::sin(yaw) * direction.z)};
 }
 
+void DuelBot::start_repeek(Tick now)
+{
+    const auto planar = [](sim::Vec3 v) { return std::hypot(v.x, v.z); };
+    if (repeeks_ >= 4) {
+        // Several re-peeks found nothing: walk to where the enemy was last seen.
+        repeek_ = BotRepeek::hunt;
+        searching_ = true;
+        searchAnchor_ = contactSpot_;
+        searchUntil_ = now;
+        recoveryValid_ = false;
+        return;
+    }
+    ++repeeks_;
+    // Never repeat the previous re-peek, so a held angle sees a different swing.
+    BotRepeek next;
+    do {
+        const double pick = uniform();
+        next = pick < 0.45 ? BotRepeek::wide : pick < 0.85 ? BotRepeek::shortBack : BotRepeek::push;
+    } while (next == lastRepeek_);
+    lastRepeek_ = repeek_ = next;
+    auto swing = contactSpot_ - coverSpot_;
+    swing.y = 0;
+    if (planar(swing) < 0.3) {
+        // No usable cover offset: swing across the last sighting line.
+        auto line = lastSeen_ - contactSpot_;
+        line.y = 0;
+        const double side = uniform() < 0.5 ? -1 : 1;
+        swing = sim::Vec3(-line.z * side, 0, line.x * side);
+    }
+    const double length = planar(swing);
+    const auto direction = length > 0 ? swing / length : sim::Vec3(1, 0, 0);
+    if (repeek_ == BotRepeek::wide) {
+        repeekGoal_ = contactSpot_ + direction * (1.2 + uniform() * 1.3);
+    } else if (repeek_ == BotRepeek::shortBack) {
+        repeekGoal_ = length >= 0.3 ? coverSpot_ : contactSpot_ - direction * 0.9;
+    } else {
+        repeekGoal_ = lastSeen_;
+    }
+    repeekDeadline_ = now + ticks(repeek_ == BotRepeek::push ? 2.5 : 1.4);
+    progressTick_ = now;
+}
+
+sim::Vec3 DuelBot::repeek_goal(sim::Vec3 position, Tick now)
+{
+    const auto planar = planar_distance;
+    const double tolerance = std::max(profile_.waypointTolerance, 0.25);
+    const bool stuck = now - progressTick_ > ticks(0.5);
+    switch (repeek_) {
+    case BotRepeek::hold:
+        if (now < repeekUntil_) return position;
+        start_repeek(now);
+        return repeek_goal(position, now);
+    case BotRepeek::shortBack:
+        if (planar(repeekGoal_, position) <= tolerance || stuck || now >= repeekDeadline_) {
+            // Out of sight: pause briefly, then show only the same edge again.
+            repeek_ = BotRepeek::shortOut;
+            repeekUntil_ = now + ticks(0.15 + uniform() * 0.3);
+            repeekGoal_ = contactSpot_;
+            repeekDeadline_ = repeekUntil_ + ticks(1.2);
+            progressTick_ = now;
+        }
+        return repeek_ == BotRepeek::shortOut ? position : repeekGoal_;
+    case BotRepeek::shortOut:
+        if (now < repeekUntil_) {
+            progressTick_ = now;
+            return position;
+        }
+        [[fallthrough]];
+    case BotRepeek::wide:
+    case BotRepeek::push:
+        if (planar(repeekGoal_, position) <= tolerance || stuck || now >= repeekDeadline_) {
+            contactSpot_ = position;
+            repeek_ = BotRepeek::hold;
+            repeekUntil_ = now + ticks(0.25 + uniform() * 0.4);
+            return position;
+        }
+        return repeekGoal_;
+    case BotRepeek::hunt:
+        break;
+    }
+    return position;
+}
+
 sim::PlayerInput DuelBot::input(const Client& client, Tick now,
-                                  const sim::ProjectileWorld* world, const sim::CollisionWorld* collision)
+                                  const sim::ProjectileWorld* world, const sim::CollisionWorld* collision,
+                                  const DuelBotHint* hint)
 {
     constexpr double radians = pi / 180;
     constexpr double units = 65536 / (2 * pi);
@@ -337,6 +431,14 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             : spawn_;
         peekDistance_ = std::hypot(peekGoal_.x - spawn_.x, peekGoal_.z - spawn_.z);
         tracking_ = fighting_ = sawEnemy_ = false;
+        // Memory belongs to one duel round; a new scene starts with no contact.
+        hint_.reset();
+        lostSight_ = false;
+        repeek_ = lastRepeek_ = BotRepeek::hold;
+        repeeks_ = 0;
+        coverSpot_ = contactSpot_ = repeekGoal_ = spawn_;
+        repeekUntil_ = repeekDeadline_ = nextTrail_ = 0;
+        hiddenCount_ = hiddenCursor_ = 0;
         visualTrack_.clear();
         spray_ = groupLength_ = 0;
         nextBurst_ = 0;
@@ -349,6 +451,7 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         strafeDirection_ = 0;
         jiggle_ = uniform() < profile_.jiggle;
     }
+    if (hint && hint->round == duel.round) hint_ = *hint;
     if (duel.phase != DuelPhase::fight) {
         visualTrack_.clear();
         fighting_ = false;
@@ -377,6 +480,19 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
         const auto eye = rules.interpolate(self, self, 1).eye;
         const double speed = std::hypot(self.velocity.x, self.velocity.z);
         if (canSee) {
+            if (!tracking_) {
+                // Cover is the newest hidden spot at least 0.6 m back from this contact.
+                coverSpot_ = self.position;
+                for (std::size_t i = 0; i < hiddenCount_; ++i) {
+                    const auto& old = hiddenTrail_[(hiddenCursor_ + hiddenTrail_.size() - 1 - i)
+                                                   % hiddenTrail_.size()];
+                    coverSpot_ = old;
+                    if (planar_distance(old, self.position) >= 0.6) break;
+                }
+            }
+            contactSpot_ = self.position;
+            lostSight_ = false;
+            repeek_ = BotRepeek::hold;
             sawEnemy_ = true;
             const auto opponentEye = rules.interpolate(opponent, opponent, 1).eye;
             visualTrack_.observe({now, opponent.position, opponentEye, view->velocity});
@@ -422,8 +538,10 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 miss_ = uniform() < profile_.firstAccuracy ? 0 : profile_.tracking * radians;
                 miss_ *= uniform() < 0.5 ? -1 : 1;
             }
-            if (now < seen_ + reaction_ && duel.attacker)
-                move_toward(input, peekGoal_ - self.position, aim_.yaw);
+            // Keep the swing going while reacting, so the peek stays a strafe.
+            if (now < seen_ + reaction_ && (duel.attacker || repeeks_ > 0))
+                move_toward(input, (repeeks_ > 0 ? repeekGoal_ : peekGoal_) - self.position,
+                            aim_.yaw);
             if (now >= seen_ + reaction_) {
                 const auto wanted = target_view();
                 const double fraction = now >= ready_ ? 1
@@ -489,6 +607,19 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             // Do not retain or sample hidden target positions. Re-peeks require a
             // fresh visual acquisition and reaction, including short micro-peeks.
             visualTrack_.clear();
+            if (tracking_) {
+                // Contact just broke: hold the angle briefly, then re-peek from memory.
+                lostSight_ = true;
+                repeek_ = BotRepeek::hold;
+                repeekUntil_ = now + ticks(0.2 + uniform() * 0.35);
+                searching_ = false;
+            }
+            if (now >= nextTrail_) {
+                hiddenTrail_[hiddenCursor_] = self.position;
+                hiddenCursor_ = (hiddenCursor_ + 1) % hiddenTrail_.size();
+                hiddenCount_ = std::min(hiddenCount_ + 1, hiddenTrail_.size());
+                nextTrail_ = now + ticks(0.1);
+            }
             tracking_ = false;
             spray_ = groupLength_ = 0;
             crouchUntil_ = strafeUntil_ = 0;
@@ -500,7 +631,24 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             const bool hasPulse = duel.enemyPulse[0] != 0 || duel.enemyPulse[1] != 0;
             double anchor = spawnYaw_;
             double pitch = preAimPitch_;
-            if (sawEnemy_ || hasPulse) {
+            // Scene knowledge: the bot knows which spawn area the enemy starts in.
+            // Far from its own peek it looks where it walks, then swings onto the
+            // enemy so the last metres are a strafe peek with the crosshair ready.
+            const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
+            const bool holding = now - fightStart_ < hold;
+            bool known = sawEnemy_;
+            if (!sawEnemy_ && hint_) {
+                const auto target = bot_prefire_target(*hint_, holding);
+                const bool travelling = !holding && !searching_
+                    && planar_distance(peekGoal_, self.position) > 3.5;
+                const auto aimAt = travelling
+                    ? sim::Vec3(peekGoal_.x, self.position.y, peekGoal_.z) : target;
+                const auto wanted = look(sim::Vec3(aimAt.x,
+                    aimAt.y + eyeHeight - profile_.headBelowEye, aimAt.z) - eye);
+                anchor = wanted.yaw;
+                pitch += travelling ? 0 : wanted.pitch;
+                known = true;
+            } else if (sawEnemy_ || hasPulse) {
                 const sim::Vec3 feet = sawEnemy_ ? lastSeen_
                     : sim::Vec3(duel.enemyPulse[0] / 1000.0, self.position.y,
                                 duel.enemyPulse[1] / 1000.0);
@@ -513,16 +661,17 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
             // how quickly and accurately it clears the sector. No hidden tracking.
             const double quality = 1.0 - std::clamp(profile_.preAim / 12.0, 0.0, 1.0);
             const double seconds = double(now - fightStart_) / tickRate;
-            const auto hold = duel.attacker ? 0 : ticks(profile_.defenderHold);
-            const bool holding = now - fightStart_ < hold;
+            // A known target gets a small rank-scaled drift, not a sector sweep.
             const double sweep = std::sin(seconds * (1.3 + quality * 1.7)) *
-                                 (holding ? 0.15 : (0.65 + quality * 0.65));
+                (known ? (1.0 - quality) * 0.12
+                       : holding ? 0.15 : (0.65 + quality * 0.65));
             if (now >= nextClear_) {
-                clearYaw_ = bot_clear_yaw(collision, eye, anchor, sweep) + preAimYaw_;
+                clearYaw_ = (known ? anchor + sweep : bot_clear_yaw(collision, eye, anchor, sweep))
+                    + preAimYaw_;
                 clearPitch_ = pitch;
                 // Authored map positions, not live player coordinates. Prioritize a
                 // visible common angle in the current sector, with rank-scaled error.
-                if (!sawEnemy_ && world && quality >= 0.35) {
+                if (!known && world && quality >= 0.35) {
                     const double desired = anchor + sweep;
                     double best = (0.20 + 0.30 * quality);
                     for (const auto& feet : duel_common_angles(duel.map)) {
@@ -548,7 +697,13 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 progressTick_ = now;
                 progressPosition_ = self.position;
             }
-            if (elapsed >= hold) {
+            if (lostSight_ && repeek_ != BotRepeek::hunt) {
+                if (planar_distance(self.position, progressPosition_) > 0.18) {
+                    progressPosition_ = self.position;
+                    progressTick_ = now;
+                }
+                move_toward(input, repeek_goal(self.position, now) - self.position, aim_.yaw);
+            } else if (elapsed >= hold) {
                 sim::Vec3 goal = peekGoal_;
                 // A jiggle only makes sense when the out step can clear the corner in its
                 // short window. Longer peeks are walked in one go.
@@ -579,7 +734,12 @@ sim::PlayerInput DuelBot::input(const Client& client, Tick now,
                 if (searching_ && collision) {
                     if (now >= searchUntil_ || (recoveryValid_ &&
                         planar(recoveryGoal_, self.position) <= profile_.waypointTolerance)) {
-                        const auto desired = peekGoal_ - self.position;
+                        // Hunt toward the remembered sighting, else the enemy's known
+                        // spawn area, once the own peek has been walked.
+                        auto desired = peekGoal_ - self.position;
+                        if (lostSight_) desired = lastSeen_ - self.position;
+                        else if (hint_ && planar(peekGoal_, self.position) <= 1.0)
+                            desired = hint_->enemySpawn - self.position;
                         const auto preferred = std::hypot(desired.x, desired.z) > 0.2 ? desired
                             : sim::Vec3(-std::sin(clearYaw_), 0, -std::cos(clearYaw_));
                         const auto step = bot_recovery_step(*collision, rules.capsule(),

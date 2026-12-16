@@ -42,6 +42,14 @@ enum class ScoreboardTeamTone : std::uint8_t { ally, enemy, neutral };
     return focused && tab_held;
 }
 
+// The arena roster uses keyboard navigation and watch hotkeys while held, so combat
+// keys stay suppressed there; mouse look stays live in every scoreboard mode.
+[[nodiscard]] constexpr bool scoreboard_suppresses_combat(
+    ScoreboardMode mode, bool visible, bool has_arena_roster) noexcept
+{
+    return visible && mode == ScoreboardMode::arena && has_arena_roster;
+}
+
 struct ScoreboardStats {
     std::uint64_t kills{}, deaths{}, assists{}, hits{}, headshots{};
 };
