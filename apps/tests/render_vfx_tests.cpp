@@ -1377,8 +1377,16 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
         const auto reflected = av::vfx::parse_descriptor(input, "standard");
         const float before = gpu.center(reflected, meshes, bytes, .75f).r;
         CHECK(before > 0.f);
-        CHECK(before < .03f);
         CHECK(gpu.center(reflected, meshes, bytes, 1.f).r == doctest::Approx(before));
+
+        spec["sizeCurve"] = {{0, 1, 1, 1}, {1, 1, 1, 0}};
+        const auto control = av::vfx::parse_descriptor(input, "standard");
+        const float front = gpu.center(control, meshes, bytes, .75f).r;
+        CHECK(before == doctest::Approx(front));
+
+        const std::array<glm::vec3, 4> back_normals{{{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}}};
+        std::memcpy(bytes.data() + sizeof positions, back_normals.data(), sizeof back_normals);
+        CHECK(gpu.center(control, meshes, bytes, .75f).r > front);
     }
 }
 
