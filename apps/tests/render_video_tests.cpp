@@ -247,14 +247,15 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     base.mips.push_back({1, 1, {128, 128, 128, 255}});
     auto& layer = pack.scene.textures.emplace_back();
     layer.srgb = true;
-    layer.mips.push_back({2, 1, {255, 0, 0, 255, 0, 255, 0, 255}});
+    layer.mips.push_back({2, 2, {255, 0, 0, 255, 0, 255, 0, 255,
+                                 0, 0, 255, 255, 255, 255, 255, 255}});
     auto& grass = pack.images.emplace_back();
     grass.name = std::string("aim-maps/") + id + ".layer-grass.png";
     grass.texture.srgb = true;
     grass.texture.mips.push_back({1, 1, {0, 255, 0, 255}});
     for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
         vertex.color = {.5f, .25f, 0, .25f};
-        vertex.uv0 = {.125f, .5f};
+        vertex.uv0 = {.125f, .375f};
     }
 
     ComPtr<ID3D11Device> device;
@@ -275,7 +276,7 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
 
     const auto path = std::filesystem::path(AV_TEST_SCRATCH) / (std::string(id) + ".pack");
     std::filesystem::create_directories(path.parent_path());
-    const auto render = [&](const char* mode, const char* extras) {
+    const auto render = [&](const char* mode, const char* extras, bool enhanced = false) {
         source.extras = extras;
         assets::write_pack(path, pack);
         REQUIRE(_putenv_s("AIMVAL_MAP_DEBUG_VIEW", mode) == 0);
@@ -283,6 +284,7 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
         REQUIRE(_putenv_s("AIMVAL_MAP_DEBUG_VIEW", "") == 0);
         av::MapVideo video;
         video.shadows = video.ssao = false;
+        video.valorant_lighting = enhanced;
         av::MapCamera camera;
         camera.eye = {0, 0, -2};
         CHECK(map.draw(context.Get(), target.Get(), size, size, camera, {}, video, false).drawn == 1);
@@ -300,11 +302,22 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     const auto mask = render("layer_mask", blend);
     CHECK(mask == std::array<int, 3>{191, 191, 191});
     // sRGB 128 decodes to .21586. The linear base tint applies once, and scaled UV
-    // hits the red texel center. The shader uses green vertex data only as a mask.
+    // hits the blue texel center. The shader uses green vertex data only as a mask.
     const auto albedo = render("albedo", blend);
-    CHECK(std::abs(albedo[0] - 55) <= 1);
+    CHECK(albedo[0] == 7);
     CHECK(albedo[1] == 7);
-    CHECK(albedo[2] == 7);
+    CHECK(std::abs(albedo[2] - 198) <= 1);
+    for (bool enhanced : {false, true}) {
+        CAPTURE(enhanced);
+        const auto inside = render("albedo", blend, enhanced);
+        for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+            vertex.uv0[1] -= .5f;
+        }
+        CHECK(render("albedo", blend, enhanced) == inside);
+        for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+            vertex.uv0[1] += .5f;
+        }
+    }
     const auto legacy = render("albedo", "{}");
     CHECK(legacy[0] == 14);
     CHECK(std::abs(legacy[1] - 141) <= 1);

@@ -44,7 +44,8 @@
               { "name": "Frame", "slot": 0 },
               { "name": "Material", "slot": 1 },
               { "name": "MapSunShadow", "slot": 3 }
-            ]
+            ],
+            "samplers": [{ "name": "layerSampler", "slot": 8 }]
           }
         },
         { "entry": "cutout_ps", "profile": "ps_5_0" },

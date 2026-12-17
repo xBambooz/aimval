@@ -921,8 +921,9 @@ struct StaticMap::Impl {
     bool valorant_lighting{};
     ID3D11SamplerState* linear_clamp{};
     ID3D11SamplerState* linear_wrap{};
+    ID3D11SamplerState* layer_wrap{};
     ComPtr<ID3D11SamplerState> lightmap_sampler;
-    ID3D11SamplerState* valorant_wrap{};
+    ID3D11SamplerState* valorant_layer_wrap{};
     std::map<std::pair<D3D11_TEXTURE_ADDRESS_MODE, D3D11_TEXTURE_ADDRESS_MODE>,
              ComPtr<ID3D11SamplerState>> valorant_samplers;
     std::vector<Batch> batches;
@@ -1624,6 +1625,8 @@ void StaticMap::Impl::create_pipeline()
     lightmap_sampler = linear_clamp;
     slot.wrap_s = 10497;
     linear_wrap = sampler(device.Get(), samplers, slot);
+    slot.wrap_t = 10497;
+    layer_wrap = sampler(device.Get(), samplers, slot);
 }
 
 // openVaim app/site/next/js/BiMsX6Xn.js:4164,4221 (f74986c), o0, is, rs and UL: one 4096
@@ -2160,10 +2163,11 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             }
             if (m.linear_clamp == previous) m.linear_clamp = state.Get();
             if (m.linear_wrap == previous) m.linear_wrap = state.Get();
+            if (m.layer_wrap == previous) m.layer_wrap = state.Get();
         }
         m.anisotropy = video.anisotropy;
     }
-    if (video.valorant_lighting && !m.valorant_wrap) {
+    if (video.valorant_lighting && !m.valorant_layer_wrap) {
         const auto enhanced = [&](ID3D11SamplerState* legacy) {
             D3D11_SAMPLER_DESC desc{};
             legacy->GetDesc(&desc);
@@ -2180,7 +2184,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         for (auto& material : m.materials) {
             std::ranges::transform(material.samplers, material.valorant_samplers.begin(), enhanced);
         }
-        m.valorant_wrap = enhanced(m.linear_wrap);
+        m.valorant_layer_wrap = enhanced(m.layer_wrap);
     }
     m.valorant_lighting = video.valorant_lighting;
     const auto w = std::max(1u, static_cast<unsigned>(std::lround(width * video.scale)));
@@ -2483,14 +2487,14 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->PSSetConstantBuffers(0, 1, &frame);
     ID3D11Buffer* sun_shadow = m.shadow_constants.Get();
     context->PSSetConstantBuffers(3, 1, &sun_shadow);
-    ID3D11SamplerState* samplers[]{m.linear_clamp, m.linear_wrap, m.shadow_sampler.Get()};
-    context->PSSetSamplers(5, 3, samplers);
+    ID3D11SamplerState* samplers[]{
+        m.valorant_lighting ? m.lightmap_sampler.Get() : m.linear_clamp,
+        m.linear_wrap, m.shadow_sampler.Get(),
+        m.valorant_lighting ? m.valorant_layer_wrap : m.layer_wrap,
+    };
+    context->PSSetSamplers(5, static_cast<UINT>(std::size(samplers)), samplers);
     context->PSSetShaderResources(10, 2, shadow_views);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    if (m.valorant_lighting) {
-        ID3D11SamplerState* detail_samplers[]{m.lightmap_sampler.Get(), m.valorant_wrap};
-        context->PSSetSamplers(5, 2, detail_samplers);
-    }
     const auto bind_geometry = [&] {
         context->IASetInputLayout(m.layout.Get());
         ID3D11Buffer* vertices = m.vb.Get();
@@ -2676,14 +2680,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->ClearDepthStencilView(m.target.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     if (profiler) profiler->begin_pass(context, MapPass::map_sky);
     if (video.skybox && m.sky_texture) {
-        if (m.valorant_lighting) {
-            context->PSSetSamplers(5, 2, samplers);
-        }
         m.fullscreen(context, m.sky_ps.Get(), m.sky_texture.Get());
-        if (m.valorant_lighting) {
-            ID3D11SamplerState* detail_samplers[]{m.lightmap_sampler.Get(), m.valorant_wrap};
-            context->PSSetSamplers(5, 2, detail_samplers);
-        }
     }
     if (profiler) profiler->end_pass(context);
     bind_geometry();
@@ -2764,7 +2761,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         }
         viewport(context, width, height);
         if (m.valorant_lighting) {
-            context->PSSetSamplers(5, 1, samplers);
+            context->PSSetSamplers(5, 1, &m.linear_clamp);
         }
         m.fullscreen(context, m.copy_ps.Get(), m.target.color_view.Get());
     } else {
