@@ -2265,7 +2265,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto view = camera_view_matrix(camera);
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
-    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, 2500);
+    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, map_camera_far);
     BoundingFrustum local_frustum;
     BoundingFrustum frustum;
     BoundingFrustum::CreateFromMatrix(local_frustum, projection, true);

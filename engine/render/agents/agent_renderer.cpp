@@ -632,7 +632,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
     }
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2,
-                                                     float(width) / height, .1f, 200);
+                                                     float(width) / height, .1f, map_camera_far);
     BoundingFrustum local, frustum;
     BoundingFrustum::CreateFromMatrix(local, projection, true);
     local.Transform(frustum, XMMatrixInverse(nullptr, view));

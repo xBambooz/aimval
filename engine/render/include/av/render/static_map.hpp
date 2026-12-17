@@ -19,6 +19,10 @@ namespace render_mt { class RenderJobPool; }
 
 enum class AgentShadowMode { off, blob };
 
+// Every pass that tests against the map depth buffer must project with these planes.
+inline constexpr float map_camera_near = .1f;
+inline constexpr float map_camera_far = 2500.f;
+
 struct MapCamera {
     std::array<float, 3> eye{};
     float yaw{};

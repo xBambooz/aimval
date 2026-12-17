@@ -491,7 +491,7 @@ XMFLOAT4X4 camera_view_projection(const av::MapCamera& camera, unsigned width, u
     }
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360.f)) * 9.f / 16.f;
     const auto projection = XMMatrixPerspectiveFovRH(
-        std::atan(tan_y) * 2.f, float(width) / float(height), .1f, 200.f);
+        std::atan(tan_y) * 2.f, float(width) / float(height), .1f, av::map_camera_far);
     XMFLOAT4X4 matrix{};
     XMStoreFloat4x4(&matrix, view * projection);
     return matrix;
@@ -1666,7 +1666,7 @@ void DrillDraw::draw_geometry(ID3D11DeviceContext* context, ID3D11RenderTargetVi
     }
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2,
-                                                     float(width) / height, .1f, 200);
+                                                     float(width) / height, .1f, av::map_camera_far);
     GeometryConstants constants{};
     XMStoreFloat4x4(&constants.view_projection, view * projection);
     if (!effects) {
