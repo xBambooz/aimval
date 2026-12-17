@@ -53,6 +53,16 @@ private:
         Sprite ring;
         Sprite pip;
         Sprite headshot;
+        Sprite frame_dissolve;
+        Sprite badge_dissolve;
+    };
+    // One PaperFlipbook baked to a horizontal strip (tools/skins/bake-killbanner-fx.py).
+    struct Flipbook {
+        Sprite strip;
+        unsigned frames{1};
+        double fps{40};
+        int lead{}, run{2};
+        float width{256}, height{256}, offset_y{};
     };
     struct Entry {
         unsigned family{};
@@ -65,7 +75,18 @@ private:
         std::array<float, 4> tint{};
         float opacity{1};
         float rotation{};
-        std::array<float, 2> padding{};
+        float dissolve{};
+        float padding{};
+        std::array<float, 4> uv{0, 0, 1, 1};
+    };
+    struct SpriteDraw {
+        std::array<float, 4> rect{};
+        std::array<float, 4> tint{1, 1, 1, 1};
+        float opacity{1};
+        float rotation{};
+        const Sprite* mask{};
+        float dissolve{};
+        std::array<float, 4> uv{0, 0, 1, 1};
     };
 
     [[nodiscard]] unsigned family_for(std::string_view skin);
@@ -75,8 +96,7 @@ private:
     bool add_first(const std::filesystem::path& first, const std::filesystem::path& second,
                    Sprite& sprite);
     void draw_sprite(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
-                     unsigned height, const Sprite&, std::array<float, 4> rect,
-                     std::array<float, 4> tint, float opacity, float rotation = 0.f);
+                     unsigned height, const Sprite&, const SpriteDraw&);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::filesystem::path root_;
@@ -87,6 +107,11 @@ private:
     std::vector<std::pair<std::string, std::string>> skin_families_;
     std::vector<Family> families_;
     std::vector<Entry> active_;
+    // KillBanner_Base Shadow (UI_Hud_Killbanner_VignetteFlat, 512 units) and the
+    // Tier1FireEffect, KillBanner_FX tier and Tier2Sparks flipbooks.
+    Sprite shadow_;
+    float shadow_size_{512.f};
+    std::map<std::string, Flipbook> flipbooks_;
     std::size_t seen_kills_{};
     double last_seconds_{};
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
@@ -99,7 +124,7 @@ private:
     // Layout fractions are relative to the banner height.
     std::vector<std::string> layer_order_{"frame", "ring", "pips", "emblem", "headshot"};
     float frame_fraction_{1.f};
-    float ring_fraction_{.703f};
+    float ring_fraction_{.664f};
     float emblem_width_fraction_{.297f};
     float emblem_height_fraction_{.391f};
     float pip_fraction_{.25f};
@@ -131,6 +156,23 @@ private:
     double badge_bounce_interval_{.05};
     double flicker_interval_{.05};
     double flicker_seconds_{.35};
+    // IntroAnimation event keys: TriggerPieSliceFadeIn and TriggerFX at 0.15 (9000 ticks),
+    // TriggerWheelSpin at 0.75, TriggerEmblemFadeout at 1.8033. Five or more kills play the
+    // whole animation at 0.3 speed; flipbooks, dissolves and the spin run in real time.
+    double fx_at_{.15};
+    double spin_at_{.75};
+    double emblem_out_at_{1.8033};
+    double emblem_out_seconds_{.1};
+    float emblem_out_scale_{.6f};
+    double shadow_in_seconds_{.15};
+    double shadow_out_seconds_{.1};
+    double wheel_out_start_{1.9533};
+    double wheel_out_seconds_{.15};
+    double frame_dissolve_in_{.3};
+    double badge_dissolve_in_{.02};
+    double badge_dissolve_out_{.3};
+    unsigned ace_kills_{5};
+    double ace_speed_{.3};
     unsigned max_live_{1};
     bool available_{};
 };

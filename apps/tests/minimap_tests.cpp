@@ -75,6 +75,25 @@ TEST_CASE("Kill banner pips spread evenly with the newest at the top")
     }
 }
 
+TEST_CASE("Kill banner wheel spins one slice back below five kills and twice around from five")
+{
+    CHECK(kill_wheel_spin(1, 1.) == 0.f);
+    CHECK(kill_wheel_spin(3, 0.) == 0.f);
+    CHECK(kill_wheel_spin(3, .1) == doctest::Approx(1 - std::exp(-.8)));
+    CHECK(kill_wheel_spin(3, 2.) == 1.f);
+    CHECK(kill_wheel_spin(5, .2) == doctest::Approx(-10 * (1 - std::exp(-1.))));
+    CHECK(kill_wheel_spin(5, 3.) == -10.f);
+}
+
+TEST_CASE("Kill banner flipbooks skip lead blanks and hold each image for its run")
+{
+    CHECK(flipbook_frame(0., 40, 2, 20, 2) == -1);
+    CHECK(flipbook_frame(2. / 40, 40, 2, 20, 2) == 0);
+    CHECK(flipbook_frame(5. / 40, 40, 2, 20, 2) == 1);
+    CHECK(flipbook_frame(41.5 / 40, 40, 2, 20, 2) == 19);
+    CHECK(flipbook_frame(42.5 / 40, 40, 2, 20, 2) == -1);
+}
+
 TEST_CASE("Kill banner shows each kill once even though the session lists every kill each frame")
 {
     std::size_t seen = 0;

@@ -63,6 +63,7 @@ struct ScoreboardRow {
     std::string ping{"-"};
     std::string stat{"-"};
     int kills{-1}, deaths{-1}, assists{-1};
+    int armor{-1};
     std::uint64_t hits{}, headshots{};
     bool self{}, selected{}, alive{true};
 };
@@ -121,6 +122,7 @@ struct DuelScoreboardInput {
     std::array<std::string, 2> ping{"-", "-"};
     std::array<ScoreboardStats, 2> stats{};
     std::array<int, 2> team_scores{-1, -1};
+    std::array<int, 2> armor{-1, -1};
     std::array<bool, 2> alive{true, true};
     ScoreboardMode mode{ScoreboardMode::duel};
 };
@@ -140,6 +142,7 @@ struct DuelScoreboardInput {
         out.kills = static_cast<int>(in.stats[i].kills);
         out.deaths = static_cast<int>(in.stats[i].deaths);
         out.assists = static_cast<int>(in.stats[i].assists);
+        out.armor = in.armor[i];
         out.hits = in.stats[i].hits;
         out.headshots = in.stats[i].headshots;
         out.stat = scoreboard_hs_text(in.stats[i]);
@@ -172,6 +175,7 @@ struct DrillScoreboardInput {
     std::string agent{"jett"};
     int agent_color{-1};
     std::string weapon{"-"};
+    int armor{-1};
     std::string drill_name{"Drill"};
     std::string rank{"Unranked"};
     std::string map{"Empty arena"};
@@ -202,6 +206,7 @@ struct DrillScoreboardInput {
     player.kills = static_cast<int>(in.stats.kills);
     player.deaths = static_cast<int>(in.stats.deaths);
     player.assists = static_cast<int>(in.stats.assists);
+    player.armor = in.armor;
     player.hits = in.stats.hits;
     player.headshots = in.stats.headshots;
     player.stat = scoreboard_score_text(in.score);
