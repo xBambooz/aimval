@@ -34,7 +34,8 @@ const maxPending = 32;
 const seatLeaseMs = 45_000;
 const summaryRetentionMs = 60_000;
 const lobbyApiVersion = 2;
-const chatMaxLength = 120;
+// Valorant ThreadedChatInputV2 MaxMessageLength.
+const chatMaxLength = 500;
 const chatKeep = 20;
 const chatBurst = 5;
 const chatBurstMs = 10_000;
