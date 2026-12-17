@@ -990,8 +990,16 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
         cb.extent = {effect.extent * (.01f * extent_scale) * glm::vec2{size_multiplier},
                      effect.pivot, effect.jitter * .01f};
-        cb.color_multiplier = {curve3_at(effect.color_curve, normalized_age, glm::vec3{1}, 0.f),
-                               effect.size_curve.empty() ? 0.f : 1.f};
+        cb.color_multiplier = {curve3_at(effect.color_curve, normalized_age, glm::vec3{1}, 0.f), 0.f};
+        if (effect.kind == Kind::mesh && !effect.size_curve.empty()) {
+            const auto collapsed = glm::equal(size_multiplier, glm::vec3{0});
+            // Approach collapsed axes from positive scale while keeping the surviving reflections.
+            const auto reference_world = glm::any(collapsed)
+                ? effect_world(effect, frame, mount, bw, resolved.socket, state,
+                               glm::mix(size_multiplier, glm::vec3{1}, collapsed))
+                : world;
+            cb.color_multiplier.w = glm::determinant(glm::mat3(reference_world)) < 0.f ? -1.f : 1.f;
+        }
         cb.style = {effect.additive ? 1.f : 0.f, effect.ribbon * .01f, effect.mote_loop};
         cb.mote_offset = {effect.mote_offset, 0};
         cb.ramp_control = {static_cast<float>(effect.color.ramp_layer + 1),

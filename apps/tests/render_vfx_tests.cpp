@@ -1356,6 +1356,21 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
         std::memcpy(bytes.data() + sizeof positions, tangent.data(), sizeof tangent);
         CHECK(gpu.center(curved, meshes, bytes, 1.f).r > anisotropic);
     }
+    SUBCASE("signed mesh fresnel keeps its facing when a reflected transform collapses") {
+        auto input = document;
+        auto& spec = input["effects"]["fire"];
+        spec["on"] = {"reload"};
+        spec["lifetime"] = 1;
+        spec["fadeWithLife"] = false;
+        spec["fresnel"] = {1, 1};
+        spec["fresnelSchlick"] = true;
+        spec["sizeCurve"] = {{0, -1, 1, 1}, {1, -1, 1, 0}};
+        const auto reflected = av::vfx::parse_descriptor(input, "standard");
+        const float before = gpu.center(reflected, meshes, bytes, .75f).r;
+        CHECK(before > 0.f);
+        CHECK(before < .03f);
+        CHECK(gpu.center(reflected, meshes, bytes, 1.f).r == doctest::Approx(before));
+    }
 }
 
 TEST_CASE("vfx layer channel and ramp range parse and validate")
