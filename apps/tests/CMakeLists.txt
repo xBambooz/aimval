@@ -71,6 +71,7 @@ if(NOT AIMVAL_HEADLESS)
         assets_pack_tests.cpp
         assets_scene_tests.cpp
         ../import/sources.cpp
+        ../import/map_ao.cpp
         ../import/skin_plan.cpp
         input_tests.cpp
         latency_tests.cpp
@@ -275,10 +276,11 @@ set_tests_properties(aimval_rust_pack_tests PROPERTIES TIMEOUT 60)
 add_executable(aimval_import_test
     ../import/main.cpp
     ../import/sources.cpp
+    ../import/map_ao.cpp
     ../import/agent_sources.cpp
     ../import/skin_plan.cpp
 )
-target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio)
+target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio av_render)
 target_compile_definitions(aimval_import_test PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
 
 add_executable(aimval_installer_tests installer_tests.cpp)

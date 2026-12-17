@@ -77,14 +77,14 @@ private:
     Handle current_; // owner-only
 };
 
-enum class MeshPass : unsigned { ssao_depth, prepass, opaque, transparent, shadow };
+enum class MeshPass : unsigned { prepass, opaque, transparent, shadow };
 enum class PacketStream : unsigned { full, positions };
 enum class PacketShader : unsigned { none, lit, cutout, shadow_cutout };
 enum class PacketBinding : unsigned { full_material, raster_only, shadow_solid, shadow_mask };
 enum class PacketTopology : unsigned { triangle_list };
 
 struct PacketOptions {
-    bool visual{}, valorant{}, depth_stream{}, depth_lean{}, prepass{}, ssao{};
+    bool visual{}, valorant{}, depth_stream{}, depth_lean{}, prepass{};
     std::uint64_t revision{};
 };
 
@@ -210,13 +210,6 @@ private:
             for (unsigned id : ids) order_.emplace_back(0.f, id);
         };
         switch (pass) {
-        case MeshPass::ssao_depth:
-            if (o.ssao) {
-                if (o.depth_lean || o.depth_stream) {
-                    append(v.solid_depth); append(v.cutout_depth);
-                } else append(v.opaque);
-            }
-            break;
         case MeshPass::prepass: if (o.prepass) append(v.solid_depth); break;
         case MeshPass::opaque: append(v.opaque); break;
         case MeshPass::transparent:

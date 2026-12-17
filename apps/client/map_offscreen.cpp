@@ -366,7 +366,7 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
     return {{"width", width}, {"height", height}, {"samples", video.samples},
             {"render_scale", video.scale}, {"pvs", pvs}, {"reflex", "off"},
             {"shadows", video.shadows}, {"shadow_cascades", video.shadow_cascades},
-            {"ssao", video.ssao}, {"cache_far_shadow", video.cache_far_shadow},
+            {"ssao", false}, {"cache_far_shadow", video.cache_far_shadow},
             {"hold_poses", hold_poses},
             {"frames_per_run", frames}, {"warmup_frames", warmup},
             {"adapter", adapter_name(device)}, {"median_fps", median(fps)},
