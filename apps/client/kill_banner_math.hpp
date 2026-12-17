@@ -15,17 +15,52 @@ struct KillPipSlot {
 
 // openVaim Hwnlm6zD.js Ln(): n pips are spaced evenly around the ring, the newest one at the
 // top, and two pips sit left and right. x = -r sin(a), y = -r cos(a), rotation = -a.
-inline std::vector<KillPipSlot> kill_pip_slots(unsigned count, float radius)
+// spin is the KillBanner_Wheel SpinHolder turn in slice steps (counterclockwise positive);
+// the default 1 is where a spin of fewer than five slices settles.
+inline std::vector<KillPipSlot> kill_pip_slots(unsigned count, float radius, float spin = 1.f)
 {
     std::vector<KillPipSlot> slots;
     const auto n = count < 1 ? 1u : count;
     const auto step = 2.f * std::numbers::pi_v<float> / static_cast<float>(n);
     for (unsigned i = 0; i < n; ++i) {
-        const auto angle = step * static_cast<float>(i + 1) +
+        const auto angle = step * (static_cast<float>(i) + spin) +
                            (n == 2 ? std::numbers::pi_v<float> * .5f : 0.f);
         slots.push_back({-radius * std::sin(angle), -radius * std::cos(angle), -angle});
     }
     return slots;
+}
+
+// KillBanner_Wheel DelayedSpin: fewer than five slices turn one slice step counterclockwise
+// (GoalAngle -360/n) at FInterpTo speed 8; five or more turn 720 degrees clockwise at speed 5.
+// FInterpTo snaps to the goal within 0.1 degrees. Returns the turn in slice steps, seconds
+// after TriggerWheelSpin; one kill never spins.
+inline float kill_wheel_spin(unsigned count, double seconds)
+{
+    if (count < 2 || seconds <= 0) {
+        return 0.f;
+    }
+    const bool full = count >= 5;
+    const double goal = full ? -2.0 * count : 1.0;
+    const double remaining = std::exp(-(full ? 5.0 : 8.0) * seconds);
+    const double step_degrees = 360.0 / count;
+    if (std::abs(goal) * remaining * step_degrees < .1) {
+        return static_cast<float>(goal);
+    }
+    return static_cast<float>(goal * (1 - remaining));
+}
+
+// PaperFlipbook playback at fps: lead blank frames, then each of frames images held for run
+// frames, then trailing blanks. Returns the image index, or -1 for a blank or finished flipbook.
+inline int flipbook_frame(double seconds, double fps, int lead, int frames, int run)
+{
+    if (seconds < 0 || fps <= 0 || frames <= 0 || run <= 0) {
+        return -1;
+    }
+    const auto shown = static_cast<long long>(seconds * fps) - lead;
+    if (shown < 0 || shown >= static_cast<long long>(frames) * run) {
+        return -1;
+    }
+    return static_cast<int>(shown / run);
 }
 
 // The session reports the round's whole kill list every frame. Returns the index of the first
