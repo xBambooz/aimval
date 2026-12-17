@@ -16,7 +16,7 @@ use bytes::BytesMut;
 
 #[test]
 fn transport_prefix_and_kind_validation() {
-    let mut game_pkt = Vec::from(b"AV20".as_slice());
+    let mut game_pkt = Vec::from(b"AV21".as_slice());
     game_pkt.push(Kind::Hello as u8);
     let (k, rest) = read_kind(&game_pkt).unwrap();
     assert_eq!(k, Kind::Hello);
@@ -36,7 +36,7 @@ fn transport_prefix_and_kind_validation() {
     }
 
     // Admin kind under game prefix and vice versa
-    let mut cross1 = b"AV20".to_vec();
+    let mut cross1 = b"AV21".to_vec();
     cross1.push(Kind::AdminHello as u8);
     assert!(read_kind(&cross1).is_none());
 
@@ -45,7 +45,7 @@ fn transport_prefix_and_kind_validation() {
     assert!(read_kind(&cross2).is_none());
 
     // Out-of-range kind
-    let mut bad_kind = b"AV20".to_vec();
+    let mut bad_kind = b"AV21".to_vec();
     bad_kind.push(0);
     assert!(read_kind(&bad_kind).is_none());
     bad_kind[4] = 22;
@@ -283,8 +283,14 @@ fn arena_waiting_flag_round_trips_and_rejects_unknown_flags() {
     assert_eq!(encoded[20], 0);
     assert!(!decode_snapshot(&encoded, |_| None).unwrap().0.arena_waiting);
 
+    let doors = Snapshot { map_doors: 0x831c_514c, ..paired };
+    let (with_doors, _) = encode_snapshot(&doors, 0, None, 0, &[]);
+    assert_eq!(with_doors[20], 2);
+    assert_eq!(decode_snapshot(&with_doors, |_| None).unwrap().0, doors);
+    assert!(decode_snapshot(&with_doors[..24], |_| None).is_none());
+
     let mut unknown = encoded.clone();
-    unknown[20] = 2;
+    unknown[20] = 4;
     assert!(decode_snapshot(&unknown, |_| None).is_none());
 }
 

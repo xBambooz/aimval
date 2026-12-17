@@ -3,6 +3,7 @@
 #include "av/net/rewind.hpp"
 #include "av/sim/abilities.hpp"
 #include "av/sim/hitscan.hpp"
+#include "av/sim/doors.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -87,6 +88,7 @@ struct MovementMap {
     sim::CollisionWorld collision;
     std::array<sim::PlayerState, roomCapacity> spawns;
     sim::ProjectileWorld projectiles{};
+    sim::MapDoors doors{};
 };
 
 [[nodiscard]] PlayerState predict_movement(PlayerState state, const sim::PlayerInput& input,

@@ -369,6 +369,8 @@ MapCache::Loaded* MapCache::load(std::string_view map, bool staging)
             for (const auto& asset : assets->spawns) ensure_asset(root_, asset);
         }
         auto loaded = net::load_movement_map(root_, *assets, hasScenes);
+        loaded.doors = sim::MapDoors::load(rulesetsDir_.parent_path() / "map-doors.json", name,
+                                            root_ / assets->terrain.front().path);
         std::vector<RejectedScene> rejected;
         auto lists = net::load_duel_scene_lists(scenesDir_, name, draftDuels_, loaded, rules_,
             [&](std::string_view id, std::string_view error) {

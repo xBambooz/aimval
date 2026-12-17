@@ -34,6 +34,11 @@ struct Mapping {
     float4 rotationUv;
 };
 
+cbuffer Door : register(b4) {
+    row_major float4x4 doorWorld;
+    float4 doorParams;
+};
+
 cbuffer Material : register(b1) {
     float4 baseColor;
     float4 emissive;
@@ -84,19 +89,29 @@ struct Pixel {
     float4 color : COLOR;
     float2 lightUV : TEXCOORD2;
     float depth : TEXCOORD3;
+    nointerpolation float3 doorIrradiance : TEXCOORD4;
 };
 
 Pixel map_vs(Vertex input) {
     Pixel output;
-    output.position = mul(float4(input.world, 1), viewProjection);
-    output.world = input.world;
-    output.normal = input.normal;
-    output.tangent = input.tangent;
+    float3 world = input.world;
+    float3 normal = input.normal;
+    float4 tangent = input.tangent;
+    if (doorParams.x != 0) {
+        world = mul(float4(input.world, 1), doorWorld).xyz;
+        normal = mul(float4(input.normal, 0), doorWorld).xyz;
+        tangent = float4(mul(float4(input.tangent.xyz, 0), doorWorld).xyz, input.tangent.w);
+    }
+    output.position = mul(float4(world, 1), viewProjection);
+    output.world = world;
+    output.normal = normal;
+    output.tangent = tangent;
     output.uv = input.uv;
     output.uv1 = input.uv1;
     output.color = input.color;
     output.lightUV = input.lightUV;
     output.depth = output.position.w;
+    output.doorIrradiance = doorParams.yzw;
     return output;
 }
 
@@ -107,7 +122,9 @@ struct DepthVertex {
 };
 
 float4 depth_vs(DepthVertex input) : SV_Position {
-    return mul(float4(input.world, 1), viewProjection);
+    float3 world = doorParams.x != 0
+        ? mul(float4(input.world, 1), doorWorld).xyz : input.world;
+    return mul(float4(world, 1), viewProjection);
 }
 
 float2 uv_for(Pixel input, uint index) {
@@ -263,8 +280,9 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 toEye = eye.xyz - input.world;
     float3 view = toEye * rsqrt(max(dot(toEye, toEye), 1e-8));
     float ndv = saturate(dot(normal, view));
-    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) :
+    float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
         skyLight.rgb * (.5 + .5 * normal.y);
+    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
     float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
     float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
@@ -293,7 +311,10 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 environment = skyLight.rgb * (reflection.y >= 0 ? sky : ground) +
                          sunColor.rgb * (.10 * sun);
     float bounce = clamp(dot(light / pi, luminance), .18, 1);
-    return rgb + environment * bounce * ao * env_brdf_approx(f0, roughness, ndv);
+    // Use the local baked probe for indirect specular on moving panels.
+    float3 indirectSpecular = any(input.doorIrradiance > 0)
+        ? light / pi : environment * bounce;
+    return rgb + indirectSpecular * ao * env_brdf_approx(f0, roughness, ndv);
 }
 
 float arena_shadow(uint index, float3 world, float3 normal) {
@@ -468,11 +489,18 @@ float4 shade(Pixel input, bool front, bool masked) {
                 diffuse += lerp(.04, color.rgb, rm.y) * spec;
             }
         }
-        float3 ambient = skyLight.rgb * (.5 + .5 * normal.y);
+        float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
+            skyLight.rgb * (.5 + .5 * normal.y);
         float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
         float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
         float3 lit = (light * ao * bakedOcclusion + illuminate(input, normal, geometric)) / 3.14159265;
         rgb = diffuse * lit;
+        if (any(input.doorIrradiance > 0)) {
+            // Legacy map shading has no environment reflection for unbaked panels.
+            float3 view = normalize(eye.xyz - input.world);
+            float ndv = saturate(dot(normal, view));
+            rgb += light * ao / pi * env_brdf_approx(.08, .6, ndv);
+        }
         if (lightmap.x > 0 && !texturedGlow) {
             glow = diffuse * emissive.rgb;
         }

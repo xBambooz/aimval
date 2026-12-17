@@ -208,6 +208,7 @@ pub struct Snapshot {
     pub duel: Option<DuelState>,
     pub generation: u32,
     pub arena_waiting: bool,
+    pub map_doors: u32,
 }
 
 fn put_f64_if_changed(
@@ -636,14 +637,18 @@ pub fn encode_snapshot(
     const PREFIX_SIZE: usize = 8 + 8 + 4 + 1;
     const EVENT_HEADER: usize = 8 + 1;
     const RESERVED_BYTES: usize = 32;
-    let base_size = PREFIX_SIZE + body.len() + EVENT_HEADER;
+    let door_bytes = if snapshot.map_doors == 0 { 0 } else { 4 };
+    let base_size = PREFIX_SIZE + body.len() + EVENT_HEADER + door_bytes;
     let event_bytes = (MAX_SEALED_BODY - RESERVED_BYTES).saturating_sub(base_size);
 
     let mut out = BytesMut::with_capacity(PREFIX_SIZE + EVENT_HEADER + body.len() + event_bytes);
     out.put_u64_le(snapshot.tick);
     out.put_u64_le(baseline);
     out.put_u32_le(snapshot.generation);
-    out.put_u8(u8::from(snapshot.arena_waiting));
+    out.put_u8(u8::from(snapshot.arena_waiting) | (u8::from(door_bytes != 0) << 1));
+    if door_bytes != 0 {
+        out.put_u32_le(snapshot.map_doors);
+    }
     let written = write_events(&mut out, event_through, events, event_bytes);
     out.put_slice(&body);
     (out.to_vec(), written)
@@ -685,9 +690,17 @@ where
     let baseline = rest.get_u64_le();
     let generation = rest.get_u32_le();
     let flags = rest.get_u8();
-    if flags > 1 {
+    if flags > 3 {
         return None;
     }
+    let map_doors = if flags & 2 != 0 {
+        if rest.len() < 4 {
+            return None;
+        }
+        rest.get_u32_le()
+    } else {
+        0
+    };
     let events = read_events(&mut rest, tick, generation)?;
     if rest.len() < 16 {
         return None;
@@ -859,6 +872,7 @@ where
             duel,
             generation,
             arena_waiting: flags & 1 != 0,
+            map_doors,
         },
         events,
     ))
