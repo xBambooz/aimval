@@ -203,6 +203,12 @@ struct Effect {
     glm::vec3 rotation{0};
     glm::vec3 size{1};
     std::optional<glm::mat4> matrix; // Row major, in mirrored skeleton centimeters.
+    std::optional<float> sprite_rotation; // Turns.
+    float sprite_rotation_rate{}; // Turns per second after birth.
+    std::optional<glm::vec2> sprite_pivot; // Cascade PivotOffset.
+    glm::vec3 mesh_rotation_rate{0}; // Unreal roll, pitch, yaw in turns per second.
+    std::vector<glm::vec4> size_curve; // Normalized age, then axis multipliers.
+    std::vector<glm::vec4> color_curve; // Normalized age, then RGB multipliers.
     float alpha{1};
     bool additive{};
     bool fade_with_life{true};
@@ -323,7 +329,7 @@ struct EffectBone {
 // Placement in the bone frame of the mirrored gun skeleton (positions have Y negated). A particle
 // with Unreal location L, rotation R and size S sits at T(S*L) * (S R S) * diag(size) where S
 // mirrors Y. Mesh vertices are already mirrored by the importer.
-[[nodiscard]] glm::mat4 local_matrix(const Effect& effect);
+[[nodiscard]] glm::mat4 local_matrix(const Effect& effect, float particle_seconds = 0);
 
 // One vertex of a packed effect mesh (<id>.vfx.bin). Positions and normals are UE centimeters in
 // the mirrored skeleton frame, uv is top-down like Unreal's, and color is the mesh's baked vertex

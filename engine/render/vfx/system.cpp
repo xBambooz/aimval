@@ -78,6 +78,7 @@ struct Constants {
     std::array<glm::vec4, 2> ptex_srgb;
     std::array<glm::vec4, 2> ptex_address;
     std::array<glm::vec4, 12> params;
+    glm::vec4 color_multiplier;
 };
 
 constexpr int program_textures = 6;
@@ -257,14 +258,15 @@ float smooth_window(float edge0, float edge1, float x)
 }
 
 // [t, x, y, z] keys: linear between keys, held past the ends.
-glm::vec3 curve3_at(const std::vector<glm::vec4>& points, float t, glm::vec3 fallback)
+glm::vec3 curve3_at(const std::vector<glm::vec4>& points, float t, glm::vec3 fallback,
+                   float min_span = 1e-6f)
 {
     if (points.empty()) return fallback;
     if (t <= points.front().x) return glm::vec3{points.front().y, points.front().z, points.front().w};
     for (std::size_t i = 1; i < points.size(); ++i) {
         if (t <= points[i].x) {
             const float span = points[i].x - points[i - 1].x;
-            const float mix = span > 1e-6f ? (t - points[i - 1].x) / span : 0.f;
+            const float mix = span > min_span ? (t - points[i - 1].x) / span : 0.f;
             const glm::vec4 value = glm::mix(points[i - 1], points[i], mix);
             return {value.y, value.z, value.w};
         }
@@ -320,6 +322,11 @@ struct Playback {
     float seconds{}; // since the effect's delay, the particle motion clock
 };
 
+float particle_age(const Effect& effect, const Playback& state)
+{
+    return effect.lifetime > 0.f ? std::clamp(state.seconds / effect.lifetime, 0.f, 1.f) : 0.f;
+}
+
 Playback playback(const Effect& effect, const Frame& frame)
 {
     if ((effect.hip_only && frame.ads >= 0.5f) ||
@@ -361,15 +368,18 @@ bool is_muzzle_effect(const Effect& effect)
 }
 
 glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4& mount,
-                       const glm::mat4& bone_world, const glm::mat4& socket, float motion_seconds)
+                       const glm::mat4& bone_world, const glm::mat4& socket, float motion_seconds,
+                       glm::vec3 size_multiplier)
 {
     const bool muzzle = is_muzzle_effect(effect);
     const float scale = muzzle ? frame.muzzle_ads_scale : 1.f;
-    Effect scaled = effect;
-    if (scale != 1.f) {
-        scaled.location *= scale;
+    glm::mat4 local = local_matrix(effect, motion_seconds);
+    if (scale != 1.f && !effect.matrix) {
+        local[3] *= glm::vec4{scale, scale, scale, 1.f};
     }
-    glm::mat4 local = local_matrix(scaled);
+    if (effect.kind == Kind::mesh && !effect.size_curve.empty()) {
+        local = glm::scale(local, size_multiplier);
+    }
     if (effect.program.active() && effect.kind == Kind::mesh) {
         // Cascade SizeOverLife and an FXC scale track scale the mesh about its own origin.
         const float age = std::clamp(motion_seconds / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f);
@@ -397,7 +407,7 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
     }
     if (muzzle && frame.muzzle_override) {
         const glm::vec3 target = *frame.muzzle_override +
-            glm::mat3(mount * bone_world) * (scaled.location * .01f);
+            glm::mat3(mount * bone_world) * (effect.location * scale * .01f);
         if (effect.hip_only || effect.ads_only) {
             world[3] = glm::vec4(target, 1.f);
         } else if (frame.ads > 0.f) {
@@ -738,10 +748,12 @@ std::vector<Placement> System::placements(const Frame& frame) const
         }
         placement.bone = bone >= 0 ? bones[static_cast<std::size_t>(bone)] : effect.bone;
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
-        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds);
+        const auto size_multiplier = curve3_at(effect.size_curve, particle_age(effect, state), glm::vec3{1}, 0.f);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds, size_multiplier);
         placement.center = glm::vec3{world[3]};
         placement.axis_locked = !effect.axis.empty();
-        placement.extent = effect.extent * (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
+        placement.extent = effect.extent * glm::vec2{size_multiplier} *
+            (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
         placement.pivot = effect.pivot;
         placement.sprite = effect.kind == Kind::sprite;
         if (placement.axis_locked) {
@@ -805,7 +817,10 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         const glm::vec3 program_scale = program.active()
             ? program_size(effect, state.age, state.seconds) : glm::vec3{1};
         if (glm::any(glm::lessThanEqual(glm::abs(program_scale), glm::vec3{1e-5f}))) continue;
-        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds);
+        const float normalized_age = particle_age(effect, state);
+        const auto size_multiplier = curve3_at(effect.size_curve, normalized_age, glm::vec3{1}, 0.f);
+        if (effect.kind == Kind::mesh && size_multiplier == glm::vec3{0}) continue;
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds, size_multiplier);
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)
                          : effect.kind == Kind::sprite ? s.sprite : s.beam;
 
@@ -824,7 +839,9 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         // Sprite and beam sizes are given in centimeters and the view space is in meters.
         const float extent_scale = (effect.scale_curve.empty() ? 1.f : curve_at(effect.scale_curve, state.age)) *
             (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
-        cb.extent = {effect.extent * (.01f * extent_scale), effect.pivot, effect.jitter * .01f};
+        cb.extent = {effect.extent * (.01f * extent_scale) * glm::vec2{size_multiplier},
+                     effect.pivot, effect.jitter * .01f};
+        cb.color_multiplier = {curve3_at(effect.color_curve, normalized_age, glm::vec3{1}, 0.f), 0.f};
         cb.style = {effect.additive ? 1.f : 0.f, effect.ribbon * .01f, effect.mote_loop};
         cb.mote_offset = {effect.mote_offset, 0};
         cb.ramp_control = {static_cast<float>(effect.color.ramp_layer + 1),
@@ -839,7 +856,9 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                           effect.color.ramp_floor ? 1.f : 0.f, effect.vertex_color ? 1.f : 0.f};
         cb.ramp_range = {effect.color.ramp_range.x, effect.color.ramp_range.y, 0.f, 0.f};
         // The camera sits at the view origin looking down -Z.
-        const auto to_bone = glm::inverse(glm::mat3(world));
+        const auto camera_world = effect.kind == Kind::mesh && glm::any(glm::equal(size_multiplier, glm::vec3{0}))
+            ? effect_world(effect, frame, mount, bw, resolved.socket, state.seconds, glm::vec3{1}) : world;
+        const auto to_bone = glm::inverse(glm::mat3(camera_world));
         cb.camera = {glm::normalize(to_bone * glm::vec3{0, 0, -1}), effect.color.glow_intensity};
         // A rising or non-monotonic opacity curve cannot serve as the particle clock.
         const float age = effect.alpha_curve.empty() ? std::clamp(1.f - life, 0.f, 1.f) : state.age;
@@ -901,8 +920,6 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                 cb.tracks[static_cast<int>(d)] = program_track(effect, d, state.seconds);
             }
             cb.lut_map = effect.color.lut_map.value_or(program.lut);
-            cb.sprite_geo = {program.sprite_rotation * glm::two_pi<float>(), program.sprite_pivot,
-                             static_cast<float>(program.lock)};
             for (int t = 0; t < program_textures; ++t) {
                 const auto at = static_cast<std::size_t>(t);
                 cb.ptex_srgb[at / 4][static_cast<int>(at % 4)] = program.srgb[at] ? 1.f : 0.f;
@@ -913,6 +930,16 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                 cb.extent.x *= program_scale.x;
                 cb.extent.y *= program_scale.y;
             }
+        }
+        if (effect.kind == Kind::sprite) {
+            const float start = effect.sprite_rotation.value_or(program.active() ? program.sprite_rotation : 0.f);
+            const auto pivot = effect.sprite_pivot.value_or(program.active() ? program.sprite_pivot : glm::vec2{0});
+            const float turns = effect.sprite_rotation || effect.sprite_rotation_rate != 0.f
+                ? static_cast<float>(std::fmod(static_cast<double>(start) +
+                    static_cast<double>(effect.sprite_rotation_rate) * state.seconds, 1.0))
+                : start;
+            cb.sprite_geo = {turns * glm::two_pi<float>(), pivot, static_cast<float>(program.lock)};
+            if (effect.sprite_pivot) cb.extent.z = 0.f;
         }
         context->UpdateSubresource(s.constants.Get(), 0, nullptr, &cb, 0, 0);
         context->RSSetState(effect.cull == "back" ? s.cull_back.Get()

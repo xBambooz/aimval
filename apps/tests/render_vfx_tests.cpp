@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <span>
 #include <vector>
@@ -195,6 +196,50 @@ TEST_CASE("vfx placement mirrors Unreal locations into the gun skeleton")
     // Unreal Y is negated in the mirrored skeleton.
     CHECK(glm::all(glm::epsilonEqual(glm::vec3{matrix[3]}, glm::vec3{0, 13, -1.3f}, tolerance)));
     CHECK(glm::length(glm::vec3{matrix[0]}) == doctest::Approx(2));
+}
+
+TEST_CASE("vfx descriptor accepts independent particle fields and rejects invalid keys")
+{
+    auto document = sample();
+    auto& rune = document["effects"]["rune"];
+    rune["spriteRotation"] = .25;
+    rune["spriteRotationRate"] = -.5;
+    rune["spritePivot"] = {.25, -.125};
+    rune["sizeCurve"] = {{.25, 0, -1, 2}, {.75, 3, 4, 5}};
+    rune["colorCurve"] = {{0, 1, .5, 0}};
+    auto& arc = document["effects"]["arc"];
+    arc["type"] = "mesh";
+    arc["rotation"] = {0, 0, 45};
+    arc["location"] = {2, 3, 4};
+    arc["size"] = {2, 3, 4};
+    arc["meshRotationRate"] = {0, 0, .5};
+    const auto parsed = av::vfx::parse_descriptor(document, "standard");
+    const auto& sprite = parsed.effects[0];
+    CHECK_FALSE(sprite.program.active());
+    CHECK(sprite.sprite_rotation == .25f);
+    CHECK(sprite.sprite_rotation_rate == -.5f);
+    CHECK((sprite.sprite_pivot == glm::vec2{.25f, -.125f}));
+    REQUIRE(sprite.size_curve.size() == 2);
+    CHECK((sprite.size_curve[0] == glm::vec4{.25f, 0, -1, 2}));
+    REQUIRE(sprite.color_curve.size() == 1);
+    CHECK((sprite.color_curve[0] == glm::vec4{0, 1, .5f, 0}));
+    const auto& mesh = parsed.effects[1];
+    const auto rotated = av::vfx::local_matrix(mesh, .25f);
+    CHECK(glm::all(glm::epsilonEqual(glm::vec3{rotated[0]}, glm::vec3{0, -2, 0}, tolerance)));
+    CHECK((glm::vec3{rotated[3]} == glm::vec3{2, -3, 4}));
+
+    const auto valid_rune = rune;
+    rune["sizeCurve"] = {{.5, 1, 1, 1}, {.5, 2, 2, 2}};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune = valid_rune;
+    rune["colorCurve"] = {{1.1, 1, 1, 1}};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune = valid_rune;
+    rune["spritePivot"] = {0, 0, 0};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune = valid_rune;
+    rune["spriteRotationRate"] = std::numeric_limits<double>::infinity();
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
 }
 
 TEST_CASE("vfx rotator matches Unreal for single axis rotations")
@@ -838,9 +883,10 @@ struct Gpu {
         REQUIRE(SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &textures[name])));
     }
 
-    // Draws one idle effect 20 cm in front of the camera and returns the center pixel's RGB.
+    // Draws one effect 20 cm in front of the camera and samples its RGB.
     glm::vec3 center(av::vfx::Descriptor descriptor, const nlohmann::json& meshes,
-                     std::span<const std::byte> mesh_bytes)
+                     std::span<const std::byte> mesh_bytes, float reload_seconds = -1.f,
+                     glm::ivec2 pixel = {32, 32})
     {
         using Microsoft::WRL::ComPtr;
         descriptor.bloom.y = 0;
@@ -866,7 +912,9 @@ struct Gpu {
         const std::vector<std::string> bones{"Root"};
         const std::vector<glm::mat4> transforms{glm::translate(glm::mat4{1}, {0, 0, -.2f})};
         REQUIRE(system.begin_hdr(context.Get(), rtv.Get(), nullptr));
-        system.draw(context.Get(), {projection, glm::mat4{1}, bones, transforms, 0, -1, -1, -1, -1, 0});
+        av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
+        frame.reload_seconds = reload_seconds;
+        system.draw(context.Get(), frame);
         desc.BindFlags = 0;
         desc.Usage = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -876,13 +924,58 @@ struct Gpu {
         context->CopyResource(staging.Get(), target.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
-        const auto* p = static_cast<const unsigned char*>(mapped.pData) + 32 * mapped.RowPitch + 32 * 4;
+        const auto* p = static_cast<const unsigned char*>(mapped.pData) + pixel.y * mapped.RowPitch + pixel.x * 4;
         const glm::vec3 rgb{p[0] / 255.f, p[1] / 255.f, p[2] / 255.f};
         context->Unmap(staging.Get(), 0);
         return rgb;
     }
 };
 
+}
+
+TEST_CASE("vfx sprite rotation and RGB curves start at delayed birth")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["splash"] },
+      "effects": { "splash": { "type": "sprite", "bone": "Root", "on": ["reload"],
+        "extent": [8, 2], "spritePivot": [0.25, 0], "spriteRotationRate": 1,
+        "sizeCurve": [[0, 1, 1, 1], [1, 2, 0.5, 3]],
+        "colorCurve": [[0.25, 1, 0, 0], [0.75, 0, 1, 0]],
+        "delay": 1, "lifetime": 0.5, "fadeWithLife": false, "color": [1, 1, 1] } } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    CHECK(gpu.center(descriptor, meshes, {}, .99f, {24, 32}).r < .02f);
+    const auto birth = gpu.center(descriptor, meshes, {}, 1.f, {24, 32});
+    CHECK(birth.r > .2f);
+    CHECK(birth.g < .02f);
+    CHECK(gpu.center(descriptor, meshes, {}, 1.25f, {24, 32}).r < .02f);
+    const auto midpoint = gpu.center(descriptor, meshes, {}, 1.25f, {32, 49});
+    CHECK(midpoint.r > .2f);
+    CHECK(midpoint.g == doctest::Approx(midpoint.r).epsilon(.02));
+    CHECK(midpoint.b < .02f);
+}
+
+TEST_CASE("vfx beam size curve follows width and length extent order")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam"] },
+      "effects": { "beam": { "type": "beam", "bone": "Root", "on": ["idle"],
+        "extent": [6, 2], "pivot": 0.5, "sizeCurve": [[0, 0.5, 3, 1]],
+        "color": [1, 1, 1] } } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    CHECK(gpu.center(descriptor, meshes, {}, -1.f, {32, 26}).r > .2f);
+    CHECK(gpu.center(descriptor, meshes, {}, -1.f, {26, 32}).r < .02f);
 }
 
 TEST_CASE("vfx afterLut masks scale alpha without moving the LUT read")
@@ -946,21 +1039,34 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
     const nlohmann::json meshes{{"textures", {"white.png"}},
         {"meshes", {{"quad", {{"verts", 4}, {"tris", 2}, {"color", true}}}}},
         {"offsets", {{"quad.mesh", {0, bytes.size()}}}}};
-    const auto render = [&](bool rgb) {
-        auto document = nlohmann::json::parse(R"({
+    const auto document = nlohmann::json::parse(R"({
           "skin": "test", "levels": { "base": [], "vfx": ["fire"] },
           "effects": { "fire": { "type": "mesh", "bone": "Root", "mesh": "quad", "on": ["idle"], "alpha": 0.5,
             "layers": [ { "texture": "white.png" } ], "color": [0.5, 0.5, 0.5] } } })");
-        document["effects"]["fire"]["vertexRgb"] = rgb;
-        return gpu.center(av::vfx::parse_descriptor(document, "standard"), meshes, bytes);
-    };
-    const auto plain = render(false);
-    const auto tinted = render(true);
-    INFO("plain ", plain.r, " ", plain.g, " ", plain.b, " tinted ", tinted.r, " ", tinted.g, " ", tinted.b);
-    CHECK(plain.r > .1f);
-    CHECK(std::abs(plain.r - plain.g) < .05f);
-    CHECK(tinted.r > .1f);
-    CHECK(tinted.g < tinted.r * .6f);
+    SUBCASE("vertex color") {
+        auto descriptor = av::vfx::parse_descriptor(document, "standard");
+        const auto plain = gpu.center(descriptor, meshes, bytes);
+        descriptor.effects[0].vertex_rgb = true;
+        const auto tinted = gpu.center(descriptor, meshes, bytes);
+        INFO("plain ", plain.r, " ", plain.g, " ", plain.b, " tinted ", tinted.r, " ", tinted.g, " ", tinted.b);
+        CHECK(plain.r > .1f);
+        CHECK(std::abs(plain.r - plain.g) < .05f);
+        CHECK(tinted.r > .1f);
+        CHECK(tinted.g < tinted.r * .6f);
+    }
+    SUBCASE("delayed rotation of an anisotropically scaled mesh") {
+        auto input = document;
+        auto& spec = input["effects"]["fire"];
+        spec["on"] = {"reload"};
+        spec["delay"] = 1;
+        spec["lifetime"] = 1;
+        spec["sizeCurve"] = {{0, 1, .25, 2}};
+        spec["meshRotationRate"] = {0, 0, 1};
+        const auto descriptor = av::vfx::parse_descriptor(input, "standard");
+        CHECK(gpu.center(descriptor, meshes, bytes, 1.f, {40, 32}).r > .1f);
+        CHECK(gpu.center(descriptor, meshes, bytes, 1.25f, {40, 32}).r < .02f);
+        CHECK(gpu.center(descriptor, meshes, bytes, 1.25f, {32, 40}).r > .1f);
+    }
 }
 
 TEST_CASE("vfx layer channel and ramp range parse and validate")

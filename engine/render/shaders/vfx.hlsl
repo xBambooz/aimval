@@ -47,6 +47,7 @@ cbuffer Effect : register(b0) {
     float4 ptex_srgb[2];  // 1 linearizes program texture i
     float4 ptex_address[2]; // 0 wrap, 1 clamp, 2 clip
     float4 params[12];
+    float4 color_multiplier; // RGB multiplier by normalized particle age.
 };
 Texture2D layer0 : register(t0);
 Texture2D layer1 : register(t1);
@@ -148,7 +149,14 @@ Pixel vs_main(Vertex v) {
         float side = v.uv.y - .5;
         if (mode.y < 1.5) {
             // Sprite: a quad centered on the bone, uv.x across and uv.y along.
-            view_p = center + across * (v.uv.x - .5) * extent.x + along * (.5 - v.uv.y + extent.z) * extent.y;
+            if (any(sprite_geo.xyz != 0)) {
+                float2 q = float2(v.uv.x - .5 - sprite_geo.y, .5 - v.uv.y + extent.z - sprite_geo.z) * extent.xy;
+                float s, k;
+                sincos(sprite_geo.x, s, k);
+                view_p = center + across * (q.x * k - q.y * s) + along * (q.x * s + q.y * k);
+            } else {
+                view_p = center + across * (v.uv.x - .5) * extent.x + along * (.5 - v.uv.y + extent.z) * extent.y;
+            }
             uv = v.uv;
         } else {
             // Beam: a strip of segments, uv.x along the length, pivoting at one end.
@@ -506,7 +514,8 @@ float4 run_program(Pixel i) {
 
 float4 ps_main(Pixel i) : SV_Target {
     if (program.x > .5) {
-        return run_program(i);
+        float4 color = run_program(i);
+        return float4(color.rgb * color_multiplier.rgb, color.a);
     }
     float2 uv = i.uv;
     float2 ddx_uv = ddx_coarse(i.uv);
@@ -661,7 +670,7 @@ float4 ps_main(Pixel i) : SV_Target {
     opacity = saturate(raw_op * post);
     // BLEND_TranslucentGreyTransmittance: emissive * opacity + background * (1 - opacity). The
     // HDR layer keeps the premultiplied emission; ps_composite tone maps it after the bloom.
-    return float4(c * opacity, style.x > .5 ? 0 : opacity);
+    return float4(c * opacity * color_multiplier.rgb, style.x > .5 ? 0 : opacity);
 }
 
 // ---- post: bloom and tone mapping of the effect layer ----

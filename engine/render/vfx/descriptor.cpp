@@ -110,6 +110,45 @@ std::vector<glm::vec4> curve4(const json& spec, const char* key)
     return result;
 }
 
+float finite_number(const json& value, const char* key)
+{
+    if (value.is_number()) {
+        const float number = value.get<float>();
+        if (std::isfinite(number)) return number;
+    }
+    throw std::runtime_error(std::string("VFX ") + key + " expects finite numbers");
+}
+
+template<std::size_t N>
+std::array<float, N> finite_tuple(const json& value, const char* key)
+{
+    if (!value.is_array() || value.size() != N) {
+        throw std::runtime_error(std::string("VFX ") + key + " has an invalid tuple size");
+    }
+    std::array<float, N> values{};
+    for (std::size_t i = 0; i < N; ++i) values[i] = finite_number(value[i], key);
+    return values;
+}
+
+std::vector<glm::vec4> multiplier_curve(const json& spec, const char* key)
+{
+    if (!spec.contains(key)) return {};
+    const auto& points = spec.at(key);
+    if (!points.is_array()) {
+        throw std::runtime_error(std::string("VFX ") + key + " expects an array of keys");
+    }
+    std::vector<glm::vec4> result;
+    result.reserve(points.size());
+    for (const auto& point : points) {
+        const auto [age, x, y, z] = finite_tuple<4>(point, key);
+        if (age < 0.f || age > 1.f || (!result.empty() && age <= result.back().x)) {
+            throw std::runtime_error(std::string("VFX ") + key + " expects increasing ages in [0, 1]");
+        }
+        result.emplace_back(age, x, y, z);
+    }
+    return result;
+}
+
 ProgramSpec program_spec(const json& spec)
 {
     static constexpr std::pair<std::string_view, Program> names[] = {
@@ -456,6 +495,22 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.location = vec3(spec, "location", {0, 0, 0});
         effect.rotation = vec3(spec, "rotation", {0, 0, 0});
         effect.size = vec3(spec, "size", {1, 1, 1});
+        if (spec.contains("spriteRotation")) {
+            effect.sprite_rotation = finite_number(spec.at("spriteRotation"), "spriteRotation");
+        }
+        if (spec.contains("spriteRotationRate")) {
+            effect.sprite_rotation_rate = finite_number(spec.at("spriteRotationRate"), "spriteRotationRate");
+        }
+        if (spec.contains("spritePivot")) {
+            const auto [x, y] = finite_tuple<2>(spec.at("spritePivot"), "spritePivot");
+            effect.sprite_pivot = glm::vec2{x, y};
+        }
+        if (spec.contains("meshRotationRate")) {
+            const auto [roll, pitch, yaw] = finite_tuple<3>(spec.at("meshRotationRate"), "meshRotationRate");
+            effect.mesh_rotation_rate = {roll, pitch, yaw};
+        }
+        effect.size_curve = multiplier_curve(spec, "sizeCurve");
+        effect.color_curve = multiplier_curve(spec, "colorCurve");
         if (spec.contains("matrix")) {
             const auto rows = spec.at("matrix").get<std::array<std::array<float, 4>, 4>>();
             glm::mat4 matrix{1};
@@ -578,13 +633,24 @@ glm::quat unreal_rotator(float roll, float pitch, float yaw)
             cr * cp * sy - sr * sp * cy};          // z
 }
 
-glm::mat4 local_matrix(const Effect& effect)
+glm::mat4 local_matrix(const Effect& effect, float particle_seconds)
 {
-    if (effect.matrix) return *effect.matrix;
     const glm::mat3 mirror{1, 0, 0, 0, -1, 0, 0, 0, 1};
-    const auto rotation = glm::mat3_cast(unreal_rotator(effect.rotation.x, effect.rotation.y,
-                                                         effect.rotation.z));
-    glm::mat4 result{mirror * rotation * mirror};
+    glm::vec3 delta{0};
+    if (effect.kind == Kind::mesh && particle_seconds > 0.f && effect.mesh_rotation_rate != glm::vec3{0}) {
+        const auto degrees = [particle_seconds](float rate) {
+            return static_cast<float>(std::fmod(static_cast<double>(rate) * particle_seconds, 1.0) * 360.0);
+        };
+        delta = {degrees(effect.mesh_rotation_rate.x), degrees(effect.mesh_rotation_rate.y),
+                 degrees(effect.mesh_rotation_rate.z)};
+    }
+    const auto mirrored_rotation = [&](glm::vec3 angles) {
+        return glm::mat4{mirror * glm::mat3_cast(unreal_rotator(angles.x, angles.y, angles.z)) * mirror};
+    };
+    if (effect.matrix) {
+        return delta == glm::vec3{0} ? *effect.matrix : *effect.matrix * mirrored_rotation(delta);
+    }
+    glm::mat4 result = mirrored_rotation(effect.rotation + delta);
     result = result * glm::scale(glm::mat4{1}, effect.size);
     result[3] = glm::vec4{mirror * effect.location, 1};
     return result;
