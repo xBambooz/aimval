@@ -3,6 +3,7 @@
 #include "av/audio/bank.hpp"
 #include "av/core/step_surface.hpp"
 #include "av/sim/drill_round.hpp"
+#include "av/sim/doors.hpp"
 
 #include <functional>
 
@@ -41,6 +42,7 @@ public:
     void positioned(av::audio::Cue, std::string_view weapon, av::sim::Vec3 source, bool occluded = false);
     // Map rope foley: grab, let go and a slide tick while riding. The local bank's equip, jump
     // and step clips stand in until rope specific media is supplied.
+    void map_doors(const av::sim::MapDoors& doors);
     void rope_attach(av::sim::Vec3 source) { positioned(av::audio::Cue::equip, {}, source); }
     void rope_detach(av::sim::Vec3 source) { positioned(av::audio::Cue::jump, {}, source); }
     void rope_slide(av::sim::Vec3 source) { positioned(av::audio::Cue::step, {}, source); }
@@ -127,6 +129,7 @@ private:
     std::uint64_t shots_{}, kills_{};
     std::int64_t reload_{}, missing_reload_tick_{-1};
     std::string ambience_map_;
+    std::map<std::string, av::sim::DoorPhase, std::less<>> door_phases_;
     std::int64_t melee_tick_{-1};
     bool equipped_{}, gun_inspecting_{};
     std::uint32_t equip_count_{};

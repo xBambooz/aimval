@@ -748,6 +748,11 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       previous_(round_.player()),
       previous_weapon_(round_.weapon_state())
 {
+    if (!collision_path_.string().starts_with("synthetic:")) {
+        map_doors_ = MapDoors::load(root / "data/map-doors.json",
+                                   drill_.doc.environment.map.value_or(""), collision_path_);
+        if (!map_doors_.empty()) map_doors_.write_collision(collision_, &projectiles_);
+    }
     shot_effects_.load_tracers(root / "data/tracers/tracers.json");
     if (const auto file = root / "data/render/hit-fx.json"; fs::is_regular_file(file)) {
         const auto fx = av::read_json(file);
@@ -1037,6 +1042,12 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             }
         }
         auto input = intent_;
+        if (input.movement.use && !door_use_ && round_.player().ropeIndex < 0) {
+            (void)map_doors_.use(round_.player().position, input.movement.view);
+        }
+        door_use_ = input.movement.use;
+        if (map_doors_.update(tick_seconds)) map_doors_.write_collision(collision_, &projectiles_);
+        if (audio) audio->map_doors(map_doors_);
         const auto& melee_skin = tracer_skins_[static_cast<std::size_t>(DrillWeaponSlot::melee)];
         input.naruKami = av::melee::is_naru_kami(melee_skin);
         input.kuronamiMelee = melee_skin == "kuronami";

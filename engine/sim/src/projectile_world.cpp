@@ -276,11 +276,20 @@ void ProjectileWorld::build(std::uint32_t first, std::uint32_t last)
     build(split, last);
 }
 
+void ProjectileWorld::set_dynamic_triangles(std::span<const ProjectileTriangle> triangles)
+{
+    dynamic_ = triangles.empty() ? nullptr : std::make_shared<ProjectileWorld>(triangles);
+}
+
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3897-3985) @f74986c
 std::vector<SurfaceCrossing> ProjectileWorld::crossings(Vec3 origin, Vec3 direction,
                                                        double limit) const
 {
-    std::vector<SurfaceCrossing> result;
+    auto result = dynamic_ ? dynamic_->crossings(origin, direction, limit)
+                           : std::vector<SurfaceCrossing>{};
+    for (auto& crossing : result) {
+        crossing.triangle += static_cast<std::uint32_t>(triangles_.size());
+    }
     if (nodes_.empty()) {
         return result;
     }
@@ -318,14 +327,12 @@ std::vector<SurfaceCrossing> ProjectileWorld::crossings(Vec3 origin, Vec3 direct
 std::optional<ProjectileHit> ProjectileWorld::raycast_solid(
     Vec3 origin, Vec3 direction, double limit) const
 {
-    if (nodes_.empty() || limit <= 0.0) {
-        return std::nullopt;
-    }
+    auto best = dynamic_ ? dynamic_->raycast_solid(origin, direction, limit) : std::nullopt;
+    if (nodes_.empty() || limit <= 0.0) return best;
     std::array<std::uint32_t, 128> pending{};
     std::size_t size = 0;
     pending[size++] = 0;
-    double bestLimit = limit;
-    std::optional<ProjectileHit> best;
+    double bestLimit = best ? best->distance : limit;
     while (size > 0) {
         const auto index = pending[--size];
         const auto& node = nodes_[index];
