@@ -149,7 +149,6 @@ void UpdateWatcher::run()
             std::wstring key(count, L'\0');
             if (count) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key_text.data(),
                                            static_cast<int>(key_text.size()), key.data(), count);
-            const auto dev = channel == "dev" ? av::installer::load_dev_access_code(root_) : L"";
             const auto temp = fs::temp_directory_path() /
                 (L"aimval-channels-" + std::to_wstring(GetCurrentProcessId()) + L".json");
             std::error_code ignored;
@@ -158,7 +157,7 @@ void UpdateWatcher::run()
 #ifdef AIMVAL_DISTRIBUTION_TEST
             if (local_test) url = std::wstring(test_server) + L"/channels.json";
 #endif
-            av::installer::download(url, key, temp, {}, dev);
+            av::installer::download(url, key, temp);
             std::ifstream input(temp, std::ios::binary);
             const std::string bytes{std::istreambuf_iterator<char>(input), {}};
             fs::remove(temp, ignored);
