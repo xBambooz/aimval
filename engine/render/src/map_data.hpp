@@ -11,6 +11,8 @@ namespace av::map_detail {
 using nlohmann::json;
 using namespace DirectX;
 
+inline constexpr auto duplicate_lightmap_charts = "duplicateLightmapCharts";
+
 struct Atlas {
     const assets::Texture* irradiance{};
     const assets::Texture* sh{};

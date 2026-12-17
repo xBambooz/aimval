@@ -361,7 +361,7 @@ void bake_map_ao(assets::Pack& pack)
         return;
     }
     const auto* text = reinterpret_cast<const char*>(lightmaps->bytes.data());
-    const auto metadata = json::parse(text, text + lightmaps->bytes.size());
+    auto metadata = json::parse(text, text + lightmaps->bytes.size());
     if (!metadata.is_object() || !metadata.contains("atlases") ||
         !metadata.at("atlases").is_object() || metadata.at("atlases").empty()) {
         return;
@@ -398,6 +398,12 @@ void bake_map_ao(assets::Pack& pack)
         if (target.width == 0 || target.height == 0 ||
             target.width > 16384 || target.height > 16384) {
             continue;
+        }
+        // Full resolution game lightmaps reach 8192 texels a side. AO is low frequency and
+        // sampled by normalized UV, so bake it at half size until it fits 4096 x 4096 texels.
+        while (static_cast<std::uint64_t>(target.width) * target.height > 4096ull * 4096) {
+            target.width = (target.width + 1) / 2;
+            target.height = (target.height + 1) / 2;
         }
         target.image_name = "aim-maps/" + ao_image_name(atlas.at("irr").get<std::string>());
         target.pixels.assign(static_cast<std::size_t>(target.width) * target.height * 4, 255);
@@ -447,6 +453,8 @@ void bake_map_ao(assets::Pack& pack)
     std::vector<Cutout> cutouts;
     std::map<unsigned, AlphaImage> alpha_images;
 
+    // The renderer must reuse the same chart placements as the AO and sun visibility bake.
+    metadata[map_detail::duplicate_lightmap_charts] = true;
     const auto geometry = map_detail::build_geometry(pack.scene, metadata, {});
     for (const auto& batch : geometry.batches) {
         const auto* material = batch.material < pack.scene.materials.size()
@@ -701,6 +709,9 @@ void bake_map_ao(assets::Pack& pack)
                   << target.height << " from " << tasks.size() << " texels in "
                   << pack.scene.meshes.size() << " meshes" << std::endl;
     }
+    const auto encoded_metadata = metadata.dump();
+    const auto* encoded_bytes = reinterpret_cast<const std::byte*>(encoded_metadata.data());
+    lightmaps->bytes.assign(encoded_bytes, encoded_bytes + encoded_metadata.size());
 }
 
 } // namespace av::import
