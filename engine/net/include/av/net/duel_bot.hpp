@@ -129,6 +129,8 @@ private:
     // Memory of the last contact this round: where the bot stood when it lost
     // sight, where it was hidden before that contact, and the re-peek plan.
     sim::Vec3 coverSpot_{}, contactSpot_{}, repeekGoal_{};
+    // Set once the bot has walked its peek turn point, when the peek needs a turn.
+    bool turnReached_ = false;
     // Hidden positions sampled every 0.1 s; the cover spot is picked from these.
     std::array<sim::Vec3, 8> hiddenTrail_{};
     std::size_t hiddenCount_ = 0, hiddenCursor_ = 0;
