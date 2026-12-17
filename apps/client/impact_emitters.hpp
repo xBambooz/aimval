@@ -1,4 +1,4 @@
-// Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.0.
+// Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.1.
 #pragma once
 
 #include "av/render/static_map.hpp"
@@ -13,6 +13,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aimval {
@@ -26,8 +27,7 @@ inline constexpr double impact_tick_rate = 128.0;
     return seconds * impact_tick_rate;
 }
 
-// Where the parts of a hit actor are this frame. Blood spawned on a part follows its origin and
-// turns with the actor's yaw for its whole lifetime.
+// Local-space blood follows the hit part's origin and the actor's yaw for its whole lifetime.
 struct BloodAnchorPose {
     std::uint32_t actor{};
     double yaw{};
@@ -77,7 +77,8 @@ public:
     static constexpr std::size_t MAXP = 160;
     static constexpr int NT = 8;
 
-    explicit ImpactEmitters(const nlohmann::json& data, unsigned seed = 0);
+    explicit ImpactEmitters(const nlohmann::json& data, unsigned seed = 0,
+                            std::string_view directory = {});
 
     bool spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec3 camera,
                std::uint64_t anchor = 0);
@@ -120,6 +121,7 @@ private:
     struct EmitterDef {
         int tex = 0;
         int count = 1;
+        bool local = false;
         EmitterCurve life;
         EmitterCurve loc;
         EmitterCurve vel;
@@ -139,6 +141,7 @@ private:
         float mode = 0.0f;
         double drag = 0.0;
         double cam_off = 0.0;
+        double delay = 0.0;
         std::optional<EmitterSphere> sphere;
     };
 
@@ -177,7 +180,6 @@ private:
     std::vector<Particle> spare_;
     std::vector<EmitterVertex> vertices_;
     std::optional<double> last_tick_;
-    std::uint64_t spawn_anchor_ = 0;
 
     // Scratch vectors matching upstream F, R, U, tmp, D and curve outputs.
     Vec3 F_{0.0, 0.0, 0.0};

@@ -12,6 +12,7 @@
 #include "vfx/descriptor.hpp"
 
 #include <doctest/doctest.h>
+#include <glm/geometric.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -652,12 +653,14 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &staging)));
     const auto render = [&](std::span<const DrillTracer> tracers, std::span<const DrillDecal> decals,
-                            double seconds, const char* filename) {
+                            double seconds, const char* filename,
+                            std::span<const DrillHitBurst> bursts = {},
+                            std::span<const DrillBloodImpact> blood = {}) {
         constexpr float sky[]{.07f, .10f, .13f, 1};
         context->ClearRenderTargetView(target.Get(), sky);
         draw.draw(context.Get(), target.Get(), nullptr, width, height, camera, {},
                   session.blocks(), {}, seconds, {}, tracers, decals, {},
-                  av::sim::FlashRules{}, av::sim::DrillBlind{}, {});
+                  av::sim::FlashRules{}, av::sim::DrillBlind{}, bursts, 1, true, false, blood);
         context->CopyResource(staging.Get(), texture.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
@@ -696,6 +699,58 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     }) > 0);
     const auto faded = render({}, effects.decals(), session.result().time + 2., nullptr);
     CHECK(faded == before);
+
+    const auto forward = av::map_forward(camera.yaw, camera.pitch);
+    const Vec3 direction{forward[0], forward[1], forward[2]};
+    const Vec3 point = Vec3{camera.eye[0], camera.eye[1], camera.eye[2]} + direction * 3.;
+    constexpr double hit_time = 3.;
+    const DrillHitBurst head_flash{point, 0, hit_time, true};
+    const auto fallback = render({}, {}, hit_time, "head-flash-fallback.ppm", {&head_flash, 1});
+    CHECK(fallback != before);
+    CHECK(render({}, {}, hit_time + .2, nullptr, {&head_flash, 1}) == before);
+
+    if (av::FileLayers::from_content(source).resolve("aim-impact/val-headshot-blood/emitters.json")) {
+        const Vec3 old_point = point - glm::cross(direction, Vec3{0, 1, 0}) * 20.;
+        const std::array head_hits{
+            DrillBloodImpact{1, old_point, direction, HitZone::head, 3.3, 1},
+            DrillBloodImpact{2, point, direction, HitZone::head, 4., 1},
+        };
+        BloodAnchorPose pose{1, 0, {old_point}};
+        draw.set_blood_anchors({&pose, 1});
+        render({}, {}, head_hits[0].seconds, nullptr, {}, std::span(head_hits).first(1));
+        pose.zone[static_cast<std::size_t>(HitZone::head)] = point;
+        draw.set_blood_anchors({&pose, 1});
+        // The previous hit keeps the anchor active. Before the world droplets are born,
+        // only the fresh local emitters can draw on screen.
+        CHECK(render({}, {}, head_hits[1].seconds + .02, "head-blood.ppm", {}, head_hits) != before);
+        CHECK(draw.blood_live_count() > 0);
+        const DrillBloodImpact body{3, point, direction, HitZone::body, 5.};
+        render({}, {}, body.seconds, nullptr, {}, {&body, 1});
+        CHECK(render({}, {}, body.seconds + .05, "body-blood.ppm") != before);
+        CHECK(draw.blood_live_count() > 0);
+    }
+
+    if (av::FileLayers::from_content(source).resolve("aim-impact/val-headshot/emitters.json")) {
+        constexpr double spark_time = 6.;
+        const DrillBloodImpact spark{4, point, direction, HitZone::head, spark_time, 1, true};
+        BloodAnchorPose pose{1, 0, {point}};
+        draw.set_blood_anchors({&pose, 1});
+        render({}, {}, spark_time, nullptr, {}, {&spark, 1});
+        const double sample_time = spark_time + .05;
+        const auto anchored = render({}, {}, sample_time, "spark-before.ppm", {}, {&spark, 1});
+        pose.zone[static_cast<std::size_t>(HitZone::head)] +=
+            glm::normalize(glm::cross(direction, Vec3{0, 1, 0})) * 2.;
+        draw.set_blood_anchors({&pose, 1});
+        // Freeze particle age so only the actor's motion can alter the image.
+        const auto moved = render({}, {}, sample_time, "spark-after.ppm", {}, {&spark, 1});
+        unsigned stayed = 0, appeared = 0;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            stayed += anchored[i] != before[i] && moved[i] == anchored[i];
+            appeared += anchored[i] == before[i] && moved[i] != before[i];
+        }
+        CHECK(stayed > 10);
+        CHECK(appeared > 10);
+    }
 }
 
 TEST_CASE("Playfix presets produce distinct static crosses and a small dot")

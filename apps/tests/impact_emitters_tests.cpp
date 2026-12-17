@@ -1,4 +1,4 @@
-// Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.0.
+// Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.1.
 #include "../client/impact_emitters.hpp"
 #include "sim_drill_fixture.hpp"
 
@@ -6,9 +6,11 @@
 #include "av/core/json.hpp"
 
 #include <doctest/doctest.h>
+#include <glm/geometric.hpp>
 
 #include <cmath>
 #include <filesystem>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -267,7 +269,7 @@ TEST_CASE("ImpactEmitters produces finite floats for all three upstream blood fi
     }
 }
 
-TEST_CASE("Blood anchored to an actor follows it, an unanchored impact stays")
+TEST_CASE("Blood follows an actor only for local emitters in the upstream body set")
 {
     const auto layers = av::FileLayers::from_content(AV_TEST_SOURCE_ROOT);
     const auto file = layers.resolve("aim-impact/val-bodyshot-blood/emitters.json");
@@ -279,15 +281,21 @@ TEST_CASE("Blood anchored to an actor follows it, an unanchored impact stays")
     const auto camera = default_camera();
     constexpr double tick_step = 128.0 / 60.0;
 
-    // Mean position of the live particles as drawn.
-    const auto centre = [](const ImpactEmitters& emitters) {
+    const auto centre = [](const ImpactEmitters& emitters, float texture) {
         Vec3 sum{};
-        for (const auto& v : emitters.vertices()) sum += Vec3(v.c[0], v.c[1], v.c[2]);
-        return sum / double(std::max<std::size_t>(1, emitters.vertices().size()));
+        int count = 0;
+        for (const auto& v : emitters.vertices()) {
+            if (v.x[1] != texture) continue;
+            sum += Vec3(v.c[0], v.c[1], v.c[2]);
+            ++count;
+        }
+        REQUIRE(count > 0);
+        return sum / double(count);
     };
 
     const Vec3 hit{0.0, 1.2, 0.0};
-    ImpactEmitters fixed(data, 7), attached(data, 7);
+    constexpr auto directory = "aim-impact/val-bodyshot-blood";
+    ImpactEmitters fixed(data, 7, directory), attached(data, 7, directory);
     const auto key = aimval::blood_anchor_key(3, av::sim::HitZone::body);
     REQUIRE(key != 0);
     REQUIRE(fixed.spawn(hit, 0, Vec3{0, 0, -1}, {0.0, 1.6, 5.0}));
@@ -304,14 +312,100 @@ TEST_CASE("Blood anchored to an actor follows it, an unanchored impact stays")
         fixed.update(tick, camera);
         attached.update(tick, camera);
     }
-    REQUIRE_FALSE(fixed.vertices().empty());
-    REQUIRE(fixed.vertices().size() == attached.vertices().size());
-    const auto moved = centre(attached) - centre(fixed);
-    INFO("offset between followed and fixed blood ", moved.x, " ", moved.y, " ", moved.z);
-    CHECK(origin.x == doctest::Approx(3.0));
-    CHECK(moved.x == doctest::Approx(3.0).epsilon(0.001));
-    CHECK(moved.y == doctest::Approx(0.0).epsilon(0.001));
-    CHECK(moved.z == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(glm::length(centre(attached, 0) - centre(fixed, 0)) < .001);
+    CHECK(glm::length(centre(attached, 1) - centre(fixed, 1) - Vec3{3, 0, 0}) < .001);
+}
+
+TEST_CASE("ImpactEmitters move and rotate existing local blood before a new hit")
+{
+    const auto data = nlohmann::json::parse(R"({"emitters":[
+        {"tex":0,"local":true,"loc":{"c":[0,100,0]},"vel":{"c":[0,100,0]}},
+        {"tex":1,"local":false,"loc":{"c":[0,100,0]},"vel":{"c":[0,100,0]}}
+    ]})");
+    ImpactEmitters blood(data, 7);
+    const Vec3 origin{0, 1, 0}, next{2, 1, 0}, direction{0, 0, -1}, eye{0, 1.6, 5};
+    const auto camera = default_camera(eye);
+    const auto key = aimval::blood_anchor_key(3, av::sim::HitZone::body);
+    REQUIRE(blood.spawn(origin, 0, direction, eye, key));
+    REQUIRE(blood.spawn(origin, 0, direction, eye));
+    blood.update(0, camera);
+    blood.follow(key, origin, next, std::numbers::pi / 2);
+    constexpr double tick = 128.0 / 16.0;
+    REQUIRE(blood.spawn(next, tick, direction, eye, key));
+    blood.update(tick, camera);
+
+    const auto& v = blood.vertices();
+    REQUIRE(v.size() == 6);
+    CHECK(v[0].c[0] == doctest::Approx(2));
+    CHECK(v[0].c[2] == doctest::Approx(-1.0625));
+    for (std::size_t i = 1; i < 4; ++i) {
+        CHECK(v[i].c[0] == doctest::Approx(1.0625));
+        CHECK(v[i].c[2] == doctest::Approx(0));
+    }
+    CHECK(v[4].c[0] == doctest::Approx(3));
+    CHECK(v[4].c[2] == doctest::Approx(0));
+}
+
+TEST_CASE("Blood emitter delays use source time and defer motion until birth")
+{
+    const auto data = nlohmann::json::parse(R"({"speed":2,"emitters":[
+        {"delay":0.125,"vel":{"c":[0,100,0]}}
+    ]})");
+    const auto camera = default_camera();
+    ImpactEmitters blood(data, 7);
+    REQUIRE(blood.spawn({0, 1, 0}, 0, Vec3{0, 0, -1}, {0, 1.6, 5}));
+    blood.update(7, camera);
+    CHECK(blood.vertices().empty());
+    blood.update(8, camera);
+    REQUIRE(blood.vertices().size() == 1);
+    CHECK(blood.vertices()[0].c[0] == doctest::Approx(0));
+
+    blood.clear();
+    REQUIRE(blood.spawn({0, 1, 0}, 8, Vec3{0, 0, -1}, {0, 1.6, 5}));
+    blood.update(12, camera);
+    CHECK(blood.vertices().empty());
+    blood.update(17, camera);
+    REQUIRE(blood.vertices().size() == 1);
+    CHECK(blood.vertices()[0].c[0] == doctest::Approx(2.0 / 128.0));
+}
+
+TEST_CASE("Blood legacy birth delays apply only to named emitter sets and allow explicit zero")
+{
+    struct Burst { const char* set; int texture; double delay; };
+    constexpr Burst bursts[]{
+        {"val-headshot-blood", 1, .1}, {"val-headshot-blood", 4, .01},
+        {"val-bodyshot-blood", 0, .05}, {"val-legshot-blood", 0, .05},
+        {"val-legshot-blood", 1, .04}, {"val-legshot-blood", 2, .04},
+    };
+    const auto camera = default_camera();
+    for (const auto& [set, texture, delay] : bursts) {
+        CAPTURE(set);
+        CAPTURE(texture);
+        auto data = load_blood_json(set);
+        auto& emitters = data.at("emitters");
+        std::erase_if(emitters.get_ref<nlohmann::json::array_t&>(), [&](const auto& e) {
+            return e.at("tex") != texture;
+        });
+        REQUIRE(emitters.size() == 1);
+        emitters[0].erase("sizeLife");
+        emitters[0].erase("size");
+        const auto directory = std::string("aim-impact/") + set;
+        ImpactEmitters legacy(data, 7, directory), unrelated(data, 7, "aim-impact/val-headshot");
+        emitters[0]["delay"] = 0;
+        ImpactEmitters explicit_zero(data, 7, directory);
+        for (auto* effect : {&legacy, &unrelated, &explicit_zero}) {
+            REQUIRE(effect->spawn({0, 1, 0}, 0, Vec3{0, 0, -1}, {0, 1.6, 5}));
+            effect->update(0, camera);
+        }
+        CHECK(legacy.vertices().empty());
+        CHECK_FALSE(unrelated.vertices().empty());
+        CHECK_FALSE(explicit_zero.vertices().empty());
+        const double birth = aimval::seconds_to_impact_tick(delay / data.at("speed").get<double>());
+        legacy.update(birth - .001, camera);
+        CHECK(legacy.vertices().empty());
+        legacy.update(birth, camera);
+        CHECK_FALSE(legacy.vertices().empty());
+    }
 }
 
 TEST_CASE("Blood anchor pose averages each zone and keys per actor and zone")
