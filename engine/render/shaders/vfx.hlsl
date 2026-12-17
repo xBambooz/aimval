@@ -2,7 +2,7 @@ cbuffer Effect : register(b0) {
     float4x4 world;      // effect local space to viewmodel view space
     float4x4 projection;
     float4 tint;         // rgb peak color, a overall alpha
-    float4 mode;         // x time, y kind (0 mesh, 1 sprite, 2 beam), z layer count, w color mode
+    float4 mode;         // x time, y kind (0 mesh, 1 sprite, 2 beam, 4 ribbon), z layer count, w color mode
     float4 shape;        // fresnel mult, fresnel power, gradient mult, gradient power
     float4 extent;       // width, length (view meters), pivot, jitter (view meters)
     float4 axis;         // bone frame axis, w nonzero when axis locked
@@ -81,6 +81,16 @@ struct Pixel {
     float4 color : COLOR0;
 };
 
+float3 strip_across(float3 tangent, float3 position) {
+    float3 eye = position * rsqrt(max(dot(position, position), 1e-8));
+    float3 across = cross(tangent, eye);
+    if (dot(across, across) < 1e-6) {
+        float3 fallback = abs(tangent.z) < .9 ? float3(0, 0, 1) : float3(0, 1, 0);
+        across = cross(tangent, fallback);
+    }
+    return normalize(across);
+}
+
 Pixel vs_main(Vertex v) {
     Pixel o;
     float3 center = float3(world[0][3], world[1][3], world[2][3]);
@@ -88,7 +98,16 @@ Pixel vs_main(Vertex v) {
     float3 normal = float3(0, 0, 1);
     float2 uv = v.uv;
     float particle_alpha = 1;
-    if (style.w > 0) {
+    if (mode.y > 3.5) {
+        view_p = v.p + strip_across(v.n, v.p) * (v.uv.y - .5) * extent.x;
+    } else if (axis.w > 1.5) {
+        float t = v.uv.x;
+        float wobble = extent.w * sin(t * 37.0 + mode.x * 23.0) * sin(3.14159265 * t)
+            * sin(t * 11.0 - mode.x * 17.0);
+        view_p = center + axis.xyz * t * extent.y;
+        view_p += strip_across(axis.xyz, view_p) * ((v.uv.y - .5) * extent.x + wobble);
+        uv.x *= extent.z;
+    } else if (style.w > 0) {
         float life = frac(mode.x / style.w + v.uv1.x);
         float angle = 6.28318531 * (life + v.uv1.x);
         float3 drift = mote_offset.xyz * float3(sin(angle), cos(angle), life);

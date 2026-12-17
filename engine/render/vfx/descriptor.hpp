@@ -18,7 +18,7 @@
 // it can be tested without a GPU; system.cpp draws it.
 namespace av::vfx {
 
-enum class Kind { mesh, sprite, beam, material };
+enum class Kind { mesh, sprite, beam, material, ribbon };
 
 struct MaterialEffect {
     std::string group;
@@ -192,6 +192,15 @@ struct ProgramSpec {
     [[nodiscard]] bool active() const { return id != Program::none; }
 };
 
+inline constexpr int max_trail_points = 256;
+
+struct TrailSpec {
+    int max_points{};
+    float lifetime{};
+    float min_distance{};
+    float tile_distance{};
+};
+
 struct Effect {
     std::string name;
     Kind kind{Kind::mesh};
@@ -274,6 +283,9 @@ struct Effect {
     float pivot{0};
     std::string axis;       // "x", "y" or "z" in the bone frame, empty for a camera facing sprite
     float jitter{0};        // beam wobble in cm
+    std::string beam_target;
+    float tile_distance{};  // beam texture repeat distance in cm
+    TrailSpec trail;
     glm::vec2 flipbook{0};  // columns, rows of the first layer; the frame follows the effect life
     ProgramSpec program;
 };

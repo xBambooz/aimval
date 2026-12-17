@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -201,16 +202,10 @@ Mesh quad(ID3D11Device* device)
         {0, 1, 2, 2, 1, 3});
 }
 
-Mesh strip(ID3D11Device* device)
+std::vector<std::uint16_t> strip_indices(int segments)
 {
-    std::vector<Vertex> vertices;
     std::vector<std::uint16_t> indices;
-    for (int i = 0; i <= beam_segments; ++i) {
-        const float t = static_cast<float>(i) / beam_segments;
-        vertices.push_back({{0, 0, 0}, {0, 0, 1}, {t, 0}, {t, 0}, {1, 1, 1, 1}});
-        vertices.push_back({{0, 0, 0}, {0, 0, 1}, {t, 1}, {t, 1}, {1, 1, 1, 1}});
-    }
-    for (int i = 0; i < beam_segments; ++i) {
+    for (int i = 0; i < segments; ++i) {
         const auto a = static_cast<std::uint16_t>(i * 2);
         indices.insert(indices.end(), {a, static_cast<std::uint16_t>(a + 1),
                                         static_cast<std::uint16_t>(a + 2),
@@ -218,7 +213,18 @@ Mesh strip(ID3D11Device* device)
                                         static_cast<std::uint16_t>(a + 1),
                                         static_cast<std::uint16_t>(a + 3)});
     }
-    return upload(device, vertices, indices);
+    return indices;
+}
+
+Mesh strip(ID3D11Device* device)
+{
+    std::vector<Vertex> vertices;
+    for (int i = 0; i <= beam_segments; ++i) {
+        const float t = static_cast<float>(i) / beam_segments;
+        vertices.push_back({{0, 0, 0}, {0, 0, 1}, {t, 0}, {t, 0}, {1, 1, 1, 1}});
+        vertices.push_back({{0, 0, 0}, {0, 0, 1}, {t, 1}, {t, 1}, {1, 1, 1, 1}});
+    }
+    return upload(device, vertices, strip_indices(beam_segments));
 }
 
 // Muzzle effects ride the animated Muzzle bone so they follow fire recoil, ADS and handedness.
@@ -436,6 +442,84 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
     return world;
 }
 
+struct BeamSpan {
+    glm::vec3 direction{0};
+    float length{};
+};
+
+BeamSpan beam_span(const Effect& effect, std::span<const std::string> bones,
+                   std::span<const glm::mat4> bone_world, const glm::mat4& mount, glm::vec3 origin)
+{
+    const auto target = resolve_effect_bone(bones, effect.beam_target);
+    if (target.index < 0 || static_cast<std::size_t>(target.index) >= bone_world.size()) return {};
+    const glm::mat4 world = mount * bone_world[static_cast<std::size_t>(target.index)] * target.socket;
+    const auto delta = glm::vec3{world[3]} - origin;
+    const float length = glm::length(delta);
+    if (!std::isfinite(length) || length <= 1e-6f) return {};
+    return {delta / length, length};
+}
+
+struct TrailSample {
+    glm::vec3 position;
+    float time;
+    double distance;
+};
+
+struct TrailHistory {
+    std::deque<TrailSample> samples;
+    glm::vec3 last_position{0};
+    float last_time{};
+    float playback_time{};
+    bool mirrored{};
+
+    void sample(const TrailSpec& spec, glm::vec3 position, float time, float playback, bool mirror)
+    {
+        if (!std::isfinite(time) || !std::isfinite(glm::dot(position, position))) {
+            samples.clear();
+            return;
+        }
+        // Viewmodel samples are in meters. A one-meter jump spans more than a viewmodel swing.
+        if (!samples.empty() && (time < last_time || time - last_time >= spec.lifetime ||
+            playback < playback_time || mirror != mirrored ||
+            glm::distance(position, last_position) > 1.f)) {
+            samples.clear();
+        }
+        if (!samples.empty() && time == last_time) return;
+        last_time = time;
+        last_position = position;
+        playback_time = playback;
+        mirrored = mirror;
+        while (!samples.empty() && time - samples.front().time >= spec.lifetime) samples.pop_front();
+        if (samples.empty()) {
+            samples.push_back({position, time, 0});
+            return;
+        }
+        const float distance = glm::distance(position, samples.back().position);
+        if (distance < (std::max)(1e-6f, spec.min_distance * .01f)) return;
+        if (samples.size() == static_cast<std::size_t>(spec.max_points)) samples.pop_front();
+        samples.push_back({position, time, samples.back().distance + distance});
+    }
+
+    void vertices(const TrailSpec& spec, std::vector<Vertex>& out) const
+    {
+        out.clear();
+        if (samples.size() < 2) return;
+        const double step = spec.tile_distance > 0 ? spec.tile_distance * .01
+            : samples.back().distance - samples.front().distance;
+        const double first = samples.front().distance;
+        const double phase = spec.tile_distance > 0 ? std::fmod(first, step) / step : 0;
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const auto& point = samples[i];
+            const auto& previous = samples[i == 0 ? i : i - 1];
+            const auto& next = samples[(std::min)(i + 1, samples.size() - 1)];
+            auto tangent = next.position - previous.position;
+            if (glm::dot(tangent, tangent) <= 1e-12f) tangent = point.position - previous.position;
+            const float u = static_cast<float>((point.distance - first) / step + phase);
+            out.push_back({point.position, glm::normalize(tangent), {u, 0}, {u, 0}});
+            out.push_back({point.position, glm::normalize(tangent), {u, 1}, {u, 1}});
+        }
+    }
+};
 
 }
 
@@ -484,6 +568,9 @@ struct System::Impl {
     std::unordered_map<std::string, Mesh> meshes;
     Mesh sprite;
     Mesh beam;
+    Mesh ribbon;
+    std::unordered_map<std::size_t, TrailHistory> trails;
+    std::vector<Vertex> trail_vertices;
 };
 
 System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json& table,
@@ -611,6 +698,17 @@ System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json
     s.views.try_emplace("m:", textures("", false));
     s.sprite = quad(device);
     s.beam = strip(device);
+    if (std::ranges::any_of(s.descriptor.effects, [](const Effect& e) { return e.kind == Kind::ribbon; })) {
+        const auto indices = strip_indices(max_trail_points - 1);
+        s.ribbon.indices = buffer(device, static_cast<unsigned>(indices.size() * sizeof(std::uint16_t)),
+                                  D3D11_BIND_INDEX_BUFFER, indices.data());
+        s.ribbon.vertices = buffer(device, 2 * max_trail_points * sizeof(Vertex),
+                                   D3D11_BIND_VERTEX_BUFFER, nullptr);
+        for (std::size_t i = 0; i < s.descriptor.effects.size(); ++i) {
+            if (s.descriptor.effects[i].kind == Kind::ribbon) s.trails.try_emplace(i);
+        }
+        s.trail_vertices.reserve(2 * max_trail_points);
+    }
     // Mesh table: { meshes: { name: { verts, tris, color } }, offsets: { "name.mesh": [at, size] } }
     // with positions, normals, uvs, an optional RGBA8 vertex color and 16 bit indices in the binary,
     // like the viewmodel meshes.
@@ -749,9 +847,11 @@ std::vector<Placement> System::placements(const Frame& frame) const
         const auto& mount = effect.arms && !frame.arms_bones.empty() ? frame.arms_mount : frame.mount;
         const auto resolved = resolve_effect_bone(bones, effect.bone);
         const int bone = resolved.index;
-        const bool use_override = is_muzzle_effect(effect) &&
+        const bool use_override = effect.beam_target.empty() && effect.kind != Kind::ribbon &&
+            is_muzzle_effect(effect) &&
             (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
-        if (bone < 0 && !use_override) {
+        if ((bone < 0 && !use_override) ||
+            (bone >= 0 && static_cast<std::size_t>(bone) >= bone_world.size())) {
             placement.active = false;
             result.push_back(std::move(placement));
             continue;
@@ -768,6 +868,14 @@ std::vector<Placement> System::placements(const Frame& frame) const
         placement.sprite = effect.kind == Kind::sprite;
         if (placement.axis_locked) {
             placement.long_axis = glm::normalize(glm::mat3(world) * axis_vector(effect.axis));
+        }
+        if (!effect.beam_target.empty()) {
+            const auto span = beam_span(effect, bones, bone_world, mount, placement.center);
+            placement.active &= span.length > 0.f;
+            placement.long_axis = span.direction;
+            placement.extent.y = span.length * 100.f;
+            placement.axis_locked = true;
+            placement.pivot = 0.f;
         }
         result.push_back(std::move(placement));
     }
@@ -807,32 +915,50 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
     const std::array<ID3D11SamplerState*, 3> samplers{s.sampler.Get(), s.clamped.Get(), s.nearest.Get()};
     context->PSSetSamplers(0, 3, samplers.data());
 
-    for (const auto& effect : s.descriptor.effects) {
+    for (std::size_t i = 0; i < s.descriptor.effects.size(); ++i) {
+        const auto& effect = s.descriptor.effects[i];
         if (effect.kind == Kind::material) continue;
+        const bool ribbon = effect.kind == Kind::ribbon;
+        const bool socket_beam = !effect.beam_target.empty();
         const auto state = playback(effect, frame);
-        if (!state.active) continue;
+        if (!state.active) {
+            if (ribbon) s.trails.at(i).samples.clear();
+            continue;
+        }
         const float life = state.life;
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
         const auto& bone_world = effect.arms && !frame.arms_bone_world.empty() ? frame.arms_bone_world : frame.bone_world;
         const auto& mount = effect.arms && !frame.arms_bones.empty() ? frame.arms_mount : frame.mount;
         const auto resolved = resolve_effect_bone(bones, effect.bone);
         const int bone = resolved.index;
-        const bool use_override = is_muzzle_effect(effect) &&
+        const bool use_override = !socket_beam && !ribbon && is_muzzle_effect(effect) &&
             (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
-        if (bone < 0 && !use_override) {
+        if ((bone < 0 && !use_override) ||
+            (bone >= 0 && static_cast<std::size_t>(bone) >= bone_world.size())) {
+            if (ribbon) s.trails.at(i).samples.clear();
             continue;
         }
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
         const auto& program = effect.program;
         const glm::vec3 program_scale = program.active()
             ? program_size(effect, state.age, state.seconds) : glm::vec3{1};
-        if (glm::any(glm::lessThanEqual(glm::abs(program_scale), glm::vec3{1e-5f}))) continue;
         const float normalized_age = particle_age(effect, state);
         const auto size_multiplier = curve3_at(effect.size_curve, normalized_age, glm::vec3{1}, 0.f);
         if (effect.kind == Kind::mesh && size_multiplier == glm::vec3{0}) continue;
         const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier);
+        if (ribbon) {
+            s.trails.at(i).sample(effect.trail, glm::vec3{world[3]}, frame.seconds, state.seconds,
+                                  glm::determinant(glm::mat3(mount)) < 0.f);
+        }
+        if (!ribbon && !socket_beam &&
+            glm::any(glm::lessThanEqual(glm::abs(program_scale), glm::vec3{1e-5f}))) continue;
+        BeamSpan span;
+        if (socket_beam) {
+            span = beam_span(effect, bones, bone_world, mount, glm::vec3{world[3]});
+            if (span.length <= 0.f) continue;
+        }
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)
-                         : effect.kind == Kind::sprite ? s.sprite : s.beam;
+                         : effect.kind == Kind::sprite ? s.sprite : ribbon ? s.ribbon : s.beam;
 
         Constants cb{};
         cb.world = world;
@@ -868,7 +994,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         // The camera sits at the view origin looking down -Z.
         const auto camera_world = effect.kind == Kind::mesh && glm::any(glm::equal(size_multiplier, glm::vec3{0}))
             ? effect_world(effect, frame, mount, bw, resolved.socket, state, glm::vec3{1}) : world;
-        const auto to_bone = glm::inverse(glm::mat3(camera_world));
+        const auto to_bone = ribbon || socket_beam ? glm::mat3{1} : glm::inverse(glm::mat3(camera_world));
         cb.camera = {glm::normalize(to_bone * glm::vec3{0, 0, -1}), effect.color.glow_intensity};
         // A rising or non-monotonic opacity curve cannot serve as the particle clock.
         const float age = effect.alpha_curve.empty() ? std::clamp(1.f - life, 0.f, 1.f) : state.age;
@@ -953,6 +1079,21 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             cb.sprite_geo = {turns * glm::two_pi<float>(), pivot, static_cast<float>(program.lock)};
             if (effect.sprite_pivot) cb.extent.z = 0.f;
         }
+        if ((socket_beam || ribbon) && (!std::isfinite(cb.extent.x) || cb.extent.x <= 0.f)) continue;
+        if (socket_beam) {
+            cb.axis = {span.direction, 2.f};
+            cb.extent.y = span.length;
+            cb.extent.z = effect.tile_distance > 0 ? span.length / (effect.tile_distance * .01f) : 1.f;
+        }
+        unsigned index_count = mesh.count;
+        if (ribbon) {
+            s.trails.at(i).vertices(effect.trail, s.trail_vertices);
+            if (s.trail_vertices.empty()) continue;
+            const auto bytes = static_cast<UINT>(s.trail_vertices.size() * sizeof(Vertex));
+            const D3D11_BOX box{0, 0, 0, bytes, 1, 1};
+            context->UpdateSubresource(mesh.vertices.Get(), 0, &box, s.trail_vertices.data(), 0, 0);
+            index_count = static_cast<unsigned>((s.trail_vertices.size() / 2 - 1) * 6);
+        }
         context->UpdateSubresource(s.constants.Get(), 0, nullptr, &cb, 0, 0);
         context->RSSetState(effect.cull == "back" ? s.cull_back.Get()
                            : effect.cull == "front" ? s.cull_front.Get()
@@ -975,7 +1116,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         context->IASetVertexBuffers(0, 1, mesh.vertices.GetAddressOf(), &stride, &offset);
         context->IASetIndexBuffer(mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
         context->OMSetDepthStencilState(effect.no_depth ? s.no_depth.Get() : s.depth.Get(), 0);
-        context->DrawIndexed(mesh.count, 0, 0);
+        context->DrawIndexed(index_count, 0, 0);
         drawn_.push_back(effect.name);
     }
     context->RSSetState(s.raster.Get());

@@ -324,6 +324,9 @@ Kind kind(const std::string& name)
     if (name == "material") {
         return Kind::material;
     }
+    if (name == "ribbon") {
+        return Kind::ribbon;
+    }
     throw std::runtime_error("Unknown VFX effect type: " + name);
 }
 
@@ -618,6 +621,39 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
             effect.fade_out = vec2(fade, "out", {0, 0});
         }
         effect.extent = vec2(spec, "extent", {1, 1});
+        if (spec.contains("beamTarget")) {
+            effect.beam_target = spec.at("beamTarget").get<std::string>();
+            if (effect.kind != Kind::beam || effect.bone.empty() || effect.beam_target.empty()) {
+                throw std::runtime_error("VFX beamTarget requires a beam with two named attachments");
+            }
+        }
+        if (spec.contains("tileDistance")) {
+            effect.tile_distance = finite_number(spec.at("tileDistance"), "tileDistance");
+            if (effect.beam_target.empty() || effect.tile_distance < .001f) {
+                throw std::runtime_error("VFX beam tileDistance requires beamTarget and at least .001 cm");
+            }
+        }
+        if (effect.kind == Kind::ribbon) {
+            const auto& trail = spec.at("trail");
+            const auto& max_points = trail.at("maxPoints");
+            if (!max_points.is_number_integer() || max_points < 2 || max_points > max_trail_points) {
+                throw std::runtime_error("VFX trail maxPoints must be an integer from 2 to 256");
+            }
+            effect.trail = {max_points.get<int>(), finite_number(trail.at("lifetime"), "trail lifetime"),
+                finite_number(trail.at("minDistance"), "trail minDistance"),
+                finite_number(trail.at("tileDistance"), "trail tileDistance")};
+            if (effect.bone.empty() || effect.trail.lifetime <= 0.f || effect.trail.min_distance < 0.f ||
+                (effect.trail.tile_distance != 0.f && effect.trail.tile_distance < .001f) ||
+                effect.ribbon != glm::vec2{0} || effect.mote_loop != 0.f) {
+                throw std::runtime_error("VFX trail requires a named attachment and valid sampling parameters");
+            }
+        } else if (spec.contains("trail")) {
+            throw std::runtime_error("VFX trail requires a ribbon effect");
+        }
+        if ((effect.kind == Kind::ribbon || !effect.beam_target.empty()) &&
+            (!spec.contains("extent") || !std::isfinite(effect.extent.x) || effect.extent.x <= 0.f)) {
+            throw std::runtime_error("VFX ribbon and socket beam require a positive extent width");
+        }
         effect.pivot = read(spec, "pivot", 0.f);
         effect.axis = read<std::string>(spec, "axis", "");
         effect.jitter = read(spec, "jitter", 0.f);

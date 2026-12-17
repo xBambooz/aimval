@@ -1059,6 +1059,155 @@ TEST_CASE("vfx beam size curve follows width and length extent order")
     CHECK(gpu.center(descriptor, meshes, {}, -1.f, {26, 32}).r < .02f);
 }
 
+TEST_CASE("vfx native beam and ribbon descriptors validate geometry")
+{
+    auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam", "ribbon"] },
+      "effects": {
+        "beam": { "type": "beam", "bone": "Root", "beamTarget": "Tip",
+          "tileDistance": 5, "extent": [2, 1], "on": ["idle"], "color": [1, 1, 1] },
+        "ribbon": { "type": "ribbon", "bone": "Tip", "extent": [3, 1],
+          "trail": { "maxPoints": 75, "lifetime": 0.5, "minDistance": 1, "tileDistance": 100 },
+          "on": ["idle"], "color": [1, 1, 1] }
+      } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK(descriptor.effects.at(0).beam_target == "Tip");
+    CHECK(descriptor.effects.at(0).tile_distance == 5);
+    CHECK(descriptor.effects.at(1).kind == av::vfx::Kind::ribbon);
+    CHECK(descriptor.effects.at(1).trail.max_points == 75);
+    CHECK(descriptor.effects.at(1).trail.lifetime == .5f);
+
+    auto& ribbon = document["effects"]["ribbon"];
+    for (const auto& points : nlohmann::json::array({1, 2.5, 257, 4294967298ull})) {
+        ribbon["trail"]["maxPoints"] = points;
+        CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    }
+    ribbon["trail"]["maxPoints"] = 2;
+    ribbon["trail"]["lifetime"] = 0;
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    ribbon["trail"]["lifetime"] = .5f;
+    ribbon["extent"][0] = 0;
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    ribbon["extent"][0] = 3;
+    document["effects"]["beam"]["beamTarget"] = "";
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    document["effects"]["beam"].erase("beamTarget");
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    document["effects"]["beam"].erase("tileDistance");
+    CHECK_NOTHROW(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam", "ribbon"] },
+      "effects": {
+        "beam": { "type": "beam", "bone": "Root", "beamTarget": "Tip",
+          "tileDistance": 5, "extent": [2, 1], "on": ["idle"], "color": [1, 1, 1] },
+        "ribbon": { "type": "ribbon", "bone": "Root", "extent": [2, 1],
+          "trail": { "maxPoints": 2, "lifetime": 0.25, "minDistance": 1, "tileDistance": 10 },
+          "on": ["reload"], "lifetime": 1, "fadeWithLife": false, "color": [1, 1, 1] }
+      } })");
+    auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    descriptor.bloom.y = 0;
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    av::vfx::System other(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    const std::array<std::string, 2> bones{"Root", "Tip"};
+    std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.2f}),
+                          glm::translate(glm::mat4{1}, {.1f, 0, -.2f})};
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
+    av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
+
+    const auto beam = system.placements(frame).at(0);
+    CHECK(beam.active);
+    CHECK(beam.extent.y == doctest::Approx(10));
+    CHECK(beam.long_axis.x == doctest::Approx(1));
+    frame.bone_world = std::span{transforms}.first(1);
+    CHECK_FALSE(system.placements(frame).at(0).active);
+    frame.bone_world = transforms;
+    transforms[1] = transforms[0];
+    CHECK_FALSE(system.placements(frame).at(0).active);
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &target)));
+    REQUIRE(SUCCEEDED(gpu.device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    const D3D11_VIEWPORT viewport{0, 0, 64, 64, 0, 1};
+    gpu.context->RSSetViewports(1, &viewport);
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &staging)));
+    const auto red_at = [&](int x) {
+        gpu.context->OMSetRenderTargets(0, nullptr, nullptr);
+        gpu.context->CopyResource(staging.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(gpu.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto red = static_cast<const unsigned char*>(mapped.pData)[32 * mapped.RowPitch + 4 * x];
+        gpu.context->Unmap(staging.Get(), 0);
+        return red;
+    };
+    const auto draw = [&](av::vfx::System& instance) {
+        const float clear[4]{};
+        gpu.context->ClearRenderTargetView(rtv.Get(), clear);
+        REQUIRE(instance.begin_hdr(gpu.context.Get(), rtv.Get(), nullptr));
+        instance.draw(gpu.context.Get(), frame);
+        return std::ranges::find(instance.drawn(), "ribbon") != instance.drawn().end();
+    };
+    transforms[1] = glm::translate(glm::mat4{1}, {.1f, 0, -.2f});
+    CHECK_FALSE(draw(system));
+    CHECK(system.drawn() == std::vector<std::string>{"beam"});
+    frame.bones = std::span{bones}.first(1);
+    CHECK_FALSE(draw(system));
+    CHECK(system.drawn().empty());
+
+    frame.reload_seconds = 0;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .05f;
+    transforms[0][3].x = .005f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .1f;
+    transforms[0][3].x = .03f;
+    CHECK(draw(system));
+    CHECK(red_at(36) > 32);
+    CHECK_FALSE(draw(other));
+    frame.seconds = frame.reload_seconds = .15f;
+    transforms[0][3].x = .06f;
+    CHECK(draw(system));
+    CHECK(red_at(36) < 5);
+    CHECK(red_at(44) > 32);
+    frame.seconds = frame.reload_seconds = .37f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .4f;
+    transforms[0][3].x = .09f;
+    CHECK(draw(system));
+    frame.seconds = .45f;
+    frame.reload_seconds = 0;
+    transforms[0][3].x = .12f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = .5f;
+    frame.reload_seconds = .05f;
+    transforms[0][3].x = .15f;
+    CHECK(draw(system));
+    frame.seconds = .55f;
+    frame.reload_seconds = .1f;
+    transforms[0][3].x = 2.f;
+    CHECK_FALSE(draw(system));
+}
+
 TEST_CASE("vfx afterLut masks scale alpha without moving the LUT read")
 {
     Gpu gpu;
