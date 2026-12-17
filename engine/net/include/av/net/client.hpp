@@ -3,6 +3,7 @@
 #include "av/net/moves.hpp"
 #include "av/net/rooms.hpp"
 #include "av/net/snapshots.hpp"
+#include "av/sim/collision.hpp"
 
 #include <array>
 #include <chrono>
@@ -139,6 +140,8 @@ public:
     [[nodiscard]] const PlayerState& predicted() const { return predicted_; }
     [[nodiscard]] PlayerPose local_pose() const;
     [[nodiscard]] std::optional<RemoteView> remote_view(std::uint16_t fraction = 0) const;
+    [[nodiscard]] std::optional<RemoteView> remote_view(std::uint16_t fraction,
+        const sim::CollisionWorld& world, const sim::Capsule& capsule) const;
     [[nodiscard]] std::uint64_t correction_count() const { return corrections_; }
     [[nodiscard]] const NetworkStats& network_stats() const { return networkStats_; }
 
