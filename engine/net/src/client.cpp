@@ -482,6 +482,28 @@ std::optional<RemoteView> Client::remote_view(std::uint16_t fraction) const
     return result;
 }
 
+std::optional<RemoteView> Client::remote_view(std::uint16_t fraction,
+    const sim::CollisionWorld& world, const sim::Capsule& capsule) const
+{
+    auto view = remote_view(fraction);
+    if (!view) return view;
+    auto& p = view->player;
+    const auto confirmed = std::ranges::find(latest_.players, p.id, &PlayerState::id);
+    if (confirmed == latest_.players.end()) return view;
+
+    // Smoothing can cut a corner and extrapolation can run past a thin wall.
+    const auto feet = confirmed->movement.position;
+    const sim::Vec3 delta = sim::Vec3{p.x, p.y, p.z} - feet;
+    const double distance = std::hypot(delta.x, delta.y, delta.z);
+    const auto center = feet + sim::Vec3{0, capsule.halfHeight, 0};
+    if (distance > 1e-5 && (world.ray_blocked(center, delta / distance, distance) ||
+        world.overlaps_capsule(center + delta, capsule.radius - 0.01, 0))) {
+        p = {p.id, feet.x, feet.y, feet.z};
+        if (remoteSmoothing_) remoteSmoothPosition_ = feet;
+    }
+    return view;
+}
+
 void Client::duel_control(DuelControl command)
 {
     if (!latest_.duel || command == DuelControl::none || command == DuelControl::mapReady
