@@ -133,6 +133,14 @@ struct AbilityBarLayout {
             bottom - (legacy ? 64.f : 28.f) * scale};
 }
 
+struct ChatHudLine {
+    std::string name;
+    std::string text;
+    int color{}; // Duel seat color index, 0 to 7.
+    float age{}; // Seconds since it arrived.
+    bool you{};
+};
+
 struct IngameHudData {
     ScoreboardHud scoreboard;
     bool active{};
@@ -205,6 +213,10 @@ struct IngameHudData {
     // Bound Use key and rope prompt, empty when no grab or drop is available.
     std::string rope_key;
     std::string rope_action;
+    // In-match all chat, oldest first, and the open input line.
+    std::vector<ChatHudLine> chat;
+    bool chat_open{};
+    std::string chat_input;
 };
 
 // In-game HUD: top-left centred minimap (from content/maps/<id>.pack), top-center

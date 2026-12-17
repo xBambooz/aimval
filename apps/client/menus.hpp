@@ -198,6 +198,13 @@ public:
     void request_buy(std::string item);
     [[nodiscard]] std::string poll_buy();
     void request_buy_close(unsigned key = 0);
+    // In-match all chat: Shift plus the allChat bind opens it, Enter sends, Escape closes.
+    void open_match_chat();
+    void close_match_chat();
+    [[nodiscard]] bool match_chat_open() const { return match_chat_open_.load(); }
+    [[nodiscard]] const std::string& match_chat_text() const { return match_chat_text_; }
+    // The message Enter submitted, once; empty when none is waiting.
+    [[nodiscard]] std::string take_match_chat() { return std::exchange(match_chat_outbox_, {}); }
     [[nodiscard]] std::optional<unsigned> poll_buy_close();
     // {weapons: {id: stats}, armor: {kind: [points, absorb, pool]}}
     [[nodiscard]] const nlohmann::json& buy_data() const { return buy_data_; }
@@ -374,6 +381,12 @@ private:
     std::string match_map_selection_{"random"};
     std::vector<OverlayMessage> match_messages_;
     std::atomic_bool buy_menu_open_{};
+    std::atomic_bool match_chat_open_{};
+    bool match_chat_enter_armed_{};
+    char16_t match_chat_surrogate_{};
+    std::string match_chat_text_;
+    std::string match_chat_outbox_;
+    void type_match_chat(std::uintptr_t unit);
     mutable std::mutex buy_mutex_;
     std::string buy_request_;
     std::optional<unsigned> buy_close_request_;

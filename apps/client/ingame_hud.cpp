@@ -325,6 +325,67 @@ std::filesystem::path find_map_pack(const std::filesystem::path& root, std::stri
     return {};
 }
 
+// All chat at the left edge, above the HUD's bottom row. Lines fade out when chat is closed.
+void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float height, float scale)
+{
+    // Duel seat colors, matching the lobby chat names (player_screens.cpp color_hexes).
+    static constexpr std::array<ImU32, 8> seat{
+        IM_COL32(0xB3, 0x5D, 0xFF, 255), IM_COL32(0x3D, 0xA4, 0xF6, 255),
+        IM_COL32(0x2E, 0xC6, 0xD3, 255), IM_COL32(0x89, 0xCA, 0x63, 255),
+        IM_COL32(0xDE, 0xCB, 0x37, 255), IM_COL32(0xEA, 0x8F, 0x5B, 255),
+        IM_COL32(0xD7, 0x80, 0xDC, 255), IM_COL32(0xED, 0x49, 0x9D, 255)};
+    // Measured at 10 fps from a live match clip: 0.1 s fade in, gone 4.5 s after arrival, 0.4 s fade out.
+    constexpr float shown_seconds = 4.5f, fade_in_seconds = .1f, fade_seconds = .4f;
+    constexpr std::size_t max_rows = 8;
+    if (data.chat.empty() && !data.chat_open) return;
+    const float size = 15.f * scale, row = 24.f * scale, pad = 8.f * scale;
+    const float left = 24.f * scale, width = 440.f * scale;
+    // Bottom left, beside the health readout.
+    const float input_top = height * .935f - row;
+    const auto alpha_of = [&](const ChatHudLine& line) {
+        if (data.chat_open) return 1.f;
+        return std::clamp(std::min(line.age / fade_in_seconds, (shown_seconds - line.age) / fade_seconds),
+                          0.f, 1.f);
+    };
+    const auto first = data.chat.size() > max_rows ? data.chat.size() - max_rows : std::size_t{0};
+    if (data.chat_open) {
+        const float top = input_top - row * static_cast<float>(max_rows) - pad;
+        dl.AddRectFilled({left - pad, top}, {left + width, input_top + row + pad},
+                         hud_color(theme::panel, 190));
+        dl.AddRectFilled({left - pad, input_top}, {left + width, input_top + row + pad * .5f},
+                         hud_color(theme::raised, 235));
+        dl.AddRect({left - pad, input_top}, {left + width, input_top + row + pad * .5f},
+                   hud_color(theme::border));
+        const std::string prefix = "(All) ";
+        const ImVec2 at{left, input_top + (row + pad * .5f - size) * .5f};
+        dl.AddText(font, size, at, hud_color(theme::muted), prefix.c_str());
+        const float prefix_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, prefix.c_str()).x;
+        const std::string typed = data.chat_input + "_";
+        dl.AddText(font, size, {at.x + prefix_w, at.y}, hud_color(theme::text), typed.c_str());
+    }
+    // Closed chat keeps its newest line on the input row.
+    float y = (data.chat_open ? input_top - pad * .5f : input_top + row) -
+              row * static_cast<float>(data.chat.size() - first) + (row - size) * .5f;
+    for (std::size_t i = first; i < data.chat.size(); ++i, y += row) {
+        const auto& line = data.chat[i];
+        const float a = alpha_of(line);
+        if (a <= 0.f) continue;
+        const int alpha = static_cast<int>(a * 255.f);
+        const std::string name = "(All) " + line.name + ": ";
+        const float name_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, name.c_str()).x;
+        // Fixed-width translucent bar per line so text reads over bright map areas.
+        dl.AddRectFilled({left - pad, y - (row - size) * .5f}, {left + width, y + size + (row - size) * .5f},
+                         IM_COL32(14, 17, 22, static_cast<int>(a * 140.f)));
+        const ImU32 shadow = IM_COL32(0, 0, 0, static_cast<int>(a * 175.f));
+        dl.AddText(font, size, {left + 1.f, y + 1.f}, shadow, name.c_str());
+        dl.AddText(font, size, {left, y},
+                   (seat[static_cast<std::size_t>(std::clamp(line.color, 0, 7))] & 0x00FFFFFFu) |
+                       static_cast<ImU32>(alpha) << 24, name.c_str());
+        dl.AddText(font, size, {left + name_w + 1.f, y + 1.f}, shadow, line.text.c_str());
+        dl.AddText(font, size, {left + name_w, y}, hud_color(theme::text, alpha), line.text.c_str());
+    }
+}
+
 ImU32 rgba_u32(float r, float g, float b, float a)
 {
     return IM_COL32(
@@ -1306,6 +1367,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     draw_angle_aids(*dl, data, {width * .5f, height * .5f}, scale);
     draw_special(*dl, f_big, f_small, data, {width * .5f, height * .5f}, scale);
     draw_killfeed(dl, f_small, data, width, height, scale);
+    draw_chat(*dl, f_small, data, static_cast<float>(height), scale);
     if (!data.rope_action.empty()) {
         const ImVec2 prompt_at{static_cast<float>(width) * .5f, static_cast<float>(height) * .58f};
         const std::string text = data.rope_key.empty() ? data.rope_action
