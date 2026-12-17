@@ -271,7 +271,8 @@ nlohmann::json run(Options options, const Settings& settings,
     std::string active_skin;
     std::optional<DrillSession> drill;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
-    std::optional<OnlineSession> online;
+    // Keep the session's prediction histories off the frame loop's stack.
+    std::unique_ptr<OnlineSession> online;
     // Discord Rich Presence: the Application ID comes from AIMVAL_DISCORD_APP_ID or the built in default.
     std::optional<discord::Presence> discord_link;
     std::string discord_key;
@@ -2219,7 +2220,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             continue;
                         }
                     }
-                    online.emplace(std::move(connection), root);
+                    online = std::make_unique<OnlineSession>(std::move(connection), root);
                     online->set_opponent_name(menus->room_request.opponent_name);
                     online->set_own_name(menus->duel_identity_name());
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
@@ -2577,7 +2578,7 @@ nlohmann::json run(Options options, const Settings& settings,
         static const bool testScoreboard = std::getenv("AIMVAL_TEST_SCOREBOARD") != nullptr;
         const bool showArenaRoster = online && !online->client().roster().empty();
         const ScoreboardMode scoreboardMode = scoreboard_mode_for(
-            drill.has_value(), online.has_value(),
+            drill.has_value(), online != nullptr,
             online && online->client().in_arena(),
             online && online->duel_state().has_value(),
             online && online->pvp_mode());
