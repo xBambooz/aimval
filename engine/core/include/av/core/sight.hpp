@@ -33,6 +33,7 @@ enum class Device {
     champions,
     mystbloom,
     blackthorn,
+    forsaken,
 };
 
 // Devices whose red-dot holo reticle is projected on the Lens bone (upstream glow-runtime.mjs).
@@ -68,6 +69,7 @@ enum class Device {
     case Device::champions:
     case Device::mystbloom:
     case Device::blackthorn:
+    case Device::forsaken:
         return true;
     default:
         return false;
@@ -166,6 +168,18 @@ struct Route {
     return {};
 }
 
+// Forsaken Vandal (VALORANT Fallen): the Fallen skeletal red dot with its gem, the same S0 open and
+// close clips, the SM_Fallen_ADS_core frame on Lens and wing projector rays. FXC_RedDot_Fallen_VFX
+// replaces the base particle list, so the shared Lens holo dot is not drawn. Built like Blackthorn
+// by tools/skins/lib/blackthorn-sight.cjs; there is no upstream runtime for it.
+[[nodiscard]] inline std::string forsaken_variant(std::string_view skin)
+{
+    if (skin == "forsaken-vandal-standard") {
+        return "standard";
+    }
+    return skin == "forsaken-vandal-gold" ? "gold" : std::string{};
+}
+
 // app/site/aim-ads/reflex/primordium-runtime.mjs:22 (variants "base" and "cobalt")
 [[nodiscard]] inline std::string primordium_variant(std::string_view skin)
 {
@@ -231,6 +245,7 @@ struct Route {
     const auto primordium = stem == "viewmodel" ? primordium_variant(skin) : std::string{};
     const bool vandal_stem = stem == "viewmodel" || stem == "vandal";
     const auto blackthorn = vandal_stem ? blackthorn_variant(skin) : std::string{};
+    const auto forsaken = vandal_stem ? forsaken_variant(skin) : std::string{};
     // app/site/aim-ads/reflex/gaia-runtime.mjs:13-22, in upstream's order.
     if (vandal_stem && champions_skinned(skin)) {
         out.device = Device::champions;
@@ -244,6 +259,9 @@ struct Route {
     } else if (!blackthorn.empty()) {
         out.device = Device::blackthorn;
         out.variant = blackthorn;
+    } else if (!forsaken.empty()) {
+        out.device = Device::forsaken;
+        out.variant = forsaken;
     } else if (vandal_stem && kuronami_skinned(skin)) {
         out.device = Device::kuronami;
         out.variant = skin.substr(std::string_view{"kuronami-vandal-"}.size());
@@ -281,6 +299,7 @@ struct Route {
         case Device::champions: return std::string{"champions-2021-reflex"};
         case Device::mystbloom: return std::string{"mystbloom-reflex"};
         case Device::blackthorn: return std::string{"blackthorn-reflex"};
+        case Device::forsaken: return std::string{"forsaken-reflex"};
         default: return std::string{};
         }
     }();
@@ -318,7 +337,7 @@ struct Route {
     if (out.device == Device::kuronami) {
         out.reticle_texture = out.manifest + "-reticle.png";
     }
-    if (out.device == Device::blackthorn) {
+    if (out.device == Device::blackthorn || out.device == Device::forsaken) {
         const std::string suffix = "-" + out.variant;
         out.reticle_texture = out.manifest + "-reticle.png";
         out.projector_texture = out.manifest + "-projector.png";
@@ -478,6 +497,8 @@ struct DevicePack {
         {"viewmodel", "blackthorn-vandal-gold"},
         {"viewmodel", "blackthorn-vandal-blue"},
         {"viewmodel", "blackthorn-vandal-purple"},
+        {"viewmodel", "forsaken-vandal-standard"},
+        {"viewmodel", "forsaken-vandal-gold"},
     };
     std::vector<DevicePack> packs;
     for (const auto& entry : skins) {
