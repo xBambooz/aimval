@@ -18,13 +18,13 @@ use bytes::BytesMut;
 fn transport_prefix_and_kind_validation() {
     let mut game_pkt = Vec::from(b"AV21".as_slice());
     game_pkt.push(Kind::Hello as u8);
-    let (k, rest) = read_kind(&game_pkt).unwrap();
+    let (k, rest) = read_kind(&game_pkt, false).unwrap();
     assert_eq!(k, Kind::Hello);
     assert!(rest.is_empty());
 
     let mut admin_pkt = Vec::from(b"AV3".as_slice());
     admin_pkt.push(Kind::AdminHello as u8);
-    let (k, rest) = read_kind(&admin_pkt).unwrap();
+    let (k, rest) = read_kind(&admin_pkt, false).unwrap();
     assert_eq!(k, Kind::AdminHello);
     assert!(rest.is_empty());
 
@@ -32,33 +32,33 @@ fn transport_prefix_and_kind_validation() {
     for bad in [b"AV8".as_slice(), b"AV9", b"AV10", b"AV11", b"AV13", b"AV2", b"XXXX"] {
         let mut p = bad.to_vec();
         p.push(Kind::Hello as u8);
-        assert!(read_kind(&p).is_none());
+        assert!(read_kind(&p, false).is_none());
     }
 
     // Admin kind under game prefix and vice versa
     let mut cross1 = b"AV21".to_vec();
     cross1.push(Kind::AdminHello as u8);
-    assert!(read_kind(&cross1).is_none());
+    assert!(read_kind(&cross1, false).is_none());
 
     let mut cross2 = b"AV3".to_vec();
     cross2.push(Kind::Hello as u8);
-    assert!(read_kind(&cross2).is_none());
+    assert!(read_kind(&cross2, false).is_none());
 
     // Out-of-range kind
     let mut bad_kind = b"AV21".to_vec();
     bad_kind.push(0);
-    assert!(read_kind(&bad_kind).is_none());
+    assert!(read_kind(&bad_kind, false).is_none());
     bad_kind[4] = 22;
-    assert!(read_kind(&bad_kind).is_none());
+    assert!(read_kind(&bad_kind, false).is_none());
 }
 
 #[test]
 fn cookies_and_hello_challenge_and_truncation() {
     let key = [0x42u8; 32];
     let nonce = [0x11u8; 16];
-    let h = hello(Kind::Hello, &nonce);
+    let h = hello(Kind::Hello, &nonce, false);
     assert_eq!(h.len(), 5 + 32);
-    let (k, rest) = read_kind(&h).unwrap();
+    let (k, rest) = read_kind(&h, false).unwrap();
     assert_eq!(k, Kind::Hello);
     let ch = read_challenge(rest).unwrap();
     assert_eq!(ch.nonce, nonce);
@@ -71,13 +71,13 @@ fn cookies_and_hello_challenge_and_truncation() {
     let ipv4 = 0x7f00_0001;
     let port = 5700;
     let issued = 511;
-    let cookie = issue_cookie(&key, ipv4, port, &nonce, issued, Kind::Hello);
-    assert!(verify_cookie(&key, ipv4, port, &nonce, &cookie, issued, Kind::Hello));
-    assert!(verify_cookie(&key, ipv4, port, &nonce, &cookie, issued + 1, Kind::Hello));
-    assert!(!verify_cookie(&key, ipv4, port, &nonce, &cookie, issued + 513, Kind::Hello));
-    assert!(!verify_cookie(&key, ipv4, port, &nonce, &cookie, issued, Kind::AdminHello));
-    assert!(!verify_cookie(&key, ipv4, 5701, &nonce, &cookie, issued, Kind::Hello));
-    assert!(!verify_cookie(&[0x99u8; 32], ipv4, port, &nonce, &cookie, issued, Kind::Hello));
+    let cookie = issue_cookie(&key, ipv4, port, &nonce, issued, Kind::Hello, false);
+    assert!(verify_cookie(&key, ipv4, port, &nonce, &cookie, issued, Kind::Hello, false));
+    assert!(verify_cookie(&key, ipv4, port, &nonce, &cookie, issued + 1, Kind::Hello, false));
+    assert!(!verify_cookie(&key, ipv4, port, &nonce, &cookie, issued + 513, Kind::Hello, false));
+    assert!(!verify_cookie(&key, ipv4, port, &nonce, &cookie, issued, Kind::AdminHello, false));
+    assert!(!verify_cookie(&key, ipv4, 5701, &nonce, &cookie, issued, Kind::Hello, false));
+    assert!(!verify_cookie(&[0x99u8; 32], ipv4, port, &nonce, &cookie, issued, Kind::Hello, false));
 }
 
 #[test]
@@ -88,29 +88,29 @@ fn seal_open_bad_hmac_and_every_truncation() {
         sequence: 100,
         ack: 75,
     };
-    let pkt = seal(Kind::Input, hdr, b"inputs", &key).unwrap();
-    let (out_hdr, body) = open(Kind::Input, &pkt, &key).unwrap();
+    let pkt = seal(Kind::Input, hdr, b"inputs", &key, false).unwrap();
+    let (out_hdr, body) = open(Kind::Input, &pkt, &key, false).unwrap();
     assert_eq!(out_hdr, hdr);
     assert_eq!(body, b"inputs");
 
     // Wrong kind
-    assert!(open(Kind::Snapshot, &pkt, &key).is_none());
+    assert!(open(Kind::Snapshot, &pkt, &key, false).is_none());
 
     // Bad HMAC tag
     let mut tampered = pkt.clone();
     *tampered.last_mut().unwrap() ^= 1;
-    assert!(open(Kind::Input, &tampered, &key).is_none());
+    assert!(open(Kind::Input, &tampered, &key, false).is_none());
 
     // Wrong key
-    assert!(open(Kind::Input, &pkt, &[0xCDu8; 16]).is_none());
+    assert!(open(Kind::Input, &pkt, &[0xCDu8; 16], false).is_none());
 
     // Truncated at every byte length
     for cut in 0..pkt.len() {
-        assert!(open(Kind::Input, &pkt[..cut], &key).is_none());
+        assert!(open(Kind::Input, &pkt[..cut], &key, false).is_none());
     }
 
     // Oversized body
-    assert!(seal(Kind::Input, hdr, &vec![b'a'; MAX_SEALED_BODY + 1], &key).is_none());
+    assert!(seal(Kind::Input, hdr, &vec![b'a'; MAX_SEALED_BODY + 1], &key, false).is_none());
 
     // ReceiveWindow
     let mut win = ReceiveWindow::default();
@@ -160,6 +160,7 @@ fn moves_round_trip_and_truncation() {
         },
         &encoded,
         &[0u8; 16],
+        false,
     )
     .unwrap();
     assert!(sealed.len() <= MAX_DATAGRAM - 32);
@@ -410,6 +411,7 @@ fn oversized_event_burst_respects_budget_and_round_trips_all_variants() {
         },
         &payload,
         &[0x55u8; 16],
+        false,
     )
     .unwrap();
     assert!(datagram.len() <= MAX_DATAGRAM - 32);
