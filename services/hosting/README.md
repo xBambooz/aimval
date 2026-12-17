@@ -20,6 +20,8 @@ Use the archive for your CPU, a compatible glibc system and Node 24. Run `sh sta
 
 ## Networking
 
+The dedicated server accepts AV21 and AV20 clients in the same room. Mixed-version rooms keep interactive map doors closed so both clients agree on collision. If doors are already open, they must close before an AV20 client can join.
+
 Private is the default and has no public listing. Select public to publish. Forward the configured UDP port (default 7000) to this machine. Check outbound HTTPS and public IPv4 connectivity. Only the game port needs forwarding. The first map download can take time. Missing approved scenes require an updated package. Abilities start off. Select at least one allowed agent before enabling them.
 
 Enable remote management in the manager or use --management on Linux. Enter the contents of host.key only in the official AimVal host dashboard. Keep this key private. It can control the server and sign sessions. To disable remote control set management to false while stopped, or clear the checkbox. A public listing alone does not enable polling.

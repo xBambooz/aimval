@@ -49,6 +49,7 @@ inline nlohmann::json status_json(const Config& config, std::string_view version
         {"rooms", rooms},
         {"maxRooms", config.maxRooms},
         {"gameUdpVersion", net::gameUdpVersion},
+        {"previousGameUdpVersion", net::previousGameUdpVersion},
         {"movementRuleset", net::networkMovementRuleset},
         {"adminProtocolVersion", net::adminProtocolVersion},
     };

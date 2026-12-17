@@ -456,6 +456,9 @@ public:
 
     std::span<const EventPayload> events() const override { return events_; }
 
+    bool can_join_previous_protocol() const override { return doors_.packed_state() == 0; }
+    void set_map_door_interaction(bool enabled) override { mapDoorInteraction_ = enabled; }
+
     void personalize(Snapshot& snapshot, std::size_t i) const override
     {
         snapshot.mapDoors = doors_.packed_state();
@@ -1105,7 +1108,7 @@ private:
         auto& p = players_[i];
         const auto& loadout = loadouts_[i];
         const auto& input = moves_[i].input;
-        if (doorCollision_ && state_.phase == fight) {
+        if (mapDoorInteraction_ && doorCollision_ && state_.phase == fight) {
             const auto use = static_cast<std::uint32_t>(sim::MoveButton::use);
             if ((input.buttons & use) && !(previousDoorButtons_[i] & use) && p.movement.ropeIndex < 0) {
                 constexpr double radians = 2 * std::numbers::pi / 65536;
@@ -1238,6 +1241,7 @@ private:
     std::array<bool, roomCapacity> blocked_{};
     DuelMap map_;
     sim::MapDoors doors_;
+    bool mapDoorInteraction_ = true;
     std::optional<sim::CollisionWorld> doorCollision_;
     std::optional<sim::ProjectileWorld> doorProjectiles_;
     std::array<std::uint32_t, roomCapacity> previousDoorButtons_{};
