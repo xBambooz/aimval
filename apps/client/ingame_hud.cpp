@@ -334,7 +334,8 @@ void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float he
         IM_COL32(0x2E, 0xC6, 0xD3, 255), IM_COL32(0x89, 0xCA, 0x63, 255),
         IM_COL32(0xDE, 0xCB, 0x37, 255), IM_COL32(0xEA, 0x8F, 0x5B, 255),
         IM_COL32(0xD7, 0x80, 0xDC, 255), IM_COL32(0xED, 0x49, 0x9D, 255)};
-    constexpr float shown_seconds = 10.f, fade_seconds = 1.f;
+    // Measured at 10 fps from a live match clip: 0.1 s fade in, gone 4.5 s after arrival, 0.4 s fade out.
+    constexpr float shown_seconds = 4.5f, fade_in_seconds = .1f, fade_seconds = .4f;
     constexpr std::size_t max_rows = 8;
     if (data.chat.empty() && !data.chat_open) return;
     const float size = 15.f * scale, row = 24.f * scale, pad = 8.f * scale;
@@ -343,7 +344,8 @@ void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float he
     const float input_top = height * .935f - row;
     const auto alpha_of = [&](const ChatHudLine& line) {
         if (data.chat_open) return 1.f;
-        return std::clamp((shown_seconds - line.age) / fade_seconds, 0.f, 1.f);
+        return std::clamp(std::min(line.age / fade_in_seconds, (shown_seconds - line.age) / fade_seconds),
+                          0.f, 1.f);
     };
     const auto first = data.chat.size() > max_rows ? data.chat.size() - max_rows : std::size_t{0};
     if (data.chat_open) {
