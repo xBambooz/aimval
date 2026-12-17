@@ -268,7 +268,7 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
         if (!entry.is_object()) {
             throw std::runtime_error("map hires entry must be an object: " + name);
         }
-        for (const auto* key : {"baseColor", "normal"}) {
+        for (const auto* key : {"baseColor", "normal", "layerColor", "layerNormal"}) {
             if (entry.contains(key) && !entry.at(key).is_string()) {
                 throw std::runtime_error(std::string("map hires ") + key +
                                          " must be a string: " + name);
@@ -284,9 +284,13 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                     throw std::runtime_error("map hires base color is not an input: " +
                                              entry.at("baseColor").get<std::string>());
                 }
-                if (material.base_color_texture.texture != assets::no_index) {
-                    material.base_color_texture.texture = found->second;
-                }
+                material.base_color_texture.texture = found->second;
+            }
+            if (entry.contains("baseTint") && entry.at("baseTint").is_array() &&
+                entry.at("baseTint").size() >= 3) {
+                material.base_color[0] = entry.at("baseTint")[0].get<float>();
+                material.base_color[1] = entry.at("baseTint")[1].get<float>();
+                material.base_color[2] = entry.at("baseTint")[2].get<float>();
             }
             if (entry.contains("normal")) {
                 const auto found = textures.find(entry.at("normal").get<std::string>());
@@ -299,6 +303,47 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 slot.texture = found->second;
                 material.normal_texture = slot;
                 material.normal_scale = 1;
+            }
+            if (entry.contains("layerColor")) {
+                const auto found = textures.find(entry.at("layerColor").get<std::string>());
+                if (found == textures.end()) {
+                    throw std::runtime_error("map hires layerColor is not an input: " +
+                                             entry.at("layerColor").get<std::string>());
+                }
+                auto extras = json::parse(material.extras, nullptr, false);
+                if (!extras.is_object()) {
+                    extras = json::object();
+                }
+                json blend = json::object();
+                blend["layerColor"] = found->second;
+                if (entry.contains("layerNormal")) {
+                    const auto nfound = textures.find(entry.at("layerNormal").get<std::string>());
+                    if (nfound == textures.end()) {
+                        throw std::runtime_error("map hires layerNormal is not an input: " +
+                                                 entry.at("layerNormal").get<std::string>());
+                    }
+                    blend["layerNormal"] = nfound->second;
+                }
+                if (entry.contains("layerTint") && entry.at("layerTint").is_array() &&
+                    entry.at("layerTint").size() >= 3) {
+                    blend["layerTint"] = {entry.at("layerTint")[0].get<float>(),
+                                          entry.at("layerTint")[1].get<float>(),
+                                          entry.at("layerTint")[2].get<float>()};
+                }
+                blend["layerScale"] = entry.value("layerScale", 1.0f);
+                const auto ch = entry.value("blendChannel", std::string{"r"});
+                blend["channel"] = ch == "g" ? 1 : ch == "b" ? 2 : ch == "a" ? 3 : 0;
+                blend["invert"] = entry.value("blendInvert", true);
+                extras["aimvalBlend"] = std::move(blend);
+                material.extras = extras.dump();
+            }
+            if (entry.value("ignoreVertexColor", false)) {
+                auto extras = json::parse(material.extras, nullptr, false);
+                if (!extras.is_object()) {
+                    extras = json::object();
+                }
+                extras["aimvalIgnoreVertexColor"] = true;
+                material.extras = extras.dump();
             }
         }
     }
@@ -326,6 +371,15 @@ void compact_textures(assets::Scene& scene)
                 }
             }
         }
+        if (extras.is_object() && extras.contains("aimvalBlend") &&
+            extras.at("aimvalBlend").is_object()) {
+            const auto& blend = extras.at("aimvalBlend");
+            for (const auto* key : {"layerColor", "layerNormal"}) {
+                if (blend.contains(key) && blend.at(key).is_number_unsigned()) {
+                    used.insert(blend.at(key).get<std::uint32_t>());
+                }
+            }
+        }
     }
     if (used.size() == scene.textures.size()) {
         return;
@@ -347,6 +401,7 @@ void compact_textures(assets::Scene& scene)
             }
         }
         auto extras = json::parse(material.extras, nullptr, false);
+        bool extras_changed = false;
         if (extras.is_object() && extras.contains("aimvalVisual") &&
             extras.at("aimvalVisual").is_object()) {
             auto& visual = extras.at("aimvalVisual");
@@ -359,6 +414,22 @@ void compact_textures(assets::Scene& scene)
                     }
                 }
             }
+            extras_changed = true;
+        }
+        if (extras.is_object() && extras.contains("aimvalBlend") &&
+            extras.at("aimvalBlend").is_object()) {
+            auto& blend = extras.at("aimvalBlend");
+            for (const auto* key : {"layerColor", "layerNormal"}) {
+                if (blend.contains(key) && blend.at(key).is_number_unsigned()) {
+                    const auto index = blend.at(key).get<std::uint32_t>();
+                    if (index < remap.size() && remap[index] != assets::no_index) {
+                        blend[key] = remap[index];
+                    }
+                }
+            }
+            extras_changed = true;
+        }
+        if (extras_changed) {
             material.extras = extras.dump();
         }
     }
@@ -485,6 +556,211 @@ void add_visual_floors(assets::Scene& scene, const json& sidecar)
     }
 }
 
+void merge_extra_scene(assets::Scene& base, assets::Scene extra)
+{
+    const auto tex_offset = static_cast<std::uint32_t>(base.textures.size());
+    const auto mat_offset = static_cast<std::uint32_t>(base.materials.size());
+    const auto mesh_offset = static_cast<std::uint32_t>(base.meshes.size());
+    const auto node_offset = static_cast<std::uint32_t>(base.nodes.size());
+
+    for (auto& tex : extra.textures) {
+        base.textures.push_back(std::move(tex));
+    }
+    for (auto& mat : extra.materials) {
+        for (auto* slot : {&mat.base_color_texture, &mat.normal_texture,
+                           &mat.metallic_roughness_texture, &mat.occlusion_texture,
+                           &mat.emissive_texture}) {
+            if (slot->texture != assets::no_index) {
+                slot->texture += tex_offset;
+            }
+        }
+        base.materials.push_back(std::move(mat));
+    }
+    for (auto& mesh : extra.meshes) {
+        for (auto& prim : mesh.primitives) {
+            if (prim.material != assets::no_index) {
+                prim.material += mat_offset;
+            }
+        }
+        base.meshes.push_back(std::move(mesh));
+    }
+    for (auto& node : extra.nodes) {
+        if (node.mesh != assets::no_index) {
+            node.mesh += mesh_offset;
+        }
+        if (node.parent != assets::no_index) {
+            node.parent += node_offset;
+        }
+        base.nodes.push_back(std::move(node));
+    }
+    for (const auto root : extra.roots) {
+        base.roots.push_back(root + node_offset);
+    }
+}
+
+void add_projected_decals(assets::Scene& scene, const json& decal_doc,
+                          const std::map<std::string, std::uint32_t>& textures)
+{
+    if (!decal_doc.is_object() || !decal_doc.contains("decals") ||
+        !decal_doc.at("decals").is_array()) {
+        return;
+    }
+    struct Vec3 { float x, y, z; };
+    auto sub = [](Vec3 a, Vec3 b) -> Vec3 { return {a.x - b.x, a.y - b.y, a.z - b.z}; };
+    auto add = [](Vec3 a, Vec3 b) -> Vec3 { return {a.x + b.x, a.y + b.y, a.z + b.z}; };
+    auto mul = [](Vec3 a, float s) -> Vec3 { return {a.x * s, a.y * s, a.z * s}; };
+    auto dot = [](Vec3 a, Vec3 b) -> float { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    auto cross = [](Vec3 a, Vec3 b) -> Vec3 {
+        return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    auto norm = [&](Vec3 a) -> Vec3 {
+        const float len = std::sqrt(dot(a, a));
+        return len > 1e-6f ? mul(a, 1.0f / len) : Vec3{0, 1, 0};
+    };
+    auto xform = [](const std::array<float, 16>& m, const std::array<float, 3>& p) -> Vec3 {
+        return {m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+                m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+                m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]};
+    };
+    auto clip_plane = [&](const std::vector<Vec3>& poly, Vec3 origin, Vec3 axis, float limit) {
+        std::vector<Vec3> out;
+        if (poly.empty()) {
+            return out;
+        }
+        auto dist = [&](Vec3 p) { return limit - dot(sub(p, origin), axis); };
+        Vec3 prev = poly.back();
+        float dprev = dist(prev);
+        for (const auto cur : poly) {
+            const float dcur = dist(cur);
+            if (dcur >= 0) {
+                if (dprev < 0) {
+                    const float t = dprev / (dprev - dcur);
+                    out.push_back(add(prev, mul(sub(cur, prev), t)));
+                }
+                out.push_back(cur);
+            } else if (dprev >= 0) {
+                const float t = dprev / (dprev - dcur);
+                out.push_back(add(prev, mul(sub(cur, prev), t)));
+            }
+            prev = cur;
+            dprev = dcur;
+        }
+        return out;
+    };
+
+    // Collect world-space opaque triangles once.
+    struct WorldTri { Vec3 a, b, c, n, lo, hi; };
+    std::vector<WorldTri> tris;
+    const auto base_node_count = scene.nodes.size();
+    for (std::size_t ni = 0; ni < base_node_count; ++ni) {
+        const auto& node = scene.nodes[ni];
+        if (node.mesh >= scene.meshes.size()) {
+            continue;
+        }
+        const auto& mesh = scene.meshes[node.mesh];
+        for (const auto& prim : mesh.primitives) {
+            if (prim.mode != 4 || prim.indices.size() < 3) {
+                continue;
+            }
+            if (prim.material < scene.materials.size() &&
+                scene.materials[prim.material].alpha_mode != assets::AlphaMode::opaque) {
+                continue;
+            }
+            for (std::size_t i = 0; i + 2 < prim.indices.size(); i += 3) {
+                const auto a = xform(node.world, prim.vertices[prim.indices[i]].position);
+                const auto b = xform(node.world, prim.vertices[prim.indices[i + 1]].position);
+                const auto c = xform(node.world, prim.vertices[prim.indices[i + 2]].position);
+                const auto n = norm(cross(sub(b, a), sub(c, a)));
+                const Vec3 lo{std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}),
+                              std::min({a.z, b.z, c.z})};
+                const Vec3 hi{std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}),
+                              std::max({a.z, b.z, c.z})};
+                tris.push_back({a, b, c, n, lo, hi});
+            }
+        }
+    }
+
+    constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (const auto& entry : decal_doc.at("decals")) {
+        const auto name = entry.at("name").get<std::string>();
+        const auto tex_name = entry.at("texture").get<std::string>();
+        const auto found = textures.find(tex_name);
+        if (found == textures.end()) {
+            throw std::runtime_error("Map decal texture is not an input: " + tex_name);
+        }
+        auto read_v3 = [](const json& v) -> Vec3 {
+            return {v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()};
+        };
+        const Vec3 center = read_v3(entry.at("center"));
+        const Vec3 right = norm(read_v3(entry.at("right")));
+        const Vec3 up = norm(read_v3(entry.at("up")));
+        const Vec3 fwd = norm(read_v3(entry.at("forward")));
+        const Vec3 ext = read_v3(entry.at("halfExtents"));
+        const float radius = std::sqrt(ext.x * ext.x + ext.y * ext.y + ext.z * ext.z);
+
+        assets::Material mat;
+        mat.name = name.starts_with("Decal_") ? name : "Decal_" + name;
+        mat.alpha_mode = assets::AlphaMode::blend;
+        mat.double_sided = true;
+        mat.base_color_texture.texture = found->second;
+        if (entry.contains("tint") && entry.at("tint").is_array() &&
+            entry.at("tint").size() >= 4) {
+            for (int c = 0; c < 4; ++c) {
+                mat.base_color[c] = entry.at("tint")[c].get<float>();
+            }
+        }
+        const auto mat_idx = static_cast<std::uint32_t>(scene.materials.size());
+        scene.materials.push_back(std::move(mat));
+
+        assets::Primitive prim;
+        prim.material = mat_idx;
+        for (const auto& tri : tris) {
+            if (tri.hi.x < center.x - radius || tri.lo.x > center.x + radius ||
+                tri.hi.y < center.y - radius || tri.lo.y > center.y + radius ||
+                tri.hi.z < center.z - radius || tri.lo.z > center.z + radius) {
+                continue;
+            }
+            const float facing = dot(tri.n, mul(fwd, -1.0f));
+            if (facing < 0.25f) {
+                continue;
+            }
+            std::vector<Vec3> poly{tri.a, tri.b, tri.c};
+            poly = clip_plane(poly, center, right, ext.x);
+            poly = clip_plane(poly, center, mul(right, -1.0f), ext.x);
+            poly = clip_plane(poly, center, up, ext.y);
+            poly = clip_plane(poly, center, mul(up, -1.0f), ext.y);
+            poly = clip_plane(poly, center, fwd, ext.z);
+            poly = clip_plane(poly, center, mul(fwd, -1.0f), ext.z);
+            if (poly.size() < 3) {
+                continue;
+            }
+            const auto base_v = static_cast<std::uint32_t>(prim.vertices.size());
+            for (const auto p : poly) {
+                const Vec3 lifted = add(p, mul(tri.n, 0.003f));
+                const Vec3 rel = sub(p, center);
+                const float u = dot(rel, right) / (2.0f * std::max(ext.x, 1e-4f)) + 0.5f;
+                const float v = 0.5f - dot(rel, up) / (2.0f * std::max(ext.y, 1e-4f));
+                assets::Vertex vtx;
+                vtx.position = {lifted.x, lifted.y, lifted.z};
+                vtx.normal = {tri.n.x, tri.n.y, tri.n.z};
+                vtx.tangent = {right.x, right.y, right.z, 1.0f};
+                vtx.uv0 = {u, v};
+                prim.vertices.push_back(vtx);
+            }
+            for (std::size_t k = 1; k + 1 < poly.size(); ++k) {
+                prim.indices.push_back(base_v);
+                prim.indices.push_back(base_v + static_cast<std::uint32_t>(k));
+                prim.indices.push_back(base_v + static_cast<std::uint32_t>(k + 1));
+            }
+        }
+        const auto mesh_idx = static_cast<std::uint32_t>(scene.meshes.size());
+        const auto node_idx = static_cast<std::uint32_t>(scene.nodes.size());
+        scene.meshes.push_back({name, {std::move(prim)}});
+        scene.nodes.push_back({name, mesh_idx, assets::no_index, identity, identity, {}});
+        scene.roots.push_back(node_idx);
+    }
+}
+
 }
 
 std::uint64_t Inputs::key() const
@@ -492,6 +768,9 @@ std::uint64_t Inputs::key() const
     std::vector<assets::SourceFile> sources;
     if (glb) {
         sources.push_back(*glb);
+    }
+    if (extra_glb) {
+        sources.push_back(*extra_glb);
     }
     for (const auto& file : files) {
         sources.push_back(file.source);
@@ -509,6 +788,12 @@ std::uint64_t Inputs::key() const
     for (const auto& file : map_hires_textures) {
         sources.push_back(file.source);
     }
+    if (map_decals) {
+        sources.push_back(*map_decals);
+    }
+    for (const auto& file : map_decal_textures) {
+        sources.push_back(file.source);
+    }
     sources.insert(sources.end(), dependencies.begin(), dependencies.end());
     auto hash = assets::hash_sources(sources);
     if (map_ao) {
@@ -520,6 +805,13 @@ std::uint64_t Inputs::key() const
 assets::SceneCounts Inputs::expected_scene_counts() const
 {
     auto counts = assets::read_glb_counts(glb->path);
+    if (extra_glb) {
+        const auto extra = assets::read_glb_counts(extra_glb->path);
+        counts.meshes += extra.meshes;
+        counts.nodes += extra.nodes;
+        counts.primitives += extra.primitives;
+        counts.materials += extra.materials;
+    }
     if (map_visual) {
         const auto sidecar = read_json(map_visual->path);
         const auto floors = visual_entries(sidecar, "floors").size();
@@ -538,6 +830,17 @@ assets::SceneCounts Inputs::expected_scene_counts() const
         counts.primitives += door.primitives;
         counts.materials += door.materials;
     }
+    if (map_decals) {
+        const auto decal_doc = read_json(map_decals->path);
+        if (decal_doc.is_object() && decal_doc.contains("decals") &&
+            decal_doc.at("decals").is_array()) {
+            const auto decals = decal_doc.at("decals").size();
+            counts.nodes += decals;
+            counts.meshes += decals;
+            counts.primitives += decals;
+            counts.materials += decals;
+        }
+    }
     return counts;
 }
 
@@ -548,6 +851,9 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
     pack.blobs = generated;
     if (glb) {
         pack.scene = assets::load_glb(glb->path);
+    }
+    if (extra_glb) {
+        merge_extra_scene(pack.scene, assets::load_glb(extra_glb->path));
     }
     if (map_hires) {
         std::map<std::string, std::uint32_t> textures;
@@ -589,6 +895,17 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
             }
         }
         pack.blobs.push_back({map_visual->name, assets::read_asset_bytes(map_visual->path)});
+    }
+    if (map_decals) {
+        std::map<std::string, std::uint32_t> textures;
+        for (const auto& file : map_decal_textures) {
+            auto bytes = assets::read_asset_bytes(file.source.path);
+            textures.emplace(file.name, static_cast<std::uint32_t>(pack.scene.textures.size()));
+            pack.scene.textures.push_back(file.name.ends_with(".ktx2")
+                ? assets::decode_ktx2(bytes, ImageUsage::color)
+                : assets::decode_image(bytes, file.name, ImageUsage::color));
+        }
+        add_projected_decals(pack.scene, read_json(map_decals->path), textures);
     }
     compact_textures(pack.scene);
     for (const auto& file : files) {
@@ -825,6 +1142,7 @@ Inputs Sources::map(const std::string& id) const
     const std::string prefix = dir + id;
     Inputs inputs;
     inputs.glb = require(prefix + ".glb");
+    inputs.extra_glb = resolve(prefix + ".extra.glb");
     if (auto manifest = resolve("aim-maps-hires/" + id + ".textures.json")) {
         inputs.map_hires = std::move(*manifest);
         const auto data = read_json(inputs.map_hires->path);
@@ -837,7 +1155,7 @@ Inputs Sources::map(const std::string& id) const
             if (!entry.is_object()) {
                 throw std::runtime_error("map hires entry must be an object in " + id);
             }
-            for (const auto* key : {"baseColor", "normal"}) {
+            for (const auto* key : {"baseColor", "normal", "layerColor", "layerNormal"}) {
                 if (!entry.contains(key)) {
                     continue;
                 }
@@ -849,11 +1167,30 @@ Inputs Sources::map(const std::string& id) const
                 if (!name.starts_with("aim-maps-hires/")) {
                     throw std::runtime_error("map hires texture is outside its folder: " + name);
                 }
+                const auto usage = (key == std::string("normal") ||
+                                    key == std::string("layerNormal"))
+                    ? ImageUsage::normal : ImageUsage::color;
                 if (std::ranges::none_of(inputs.map_hires_textures, [&](const auto& file) {
                         return file.name == name;
                     })) {
-                    inputs.map_hires_textures.push_back({require(name), name,
-                        key == std::string("normal") ? ImageUsage::normal : ImageUsage::color});
+                    inputs.map_hires_textures.push_back({require(name), name, usage});
+                }
+            }
+        }
+    }
+    if (auto decals = resolve(prefix + ".decals.json")) {
+        inputs.map_decals = std::move(*decals);
+        const auto data = read_json(inputs.map_decals->path);
+        if (data.is_object() && data.contains("decals") && data.at("decals").is_array()) {
+            for (const auto& entry : data.at("decals")) {
+                if (!entry.is_object() || !entry.contains("texture")) {
+                    continue;
+                }
+                const auto name = entry.at("texture").get<std::string>();
+                if (std::ranges::none_of(inputs.map_decal_textures, [&](const auto& file) {
+                        return file.name == name;
+                    })) {
+                    inputs.map_decal_textures.push_back({require(name), name, ImageUsage::color});
                 }
             }
         }
@@ -906,7 +1243,8 @@ Inputs Sources::map(const std::string& id) const
         inputs.dependencies.push_back(*objects);
         inputs.pvs_objects = std::move(objects);
     }
-    for (const auto* suffix : {".json", ".surfaces.json", ".ropes.json", ".minimap.json"}) {
+    for (const auto* suffix : {".json", ".surfaces.json", ".ropes.json", ".minimap.json",
+                               ".detail.json", ".vcolors.json"}) {
         if (auto file = resolve(prefix + suffix)) {
             append(inputs, std::move(*file));
         }
