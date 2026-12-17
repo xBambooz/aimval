@@ -85,7 +85,7 @@ double MapDoor::openness() const
     const auto& left = *std::prev(right);
     const double span = right->time - left.time;
     const double t = (progress - left.time) / span;
-    if (left.linear) return std::lerp(left.amount, right->amount, t);
+    if (left.linear) return left.amount + (right->amount - left.amount) * t;
     const double t2 = t * t;
     const double t3 = t2 * t;
     return (2 * t3 - 3 * t2 + 1) * left.amount + (t3 - 2 * t2 + t) * left.leave * span
