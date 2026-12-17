@@ -166,7 +166,8 @@ test('expired sign-ins and participant sessions cannot be reused', async t => {
 
 test('Discord cancellation, identity, safe profiles and ownership across restart', async t => {
     const { account, login, call, start } = await fixture(t);
-    await call('callback?state=invalid', null, null, 400);
+    assert.match(await call('callback?state=invalid', null, null, 400),
+        /<h1>Sign-in failed<\/h1>[\s\S]*Invalid or expired sign-in/);
     const { url, key } = await account({ op: 'login' });
     await account({ op: 'cancel', key });
     await call('callback?state=' + new URL(url).searchParams.get('state'), null, null, 400);

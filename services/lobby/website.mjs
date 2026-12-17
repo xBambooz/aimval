@@ -98,12 +98,23 @@ export async function website(request, response, accounts) {
             ? 'text/javascript' : 'text/css' }).end(assets.get(path));
         return true;
     }
-    let page, title;
+    let page, title, status = 200;
     if (path === 'callback') {
-        await accounts.callback(url.searchParams);
-        page = `<section class="signin panel rise"><span class="tile ok">${icon('check')}</span><h1>Signed in</h1>
-            <p>Return to AimVal.</p></section>`;
-        title = titles.callback;
+        try {
+            await accounts.callback(url.searchParams);
+            page = `<section class="signin panel rise"><span class="tile ok">${icon('check')}</span><h1>Signed in</h1>
+                <div class="actions"><a class="btn" href="${prefix}/me">${icon('user')}<span>My profile</span></a>
+                <a class="btn ghost" href="${prefix}/standings">${icon('trophy')}<span>Standings</span></a></div></section>`;
+            title = titles.callback;
+        } catch (error) {
+            // A browser lands here from Discord, so failures get a page instead of the JSON error body.
+            if (!error.status) throw error;
+            status = error.status;
+            title = 'Sign-in failed';
+            page = `<section class="signin panel rise"><span class="tile">${icon('lock')}</span><h1>${title}</h1>
+                <p role="alert">${escape(error.message)}</p><a class="btn" href="${prefix}/me">${icon('refresh')}
+                <span>Try again</span></a></section>`;
+        }
     } else if (path === 'host') page = host;
     else if (path === 'me') page = accounts.discordAvailable ? editor :
         `<section class="signin panel rise"><img class="mark" src="${images}/aimval-logo.svg" alt="" width="72" height="72">
@@ -120,7 +131,7 @@ export async function website(request, response, accounts) {
     title ??= titles[path];
     const link = (href, label, name) => `<a href="${prefix}/${href}"${path === href || (!path && href === 'standings')
         ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span></a>`;
-    response.writeHead(200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html>
+    response.writeHead(status, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html>
         <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>${escape(title)} | AimVal Duels</title><link rel="icon" href="${images}/aimval-logo.svg" type="image/svg+xml">
         <meta name="theme-color" content="#0e151b"><link rel="stylesheet" href="${prefix}/site.css">
