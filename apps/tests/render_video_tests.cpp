@@ -1527,7 +1527,17 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     REQUIRE(input.is_open());
     const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     CHECK(source.find("cross(normal, dy) * tx.x + cross(dx, normal) * ty.x") != std::string::npos);
-    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") != std::string::npos);
+    CHECK(source.find("authoredNormal * (hasAuthoredNormal && !front ? -1 : 1)") != std::string::npos);
+    CHECK(source.find("bakeNormal = (flags.x & 1024) ? authoredNormal : geometric") != std::string::npos);
+    CHECK(source.find("valorant_light(input, normal, geometric, bakeNormal, color.rgb, ao)") !=
+          std::string::npos);
+    constexpr std::string_view baked = "baked_diffuse(input.lightUV, bakeNormal)";
+    const auto firstBake = source.find(baked);
+    REQUIRE(firstBake != std::string::npos);
+    const auto secondBake = source.find(baked, firstBake + baked.size());
+    REQUIRE(secondBake != std::string::npos);
+    CHECK(source.find(baked, secondBake + baked.size()) != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") == std::string::npos);
     CHECK(source.find("baked_diffuse(input.lightUV, normal)") == std::string::npos);
     constexpr std::string_view scale = "bump.xy *= surface.z * .25;";
     const auto base = source.find(scale);

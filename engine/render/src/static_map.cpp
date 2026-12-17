@@ -822,6 +822,7 @@ struct StaticMap::Impl {
     ~Impl();
     MaterialDraw material(const assets::Material& source, const Atlas* atlas,
                           const std::array<ID3D11ShaderResourceView*, 2>& baked, bool terrain,
+                          bool foliage, std::optional<bool> two_sided_override,
                           bool authored_visual = false);
     void create_pipeline();
     void create_shadow();
@@ -1110,10 +1111,10 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         }
         if (texture) sky_texture = upload(dev, *texture, true);
     }
-    std::map<std::pair<unsigned, int>, unsigned> lookup;
-    std::map<std::pair<unsigned, int>, unsigned> visual_lookup;
+    std::map<std::tuple<unsigned, int, bool>, unsigned> lookup;
+    std::map<std::tuple<unsigned, int, bool>, unsigned> visual_lookup;
     for (const auto& batch : batches) {
-        const std::pair key{batch.material, batch.atlas};
+        const std::tuple key{batch.material, batch.atlas, batch.foliage};
         const auto [entry, is_new] = lookup.try_emplace(key,
                                                        static_cast<unsigned>(materials.size()));
         if (is_new) {
@@ -1128,18 +1129,16 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
                 baked = {views[0].Get(), views[1].Get()};
             }
             const auto salt = static_cast<unsigned>(batch.atlas + 1);
-            auto variant = material(source, atlas, baked, bool(layers[0].legacy));
+            auto variant = material(source, atlas, baked, bool(layers[0].legacy),
+                                    batch.foliage, id != "rook" ? std::optional{true} : std::nullopt);
             variant.bias = depth_state(source.name, source.alpha_mode, salt);
-            if (id != "rook") {
-                variant.two_sided = true;
-            }
             materials.push_back(std::move(variant));
             const auto extras = json::parse(source.extras, nullptr, false);
             if (extras.contains("aimvalVisual")) {
                 auto visual = material(assets::visual_material(source, extras.at("aimvalVisual")),
-                                       atlas, baked, bool(layers[0].legacy), true);
-                visual.two_sided = materials[entry->second].two_sided;
-                visual.bias = variant.bias;
+                                       atlas, baked, bool(layers[0].legacy),
+                                       batch.foliage, materials[entry->second].two_sided, true);
+                visual.bias = materials[entry->second].bias;
                 visual_lookup.emplace(key, static_cast<unsigned>(materials.size()));
                 materials.push_back(std::move(visual));
             }
@@ -1384,7 +1383,8 @@ bool StaticMap::Impl::sample_probe(const Float3& eye, ViewmodelLighting& out) co
 
 MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas* atlas,
                                        const std::array<ID3D11ShaderResourceView*, 2>& baked,
-                                       bool terrain, bool authored_visual)
+                                       bool terrain, bool foliage, std::optional<bool> two_sided_override,
+                                       bool authored_visual)
 {
     MaterialDraw draw;
     MaterialConstants data;
@@ -1533,6 +1533,10 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     draw.two_sided = src.double_sided || draw.mask || draw.blend != 0;
     for (const auto part : {"plant", "tree", "leaf", "leav", "folia", "cloth", "palette"}) {
         draw.two_sided |= name.find(part) != std::string::npos;
+    }
+    draw.two_sided = two_sided_override.value_or(draw.two_sided);
+    if (foliage && draw.two_sided) {
+        data.flags[0] |= 1024;
     }
     draw.constants = make_buffer(device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(data), &data);
     return draw;

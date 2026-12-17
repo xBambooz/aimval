@@ -923,7 +923,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     constexpr float batch_cell = 18;
     // Object-backed groups can share a local draw if it carries the union of their bits.
     // Keep fallback and untracked groups separate so they cannot widen that union.
-    using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned>;
+    using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned, bool>;
     struct Draw {
         std::vector<const Instance*> instances;
         std::vector<unsigned> object_bits;
@@ -1026,8 +1026,14 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             const auto& world = instance.world;
             const auto cell = [](float value) { return static_cast<int>(std::floor(value /
                                                                                    batch_cell)); };
+            // Foliage can share a material with other geometry. Keep its bake normal policy
+            // separate even when the material, atlas and PVS bits match.
+            const auto name = instance.lightmap.atlas >= 0 ? lower(instance.name) : std::string{};
+            const bool foliage = name.starts_with("foliage_") || name.starts_with("grass_") ||
+                name.starts_with("plant_") || name.starts_with("plants_") ||
+                name.starts_with("vegetation_");
             const DrawKey draw{material, instance.lightmap.atlas, cell(world._41),
-                               cell(world._42), cell(world._43), bit};
+                               cell(world._42), cell(world._43), bit, foliage};
             auto& entry = draws[draw];
             entry.instances.push_back(&instance);
             if (object_complete) {
@@ -1048,11 +1054,12 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
 
     Geometry result;
     for (auto& [key, draw] : draws) {
-        const auto [material, atlas, x, y, z, bits] = key;
+        const auto [material, atlas, x, y, z, bits, foliage] = key;
         const auto& instances = draw.instances;
         Batch batch;
         batch.material = material;
         batch.atlas = atlas;
+        batch.foliage = foliage;
         batch.start = static_cast<unsigned>(result.indices.size());
         if (bits == object_tracked) {
             auto& indices = draw.object_bits;
