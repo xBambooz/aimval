@@ -142,3 +142,22 @@ TEST_CASE("Corrode spawn barrier planes do not block or wall bang bullets")
     // A real wall still blocks: instance 12 stays, and art at the map edge is untouched.
     CHECK(world.triangle_count() > 2000000);
 }
+
+TEST_CASE("Opaque crossing matches the crossing list for glass, volumes and walls")
+{
+    const auto wall = [](double z, ShotSurface surface, bool volume = false) {
+        return ProjectileTriangle{{{{-5, -5, z}, {5, -5, z}, {0, 5, z}}}, surface, volume};
+    };
+    const std::array faces{wall(2, ShotSurface::glass), wall(4, ShotSurface::free, true),
+                           wall(6, ShotSurface::ignored), wall(8, ShotSurface::wood)};
+    const ProjectileWorld world(faces);
+    for (const double limit : {1.0, 3.0, 7.0, 9.0, 20.0}) {
+        const auto list = world.crossings({0, 0, 0}, {0, 0, 1}, limit);
+        const bool opaque = std::ranges::any_of(list, [](const SurfaceCrossing& hit) {
+            return hit.surface > ShotSurface::glass;
+        });
+        CHECK(world.opaque_crossing({0, 0, 0}, {0, 0, 1}, limit) == opaque);
+        CHECK(opaque == (limit > 8));
+    }
+    CHECK_FALSE(world.opaque_crossing({0, 0, 0}, {0, 0, -1}, 20));
+}

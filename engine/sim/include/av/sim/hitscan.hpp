@@ -62,6 +62,8 @@ public:
     // Fast sight-line check matching upstream Fs(...) (OkAdunfX.js:39 at 91eb5be),
     // skipping projectile volume triangles (sightSkip).
     [[nodiscard]] bool sight_clear(Vec3 from, Vec3 to, double margin = 0.03) const;
+    // True when crossings() would contain a surface past glass; stops at the first one.
+    [[nodiscard]] bool opaque_crossing(Vec3 origin, Vec3 direction, double limit) const;
 
 private:
     friend DrillMapWorlds load_drill_map_worlds(
