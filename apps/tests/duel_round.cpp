@@ -2263,7 +2263,7 @@ int diagnose_scene_file_cli(std::string_view map, const std::filesystem::path& f
     return 0;
 }
 
-TEST_CASE("All 188 draft duel scenes pass C++ spawn validation")
+TEST_CASE("All draft duel scenes pass C++ spawn validation")
 {
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
     const auto upstream = duel_upstream_dir(root);
@@ -2280,10 +2280,8 @@ TEST_CASE("All 188 draft duel scenes pass C++ spawn validation")
     const std::set<std::string, std::less<>> allowlist{};
     int total = 0;
     int passed = 0;
-    int blocked = 0;
-    int peeked = 0;
-    int havenBlocked = 0;
-    int havenPeeked = 0;
+    int blockedOutsideHaven = 0;
+    int peekedOutsideHaven = 0;
     std::vector<std::string> failures;
     for (const auto id : net::duel_map_ids()) {
         const auto draftFile = root / "data/duels" / (std::string(id) + ".draft.json");
@@ -2311,34 +2309,39 @@ TEST_CASE("All 188 draft duel scenes pass C++ spawn validation")
                     failures.push_back(msg);
                 }
             });
+        int blocked = 0;
+        int peeked = 0;
         for (const auto& setup : list.scenes) {
             for (int slot = 0; slot < 2; ++slot) {
                 const auto center = (setup.sides[slot].low + setup.sides[slot].high) * 0.5;
                 const auto other = (setup.sides[1 - slot].low + setup.sides[1 - slot].high) * 0.5;
                 if (net::duel_visible(movement.projectiles, eye(center), eye(other))) continue;
-                const bool haven = id == "triad";
-                ++(haven ? havenBlocked : blocked);
-                if (net::duel_visible(movement.projectiles, eye(setup.sides[slot].peek),
-                                      eye(other))) {
-                    ++(haven ? havenPeeked : peeked);
+                ++blocked;
+                const auto peek = setup.sides[slot].peek;
+                if (peek != sim::Vec3{} && net::duel_visible(movement.projectiles, eye(peek),
+                                                           eye(other))) {
+                    ++peeked;
                 }
             }
         }
         passed += static_cast<int>(list.scenes.size());
+        MESSAGE(id, " draft peeks see the enemy: ", peeked, " / ", blocked);
+        if (id == "triad") {
+            // The dashboard import changed Haven from 24/26 to 46/116 visible peeks.
+            // Some Haven angles need a turn, while the peek search follows one heading.
+            CHECK_MESSAGE(peeked * 116 >= blocked * 46, "Haven draft peeks regressed");
+        } else {
+            blockedOutsideHaven += blocked;
+            peekedOutsideHaven += peeked;
+        }
     }
     MESSAGE("Draft scenes passed: ", passed, " / ", total);
-    MESSAGE("Draft peeks see the enemy: ", peeked, " / ", blocked);
-    MESSAGE("Haven peeks see the enemy: ", havenPeeked, " / ", havenBlocked);
     CHECK(total == 188);
     CHECK(failures.empty());
     CHECK(passed == total);
-    // Most hand-placed scenes are a short strafe. Keep the computed peek usable for at least
-    // 95 percent of the sides that spawn behind cover.
-    CHECK(peeked * 20 >= blocked * 19);
-    // Haven comes from the dashboard, where most scenes pair callouts around a corner. A side
-    // with no straight walk to a sight line keeps a zero peek and holds its angle, so only
-    // guard against losing the peeks found when these scenes were imported.
-    CHECK(havenPeeked >= 46);
+    // Most scenes are a short strafe. Keep the computed peek usable for at least 95 percent
+    // of the sides that spawn behind cover.
+    CHECK(peekedOutsideHaven * 20 >= blockedOutsideHaven * 19);
 }
 
 TEST_CASE("Duel survivor keeps moving through death and result until next freeze")
