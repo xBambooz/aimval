@@ -496,6 +496,42 @@ TEST_CASE("viewmodel lighting carries a baked indoor probe even when the sun and
     }
 }
 
+TEST_CASE("Map VFX sprites keep their spawn offsets as particles age and new ones spawn")
+{
+    auto pack = map_fixture("sprite-fixture");
+    fixture_blob(pack, "sprite-fixture", "visual.json", R"({"vfx":[
+        {"kind":"sprite","position":[10,0,0],"size":[2,2,1],"spread":[3,0,1],
+         "velocity":[0,-1,0],"rate":2,"lifetime":3,"grow":2,"layers":[{"texture":"mask.png"}]}
+    ]})");
+    av::map_detail::MapVfxSystem effects(pack, "sprite-fixture");
+    REQUIRE(effects.emitters.size() == 1);
+    CHECK(effects.emitters[0].data.sprite);
+    CHECK(effects.emitters[0].count == 6);
+    effects.update(5.25f, 1, {}, {0, 0, -1});
+    REQUIRE(effects.draws.size() == 6);
+    std::vector<float> xs;
+    for (const auto& draw : effects.draws) {
+        CHECK(std::abs(draw.position[0] - 10) <= 3);
+        CHECK(std::abs(draw.position[2]) <= 1);
+        CHECK(draw.position[1] == doctest::Approx(-draw.age));
+        xs.push_back(draw.position[0]);
+    }
+    CHECK(std::ranges::any_of(xs, [&](float x) { return std::abs(x - xs.front()) > 0.01f; }));
+    // Track a surviving particle across the next spawn boundary.
+    const auto youngest = std::ranges::min_element(effects.draws, {}, &av::vfx_cpu::MapDraw::age);
+    const auto position = youngest->position;
+    const auto age = youngest->age;
+    effects.update(5.65f, 1, {}, {0, 0, -1});
+    REQUIRE(effects.draws.size() == 6);
+    const auto same = std::ranges::find_if(effects.draws, [&](const auto& draw) {
+        return std::abs(draw.age - age - 0.4f) < 1e-3f;
+    });
+    REQUIRE(same != effects.draws.end());
+    CHECK(same->position[0] == doctest::Approx(position[0]));
+    CHECK(same->position[1] == doctest::Approx(position[1] - 0.4f));
+    CHECK(same->position[2] == doctest::Approx(position[2]));
+}
+
 TEST_CASE("Map VFX cards fade against scene depth and switch off at either sample count")
 {
     auto pack = map_fixture("visual-fixture");
@@ -738,6 +774,53 @@ TEST_CASE("Map atlas gain preserves authored values")
     }
     // A per-atlas K override replaces the shared K and stays unscaled.
     CHECK(atlas_of("rook", "packed-exponent-alpha-v1", 8.f).k == doctest::Approx(8.f));
+}
+
+TEST_CASE("Duplicate map geometry inherits a finer chart only when its triangles and lightmap UVs match")
+{
+    auto pack = map_fixture("duplicate-lightmap");
+    auto& scene = pack.scene;
+    scene.materials.front().name = "panel";
+    auto& panel = scene.meshes.front().primitives.front();
+    panel.vertices[0].uv1 = {0, 0};
+    panel.vertices[1].uv1 = {1, 0};
+    panel.vertices[2].uv1 = {1, 1};
+    panel.vertices[3].uv1 = {0, 1};
+    panel.vertices[0].color[0] = .25f;
+    scene.nodes.front().name = "panel#1";
+    const auto duplicate = scene.nodes.front();
+    auto& donor = scene.nodes.emplace_back(duplicate);
+    donor.name = "panel__c2#2";
+    donor.mesh = 1;
+    const auto mesh = scene.meshes.front();
+    auto& donor_panel = scene.meshes.emplace_back(mesh).primitives.front();
+    donor_panel.indices = {0, 3, 2, 2, 1, 0};
+    donor_panel.vertices[0].color[0] = .75f;
+    scene.roots.push_back(1);
+    auto metadata = nlohmann::json::parse(R"({
+        "atlases":{"0":{"w":256,"h":128}},
+        "inst":{
+            "1":{"a":0,"cs":[0.125,0.125],"cb":[0,0]},
+            "2":{"a":0,"cs":[0.5,0.5],"cb":[0.25,0.25]}
+        }
+    })");
+    const auto check = [&](float expected_offset) {
+        const auto geometry = av::map_detail::build_geometry(scene, metadata, {});
+        REQUIRE(geometry.batches.size() == 1);
+        REQUIRE(geometry.vertices.size() == 4);
+        CHECK(geometry.batches.front().atlas == 0);
+        CHECK(geometry.batches.front().label.find("panel#1") != std::string::npos);
+        CHECK(geometry.vertices.front().surface.color[0] == .25f);
+        CHECK(geometry.vertices.front().light_uv[0] == expected_offset);
+    };
+    check(0);
+    metadata[av::map_detail::duplicate_lightmap_charts] = true;
+    check(.25f);
+    donor_panel.vertices[0].uv1 = {.125f, 0};
+    check(0);
+    donor_panel.vertices[0].uv1 = {0, 0};
+    donor_panel.indices = {0, 1, 3, 1, 2, 3};
+    check(0);
 }
 
 TEST_CASE("Lightmap chart prefilter smooths inside each chart and keeps alpha and padding")
@@ -1476,6 +1559,37 @@ TEST_CASE("Map sun bake uses the active directional light and skips static sunli
     CHECK(read_lighting(metadata).bake_sun_shadows);
     directional["castShadows"] = false;
     CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
+}
+
+TEST_CASE("Map sun is the brightest directional light, not the first")
+{
+    using av::map_detail::read_lighting;
+    // Ascent lists a dim upward editor directional before its intensity 7 sun.
+    const auto metadata = nlohmann::json::parse(R"({"fogs":[],"lights":[
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":1,
+         "loc":[0,0,0],"rot":[20,-130,0],"color":[255,255,255]},
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":7,
+         "loc":[0,0,0],"rot":[-30,90,0],"color":[255,210,151]},
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":2,
+         "loc":[0,0,0],"rot":[-60,0,0],"color":[255,255,255]}
+    ]})");
+    const auto sun = read_lighting(metadata).sun;
+    CHECK(sun.intensity == doctest::Approx(7 * .45f));
+    CHECK(sun.direction[1] == doctest::Approx(.5f));
+}
+
+TEST_CASE("Map VFX cards fade at the quad border in both shader sources")
+{
+    constexpr std::string_view fade = "alpha *= smoothstep(0, .22, edge.x) * smoothstep(0, .3, edge.y);";
+    const auto shader = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "engine/render/shaders/static_map.hlsl";
+    std::ifstream input(shader);
+    REQUIRE(input.is_open());
+    const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    CHECK(source.find(fade) != std::string::npos);
+    const std::string_view include =
+#include "../../engine/render/src/map_shader.inc"
+        ;
+    CHECK(include.find(fade) != std::string_view::npos);
 }
 
 TEST_CASE("Phase 02 invalid lightmap atlas falls back explicitly without crashing")

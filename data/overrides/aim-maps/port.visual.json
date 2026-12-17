@@ -1,0 +1,43 @@
+{
+  "vfx": [
+    {
+      "system": "vent-steam-01",
+      "kind": "sprite",
+      "position": [
+        14.02,
+        1.04,
+        60.82
+      ],
+      "size": [
+        0.38,
+        0.31,
+        1
+      ],
+      "color": [
+        0.83,
+        0.9,
+        0.97,
+        0.52
+      ],
+      "depthFade": 0.4,
+      "layers": [
+        {
+          "texture": "duality.sand-puff.png"
+        }
+      ],
+      "rate": 10,
+      "lifetime": 1.65,
+      "grow": 4.1,
+      "velocity": [
+        -0.17,
+        1.34,
+        0.12
+      ],
+      "spread": [
+        0.15,
+        0.08,
+        0.24
+      ]
+    }
+  ]
+}

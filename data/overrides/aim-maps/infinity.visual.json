@@ -1,0 +1,38 @@
+{
+  "vfx": [
+    {
+      "kind": "card",
+      "system": "infinity.a.overlook.mist.near",
+      "position": [44, 12, -51],
+      "size": [24, 4.8, 1],
+      "color": [1.15, 1.45, 1.65, 0.37],
+      "depthFade": 2,
+      "displacement": 0.22,
+      "frequency": 0.33,
+      "layers": [
+        {
+          "texture": "duality.steam-gradient.png",
+          "scale": [1.1, 0.75],
+          "speed": [0.019, -0.007]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "infinity.a.overlook.mist.far",
+      "position": [54, 10.1, -64],
+      "size": [35, 5.5, 1],
+      "color": [0.94, 1.28, 1.52, 0.24],
+      "depthFade": 2.5,
+      "displacement": 0.15,
+      "frequency": 0.26,
+      "layers": [
+        {
+          "texture": "duality.steam-gradient.png",
+          "scale": [1.4, 0.83],
+          "speed": [0.013, -0.004]
+        }
+      ]
+    }
+  ]
+}

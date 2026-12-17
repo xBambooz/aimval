@@ -622,7 +622,12 @@ float4 map_vfx_ps(VfxPixel input) : SV_Target {
         alpha *= saturate((depth - input.viewDepth) / vfxMotion.z);
     }
     float age = vfxPositionAge.w;
-    if (vfxSizeCard.w == 0) {
+    if (vfxSizeCard.w == 1) {
+        // Scrolling wrapped layers cut through the quad border, so cards fade to zero at every edge.
+        float2 edge = min(input.uv, 1 - input.uv);
+        alpha *= smoothstep(0, .22, edge.x) * smoothstep(0, .3, edge.y);
+    } else {
+        // Sprites (w = 2) and mesh particles fade in and out over their life.
         alpha *= smoothstep(0, .1, age) * (1 - smoothstep(.75, 1, age));
     }
     return float4(srgb(aces(vfxTint.rgb)), saturate(vfxTint.a * alpha));

@@ -87,7 +87,7 @@ TEST_CASE("GLB keeps source indices, quantized meshopt geometry and instance tra
 TEST_CASE("baked map occlusion preserves a flat surface and darkens a nearby join")
 {
     assets::Pack pack;
-    pack.scene.materials.emplace_back();
+    pack.scene.materials.emplace_back().name = "Surface";
     const auto quad = [&](std::string name, const std::array<std::array<float, 3>, 4>& positions,
                           const std::array<float, 3>& normal) {
         constexpr std::array<std::array<float, 2>, 4> uv{{{0, 0}, {0, 1}, {1, 1}, {1, 0}}};
@@ -155,6 +155,29 @@ TEST_CASE("baked map occlusion preserves a flat surface and darkens a nearby joi
     CHECK(baked[right] == original[right]);
     CHECK(baked[left + 3] == 255);
     CHECK(baked[right + 3] == 0);
+
+    pack.images.clear();
+    quad("Floor__c2#2", {{{0, 0, 0}, {0, 0, 2}, {2, 0, 2}, {2, 0, 0}}}, {0, 1, 0});
+    const auto charts = json::parse(R"({
+        "inst":{
+            "1":{"a":0,"cs":[0.25,0.25],"cb":[0,0]},
+            "2":{"a":0,"cs":[0.5,0.5],"cb":[0.5,0.5]}
+        },
+        "atlases":{"0":{"irr":"test.irr.png","w":32,"h":32}}
+    })").dump();
+    const auto* chart_bytes = reinterpret_cast<const std::byte*>(charts.data());
+    pack.blobs.front().bytes.assign(chart_bytes, chart_bytes + charts.size());
+    av::import::bake_map_ao(pack);
+    REQUIRE(pack.images.size() == 1);
+    const auto& transferred = pack.images.front().texture.mips.front().bytes;
+    const auto old_chart = (4 * 32) * 4;
+    const auto fine_lit = (16 * 32 + 20) * 4;
+    const auto fine_shadow = (16 * 32 + 28) * 4;
+    CHECK(transferred[old_chart] == 255);
+    CHECK(transferred[old_chart + 3] == 255);
+    CHECK(transferred[fine_lit] < 225);
+    CHECK(transferred[fine_lit + 3] == 255);
+    CHECK(transferred[fine_shadow + 3] == 0);
 }
 
 TEST_CASE("Map visual sidecar material panner survives a pack round trip")

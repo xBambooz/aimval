@@ -87,6 +87,8 @@ struct MapVfxEmitter {
     std::array<float, 3> position{};
     std::array<float, 3> size{1, 1, 1};
     std::array<float, 3> velocity{};
+    // Sprite particles spawn at a hashed point inside this half extent and scale by grow over life.
+    std::array<float, 3> spread{};
     std::array<float, 4> color{1, 1, 1, 1};
     std::array<MapVfxLayer, 2> layers;
     float depth_fade{};
@@ -94,6 +96,8 @@ struct MapVfxEmitter {
     float frequency{};
     float rate{};
     float lifetime{};
+    float grow{1};
+    bool sprite{};
 };
 
 template<std::size_t N>
@@ -133,6 +137,15 @@ inline MapVfxEmitter read_map_emitter(const nlohmann::json& entry)
         if (emitter.rate * emitter.lifetime > 256) {
             throw std::runtime_error("Map VFX emitter exceeds 256 live particles");
         }
+    } else if (kind == "sprite") {
+        emitter.sprite = true;
+        emitter.rate = visual_number(entry, "rate", 1, 0.01f, 64);
+        emitter.lifetime = visual_number(entry, "lifetime", 1, 0.01f, 60);
+        emitter.grow = visual_number(entry, "grow", 1, 0.01f, 100);
+        emitter.spread = visual_vector(entry, "spread", emitter.spread);
+        if (emitter.rate * emitter.lifetime > 64) {
+            throw std::runtime_error("Map VFX sprite emitter exceeds 64 live particles");
+        }
     } else if (kind != "card") {
         throw std::runtime_error("Unknown map VFX kind " + kind);
     }
@@ -170,7 +183,7 @@ inline std::vector<MapVfxEmitter> read_map_emitters(const nlohmann::json& visual
     unsigned max_draws{};
     for (const auto& row : effects) {
         auto emitter = read_map_emitter(row);
-        max_draws += emitter.mesh.empty() ? 1u :
+        max_draws += emitter.mesh.empty() && !emitter.sprite ? 1u :
             static_cast<unsigned>(std::ceil(emitter.rate * emitter.lifetime));
         if (max_draws > 1024) {
             throw std::runtime_error("Map visual sidecar exceeds 1024 simultaneous VFX draws");

@@ -1,0 +1,107 @@
+{
+  "materials": [],
+  "vfx": [
+    {
+      "kind": "card",
+      "system": "jam.godray.a.lobby",
+      "position": [33.16, 11.29, -21.02],
+      "size": [5, 16, 1],
+      "color": [2.4, 1.8, 1.1, 0.32],
+      "depthFade": 1.5,
+      "displacement": 0.14,
+      "frequency": 0.35,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.01, 0.03]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "jam.godray.a.site",
+      "position": [60.48, 9.07, -63.6],
+      "size": [5, 16, 1],
+      "color": [2.4, 1.8, 1.1, 0.32],
+      "depthFade": 1.5,
+      "displacement": 0.14,
+      "frequency": 0.35,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.01, 0.03]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "jam.godray.c.vista.north",
+      "position": [-26.73, 36.43, -75.7],
+      "size": [5, 16, 1],
+      "color": [2.4, 1.8, 1.1, 0.32],
+      "depthFade": 1.5,
+      "displacement": 0.14,
+      "frequency": 0.35,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.01, 0.03]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "jam.godray.c.vista.mid",
+      "position": [-30.01, 29.1, -75.7],
+      "size": [5, 16, 1],
+      "color": [2.4, 1.8, 1.1, 0.32],
+      "depthFade": 1.5,
+      "displacement": 0.14,
+      "frequency": 0.35,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.01, 0.03]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "jam.godray.c.site",
+      "position": [-31.93, 28.14, -62.46],
+      "size": [5, 16, 1],
+      "color": [2.4, 1.8, 1.1, 0.32],
+      "depthFade": 1.5,
+      "displacement": 0.14,
+      "frequency": 0.35,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.01, 0.03]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "jam.godray.b.site",
+      "position": [11.36, 10.01, -67.71],
+      "size": [5, 16, 1],
+      "color": [2.4, 1.8, 1.1, 0.32],
+      "depthFade": 1.5,
+      "displacement": 0.14,
+      "frequency": 0.35,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.01, 0.03]
+        }
+      ]
+    }
+  ]
+}
