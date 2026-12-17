@@ -482,6 +482,21 @@ StartupImport Menus::startup_import() { return startup_import_mode; }
 
 bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 {
+    if (match_chat_open_.load()) {
+        if (msg == WM_CHAR) {
+            type_match_chat(wp);
+            return true;
+        }
+        // The Enter that opened chat (Shift+Enter) must come up before Enter can send.
+        if (msg == WM_KEYUP && wp == VK_RETURN) match_chat_enter_armed_ = true;
+        if (msg == WM_KEYDOWN && wp == VK_RETURN && match_chat_enter_armed_) {
+            const auto first = match_chat_text_.find_first_not_of(' ');
+            if (first != std::string::npos) match_chat_outbox_ = match_chat_text_.substr(first);
+            close_match_chat();
+        }
+        if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)
+            return true;
+    }
     const bool overlay_visible = match_overlay_visible_.load() || buy_menu_open_.load();
     if (!open() && !overlay_visible) {
         return false;
@@ -869,6 +884,26 @@ void Menus::close_buy_menu()
     buy_menu_open_ = false;
 }
 
+void Menus::open_match_chat()
+{
+    match_chat_text_.clear();
+    match_chat_surrogate_ = 0;
+    match_chat_enter_armed_ = false;
+    match_chat_open_ = true;
+}
+
+void Menus::close_match_chat()
+{
+    match_chat_open_ = false;
+    match_chat_text_.clear();
+}
+
+void Menus::type_match_chat(std::uintptr_t unit)
+{
+    type_chat_unit(match_chat_text_, match_chat_surrogate_, unit,
+                   duel_chat.supported() ? duel_chat.max_length() : 120);
+}
+
 void Menus::set_buy_state(BuyState state)
 {
     std::lock_guard lock(buy_mutex_);
@@ -1075,6 +1110,7 @@ void Menus::keybinds()
         {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"inspect", "Inspect"},
         {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
         {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
+        {"allChat", "All chat (with Shift)"},
     };
     ImGui::TextDisabled("Esc cancels. Delete clears the binding.");
     const int columns = ImGui::GetContentRegionAvail().x >= 950 ? 2 : 1;
