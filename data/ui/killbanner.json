@@ -71,6 +71,17 @@
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.664
     },
+    "fallen": {
+      "primaryColor": [0.061246, 0.38643, 0.266356],
+      "layers": {
+        "frame": "primary",
+        "ring": "primary",
+        "pip": "texture",
+        "emblem": "texture"
+      },
+      "headshot": "default/headshot.png",
+      "pipRadiusFraction": 0.546875
+    },
     "hellfire": {
       "primaryColor": [0.991102, 0.152926, 0.052861],
       "layers": {

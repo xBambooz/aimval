@@ -1782,6 +1782,26 @@ TEST_CASE("collection sight device loads on the Reflex socket and opens with ADS
     }
 }
 
+TEST_CASE("Forsaken Vandal routes to the Fallen skeletal sight")
+{
+    using av::sight::Device;
+    for (const std::string chroma : {"standard", "gold"}) {
+        const auto route = av::sight::route("viewmodel", "forsaken-vandal-" + chroma, "", true);
+        CHECK(route.device == Device::forsaken);
+        CHECK(route.variant == chroma);
+        CHECK(route.manifest == "aim-viewmodel/forsaken-reflex");
+        CHECK(route.thorns_texture == "aim-viewmodel/forsaken-reflex-" + chroma + "-thorns-color.png");
+        CHECK(route.reticle_texture == "aim-viewmodel/forsaken-reflex-reticle.png");
+        CHECK(route.mesh_visible);
+        // FXC_RedDot_Fallen_VFX replaces ADS_Base_ProjectionPannel_VFX with its own core frame.
+        CHECK_FALSE(av::sight::lens_holo_reticle(route.device));
+        CHECK(av::sight::pack_id(route) == "forsaken-reflex-" + chroma);
+    }
+    CHECK(av::sight::route("phantom", "forsaken-vandal-gold", "", true).device != Device::forsaken);
+    const auto packs = av::sight::device_packs();
+    CHECK(std::ranges::find(packs, "forsaken-reflex-gold", &av::sight::DevicePack::id) != packs.end());
+}
+
 TEST_CASE("Blackthorn Vandal routes to the Rose skeletal sight and opens with ADS")
 {
     using av::sight::Device;
