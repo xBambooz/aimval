@@ -101,6 +101,7 @@
             flex-direction: column;
         }
         .cr-row {
+            position: relative;
             height: 59px;
             background-color: #0F192366;
             display: flex;
@@ -111,58 +112,60 @@
         .cr-side {
             position: relative;
             height: 59px;
-            box-sizing: border-box;
             display: flex;
             flex-direction: row;
             align-items: center;
+            z-index: 2;
         }
-        .cr-side-out { padding-right: 4px; }
-        .cr-side-in { padding-left: 4px; }
-        /* ParticipantCombatInteractionWidget_Desktop: ArrowColor - Border - ToEnemy (#FF4655) and Standard (#94928F). */
-        .cr-side-kill {
-            border-width: 1px;
-            border-color: #FF4655;
-            background-color: #FF465533;
-        }
-        .cr-side-dmg {
-            border-width: 1px;
-            border-color: #94928F80;
-        }
-        .cr-side-grad {
+        /* ParticipantCombatInteractionWidget_Desktop: TX_UI_CombatReport_Mask chevron overlapping portrait (~10px),
+           tinted ArrowColor - Border - ToEnemy (#FF4655) on kills and Standard (#94928F) on non-lethal damage. */
+        .cr-arrow-fill {
             position: absolute;
             top: 0px;
-            left: 0px;
-            width: 100%;
-            height: 100%;
-            z-index: -1;
-            image-color: #FFFFFF33;
+            width: 110px;
+            height: 59px;
+            z-index: 0;
+            image-color: #FFFFFF38;
         }
-        .cr-side-kill .cr-side-grad { image-color: #FF465559; }
-        .cr-side-in .cr-side-grad { transform: scaleX(-1); }
+        .cr-arrow-outline {
+            position: absolute;
+            top: 0px;
+            width: 110px;
+            height: 59px;
+            z-index: 2;
+            image-color: #94928F80;
+        }
+        .cr-side-out .cr-arrow-fill,
+        .cr-side-out .cr-arrow-outline { left: 0px; }
+        .cr-side-in .cr-arrow-fill,
+        .cr-side-in .cr-arrow-outline { right: 0px; transform: scaleX(-1); }
+        .cr-side-kill .cr-arrow-fill { image-color: #FF46558C; }
+        .cr-side-kill .cr-arrow-outline { image-color: #FF4655; }
         .cr-bar-out {
+            position: relative;
+            z-index: 1;
             width: 3px;
             height: 59px;
             background-color: #FFFFFFCC;
         }
         .cr-bar-in {
+            position: relative;
+            z-index: 1;
             width: 3px;
             height: 59px;
             background-color: #FFFFFFCC;
         }
         .cr-side-kill .cr-bar-out,
         .cr-side-kill .cr-bar-in {
-            height: 57px;
             background-color: #FF4655;
-        }
-        .cr-side-dmg .cr-bar-out,
-        .cr-side-dmg .cr-bar-in {
-            height: 57px;
         }
         .cr-side-empty .cr-bar-out,
         .cr-side-empty .cr-bar-in {
             background-color: #00000000;
         }
         .cr-dmg-col {
+            position: relative;
+            z-index: 1;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -192,6 +195,8 @@
             text-align: center;
         }
         .cr-hits-group {
+            position: relative;
+            z-index: 1;
             display: flex;
             flex-direction: row;
             align-items: center;
@@ -223,6 +228,8 @@
         .cr-doll-legs { width: 11.47px; height: 22.94px; margin-top: -2.21px; image-color: #ECE8E1; }
         .cr-doll-off { image-color: #ECE8E180; }
         .cr-center {
+            position: relative;
+            z-index: 1;
             flex: 1;
             display: flex;
             flex-direction: row;
