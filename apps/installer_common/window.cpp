@@ -32,14 +32,15 @@ namespace {
 constexpr UINT refresh = WM_APP + 1;
 constexpr UINT complete = WM_APP + 2;
 enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play,
-          discord_icon = 111 };
+          discord_icon = 111, dev_hide, dev_cancel, dev_continue };
 constexpr wchar_t discord_url[] = L"https://discord.bambooz.dev";
 constexpr wchar_t notes_class[] = L"AimValNotes";
+constexpr wchar_t dev_warning_text[] =
+    L"Dev is the latest development build. Expect bugs, crashes and unfinished features.";
 
 struct Result {
     std::wstring error;
     bool restart{};
-    bool dev_access_denied{};
 };
 
 struct Update {
@@ -136,28 +137,75 @@ void add_mark(Gdiplus::GraphicsPath& reticle, Gdiplus::GraphicsPath& v_shape) {
 }
 
 // Simple Discord mark: a wide rounded controller face with two eye cutouts.
+// Discord mark from discord.svg (Simple Icons, 24 unit box, art spans y 2.86 to 21.14),
+// flattened to polygons. The eyes are holes under alternate fill.
+const Gdiplus::PointF discord_body[] = {
+        {20.32f, 4.37f}, {19.89f, 4.18f}, {19.46f, 4.0f}, {19.03f, 3.83f}, {18.59f, 3.67f}, {18.15f, 3.52f},
+        {17.7f, 3.39f}, {17.25f, 3.26f}, {16.8f, 3.14f}, {16.35f, 3.04f}, {15.89f, 2.94f}, {15.43f, 2.85f},
+        {15.14f, 3.3f}, {14.93f, 3.73f}, {14.75f, 4.14f}, {14.28f, 4.08f}, {13.82f, 4.03f}, {13.36f, 3.99f},
+        {12.9f, 3.96f}, {12.45f, 3.94f}, {11.99f, 3.93f}, {11.53f, 3.94f}, {11.07f, 3.96f}, {10.62f, 3.99f},
+        {10.16f, 4.03f}, {9.71f, 4.08f}, {9.26f, 4.14f}, {9.07f, 3.73f}, {8.86f, 3.3f}, {8.64f, 2.89f},
+        {8.1f, 2.94f}, {7.65f, 3.03f}, {7.19f, 3.14f}, {6.74f, 3.26f}, {6.29f, 3.39f}, {5.85f, 3.52f},
+        {5.41f, 3.67f}, {4.97f, 3.83f}, {4.53f, 4.0f}, {4.1f, 4.18f}, {3.68f, 4.37f}, {3.35f, 4.85f},
+        {3.07f, 5.3f}, {2.8f, 5.74f}, {2.55f, 6.19f}, {2.31f, 6.64f}, {2.08f, 7.08f}, {1.87f, 7.53f},
+        {1.67f, 7.97f}, {1.48f, 8.42f}, {1.31f, 8.86f}, {1.14f, 9.31f}, {0.99f, 9.75f}, {0.85f, 10.19f},
+        {0.72f, 10.63f}, {0.6f, 11.07f}, {0.5f, 11.51f}, {0.4f, 11.95f}, {0.32f, 12.39f}, {0.24f, 12.83f},
+        {0.18f, 13.27f}, {0.12f, 13.7f}, {0.08f, 14.14f}, {0.05f, 14.58f}, {0.02f, 15.02f}, {0.01f, 15.45f},
+        {0.0f, 15.89f}, {0.0f, 16.32f}, {0.01f, 16.76f}, {0.03f, 17.19f}, {0.06f, 17.62f}, {0.1f, 18.06f},
+        {0.54f, 18.41f}, {0.95f, 18.69f}, {1.35f, 18.95f}, {1.76f, 19.2f}, {2.16f, 19.43f}, {2.56f, 19.66f},
+        {2.97f, 19.87f}, {3.36f, 20.06f}, {3.76f, 20.25f}, {4.16f, 20.42f}, {4.55f, 20.59f}, {4.95f, 20.74f},
+        {5.34f, 20.88f}, {5.73f, 21.02f}, {6.12f, 21.14f}, {6.48f, 20.73f}, {6.74f, 20.34f}, {6.98f, 19.94f},
+        {7.21f, 19.54f}, {7.43f, 19.12f}, {7.0f, 18.86f}, {6.62f, 18.69f}, {6.25f, 18.51f}, {5.88f, 18.32f},
+        {5.52f, 18.12f}, {5.51f, 18.0f}, {5.88f, 17.7f}, {6.4f, 17.89f}, {6.84f, 18.06f}, {7.28f, 18.23f},
+        {7.73f, 18.37f}, {8.17f, 18.51f}, {8.62f, 18.62f}, {9.07f, 18.73f}, {9.52f, 18.82f}, {9.97f, 18.89f},
+        {10.42f, 18.95f}, {10.88f, 18.99f}, {11.33f, 19.02f}, {11.78f, 19.04f}, {12.24f, 19.04f}, {12.69f, 19.02f},
+        {13.14f, 18.99f}, {13.59f, 18.95f}, {14.04f, 18.89f}, {14.49f, 18.82f}, {14.94f, 18.73f}, {15.39f, 18.62f},
+        {15.83f, 18.51f}, {16.28f, 18.37f}, {16.72f, 18.23f}, {17.15f, 18.06f}, {17.59f, 17.89f}, {18.02f, 17.69f},
+        {18.47f, 18.0f}, {18.47f, 18.12f}, {18.11f, 18.33f}, {17.74f, 18.52f}, {17.36f, 18.7f}, {16.98f, 18.86f},
+        {16.59f, 19.01f}, {16.78f, 19.54f}, {17.01f, 19.94f}, {17.26f, 20.34f}, {17.51f, 20.73f}, {17.78f, 21.11f},
+        {18.26f, 21.02f}, {18.65f, 20.88f}, {19.04f, 20.74f}, {19.44f, 20.59f}, {19.83f, 20.42f}, {20.23f, 20.25f},
+        {20.63f, 20.06f}, {21.03f, 19.87f}, {21.43f, 19.66f}, {21.83f, 19.43f}, {22.24f, 19.2f}, {22.64f, 18.95f},
+        {23.05f, 18.69f}, {23.46f, 18.41f}, {23.87f, 18.11f}, {23.94f, 17.56f}, {23.97f, 17.07f}, {23.99f, 16.57f},
+        {24.0f, 16.09f}, {24.0f, 15.61f}, {23.98f, 15.13f}, {23.96f, 14.65f}, {23.92f, 14.18f}, {23.88f, 13.72f},
+        {23.82f, 13.26f}, {23.76f, 12.8f}, {23.68f, 12.34f}, {23.59f, 11.89f}, {23.49f, 11.45f}, {23.38f, 11.0f},
+        {23.27f, 10.56f}, {23.14f, 10.13f}, {23.0f, 9.7f}, {22.85f, 9.27f}, {22.69f, 8.84f}, {22.53f, 8.42f},
+        {22.35f, 8.0f}, {22.16f, 7.59f}, {21.97f, 7.18f}, {21.76f, 6.77f}, {21.55f, 6.37f}, {21.33f, 5.97f},
+        {21.1f, 5.57f}, {20.86f, 5.18f}, {20.61f, 4.79f}, {20.35f, 4.4f},
+};
+const Gdiplus::PointF discord_left_eye[] = {
+        {8.02f, 15.33f}, {7.63f, 15.29f}, {7.27f, 15.18f}, {6.94f, 15.0f}, {6.63f, 14.76f}, {6.37f, 14.47f},
+        {6.16f, 14.13f}, {6.0f, 13.76f}, {5.9f, 13.35f}, {5.86f, 12.91f}, {5.9f, 12.48f}, {6.0f, 12.07f},
+        {6.16f, 11.69f}, {6.37f, 11.35f}, {6.63f, 11.06f}, {6.93f, 10.82f}, {7.26f, 10.64f}, {7.63f, 10.53f},
+        {8.02f, 10.49f}, {8.41f, 10.53f}, {8.78f, 10.65f}, {9.12f, 10.83f}, {9.42f, 11.07f}, {9.68f, 11.36f},
+        {9.9f, 11.7f}, {10.05f, 12.07f}, {10.15f, 12.48f}, {10.18f, 12.91f}, {10.14f, 13.35f}, {10.04f, 13.76f},
+        {9.88f, 14.13f}, {9.67f, 14.47f}, {9.41f, 14.76f}, {9.11f, 15.0f}, {8.78f, 15.18f}, {8.41f, 15.29f},
+        {8.02f, 15.33f},
+};
+const Gdiplus::PointF discord_right_eye[] = {
+        {15.99f, 15.33f}, {15.61f, 15.29f}, {15.25f, 15.18f}, {14.91f, 15.0f}, {14.61f, 14.76f}, {14.35f, 14.47f},
+        {14.13f, 14.13f}, {13.97f, 13.76f}, {13.87f, 13.35f}, {13.84f, 12.91f}, {13.87f, 12.48f}, {13.97f, 12.07f},
+        {14.13f, 11.69f}, {14.34f, 11.35f}, {14.6f, 11.06f}, {14.9f, 10.82f}, {15.24f, 10.64f}, {15.6f, 10.53f},
+        {15.99f, 10.49f}, {16.39f, 10.53f}, {16.76f, 10.65f}, {17.1f, 10.83f}, {17.4f, 11.07f}, {17.66f, 11.36f},
+        {17.87f, 11.7f}, {18.03f, 12.07f}, {18.12f, 12.48f}, {18.15f, 12.91f}, {18.12f, 13.35f}, {18.02f, 13.76f},
+        {17.86f, 14.13f}, {17.65f, 14.47f}, {17.39f, 14.76f}, {17.09f, 15.0f}, {16.76f, 15.18f}, {16.39f, 15.29f},
+        {15.99f, 15.33f},
+};
+
 void draw_discord(HDC dc, const RECT& box, COLORREF color) {
     Gdiplus::Graphics graphics(dc);
     graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    const auto width = static_cast<Gdiplus::REAL>(box.right - box.left);
-    const auto height = static_cast<Gdiplus::REAL>(box.bottom - box.top);
-    const auto left = static_cast<Gdiplus::REAL>(box.left);
-    const auto top = static_cast<Gdiplus::REAL>(box.top);
-    const auto at = [&](float x, float y) {
-        return Gdiplus::PointF(left + x * width / 100.0f, top + y * height / 100.0f);
-    };
     Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
-    const Gdiplus::PointF body[] = {
-        at(14, 24), at(32, 12), at(50, 10), at(68, 12), at(86, 24), at(97, 46),
-        at(99, 68), at(94, 86), at(79, 95), at(63, 86), at(37, 86), at(21, 95),
-        at(6, 86), at(1, 68), at(3, 46)
-    };
-    path.AddClosedCurve(body, static_cast<INT>(std::size(body)), 0.35f);
-    path.AddEllipse(left + 28.0f * width / 100.0f, top + 42.0f * height / 100.0f,
-                    16.0f * width / 100.0f, 17.0f * height / 100.0f);
-    path.AddEllipse(left + 56.0f * width / 100.0f, top + 42.0f * height / 100.0f,
-                    16.0f * width / 100.0f, 17.0f * height / 100.0f);
+    path.AddPolygon(discord_body, static_cast<INT>(std::size(discord_body)));
+    path.AddPolygon(discord_left_eye, static_cast<INT>(std::size(discord_left_eye)));
+    path.AddPolygon(discord_right_eye, static_cast<INT>(std::size(discord_right_eye)));
+    const auto scale = static_cast<Gdiplus::REAL>(std::min(box.right - box.left, box.bottom - box.top)) / 24.0f;
+    Gdiplus::Matrix place;
+    place.Translate(static_cast<Gdiplus::REAL>(box.left + box.right) / 2.0f,
+                    static_cast<Gdiplus::REAL>(box.top + box.bottom) / 2.0f);
+    place.Scale(scale, scale);
+    place.Translate(-12.0f, -12.0f);
+    path.Transform(&place);
     const Gdiplus::SolidBrush brush(gdi_color(color));
     graphics.FillPath(&brush, &path);
 }
@@ -227,221 +275,12 @@ bool focus_visible(HWND item) {
            (SendMessageW(item, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0;
 }
 
-struct PromptState {
-    HWND hwnd{};
-    HWND edit{};
-    HWND ok{};
-    HFONT body{};
-    HBRUSH raised{CreateSolidBrush(theme::raised)};
-    HBRUSH background{CreateSolidBrush(theme::background)};
-    UINT dpi{96};
-    std::wstring code;
-    bool done{};
-
-    ~PromptState() {
-        if (body) DeleteObject(body);
-        DeleteObject(raised);
-        DeleteObject(background);
-    }
-
-    int px(int number) const { return MulDiv(number, dpi, 96); }
-};
-
-LRESULT CALLBACK prompt_edit_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR,
-                                  DWORD_PTR state) {
-    if (msg == WM_KEYDOWN && wp == VK_RETURN) {
-        SendMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
-        return 0;
-    }
-    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
-        SendMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), 0);
-        return 0;
-    }
-    if (msg == WM_CHAR && (wp == L'\r' || wp == L'\n')) return 0;
-    if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
-        InvalidateRect(GetParent(hwnd), nullptr, FALSE);
-    }
-    (void)state;
-    return DefSubclassProc(hwnd, msg, wp, lp);
-}
-
-LRESULT CALLBACK prompt_button_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR,
-                                    DWORD_PTR) {
-    if (msg == WM_MOUSEMOVE) {
-        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd};
-        TrackMouseEvent(&tracking);
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (msg == WM_MOUSELEAVE) {
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
-        InvalidateRect(hwnd, nullptr, FALSE);
-    }
-    return DefSubclassProc(hwnd, msg, wp, lp);
-}
-
-LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_NCCREATE) {
-        auto* state = static_cast<PromptState*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
-        state->hwnd = hwnd;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
-    }
-    auto* state = reinterpret_cast<PromptState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (!state) return DefWindowProcW(hwnd, msg, wp, lp);
-    switch (msg) {
-    case WM_PAINT: {
-        PAINTSTRUCT paint{};
-        const auto dc = BeginPaint(hwnd, &paint);
-        RECT rect{};
-        GetClientRect(hwnd, &rect);
-        fill(dc, rect, theme::background);
-        fill(dc, {0, 0, rect.right, state->px(3)}, theme::accent);
-        SetBkMode(dc, TRANSPARENT);
-        SelectObject(dc, state->body);
-        SetTextColor(dc, theme::muted);
-        const wchar_t* label = L"Dev access code";
-        TextOutW(dc, state->px(20), state->px(18), label, lstrlenW(label));
-        const RECT box{state->px(20), state->px(44), state->px(340), state->px(82)};
-        fill(dc, box, GetFocus() == state->edit ? theme::accent_hover : theme::border);
-        fill(dc, {box.left + 1, box.top + 1, box.right - 1, box.bottom - 1}, theme::raised);
-        EndPaint(hwnd, &paint);
-        return 0;
-    }
-    case WM_CTLCOLOREDIT: {
-        const auto dc = reinterpret_cast<HDC>(wp);
-        SetBkColor(dc, theme::raised);
-        SetTextColor(dc, theme::text);
-        return reinterpret_cast<LRESULT>(state->raised);
-    }
-    case WM_DRAWITEM: {
-        const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lp);
-        auto rect = item.rcItem;
-        const auto dc = item.hDC;
-        const bool focused = (item.itemState & ODS_FOCUS) != 0 &&
-                             (item.itemState & ODS_NOFOCUSRECT) == 0;
-        const bool pressed = (item.itemState & ODS_SELECTED) != 0;
-        const bool accent = item.CtlID == IDOK;
-        POINT cursor{};
-        bool hovered = false;
-        if (GetCursorPos(&cursor)) {
-            ScreenToClient(item.hwndItem, &cursor);
-            hovered = PtInRect(&rect, cursor) != 0;
-        }
-        const auto color = accent ?
-            (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
-            (pressed ? theme::border : hovered ? theme::hover : theme::raised);
-        fill(dc, rect, focused ? theme::accent_hover : accent ? color : theme::border);
-        InflateRect(&rect, -1, -1);
-        fill(dc, rect, color);
-        SetBkMode(dc, TRANSPARENT);
-        SelectObject(dc, state->body);
-        SetTextColor(dc, accent && !pressed ? theme::background : theme::text);
-        const auto caption = value(item.hwndItem);
-        DrawTextW(dc, caption.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_CENTER);
-        return TRUE;
-    }
-    case WM_COMMAND:
-        if (LOWORD(wp) == IDOK) {
-            const auto entered = trim_whitespace(value(state->edit));
-            if (entered.empty()) {
-                SetFocus(state->edit);
-                return 0;
-            }
-            state->code = entered;
-            state->done = true;
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        if (LOWORD(wp) == IDCANCEL) {
-            state->code.clear();
-            state->done = true;
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        break;
-    case WM_CLOSE:
-        state->code.clear();
-        state->done = true;
-        DestroyWindow(hwnd);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-std::wstring prompt_dev_access_code(HWND parent, UINT dpi) {
-    const auto instance = GetModuleHandleW(nullptr);
-    constexpr wchar_t class_name[] = L"AimValDevAccessPrompt";
-    WNDCLASSW wc{};
-    if (!GetClassInfoW(instance, class_name, &wc)) {
-        wc.hInstance = instance;
-        wc.lpszClassName = class_name;
-        wc.lpfnWndProc = prompt_proc;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        if (!RegisterClassW(&wc)) return {};
-    }
-    PromptState state;
-    state.dpi = dpi;
-    constexpr DWORD flags = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-    RECT rect{0, 0, state.px(360), state.px(146)};
-    AdjustWindowRectExForDpi(&rect, flags, FALSE, 0, dpi);
-    const int width = rect.right - rect.left;
-    const int height = rect.bottom - rect.top;
-    RECT parent_rect{};
-    GetWindowRect(parent, &parent_rect);
-    const int x = parent_rect.left + ((parent_rect.right - parent_rect.left) - width) / 2;
-    const int y = parent_rect.top + ((parent_rect.bottom - parent_rect.top) - height) / 2;
-    const auto hwnd = CreateWindowExW(0, class_name, L"Dev access code", flags,
-        x, y, width, height, parent, nullptr, instance, &state);
-    if (!hwnd) return {};
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
-    state.body = CreateFontW(-state.px(theme::body), 0, 0, 0, FW_NORMAL, 0, 0, 0,
-                             DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
-    state.edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(201)), instance, nullptr);
-    state.ok = CreateWindowExW(0, L"BUTTON", L"OK",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | BS_DEFPUSHBUTTON,
-        0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), instance, nullptr);
-    const auto cancel = CreateWindowExW(0, L"BUTTON", L"Cancel",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance, nullptr);
-    SendMessageW(state.edit, WM_SETFONT, WPARAM(state.body), 1);
-    SendMessageW(state.ok, WM_SETFONT, WPARAM(state.body), 1);
-    SendMessageW(cancel, WM_SETFONT, WPARAM(state.body), 1);
-    const auto dc = GetDC(hwnd);
-    const auto previous = SelectObject(dc, state.body);
-    TEXTMETRICW metrics{};
-    GetTextMetricsW(dc, &metrics);
-    SelectObject(dc, previous);
-    ReleaseDC(hwnd, dc);
-    const int inset = (state.px(38) - metrics.tmHeight) / 2;
-    MoveWindow(state.edit, state.px(31), state.px(44) + inset, state.px(298), metrics.tmHeight, TRUE);
-    MoveWindow(state.ok, state.px(244), state.px(96), state.px(96), state.px(34), TRUE);
-    MoveWindow(cancel, state.px(140), state.px(96), state.px(96), state.px(34), TRUE);
-    SetWindowSubclass(state.edit, prompt_edit_proc, 1, reinterpret_cast<DWORD_PTR>(&state));
-    SetWindowSubclass(state.ok, prompt_button_proc, 1, reinterpret_cast<DWORD_PTR>(&state));
-    SetWindowSubclass(cancel, prompt_button_proc, 1, reinterpret_cast<DWORD_PTR>(&state));
-    SendMessageW(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL), 0);
-    EnableWindow(parent, FALSE);
-    ShowWindow(hwnd, SW_SHOW);
-    SetFocus(state.edit);
-    MSG message{};
-    while (!state.done && GetMessageW(&message, nullptr, 0, 0) > 0) {
-        if (!IsDialogMessageW(hwnd, &message)) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    EnableWindow(parent, TRUE);
-    SetForegroundWindow(parent);
-    return state.code;
-}
-
 struct Window {
     Options options;
     bool setup;
     std::string_view verification_key;
     HWND hwnd{};
-    HWND controls[discord_icon - channel + 1]{};
+    HWND controls[dev_continue - channel + 1]{};
     HFONT body{}, heading{};
     HBRUSH panel{CreateSolidBrush(theme::panel)};
     HBRUSH raised{CreateSolidBrush(theme::raised)};
@@ -468,6 +307,13 @@ struct Window {
     std::size_t notes_shown{};
     std::wstring notes_text;
     std::thread worker;
+    // The Dev warning replaces the notes panel and bottom row until the player answers.
+    bool dev_warning{};
+    bool dev_hide_checked{};
+    bool dev_confirmed{};
+    bool pending_fix{};
+    bool pending_play{};
+    std::string pending_channel;
 
     ~Window() {
         if (worker.joinable()) worker.join();
@@ -525,15 +371,18 @@ struct Window {
                        metrics.tmHeight, TRUE);
             place(browse, 398, folder_top, 108, field_height);
             place(desktop, 24, 145, 156, 34);
-            place(primary, 374, 270, 132, 38);
+            place(primary, 374, 316, 132, 38);
         } else {
             place(version, 230, 102, 276, 20);
-            place(notes, 24, 102 + label_to_panel, 482, 252 - 102 - label_to_panel);
-            place(check_on_play, 24, 270, 218, 38);
-            place(repair, 254, 270, 108, 38);
-            place(primary, 374, 270, 132, 38);
+            place(notes, 24, 102 + label_to_panel, 482, 244 - 102 - label_to_panel);
+            place(check_on_play, 24, 316, 218, 38);
+            place(repair, 254, 316, 108, 38);
+            place(primary, 374, 316, 132, 38);
             place(discord_icon, 346, 30, 30, 30);
         }
+        place(dev_hide, 24, 316, 218, 38);
+        place(dev_cancel, 254, 316, 108, 38);
+        place(dev_continue, 374, 316, 132, 38);
         InvalidateRect(hwnd, nullptr, TRUE);
     }
 
@@ -702,6 +551,10 @@ struct Window {
         add(primary, L"BUTTON", setup ? L"Install" : L"Play", WS_TABSTOP | BS_OWNERDRAW);
         add(status, L"STATIC", L"", SS_NOPREFIX);
         ShowWindow(control(status), SW_HIDE);
+        add(dev_hide, L"BUTTON", L"Don't show again", WS_TABSTOP | BS_OWNERDRAW);
+        add(dev_cancel, L"BUTTON", L"Cancel", WS_TABSTOP | BS_OWNERDRAW);
+        add(dev_continue, L"BUTTON", L"Continue", WS_TABSTOP | BS_OWNERDRAW);
+        for (const auto id : {dev_hide, dev_cancel, dev_continue}) ShowWindow(control(id), SW_HIDE);
         layout();
         display();
         SendMessageW(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL), 0);
@@ -822,7 +675,8 @@ struct Window {
     }
 
     void start(bool fix, bool play_after = false) {
-        if (busy) return;
+        if (busy || dev_warning) return;
+        const auto previous_channel = options.channel;
         options.channel = SendMessageW(control(channel), CB_GETCURSEL, 0, 0) == 1 ? "dev" : "live";
         options.repair = fix;
         options.play = play_after;
@@ -837,23 +691,14 @@ struct Window {
             options.root = std::filesystem::path(path).lexically_normal();
             options.desktop = shortcut;
         }
-        if (options.channel == "dev" && options.dev_access.empty() && !options.test) {
-            const auto code = prompt_dev_access_code(hwnd, dpi);
-            if (code.empty()) {
-                SendMessageW(control(channel), CB_SETCURSEL, 0, 0);
-                options.channel = "live";
-                if (!setup) load_play_check();
-                return;
-            }
-            options.dev_access = code;
-            try {
-                save_dev_access_code(options.root, code);
-            } catch (const std::exception& problem) {
-                error = true;
-                SetWindowTextW(control(status), wide(problem.what()).c_str());
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return;
-            }
+        std::error_code marker_error;
+        if (options.channel == "dev" && !options.test && !dev_confirmed &&
+            !std::filesystem::exists(options.root / L".skip-dev-warning", marker_error)) {
+            pending_channel = previous_channel;
+            pending_fix = fix;
+            pending_play = play_after;
+            show_dev_warning(true);
+            return;
         }
         if (worker.joinable()) worker.join();
         busy = true;
@@ -878,14 +723,41 @@ struct Window {
                     auto update = std::make_unique<Update>(std::move(text), amount);
                     if (PostMessageW(hwnd, refresh, 0, LPARAM(update.get()))) update.release();
                 }, &update_control, verification_key);
-            } catch (const DevAccessDeniedError& problem) {
-                result->dev_access_denied = true;
-                result->error = wide(problem.what());
             } catch (const std::exception& problem) {
                 result->error = wide(problem.what());
             }
             if (PostMessageW(hwnd, complete, 0, LPARAM(result.get()))) result.release();
         });
+    }
+
+    void show_dev_warning(bool shown) {
+        dev_warning = shown;
+        const auto covered = setup ? std::initializer_list<Id>{folder, browse, desktop, primary} :
+                                     std::initializer_list<Id>{notes, version, check_on_play, repair, primary};
+        for (const auto id : covered) ShowWindow(control(id), shown ? SW_HIDE : SW_SHOW);
+        for (const auto id : {dev_hide, dev_cancel, dev_continue}) {
+            ShowWindow(control(id), shown ? SW_SHOW : SW_HIDE);
+        }
+        EnableWindow(control(channel), !shown);
+        if (shown) SetFocus(control(dev_continue));
+        InvalidateRect(hwnd, nullptr, TRUE);
+    }
+
+    void finish_dev_warning(bool accepted) {
+        show_dev_warning(false);
+        if (!accepted) {
+            options.channel = pending_channel;
+            SendMessageW(control(channel), CB_SETCURSEL, pending_channel == "dev" ? 1 : 0, 0);
+            if (!setup) load_play_check();
+            return;
+        }
+        dev_confirmed = true;
+        std::error_code ignored;
+        // Setup may not have created its folder yet; the launcher asks again there.
+        if (dev_hide_checked && std::filesystem::is_directory(options.root, ignored)) {
+            std::ofstream(options.root / L".skip-dev-warning").close();
+        }
+        start(pending_fix, pending_play);
     }
 
     void show_waiting(bool value) {
@@ -917,13 +789,7 @@ struct Window {
                 result.error = wide(problem.what());
             }
         }
-        if (result.dev_access_denied) {
-            options.dev_access.clear();
-            options.channel = "live";
-            SendMessageW(control(channel), CB_SETCURSEL, 0, 0);
-            if (!setup) load_play_check();
-        }
-        if (!setup && !result.dev_access_denied && (pending_join || options.play)) {
+        if (!setup && (pending_join || options.play)) {
             try {
                 if (!options.invite.empty()) {
                     const auto problem = play_invite();
@@ -966,7 +832,15 @@ struct Window {
             // Baseline on the wordmark's bottom edge (25 + 8 + 24).
             TextOutW(dc, word_right + px(10), px(57) - metrics.tmAscent, L"Setup", 5);
         }
-        if (setup) {
+        if (dev_warning) {
+            const int top = setup ? 78 : 102;
+            label(24, top, L"Dev channel", theme::muted);
+            RECT card{px(24), px(top + label_to_panel), px(506), px(244)};
+            fill(dc, card, theme::panel);
+            InflateRect(&card, -px(notes_pad), -px(notes_pad));
+            SetTextColor(dc, theme::text);
+            DrawTextW(dc, dev_warning_text, -1, &card, DT_WORDBREAK | DT_NOPREFIX);
+        } else if (setup) {
             label(24, 78, L"Install folder", theme::muted);
             fill(dc, {px(24), px(folder_top), px(386), px(folder_top + field_height)},
                  GetFocus() == control(folder) ? theme::accent_hover : theme::border);
@@ -974,20 +848,20 @@ struct Window {
                  theme::raised);
         } else {
             label(24, 102, L"Patch notes", theme::muted);
-            fill(dc, {px(24), px(102 + label_to_panel), px(506), px(252)}, theme::panel);
+            fill(dc, {px(24), px(102 + label_to_panel), px(506), px(244)}, theme::panel);
         }
         if (busy && !waiting) {
-            fill(dc, {px(24), px(316), px(506), px(320)}, theme::border);
+            fill(dc, {px(24), px(256), px(506), px(260)}, theme::border);
             const int left = percent < 0 ? (GetTickCount64() / 8) % 385 : 0;
             const int width = percent < 0 ? 96 : 482 * std::clamp(percent, 0, 100) / 100;
-            fill(dc, {px(24 + left), px(316), px(24 + left + width), px(320)}, theme::accent);
+            fill(dc, {px(24 + left), px(256), px(24 + left + width), px(260)}, theme::accent);
         }
         const auto message = waiting ? std::wstring(update_wait_message) :
             update_control.waiting_for_aimval ? std::wstring(aimval_wait_message) :
             !setup && update_control.shared_import ? std::wstring(import_wait_message) :
             value(control(status));
         if (!message.empty()) {
-            RECT line{px(24), px(327), px(506), px(372)};
+            RECT line{px(24), px(266), px(506), px(310)};
             SetTextColor(dc, error ? theme::accent_hover : theme::text);
             DrawTextW(dc, message.c_str(), -1, &line, DT_WORDBREAK | DT_NOPREFIX);
         }
@@ -1026,11 +900,11 @@ struct Window {
             draw_discord(dc, glyph, disabled ? theme::muted : theme::text);
             return;
         }
-        const bool accent = item.CtlID == primary && !disabled;
+        const bool accent = (item.CtlID == primary || item.CtlID == dev_continue) && !disabled;
         const auto color = disabled ? theme::panel : accent ?
             (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
             (pressed ? theme::border : hovered ? theme::hover : theme::raised);
-        const bool box = item.CtlID == desktop || item.CtlID == check_on_play;
+        const bool box = item.CtlID == desktop || item.CtlID == check_on_play || item.CtlID == dev_hide;
         if (box) {
             fill(dc, rect, theme::background);
         } else {
@@ -1047,7 +921,8 @@ struct Window {
             caption = item.itemID == 1 ? L"Dev" : L"Live";
         } else if (box) {
             // One checkbox style for both options: an 18 px square, red when checked.
-            const bool checked = item.CtlID == desktop ? shortcut : play_check;
+            const bool checked = item.CtlID == desktop ? shortcut :
+                                 item.CtlID == dev_hide ? dev_hide_checked : play_check;
             caption = value(item.hwndItem);
             const int size = px(18);
             const int top = (rect.bottom - rect.top - size) / 2;
@@ -1324,7 +1199,13 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return reinterpret_cast<LRESULT>(edit ? window->raised : window->background);
     }
     case WM_COMMAND:
-        if (LOWORD(wp) == channel && HIWORD(wp) == CBN_SELCHANGE && !window->setup) {
+        if (LOWORD(wp) == dev_hide && HIWORD(wp) == BN_CLICKED) {
+            window->dev_hide_checked = !window->dev_hide_checked;
+            InvalidateRect(window->control(dev_hide), nullptr, FALSE);
+        } else if ((LOWORD(wp) == dev_continue || LOWORD(wp) == dev_cancel) && HIWORD(wp) == BN_CLICKED &&
+                   window->dev_warning) {
+            window->finish_dev_warning(LOWORD(wp) == dev_continue);
+        } else if (LOWORD(wp) == channel && HIWORD(wp) == CBN_SELCHANGE && !window->setup) {
             window->start(false);
         } else if (window->waiting && LOWORD(wp) == (window->setup ? primary : repair)) {
             window->update_control.override_wait = true;

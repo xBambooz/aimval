@@ -45,7 +45,6 @@ set(installer_common_sources
     files.cpp
     manifest.cpp
     protocol.cpp
-    dev_access.cpp
     unpack.cpp
     ${zstd_decoder_sources}
     "${monocypher_SOURCE_DIR}/src/monocypher.c"

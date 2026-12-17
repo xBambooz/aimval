@@ -226,9 +226,6 @@ Options arguments(bool setup) {
         options.channel = cfg.at("channel").get<std::string>();
         options.key = wide(cfg.at("key").get<std::string>());
     }
-    if (!setup) {
-        options.dev_access = load_dev_access_code(options.root);
-    }
     if (!channel.empty()) options.channel = channel;
     if (options.channel != "live" && options.channel != "dev") {
         throw std::runtime_error("Choose the Live or Dev channel.");
@@ -287,7 +284,7 @@ void uninstall(const Options& options) {
     // Delete only installer-owned paths. The install folder may contain other user files.
     for (const auto* name : {L"versions", L"content", L"downloads", L"AimValLauncher.exe",
          L"AimValLauncher.old.exe", L"AimValLauncher.new.exe", L"launcher.json",
-         L"dev-access.json", L"current.json", L".aimval-install", L".skip-dev-play-check",
+         L"dev-access.json", L".skip-dev-warning", L"current.json", L".aimval-install", L".skip-dev-play-check",
          L".skip-live-play-check", L"notes", L"manifest.partial", L"played.json", L"logs"}) {
         fs::remove_all(root / name);
     }
