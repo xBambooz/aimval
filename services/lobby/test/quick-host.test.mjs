@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { cloudflareTurn } from '../cloudflare-turn.mjs';
 import { createLobby } from '../lobby.mjs';
 
 const hostFp = 'sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF';
@@ -33,6 +34,7 @@ async function quickFixture(t, options = {}) {
         quickHost: options.quickHost === false ? false : {
             iceServers: ['stun:stun.example.test:3478'],
             turnUrls: ['turn:turn.example.test:3478?transport=udp'],
+            turn: null,
             turnSecret: 'ephemeral-turn-test-secret-key',
             turnTtlSeconds: 180,
             inviteTtlMs: 30_000,
@@ -63,11 +65,11 @@ test('disabled Quick Host does not expose the signaling endpoint', async t => {
 
 test('anonymous peers get STUN only and cannot reserve more than two rooms', async t => {
     const { call, advance } = await quickFixture(t);
-    const [, ice] = await call('/quick', { op: 'ice' });
+    const [, ice] = await call('/quick', { op: 'ice', relayOnly: false });
     assert.deepEqual(ice.iceServers, [{ urls: ['stun:stun.example.test:3478'] }]);
     assert.equal((await call('/quick', { op: 'ice', relayOnly: true }))[0], 401);
     const create = () => call('/quick', {
-        op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp)
+        op: 'host', relayOnly: false, name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp)
     });
     for (const code of [200, 200, 429]) assert.equal((await create())[0], code);
     advance(31_000);
@@ -83,14 +85,14 @@ test('failed relay requests leave the invite available for a retry', async t => 
         assert.equal(status, 200);
         const join = { op: 'join', invite: host.invite, name: 'Guest', fingerprint: guestFp };
         assert.equal((await call('/quick', { ...join, relayOnly: true }))[0], expected);
-        assert.equal((await call('/quick', join))[0], 200);
+        assert.equal((await call('/quick', { ...join, relayOnly: true }))[0], expected, 'seat must not stay claimed');
     }
 });
 
 test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays unlisted', async t => {
     const { call } = await quickFixture(t, { quickHost: { accounts: { identity: () => ({ id: 'test' }) } } });
     const [status, hosted] = await call('/quick', {
-        op: 'host',
+        op: 'host', relayOnly: false,
         name: 'HostPlayer',
         color: 2,
         map: 'ascent',
@@ -103,7 +105,7 @@ test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays
     assert.match(hosted.invite, /^[A-Za-z0-9_-]{24}$/);
     assert.match(hosted.hostTicket, /^[0-9a-f]{48}$/);
     assert.equal(hosted.iceServers, undefined);
-    const [, ice] = await call('/quick', { op: 'ice' });
+    const [, ice] = await call('/quick', { op: 'ice', relayOnly: false });
     assert.equal(ice.iceServers.length, 2);
     assert.deepEqual(ice.iceServers[0], { urls: ['stun:stun.example.test:3478'] });
     const turn = ice.iceServers[1];
@@ -122,7 +124,7 @@ test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays
     assert.equal(listed.rooms.length, 0);
 
     const [joinStatus, joined] = await call('/quick', {
-        op: 'join',
+        op: 'join', relayOnly: false,
         invite: `aimval://quick/${hosted.invite}`,
         name: 'GuestPlayer',
         color: 5,
@@ -138,7 +140,7 @@ test('quick host creates one-time high-entropy invite, ephemeral TURN, and stays
 
     // One-time invite rejects second join.
     const [replayStatus, replay] = await call('/quick', {
-        op: 'join',
+        op: 'join', relayOnly: false,
         invite: hosted.invite,
         name: 'ThirdWheel',
         fingerprint: guestFp
@@ -152,7 +154,7 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
 
     // Rejects mismatched fingerprint in offer.
     const [badOffer] = await call('/quick', {
-        op: 'host',
+        op: 'host', relayOnly: false,
         name: 'Host',
         map: 'ascent',
         weapon: 'vandal',
@@ -163,7 +165,7 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
 
     // Rejects non-datachannel SDP.
     const [badMedia] = await call('/quick', {
-        op: 'host',
+        op: 'host', relayOnly: false,
         name: 'Host',
         map: 'ascent',
         weapon: 'vandal',
@@ -177,13 +179,13 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
         makeSdp(hostFp) + '\rm=audio 9 UDP/TLS/RTP/SAVPF 111'
     ]) {
         const [status] = await call('/quick', {
-            op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer
+            op: 'host', relayOnly: false, name: 'Host', map: 'ascent', fingerprint: hostFp, offer
         });
         assert.equal(status, 400);
     }
 
     const [, hosted] = await call('/quick', {
-        op: 'host',
+        op: 'host', relayOnly: false,
         name: 'Host',
         map: 'ascent',
         weapon: 'phantom',
@@ -191,7 +193,7 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
         offer: makeSdp(hostFp)
     });
     const [, joined] = await call('/quick', {
-        op: 'join',
+        op: 'join', relayOnly: false,
         invite: hosted.invite,
         name: 'Guest',
         fingerprint: guestFp
@@ -257,7 +259,7 @@ test('quick host binds DTLS fingerprints, rejects media SDPs, and exchanges tric
 test('quick host enforces ticket auth, expiration, and close cleanup', async t => {
     const { call, advance } = await quickFixture(t);
     const [, hosted] = await call('/quick', {
-        op: 'host',
+        op: 'host', relayOnly: false,
         name: 'Host',
         map: 'ascent',
         weapon: 'vandal',
@@ -281,7 +283,7 @@ test('quick host enforces ticket auth, expiration, and close cleanup', async t =
     assert.equal(closed.closed, true);
 
     const [afterClose] = await call('/quick', {
-        op: 'join',
+        op: 'join', relayOnly: false,
         invite: hosted.invite,
         name: 'Guest',
         fingerprint: guestFp
@@ -290,7 +292,7 @@ test('quick host enforces ticket auth, expiration, and close cleanup', async t =
 
     // Expiration sweep.
     const [, hosted2] = await call('/quick', {
-        op: 'host',
+        op: 'host', relayOnly: false,
         name: 'Host2',
         map: 'ascent',
         weapon: 'vandal',
@@ -299,10 +301,158 @@ test('quick host enforces ticket auth, expiration, and close cleanup', async t =
     });
     advance(31_000);
     const [expiredJoin] = await call('/quick', {
-        op: 'join',
+        op: 'join', relayOnly: false,
         invite: hosted2.invite,
         name: 'Guest',
         fingerprint: guestFp
     });
     assert.equal(expiredJoin, 404);
+});
+
+function fakeTurn(calls = { generated: [], revoked: [] }, { fail = false, delay = 0 } = {}) {
+    return {
+        calls,
+        async generate(ttl, identifier) {
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+            if (fail) throw new Error('provider down');
+            const username = `user${calls.generated.length}`;
+            calls.generated.push({ ttl, identifier, username });
+            return { urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username, credential: 'secret' + username };
+        },
+        async revoke(username) { calls.revoked.push(username); }
+    };
+}
+
+const signedIn = id => ({ identity: request => ({ id: request.headers['x-test-account'] ?? id }) });
+const hostBody = extra => ({ op: 'host', name: 'Host', map: 'ascent', fingerprint: hostFp, offer: makeSdp(hostFp), ...extra });
+
+test('managed TURN issues short-lived credentials only to signed-in players and never exposes the key', async t => {
+    const turn = fakeTurn();
+    const { call } = await quickFixture(t, { quickHost: { turn, accounts: signedIn('p1'), turnTtlSeconds: 99999 } });
+    const [status, ice] = await call('/quick', { op: 'ice' });
+    assert.equal(status, 200);
+    assert.deepEqual(ice.iceServers, [{
+        urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'user0', credential: 'secretuser0', ttl: 7200
+    }]);
+    assert.equal(turn.calls.generated[0].ttl, 7200);
+    assert.match(turn.calls.generated[0].identifier, /^[0-9a-f]{16}$/);
+    const anonymous = await quickFixture(t, { quickHost: { turn: fakeTurn() } });
+    assert.equal((await anonymous.call('/quick', { op: 'ice' }))[0], 401);
+    const stunOnly = (await anonymous.call('/quick', { op: 'ice', relayOnly: false }))[1].iceServers;
+    assert.deepEqual(stunOnly, [{ urls: ['stun:stun.example.test:3478'] }]);
+});
+
+test('relay is the default and direct play needs both players to ask for it', async t => {
+    const { call } = await quickFixture(t, { quickHost: { turn: fakeTurn(), accounts: signedIn('p1') } });
+    const join = invite => ({ op: 'join', invite, name: 'Guest', fingerprint: guestFp });
+    const relayHost = (await call('/quick', hostBody())) [1];
+    const [mismatch, refusal] = await call('/quick', { ...join(relayHost.invite), relayOnly: false });
+    assert.equal(mismatch, 409);
+    assert.match(refusal.error, /only accepts relay/);
+    assert.equal((await call('/quick', { ...join(relayHost.invite), relayOnly: 'no' }))[0], 400);
+    const [ok, joined] = await call('/quick', join(relayHost.invite));
+    assert.equal(ok, 200);
+    assert.equal(joined.relayOnly, true);
+    assert.deepEqual(joined.iceServers.map(server => server.username), ['user0']);
+
+    const directHost = (await call('/quick', hostBody({ relayOnly: false }))) [1];
+    assert.equal((await call('/quick', { ...join(directHost.invite), relayOnly: true }))[0], 409);
+    assert.equal((await call('/quick', join(directHost.invite)))[0], 409);
+    const [directOk, direct] = await call('/quick', { ...join(directHost.invite), relayOnly: false });
+    assert.equal(directOk, 200);
+    assert.equal(direct.relayOnly, false);
+});
+
+test('simultaneous joins claim one seat and a provider outage releases it', async t => {
+    const slow = fakeTurn(undefined, { delay: 30 });
+    const { call } = await quickFixture(t, { quickHost: { turn: slow, accounts: signedIn('p1') } });
+    const { invite } = (await call('/quick', hostBody()))[1];
+    const join = { op: 'join', invite, name: 'Guest', fingerprint: guestFp };
+    const results = await Promise.all([call('/quick', join), call('/quick', join), call('/quick', join)]);
+    assert.deepEqual(results.map(([status]) => status).sort(), [200, 409, 409]);
+    assert.equal(slow.calls.generated.length, 1);
+
+    const down = fakeTurn(undefined, { fail: true });
+    const outage = await quickFixture(t, { quickHost: { turn: down, accounts: signedIn('p1'), turnLimits: { breakerFailures: 99 } } });
+    const hosted = (await outage.call('/quick', hostBody()))[1];
+    const retry = { op: 'join', invite: hosted.invite, name: 'Guest', fingerprint: guestFp };
+    assert.equal((await outage.call('/quick', retry))[0], 503);
+    assert.equal((await outage.call('/quick', retry))[0], 503);
+});
+
+test('relay issuance is capped per account, per address, per day and by the kill switch', async t => {
+    const cases = [
+        [{ perAccountHour: 2 }, 429],
+        [{ perAddressHour: 2 }, 429],
+        [{ perDay: 2 }, 503],
+        [{ perAccountHour: 99, perAddressHour: 99 }, 200]
+    ];
+    for (const [turnLimits, expected] of cases) {
+        const turn = fakeTurn();
+        const { call, advance } = await quickFixture(t, { quickHost: { turn, accounts: signedIn('p1'), turnLimits } });
+        const statuses = [];
+        for (let i = 0; i < 3; ++i) statuses.push((await call('/quick', { op: 'ice' }))[0]);
+        assert.equal(statuses[2], expected, JSON.stringify(turnLimits));
+        if (expected !== 200) {
+            assert.equal(turn.calls.generated.length, 2);
+            advance(3_600_001);
+            if (turnLimits.perDay === undefined) assert.equal((await call('/quick', { op: 'ice' }))[0], 200);
+            else assert.equal((await call('/quick', { op: 'ice' }))[0], 503);
+            advance(86_400_000);
+            assert.equal((await call('/quick', { op: 'ice' }))[0], 200);
+        }
+    }
+    const killed = await quickFixture(t, { quickHost: { turn: fakeTurn(), accounts: signedIn('p1'), turnKill: true } });
+    assert.equal((await killed.call('/quick', { op: 'ice', relayOnly: true }))[0], 503);
+});
+
+test('repeated provider failures open a circuit breaker and closing a room revokes credentials', async t => {
+    const failing = fakeTurn(undefined, { fail: true });
+    const outage = await quickFixture(t, { quickHost: { turn: failing, accounts: signedIn('p1'),
+        turnLimits: { breakerFailures: 2, breakerMs: 10_000 } } });
+    for (let i = 0; i < 4; ++i) assert.equal((await outage.call('/quick', { op: 'ice' }))[0], 503);
+    assert.equal(failing.calls.generated.length, 0);
+
+    const turn = fakeTurn();
+    const { call } = await quickFixture(t, { quickHost: { turn, accounts: signedIn('p1') } });
+    await call('/quick', { op: 'ice' });
+    const hosted = (await call('/quick', hostBody()))[1];
+    assert.deepEqual(turn.calls.revoked, []);
+    await call('/quick', { op: 'close', invite: hosted.invite, ticket: hosted.hostTicket });
+    assert.deepEqual(turn.calls.revoked, ['user0']);
+});
+
+test('Cloudflare provider sends the key only to Cloudflare and keeps UDP relays', async () => {
+    const keyId = 'a'.repeat(32);
+    const token = 'k'.repeat(64);
+    assert.equal(cloudflareTurn({ keyId: 'short', token }), null);
+    assert.equal(cloudflareTurn({ keyId, token: 'short' }), null);
+    const seen = [];
+    const reply = body => async (url, options) => {
+        seen.push({ url, options });
+        return { ok: body !== null, status: body === null ? 500 : 201, json: async () => body };
+    };
+    const good = { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478'] }, {
+        urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turn:turn.cloudflare.com:3478?transport=tcp',
+            'turns:turn.cloudflare.com:5349?transport=tcp', 'turn:turn.cloudflare.com:443?transport=udp',
+            'turn:evil.example:3478?transport=udp'],
+        username: 'u', credential: 'c'
+    }] };
+    const provider = cloudflareTurn({ keyId, token, fetchImpl: reply(good) });
+    assert.deepEqual(await provider.generate(600, 'abc'), {
+        urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turn:turn.cloudflare.com:443?transport=udp'],
+        username: 'u', credential: 'c'
+    });
+    assert.equal(seen[0].url,
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`);
+    assert.equal(seen[0].options.headers.Authorization, 'Bearer ' + token);
+    assert.equal(seen[0].options.redirect, 'error');
+    assert.deepEqual(JSON.parse(seen[0].options.body), { ttl: 600, customIdentifier: 'abc' });
+    await provider.revoke('a/b');
+    assert.equal(seen[1].url,
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/a%2Fb/revoke`);
+    for (const bad of [null, { iceServers: [] }, { iceServers: [{ urls: ['turns:turn.cloudflare.com:443?transport=tcp'], username: 'u', credential: 'c' }] }]) {
+        await assert.rejects(cloudflareTurn({ keyId, token, fetchImpl: reply(bad) }).generate(60, 'x'),
+            error => !error.message.includes(token));
+    }
 });

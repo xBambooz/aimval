@@ -1,4 +1,5 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { cloudflareTurn } from './cloudflare-turn.mjs';
 import { mapInfo, weaponInfo } from './catalog.mjs';
 import { RequestError, requireValue } from './directory.mjs';
 
@@ -95,6 +96,14 @@ function validateCandidates(candidates) {
     });
 }
 
+// Relay only unless the player explicitly sends false, so direct play always needs a deliberate choice.
+function relayModeOf(body) {
+    if (body.relayOnly !== undefined && typeof body.relayOnly !== 'boolean') {
+        throw new RequestError(400, 'Invalid connection mode');
+    }
+    return body.relayOnly !== false;
+}
+
 function parseUrls(value, fallback) {
     if (Array.isArray(value)) return value;
     if (typeof value === 'string') {
@@ -112,21 +121,91 @@ export function quickHostService({
     turnUrls = parseUrls(process.env.AIMVAL_TURN_URLS, []),
     turnSecret = process.env.AIMVAL_TURN_SECRET ?? '',
     turnTtlSeconds = Number(process.env.AIMVAL_TURN_TTL_SECONDS || 300),
+    // Managed provider (Cloudflare) wins over the static-secret TURN above.
+    turn = cloudflareTurn(),
+    turnKill = process.env.AIMVAL_TURN_DISABLED === '1',
+    turnLimits = {},
     accounts
 } = {}) {
+    const limits = {
+        perAccountHour: 12, perAddressHour: 24, perDay: 2000, breakerFailures: 5, breakerMs: 60_000,
+        ...turnLimits
+    };
+    const hourly = new Map();
+    const issued = new Map();
+    let day = { start: 0, count: 0 };
+    let failures = 0;
+    let breakerUntil = 0;
     const rooms = new Map();
     const stunList = iceServers.filter(url => typeof url === 'string' && /^stun:[^\s@]+$/.test(url));
     // The Windows libjuice backend ignores TCP and TLS TURN servers.
     const turnList = turnUrls.filter(url => typeof url === 'string' &&
         /^turn:[^\s@/?#]+(?:\?transport=udp)?$/.test(url));
+    // Managed credentials must outlive the longest duel because an expired key ends the allocation.
+    const maxTurnTtl = turn ? 7200 : 900;
     const boundedTurnTtl = Number.isFinite(turnTtlSeconds)
-        ? Math.min(900, Math.max(30, Math.floor(turnTtlSeconds)))
+        ? Math.min(maxTurnTtl, Math.max(30, Math.floor(turnTtlSeconds)))
         : 300;
 
-    function buildIceServers(account, relayOnly) {
+    const principal = (account, address) => account ? 'a:' + account : 'ip:' + address;
+
+    function underHourlyCap(key, cap, time) {
+        const recent = (hourly.get(key) ?? []).filter(at => at > time - 3_600_000);
+        if (recent.length >= cap) { hourly.set(key, recent); return false; }
+        recent.push(time);
+        hourly.set(key, recent);
+        return true;
+    }
+
+    // Order matters: kill switch, circuit breaker, daily budget, then per-source windows.
+    function admitRelay(account, address) {
+        const time = now();
+        if (turnKill || time < breakerUntil) throw new RequestError(503, 'Quick Host relay unavailable');
+        if (time - day.start >= 86_400_000) day = { start: time, count: 0 };
+        if (day.count >= limits.perDay) throw new RequestError(503, 'Quick Host relay unavailable');
+        if (hourly.size > 4096) hourly.clear();
+        if (!underHourlyCap('ip:' + address, limits.perAddressHour, time)
+            || (account && !underHourlyCap('a:' + account, limits.perAccountHour, time))) {
+            throw new RequestError(429, 'Too many relay requests, try again later');
+        }
+        ++day.count;
+    }
+
+    async function issueCloudflare(account, address) {
+        admitRelay(account, address);
+        const key = principal(account, address);
+        const identifier = createHash('sha256').update(key).digest('hex').slice(0, 16);
+        try {
+            const credential = await turn.generate(boundedTurnTtl, identifier);
+            failures = 0;
+            const time = now();
+            for (const [name, item] of issued) if (item.expiresAt <= time) issued.delete(name);
+            issued.set(credential.username, { key, expiresAt: time + boundedTurnTtl * 1000 });
+            return { ...credential, ttl: boundedTurnTtl };
+        } catch {
+            if (++failures >= limits.breakerFailures) { breakerUntil = now() + limits.breakerMs; failures = 0; }
+            throw new RequestError(503, 'Quick Host relay unavailable');
+        }
+    }
+
+    // shortcut: revokes every live credential of this player, including one for a second room, upgrade
+    // by binding credentials to a room ticket if that ever matters.
+    function revokeFor(account, address) {
+        if (!turn) return;
+        const key = principal(account, address);
+        for (const [name, item] of issued) {
+            if (item.key !== key) continue;
+            issued.delete(name);
+            turn.revoke(name).catch(() => {});
+        }
+    }
+
+    async function buildIceServers(account, address, relayOnly) {
         const list = relayOnly ? [] : stunList.map(url => ({ urls: [url] }));
         if (relayOnly && !account) throw new RequestError(401, 'Sign in to use relay only');
-        if (account && turnList.length > 0 && typeof turnSecret === 'string' && turnSecret.length >= 16) {
+        if (turn && account) {
+            list.push(await issueCloudflare(account, address));
+        } else if (!turn && account && turnList.length > 0 && typeof turnSecret === 'string' && turnSecret.length >= 16) {
             const expiry = Math.floor(now() / 1000) + boundedTurnTtl;
             const peer = createHmac('sha256', turnSecret).update(String(account)).digest('hex').slice(0, 16);
             const username = `${expiry}:${peer}.${randomBytes(8).toString('hex')}`;
@@ -156,11 +235,11 @@ export function quickHostService({
         return invite;
     }
 
-    function handle(body, request, address) {
+    async function handle(body, request, address) {
         sweep();
         const { op } = body;
         if (op === 'ice') {
-            return { iceServers: buildIceServers(accounts?.identity(request)?.id, body.relayOnly) };
+            return { iceServers: await buildIceServers(accounts?.identity(request)?.id, address, relayModeOf(body)) };
         }
         if (op === 'host') {
             requireValue(rooms.size < maxRooms, 'Quick host capacity reached', 503);
@@ -192,6 +271,7 @@ export function quickHostService({
                 hostColor: color,
                 hostAccount,
                 hostFingerprint,
+                relayOnly: relayModeOf(body),
                 offer,
                 hostCandidates,
                 map: map.id,
@@ -228,8 +308,21 @@ export function quickHostService({
             if (entry.claimed) {
                 throw new RequestError(409, 'Quick invite already used');
             }
-            const servers = buildIceServers(guestAccount, body.relayOnly);
+            // Direct play needs both players to ask for it, and the host's choice is stored server side.
+            if (relayModeOf(body) !== entry.relayOnly) {
+                throw new RequestError(409, entry.relayOnly
+                    ? 'This host only accepts relay connections'
+                    : 'This host chose a direct connection, which needs your consent');
+            }
+            // Reserve the seat before awaiting the provider so simultaneous joins cannot both claim it.
             entry.claimed = true;
+            let servers;
+            try {
+                servers = await buildIceServers(guestAccount, address, entry.relayOnly);
+            } catch (failure) {
+                entry.claimed = false;
+                throw failure;
+            }
             entry.expiresAt = now() + signalTtlMs;
             entry.guestTicket = randomBytes(24).toString('hex');
             entry.guestName = name;
@@ -244,6 +337,7 @@ export function quickHostService({
                 hostName: entry.hostName,
                 hostColor: entry.hostColor,
                 hostFingerprint: entry.hostFingerprint,
+                relayOnly: entry.relayOnly,
                 offer: entry.offer,
                 candidates: entry.hostCandidates,
                 iceServers: servers
@@ -266,6 +360,8 @@ export function quickHostService({
 
         if (op === 'close') {
             rooms.delete(invite);
+            if (isHost) revokeFor(entry.hostAccount, entry.address);
+            else revokeFor(entry.guestAccount, address);
             return { ok: true, closed: true };
         }
 
