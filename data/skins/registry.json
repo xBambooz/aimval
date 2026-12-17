@@ -290,6 +290,8 @@
       "weapon": "vandal",
       "name": "Forsaken Vandal",
       "media": "forsaken-vandal",
+      "vfx": "data/skins/forsaken-vandal.vfx.json",
+      "killBanner": "fallen",
       "audio": {
         "fire": "fire",
         "fireVariants": 5,

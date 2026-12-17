@@ -1490,7 +1490,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     case av::sight::Device::kuronami:
     case av::sight::Device::primordium:
     case av::sight::Device::mystbloom:
-    case av::sight::Device::blackthorn: roughness = 1.f; metalness = 1.f; break;
+    case av::sight::Device::blackthorn:
+    case av::sight::Device::forsaken: roughness = 1.f; metalness = 1.f; break;
     default: break;
     }
     Material body;
@@ -1685,6 +1686,10 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         };
         const ViewTexture mask = sight_view(gpu, sight_pack, sight.route.projector_texture, false);
         sight.views.push_back(mask);
+        // Fallen's core frame is a mesh with its own alpha (T_Fallen_ADS_core), named by "mask".
+        const ViewTexture reticle_mask = sight.route.reticle_texture.empty()
+            ? mask : sight_view(gpu, sight_pack, sight.route.reticle_texture, false);
+        sight.views.push_back(reticle_mask);
         const auto& attach = effects.at("attach");
         for (std::size_t i = 0; i < attach.size(); ++i) {
             const int bone = sight.rig.index(attach[i].at("bone").get<std::string>());
@@ -1699,7 +1704,9 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             Material material;
             material.surface = {1.f, 0.f, 0.f, 0.f};
             material.emissive = {color.x, color.y, color.z, 0.f};
-            const std::array<const ViewTexture*, 6> bound{&mask, &white, &white, &white, &white,
+            const ViewTexture* alpha = attach[i].value("mask", std::string{}) == "reticle"
+                ? &reticle_mask : &mask;
+            const std::array<const ViewTexture*, 6> bound{alpha, &white, &white, &white, &white,
                                                           &white};
             for (std::size_t slot = 0; slot < bound.size(); ++slot) {
                 material.textures[slot] = bound[slot]->legacy.Get();
@@ -1715,8 +1722,9 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
                 // The manifest mirrors Y like the rest of the rig (see the Primordium emitters).
                 offset = {place.value("X", 0.f), -place.value("Y", 0.f), place.value("Z", 0.f)};
             }
-            sight.effects.push_back({gaia_effect_mesh(gpu, effects.at(projector ? "projector"
-                                                                               : "sight"),
+            // An entry may name its own mesh (Fallen's left and right wing rays differ).
+            const auto mesh_key = attach[i].value("mesh", std::string{projector ? "projector" : "sight"});
+            sight.effects.push_back({gaia_effect_mesh(gpu, effects.at(mesh_key),
                                                       matrix, bone, material, offset),
                                      bone, projector});
         }
@@ -1750,6 +1758,7 @@ const char* sight_device_name(av::sight::Device device)
     case av::sight::Device::champions: return "champions";
     case av::sight::Device::mystbloom: return "mystbloom";
     case av::sight::Device::blackthorn: return "blackthorn";
+    case av::sight::Device::forsaken: return "forsaken";
     default: return "none";
     }
 }
