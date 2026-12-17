@@ -75,6 +75,7 @@ public:
         state_.map = name;
         state_.mapGeneration = 1;
         state_.sceneLimit = sceneLimit;
+        reset_doors();
         if (freePlay_) state_.phase = fight;
     }
 
@@ -93,6 +94,9 @@ public:
         events_.clear();
         for (auto& hits : pendingHits_) hits.clear();
         stepStart_ = players_;
+        if (state_.phase == fight && doors_.update(sim::tick_seconds)) {
+            doors_.write_collision(*doorCollision_, &*doorProjectiles_);
+        }
         if (freePlay_) {
             for (std::size_t i = 0; i < moves.size(); ++i) {
                 const auto id = moves[i].id;
@@ -192,7 +196,7 @@ public:
         }
         if (state_.phase == DuelPhase::fight) {
             for (std::size_t i = 0; i < roomCapacity; ++i) {
-                const bool visible = duel_can_see(&map_.movement->projectiles, movement_,
+                const bool visible = duel_can_see(&projectiles(), movement_,
                                                   players_[i].movement, players_[1 - i].movement,
                                                   defaultSightConfig, smoke_spheres(now));
                 visible_[i] = visible;
@@ -273,7 +277,7 @@ public:
         const auto shot = advance_weapon(i, true);
         if (!shot) return 0;
         if (postKill) {
-            const auto resolved = sim::resolve_weapon_shot(map_.movement->projectiles, rules_->weapons,
+            const auto resolved = sim::resolve_weapon_shot(projectiles(), rules_->weapons,
                                                            loadouts_[i].weapon(), *shot, {});
             const auto shotId = combat_shot_id(now_);
             for (const auto& pellet : resolved.pellets) {
@@ -325,7 +329,7 @@ public:
             actor.viewYaw = p.view.yaw;
         }
         const std::array actors{actor};
-        const auto resolved = sim::resolve_weapon_shot(map_.movement->projectiles, rules_->weapons,
+        const auto resolved = sim::resolve_weapon_shot(projectiles(), rules_->weapons,
                                                        loadouts_[i].weapon(), *shot, actors);
         if (resolved.pellets.empty()) return 0;
         const auto shotId = combat_shot_id(now_);
@@ -437,7 +441,7 @@ public:
                 const sim::AbilityKill kill{static_cast<std::uint32_t>(victim + 1), players_[victim].movement.position};
                 std::vector<sim::AbilityEvent> events;
                 sim::ability_on_kill(abilities_[killer], rules_->abilities, now_, 1, events,
-                                     std::span(&kill, 1), eye(killer), &map_.movement->projectiles);
+                                     std::span(&kill, 1), eye(killer), &projectiles());
             }
             const auto& loadout = loadouts_[killer];
             events_.emplace_back(KillEvent{static_cast<std::uint8_t>(killer),
@@ -454,6 +458,7 @@ public:
 
     void personalize(Snapshot& snapshot, std::size_t i) const override
     {
+        snapshot.mapDoors = doors_.packed_state();
         auto view = state_;
         view.slot = static_cast<std::uint8_t>(i);
         view.attacker = state_.round != 0 && i == attacker_;
@@ -623,11 +628,11 @@ public:
     std::string_view setup_id() const override { return scene_.id; }
     const sim::ProjectileWorld* projectile_world() const override
     {
-        return &map_.movement->projectiles;
+        return &projectiles();
     }
     const sim::CollisionWorld* collision_world() const override
     {
-        return &map_.movement->collision;
+        return &collision();
     }
     std::optional<DuelBotHint> bot_hint(std::size_t seat) const override
     {
@@ -641,6 +646,28 @@ public:
     }
 
 private:
+    const sim::CollisionWorld& collision() const
+    {
+        return doorCollision_ ? *doorCollision_ : map_.movement->collision;
+    }
+
+    const sim::ProjectileWorld& projectiles() const
+    {
+        return doorProjectiles_ ? *doorProjectiles_ : map_.movement->projectiles;
+    }
+
+    void reset_doors()
+    {
+        doors_ = map_.movement->doors;
+        doorCollision_.reset();
+        doorProjectiles_.reset();
+        if (!doors_.empty()) {
+            doorCollision_.emplace(map_.movement->collision);
+            doorProjectiles_.emplace(map_.movement->projectiles);
+            doors_.write_collision(*doorCollision_, &*doorProjectiles_);
+        }
+    }
+
     bool survivor_active() const
     {
         return state_.phase == death
@@ -684,6 +711,7 @@ private:
             if (pendingMap_ && mapReady_ != 3) return;
             if (pendingMap_ && state_.loadingMap != state_.map) {
                 map_ = std::move(*pendingMap_);
+                reset_doors();
                 state_.map = state_.loadingMap;
                 ++state_.mapGeneration;
                 state_.result = {};
@@ -1027,7 +1055,7 @@ private:
         }
         const auto& loadout = loadouts_[i];
         auto step = sim::ability_before_movement(a, r, now_, actions, move, p, p.grounded,
-            p.hitWall, p.wallNormal, floor, loadout.weapon().runSpeed, eye(i), &map_.movement->projectiles);
+            p.hitWall, p.wallNormal, floor, loadout.weapon().runSpeed, eye(i), &projectiles());
         kit_weapon(i, step.weapon);
         if (step.healthGain != 0)
             health_[i] = std::clamp(health_[i] + step.healthGain, 0.0, std::max(step.healthCap, health_[i]));
@@ -1059,13 +1087,13 @@ private:
         mods.forceVelocity = step.forceSlide;
         mods.glide = step.glide;
         mods.blockers = blockers;
-        movement_.step(p, move, map_.movement->collision, mods);
+        movement_.step(p, move, collision(), mods);
         sim::ability_after_movement(a, r, now_, actions, p, p.hitWall, p.wallNormal, step.events);
         if (a.agent == sim::AgentId::jett) {
             const auto recoil = loadout.gun().shotRecoil;
             sim::step_cloudburst(a.cloudburst, r.jett.cloudburst, r.jett.unlimited, now_,
                 actions.cPressed, bits & 1, eye(i), {p.view.yaw + recoil.yaw, p.view.pitch + recoil.pitch},
-                movement_.gravity(), map_.movement->projectiles);
+                movement_.gravity(), projectiles());
         }
         blocked_[i] = step.blockFire || static_cast<std::int64_t>(now_) < a.cloudburst.blockUntil;
     }
@@ -1075,6 +1103,14 @@ private:
         auto& p = players_[i];
         const auto& loadout = loadouts_[i];
         const auto& input = moves_[i].input;
+        if (doorCollision_ && state_.phase == fight) {
+            const auto use = static_cast<std::uint32_t>(sim::MoveButton::use);
+            if ((input.buttons & use) && !(previousDoorButtons_[i] & use) && p.movement.ropeIndex < 0) {
+                constexpr double radians = 2 * std::numbers::pi / 65536;
+                (void)doors_.use(p.movement.position, {input.yaw * radians, input.pitch * radians});
+            }
+            previousDoorButtons_[i] = input.buttons;
+        }
         const bool walking = input.buttons & static_cast<std::uint32_t>(sim::MoveButton::walk);
         const bool crouching = input.buttons & static_cast<std::uint32_t>(sim::MoveButton::crouch);
         const bool grounded = p.movement.grounded;
@@ -1089,7 +1125,7 @@ private:
         if (abilities_[i].enabled && !freePlay_ && (state_.phase == fight || survivor_active())) {
             move_kit(i, obstacles);
         } else {
-            p = predict_movement(p, input, movement_, map_.movement->collision,
+            p = predict_movement(p, input, movement_, collision(),
                 loadout.weapon().id, sim::weapon_movement_ratio(loadout.gun(), loadout.weapon()), obstacles);
         }
         if (!grounded && p.movement.grounded) foley(i, FoleyCue::land);
@@ -1199,6 +1235,10 @@ private:
     std::array<std::uint8_t, roomCapacity> buttons_{};
     std::array<bool, roomCapacity> blocked_{};
     DuelMap map_;
+    sim::MapDoors doors_;
+    std::optional<sim::CollisionWorld> doorCollision_;
+    std::optional<sim::ProjectileWorld> doorProjectiles_;
+    std::array<std::uint32_t, roomCapacity> previousDoorButtons_{};
     LoadDuelMap loadMap_;
     std::optional<DuelMap> pendingMap_;
     std::string requestedMap_;

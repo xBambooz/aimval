@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/render/static_map.hpp"
+#include "av/sim/doors.hpp"
 
 #include <bitset>
 #include <filesystem>
@@ -27,6 +28,7 @@ struct MapPose {
                                                    const std::wstring& id);
 [[nodiscard]] std::vector<MapPose> map_poses(const std::filesystem::path& data,
                                             const std::wstring& map, double fov);
+[[nodiscard]] std::vector<av::MapDoorTransform> map_door_transforms(const av::sim::MapDoors& doors);
 [[nodiscard]] nlohmann::json draw_counts(const av::MapDrawStats& counts);
 
 class FreeCamera {

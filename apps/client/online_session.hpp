@@ -242,6 +242,7 @@ public:
     {
         return connection_.terrain;
     }
+    [[nodiscard]] const av::sim::MapDoors& map_doors() const noexcept { return map_doors_; }
     [[nodiscard]] const av::sim::ProjectileWorld* camera_world() const
     {
         return connection_.terrain ? &connection_.terrain->projectiles : nullptr;
@@ -295,10 +296,14 @@ private:
     void reconcile_weapon(const av::net::Snapshot&, const av::net::PlayerState&);
     av::net::PlayerState predict(av::net::PlayerState, const av::sim::PlayerInput&);
     void combat_feedback(DrillAudio*);
+    void reset_map_doors();
+    void sync_map_doors();
     void round_audio(DrillAudio&, const av::net::Snapshot&);
     void sync_duel(const std::optional<av::net::DuelState>& duel);
     void record_result(const av::net::DuelResult&, std::size_t seat);
     RoomConnection connection_;
+    av::sim::MapDoors map_doors_;
+    std::optional<av::sim::CollisionWorld> door_collision_;
     std::filesystem::path root_;
     struct StagedMap {
         std::uint32_t load_id;

@@ -36,6 +36,7 @@ struct Snapshot {
     std::optional<DuelState> duel;
     std::uint32_t generation = 0;
     bool arenaWaiting = false; // Unpaired in the always-on arena.
+    std::uint32_t mapDoors = 0;
     bool operator==(const Snapshot&) const = default;
 };
 
