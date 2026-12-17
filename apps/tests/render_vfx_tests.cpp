@@ -250,17 +250,17 @@ TEST_CASE("vfx transform curves require finite, ordered normalized keys")
         const bool scalar = std::string_view(key) == "cameraOffsetCurve" || std::string_view(key) == "spriteRotationCurve";
         const nlohmann::json point = scalar ? nlohmann::json{.5, -2} : nlohmann::json{.5, -2, 3, 4};
         CAPTURE(key);
-        rune[key] = {point};
+        rune[key] = nlohmann::json::array({point});
         CHECK_NOTHROW((void)av::vfx::parse_descriptor(document, "standard"));
-        rune[key] = {point, point};
+        rune[key] = nlohmann::json::array({point, point});
         CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
-        rune[key] = {point};
+        rune[key] = nlohmann::json::array({point});
         rune[key][0][0] = -0.1;
         CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
         rune[key][0][0] = .5;
         rune[key][0][1] = std::numeric_limits<double>::infinity();
         CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
-        rune[key] = {{.5}};
+        rune[key] = nlohmann::json::array({nlohmann::json::array({.5})});
         CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
         rune.erase(key);
     }
@@ -985,15 +985,20 @@ TEST_CASE("vfx sprite rotation and RGB curves start at delayed birth")
         "delay": 1, "lifetime": 0.5, "fadeWithLife": false, "color": [1, 1, 1] } } })");
     const auto descriptor = av::vfx::parse_descriptor(document, "standard");
     const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    // AgX mixes channels, so compare against a constant linear tint through the same composite.
+    auto reference = descriptor;
+    auto& reference_effect = reference.effects.at(0);
+    reference_effect.color_curve.clear();
+    reference_effect.color.rgb = {1, 0, 0};
     CHECK(gpu.center(descriptor, meshes, {}, .99f, {24, 32}).r < .02f);
     const auto birth = gpu.center(descriptor, meshes, {}, 1.f, {24, 32});
     CHECK(birth.r > .2f);
-    CHECK(birth.g < .02f);
+    CHECK(birth == gpu.center(reference, meshes, {}, 1.f, {24, 32}));
     CHECK(gpu.center(descriptor, meshes, {}, 1.25f, {24, 32}).r < .02f);
     const auto midpoint = gpu.center(descriptor, meshes, {}, 1.25f, {32, 49});
     CHECK(midpoint.r > .2f);
-    CHECK(midpoint.g == doctest::Approx(midpoint.r).epsilon(.02));
-    CHECK(midpoint.b < .02f);
+    reference_effect.color.rgb = {.5f, .5f, 0};
+    CHECK(midpoint == gpu.center(reference, meshes, {}, 1.25f, {32, 49}));
 
     auto curved = document;
     auto& effect = curved["effects"]["splash"];
@@ -1016,7 +1021,7 @@ TEST_CASE("vfx displacement and camera offset curves follow delayed particle age
       "skin": "test", "levels": { "base": [], "vfx": ["particle"] },
       "effects": { "particle": { "type": "sprite", "bone": "Root", "on": ["reload"],
         "delay": 1, "lifetime": 2, "cameraOffsetCurve": [[0, -5], [1, 15]],
-        "displacementCurve": [[0, 0, 0, 0], [1, 0, 20, 40]] } } })");
+        "displacementCurve": [[0, 0, 0, 0], [1, 0, 20, 40]], "color": [1, 1, 1] } } })");
     auto descriptor = av::vfx::parse_descriptor(document, "standard");
     REQUIRE_FALSE(descriptor.effects[0].program.active());
     descriptor.effects[0].program.camera_offset = 30;
@@ -1200,7 +1205,11 @@ TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
     CHECK(red_at(44) > 32);
     frame.seconds = frame.reload_seconds = .37f;
     CHECK_FALSE(draw(system));
-    frame.seconds = frame.reload_seconds = .4f;
+    // The .15 sample has now expired, so this position seeds a fresh strip.
+    frame.seconds = frame.reload_seconds = .41f;
+    transforms[0][3].x = .075f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .44f;
     transforms[0][3].x = .09f;
     CHECK(draw(system));
     frame.seconds = .45f;
