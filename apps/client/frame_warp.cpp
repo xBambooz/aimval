@@ -145,7 +145,7 @@ bool FrameWarp::apply(ID3D11DeviceContext* context, ID3D11RenderTargetView* scen
     XMFLOAT4X4 projection;
     const auto tan_y = std::tan(rendered.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     XMStoreFloat4x4(&projection, XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2,
-                    static_cast<float>(width_) / static_cast<float>(height_), .1f, 200.f));
+                    static_cast<float>(width_) / static_cast<float>(height_), .1f, av::map_camera_far));
     auto* p = parameters_;
     p->Set("Latewarp.HudlessColor", resource.Get());
     p->Set("Depth", static_cast<ID3D11Resource*>(depth_.Get()));

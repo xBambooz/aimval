@@ -47,7 +47,7 @@ constexpr int ui = 33;        // curve keys
 constexpr double wn = .01;    // cm -> m
 constexpr double Sm = .4;     // exposure
 constexpr double Tm = 1600;   // max offscreen width
-constexpr float camera_near = .1f, camera_far = 200.f;
+constexpr float camera_near = .1f, camera_far = av::map_camera_far;
 
 void require(HRESULT hr, const char* what)
 {
