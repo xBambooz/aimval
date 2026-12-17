@@ -70,8 +70,7 @@ public:
                   const std::filesystem::path& partial,
                   const std::function<void(std::uint64_t, std::uint64_t)>& progress = {},
                   const std::atomic<bool>* cancel = nullptr,
-                  const UpdatePause& pause = {},
-                  std::wstring_view dev_access = {});
+                  const UpdatePause& pause = {});
 
     // Lowers CPU and disk priority. Set only while the player updates with VALORANT running:
     // background I/O priority otherwise starves the writes and stalls the download.
@@ -86,8 +85,7 @@ private:
 // Always verify the expected digest before moving the partial file into the install.
 void download(std::wstring_view url, std::wstring_view access_key,
               const std::filesystem::path& partial,
-              const std::function<void(std::uint64_t)>& progress = {},
-              std::wstring_view dev_access = {});
+              const std::function<void(std::uint64_t)>& progress = {});
 
 // Both paths must be siblings on the same volume.
 void replace_file(const std::filesystem::path& staged, const std::filesystem::path& target);

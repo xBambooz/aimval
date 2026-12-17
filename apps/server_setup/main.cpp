@@ -165,29 +165,24 @@ class Feed {
 public:
     explicit Feed(const Settings& settings) : settings_(settings) {}
 
-    std::wstring access() const { return load_dev_access_code(settings_.root); }
-
     Manifest fetch() {
         const auto partial = settings_.root / L"manifest.partial";
-        const auto get = [&](std::wstring_view name, bool gated) {
+        const auto get = [&](std::wstring_view name) {
             fs::remove(partial);
-            session_.download(settings_.server + std::wstring(name), {}, partial, {}, nullptr, {},
-                              gated ? std::wstring_view(code_) : std::wstring_view{});
+            session_.download(settings_.server + std::wstring(name), {}, partial);
             auto bytes = read_all(partial);
             fs::remove(partial);
             return bytes;
         };
         const auto& channel = settings_.channel;
-        const bool gated = channel == "dev";
-        code_ = gated ? access() : std::wstring{};
         const auto label = channel_label(channel);
         for (int attempt = 0; attempt != 3; ++attempt) {
-            const auto channels = read_channels(get(L"channels.json", false));
+            const auto channels = read_channels(get(L"channels.json"));
             const auto published = channels.find(channel);
             if (published == channels.end()) throw std::runtime_error(label + " has no published build.");
             std::string bytes;
             try {
-                bytes = get(wide(channel) + L"/server.json", gated);
+                bytes = get(wide(channel) + L"/server.json");
             } catch (const HttpAccessDenied&) {
                 throw;
             } catch (const std::runtime_error& error) {
@@ -239,7 +234,6 @@ public:
 private:
     const Settings& settings_;
     DownloadSession session_;
-    std::wstring code_;
 };
 
 // Stages manifest into versions/<version> and AimValServer.new.exe. Returns true when the
@@ -361,15 +355,6 @@ void add_shortcuts(const fs::path& launcher) {
     CoUninitialize();
 }
 
-std::wstring prompt_code() {
-    std::wcout << L"Enter the AimVal Dev access code: " << std::flush;
-    std::wstring code;
-    std::getline(std::wcin, code);
-    while (!code.empty() && iswspace(code.back())) code.pop_back();
-    while (!code.empty() && iswspace(code.front())) code.erase(code.begin());
-    return code;
-}
-
 std::string prompt_channel() {
     for (;;) {
         std::wcout << L"Server channel: 1 Live, 2 Dev (Enter for Live): " << std::flush;
@@ -382,24 +367,6 @@ std::string prompt_channel() {
     }
 }
 
-// Fetches the channel's server build. Dev asks for the access code again while the server rejects it.
-Manifest fetch_with_code(Feed& feed, const Settings& settings, bool interactive) {
-    if (settings.channel != "dev") return feed.fetch();
-    for (;;) {
-        if (feed.access().empty()) {
-            if (!interactive) throw std::runtime_error("Missing Dev access code.");
-            save_dev_access_code(settings.root, prompt_code());
-        }
-        try {
-            return feed.fetch();
-        } catch (const HttpAccessDenied& denied) {
-            if (denied.status != 403 || !interactive) throw;
-            clear_dev_access_code(settings.root);
-            say("That access code was rejected.");
-        }
-    }
-}
-
 int setup(Settings& settings) {
     say("Installing to " + utf8(settings.root.wstring()));
     check_install_root(settings.root);
@@ -408,7 +375,7 @@ int setup(Settings& settings) {
     fs::create_directories(settings.root);
     save_channel(settings.root, settings.channel);
     Feed feed(settings);
-    const auto manifest = fetch_with_code(feed, settings, true);
+    const auto manifest = feed.fetch();
     const auto old = current_version(settings.root);
     stage(feed, settings, manifest, old);
     commit(settings, manifest.version);
@@ -437,7 +404,7 @@ struct Updater {
                 if (wake.wait_for(lock, settings.interval, [&] { return stopping; })) return;
             }
             try {
-                const auto manifest = fetch_with_code(feed, settings, false);
+                const auto manifest = feed.fetch();
                 if (manifest.version == current || manifest.version == staged.value_or("")) continue;
                 say(channel_label(settings.channel) + " build " + manifest.version + " found. Downloading.");
                 stage(feed, settings, manifest, current);
@@ -480,7 +447,7 @@ int serve(const Settings& settings) {
     {
         Feed feed(settings);
         try {
-            const auto manifest = fetch_with_code(feed, settings, true);
+            const auto manifest = feed.fetch();
             if (manifest.version != current.value_or("")) {
                 stage(feed, settings, manifest, current);
                 commit(settings, manifest.version);
@@ -544,7 +511,7 @@ int wmain(int argc, wchar_t** argv) {
         if (settings.once) {
             Feed feed(settings);
             fs::create_directories(settings.root);
-            const auto manifest = fetch_with_code(feed, settings, false);
+            const auto manifest = feed.fetch();
             stage(feed, settings, manifest, current_version(settings.root));
             commit(settings, manifest.version);
             swap_launcher(settings);
