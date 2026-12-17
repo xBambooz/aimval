@@ -412,3 +412,41 @@ TEST_CASE("decode_snapshot rejects truncated headers, invalid enums and out-of-r
         CHECK_FALSE(decode_snapshot(r, history));
     }
 }
+
+TEST_CASE("decode_snapshot rejects stale baseline generation and accepts matching baseline")
+{
+    Snapshot base{120};
+    base.generation = 2;
+    base.players[0] = {11, av::sim::PlayerState{{1.0, 2.0, 3.0}, {0.0, 0.0, 0.0}, {0.5, 0.25}, 0.0, true}};
+
+    Snapshot next = base;
+    next.tick = 121;
+    next.players[0].movement.position.x = 2.0;
+
+    constexpr std::uint64_t baselineSeq = 42;
+    SnapshotHistory matchingHistory;
+    matchingHistory.save(baselineSeq, base);
+
+    const auto delta = encode_snapshot(next, baselineSeq, matchingHistory);
+    const auto full = encode_snapshot(next, 0, matchingHistory);
+    REQUIRE(delta.size() < full.size());
+
+    // Positive control: matching baseline sequence and generation decodes cleanly.
+    {
+        Reader intact(delta);
+        const auto decoded = decode_snapshot(intact, matchingHistory);
+        REQUIRE(decoded.has_value());
+        CHECK(*decoded == next);
+        CHECK(intact.rest.empty());
+    }
+
+    // Stale generation at the same baseline sequence must be rejected.
+    {
+        Snapshot stale = base;
+        stale.generation = 1;
+        SnapshotHistory staleHistory;
+        staleHistory.save(baselineSeq, stale);
+        Reader staleReader(delta);
+        CHECK_FALSE(decode_snapshot(staleReader, staleHistory));
+    }
+}
