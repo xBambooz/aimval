@@ -426,8 +426,7 @@ void QuickHostSession::start_host(const std::filesystem::path& root, RoomRequest
     s.status_text = "Preparing Quick Host...";
     s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     s.rpc_op = "ice";
-    nlohmann::json ice_payload{{"op", "ice"}};
-    if (s.relay_only) ice_payload["relayOnly"] = true;
+    nlohmann::json ice_payload{{"op", "ice"}, {"relayOnly", s.relay_only}};
     s.rpc = std::async(std::launch::async, quick_lobby_request, s.root,
                        std::move(ice_payload), s.lobby_override);
 }
@@ -458,8 +457,8 @@ void QuickHostSession::start_join(const std::filesystem::path& root, std::string
     s.status_text = "Joining Quick Host...";
     s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     s.rpc_op = "join";
-    nlohmann::json payload{{"op", "join"}, {"invite", s.invite}, {"name", s.name}, {"color", s.color}};
-    if (s.relay_only) payload["relayOnly"] = true;
+    nlohmann::json payload{{"op", "join"}, {"invite", s.invite}, {"name", s.name}, {"color", s.color},
+                           {"relayOnly", s.relay_only}};
     s.rpc = std::async(std::launch::async, quick_lobby_request, s.root, std::move(payload), s.lobby_override);
 }
 
@@ -622,7 +621,8 @@ void QuickHostSession::poll()
                 {"map", s.map},
                 {"weapon", s.weapon},
                 {"fingerprint", fp},
-                {"offer", offer_sdp}
+                {"offer", offer_sdp},
+                {"relayOnly", s.relay_only}
             };
             if (!initial_candidates.empty()) payload["candidates"] = std::move(initial_candidates);
             s.rpc = std::async(std::launch::async, quick_lobby_request, s.root,

@@ -810,7 +810,7 @@ export function createLobby({
             } else if (accountRoute) {
                 reply(response, 200, accounts.account(body, request));
             } else if (quickRoute) {
-                reply(response, 200, quick.handle(body, request, clientAddress(request)));
+                reply(response, 200, await quick.handle(body, request, clientAddress(request)));
             } else if (partyRoute) {
                 reply(response, 200, await party(body));
             } else if (createRoute) {
