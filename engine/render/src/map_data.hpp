@@ -14,7 +14,7 @@ using namespace DirectX;
 struct Atlas {
     const assets::Texture* irradiance{};
     const assets::Texture* sh{};
-    // Offline baked ambient occlusion image packed beside the lightmap atlas, if present.
+    // Offline atlas with ambient occlusion in red and sun visibility in alpha.
     const assets::Texture* ao{};
     float k{};
     float range{};
@@ -63,6 +63,8 @@ struct Light {
 
 struct Lighting {
     Light sun;
+    bool sun_static{};
+    bool bake_sun_shadows{};
     Light sky;
     std::vector<Light> locals;
     std::array<float, 3> fog_color{};
@@ -79,7 +81,7 @@ struct Lighting {
 // removes that aliasing before upload without bleeding between packed charts.
 [[nodiscard]] assets::Texture prefilter_lightmap_charts(const assets::Texture& source,
                                                         const json& metadata, int atlas,
-                                                        bool srgb);
+                                                        bool srgb, int max_radius = 3);
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
                                       const json& pvs, bool remove_details = true);
 [[nodiscard]] Lighting read_lighting(const json& metadata);
