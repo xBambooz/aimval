@@ -337,9 +337,10 @@ void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float he
     constexpr float shown_seconds = 10.f, fade_seconds = 1.f;
     constexpr std::size_t max_rows = 8;
     if (data.chat.empty() && !data.chat_open) return;
-    const float size = 15.f * scale, row = 20.f * scale, pad = 8.f * scale;
+    const float size = 15.f * scale, row = 24.f * scale, pad = 8.f * scale;
     const float left = 24.f * scale, width = 440.f * scale;
-    const float input_top = height * .72f;
+    // Bottom left, beside the health readout.
+    const float input_top = height * .935f - row;
     const auto alpha_of = [&](const ChatHudLine& line) {
         if (data.chat_open) return 1.f;
         return std::clamp((shown_seconds - line.age) / fade_seconds, 0.f, 1.f);
@@ -360,7 +361,9 @@ void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float he
         const std::string typed = data.chat_input + "_";
         dl.AddText(font, size, {at.x + prefix_w, at.y}, hud_color(theme::text), typed.c_str());
     }
-    float y = input_top - row * static_cast<float>(data.chat.size() - first) - pad * .5f;
+    // Closed chat keeps its newest line on the input row.
+    float y = (data.chat_open ? input_top - pad * .5f : input_top + row) -
+              row * static_cast<float>(data.chat.size() - first) + (row - size) * .5f;
     for (std::size_t i = first; i < data.chat.size(); ++i, y += row) {
         const auto& line = data.chat[i];
         const float a = alpha_of(line);
@@ -368,11 +371,9 @@ void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float he
         const int alpha = static_cast<int>(a * 255.f);
         const std::string name = "(All) " + line.name + ": ";
         const float name_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, name.c_str()).x;
-        const float text_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, line.text.c_str()).x;
-        // Translucent strip per line so text reads over bright map areas.
-        dl.AddRectFilled({left - pad * .5f, y - (row - size) * .5f},
-                         {left + name_w + text_w + pad * .5f, y + size + (row - size) * .5f},
-                         IM_COL32(10, 12, 16, static_cast<int>(a * 150.f)), 2.f * scale);
+        // Fixed-width translucent bar per line so text reads over bright map areas.
+        dl.AddRectFilled({left - pad, y - (row - size) * .5f}, {left + width, y + size + (row - size) * .5f},
+                         IM_COL32(14, 17, 22, static_cast<int>(a * 140.f)));
         const ImU32 shadow = IM_COL32(0, 0, 0, static_cast<int>(a * 175.f));
         dl.AddText(font, size, {left + 1.f, y + 1.f}, shadow, name.c_str());
         dl.AddText(font, size, {left, y},
