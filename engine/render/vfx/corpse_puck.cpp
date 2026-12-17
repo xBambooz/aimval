@@ -180,7 +180,7 @@ void CorpsePuck::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
         XMVectorSet(fwd[0], fwd[1], fwd[2], 0), XMVectorSet(0, 1, 0, 0));
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     Constants cb{};
-    XMStoreFloat4x4(&cb.projection, view * XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, float(width) / height, .1f, 200));
+    XMStoreFloat4x4(&cb.projection, view * XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, float(width) / height, .1f, map_camera_far));
     cb.eye = {camera.eye[0], camera.eye[1], camera.eye[2], 1};
     context->OMSetRenderTargets(1, &target, depth);
     context->OMSetDepthStencilState(d.depth.Get(), 0);

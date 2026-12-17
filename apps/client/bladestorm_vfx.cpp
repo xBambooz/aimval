@@ -155,7 +155,7 @@ XMFLOAT4X4 view_projection(const av::MapCamera& camera, unsigned width, unsigned
     }
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360.f)) * 9.f / 16.f;
     const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2.f,
-                                                     float(width) / float(height), .1f, 200.f);
+                                                     float(width) / float(height), .1f, av::map_camera_far);
     XMFLOAT4X4 matrix{};
     XMStoreFloat4x4(&matrix, view * projection);
     return matrix;
