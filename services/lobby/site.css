@@ -106,7 +106,7 @@ button:disabled { opacity: .6; cursor: progress }
 /* Sign-in and connect cards */
 .signin { display: grid; justify-items: center; gap: 18px; text-align: center; width: min(520px, 100%); margin: clamp(20px, 6vh, 64px) auto 0; padding: clamp(28px, 4vw, 44px) }
 .signin .mark { width: 72px; height: 72px; animation: settle .8s var(--spring) both }
-.signin p { color: var(--muted) }
+.signin p:not([role=alert]) { color: var(--muted) }
 .pending { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center }
 .connect { display: grid; gap: 14px; width: 100%; text-align: left }
 .connect .btn { width: 100% }
