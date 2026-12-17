@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <numbers>
 #include <random>
 #include <set>
@@ -171,6 +172,7 @@ public:
             conclude(0, DuelEnd::skipped);
             return players_;
         }
+        if (state_.phase == freeze) take_peeks(now >= state_.deadline);
         if (state_.phase == freeze && now >= state_.deadline) {
             transition(fight);
             fightStart_ = now;
@@ -852,9 +854,27 @@ private:
             }
             side.alts.clear();
         }
+        peeks_ = {};
         if (!moved) return;
         for (auto& side : scene_.sides) side.peek = (side.low + side.high) * 0.5;
-        find_duel_peeks(std::span(&scene_, 1), *map_.movement, movement_);
+        // The peek search walks and casts rays for up to half a second; keep it off the tick
+        // thread. Only bots read the peek, and the fight waits for it in take_peeks.
+        peeks_ = std::async(std::launch::async,
+            [scene = scene_, map = map_.movement, rules = movement_]() mutable {
+                find_duel_peeks(std::span(&scene, 1), *map, rules);
+                return scene.sides;
+            });
+    }
+
+    void take_peeks(bool wait)
+    {
+        using namespace std::chrono_literals;
+        if (!peeks_.valid() || (!wait && peeks_.wait_for(0s) != std::future_status::ready)) return;
+        const auto sides = peeks_.get();
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            scene_.sides[i].peek = sides[i].peek;
+            scene_.sides[i].peekTurn = sides[i].peekTurn;
+        }
     }
 
     void begin_round()
@@ -1294,6 +1314,8 @@ private:
     std::array<std::array<std::int32_t, 2>, roomCapacity> enemyPulse_{};
     std::array<std::optional<Tick>, roomCapacity> firstSight_;
     std::array<std::optional<std::uint32_t>, roomCapacity> reaction_;
+    // Last member so a running peek search finishes before the room is torn down.
+    std::future<std::array<DuelSide, roomCapacity>> peeks_;
 };
 
 } // namespace

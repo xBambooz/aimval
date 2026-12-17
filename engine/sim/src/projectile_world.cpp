@@ -380,6 +380,36 @@ StepSurface ProjectileWorld::material_at(Vec3 point, Vec3 normal) const
     return unknown_step_surface;
 }
 
+bool ProjectileWorld::opaque_crossing(Vec3 origin, Vec3 direction, double limit) const
+{
+    if (dynamic_ && dynamic_->opaque_crossing(origin, direction, limit)) return true;
+    if (nodes_.empty()) return false;
+    std::array<std::uint32_t, 128> pending;
+    std::size_t size = 0;
+    pending[size++] = 0;
+    while (size > 0) {
+        const auto index = pending[--size];
+        const auto& node = nodes_[index];
+        if (!intersects_bounds(origin, direction, node.low, node.high, limit)) {
+            continue;
+        }
+        if (node.right != 0) {
+            if (size + 2 > pending.size()) {
+                throw std::runtime_error("Projectile BVH traversal stack overflow");
+            }
+            pending[size++] = index + 1;
+            pending[size++] = node.right;
+        } else {
+            for (auto i = node.first; i < node.last; ++i) {
+                const auto id = order_[i];
+                if (triangles_[id].surface <= ShotSurface::glass) continue;
+                if (intersect_triangle(origin, direction, limit, triangles_[id], id)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 // port: app/site/next/js/OkAdunfX.js:39 (Fs, offset 7732) at 91eb5be
 bool ProjectileWorld::sight_clear(Vec3 from, Vec3 to, double margin) const
 {

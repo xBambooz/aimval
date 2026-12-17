@@ -9,6 +9,9 @@
 #include <sys/wait.h>
 extern char** environ;
 #endif
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -394,6 +397,10 @@ MapCache::Loaded* MapCache::load(std::string_view map, bool staging)
             Clock::now() - start);
         std::cout << "Loaded collision for " << name << " in " << elapsed.count() << " ms ("
                   << loaded.collision.triangle_count() << " triangles)" << std::endl;
+#ifdef __GLIBC__
+        // Parsing leaves hundreds of MB free in this thread's arena; return it to the OS.
+        malloc_trim(0);
+#endif
         return Loaded{std::make_shared<const net::MovementMap>(std::move(loaded)),
                       std::move(lists), Clock::now() + std::chrono::seconds(60)};
     });
