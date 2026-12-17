@@ -950,9 +950,9 @@ pub extern "C" fn av_net_same_tag(a: AvTag, b: AvTag) -> bool {
 }
 
 #[no_mangle]
-pub extern "C" fn av_net_message(kind: u8) -> AvBytes {
+pub extern "C" fn av_net_message(kind: u8, previous: bool) -> AvBytes {
     match Kind::from_u8(kind) {
-        Some(k) => AvBytes::from_vec(message(k)),
+        Some(k) => AvBytes::from_vec(message(k, previous)),
         None => AvBytes::empty(),
     }
 }
@@ -960,11 +960,12 @@ pub extern "C" fn av_net_message(kind: u8) -> AvBytes {
 #[no_mangle]
 pub unsafe extern "C" fn av_net_read_kind(
     packet: AvSlice,
+    previous: bool,
     out_kind: *mut u8,
     out_consumed: *mut usize,
 ) -> bool {
     let data = unsafe { packet.as_slice() };
-    match read_kind(data) {
+    match read_kind(data, previous) {
         Some((kind, rest)) => {
             if !out_kind.is_null() {
                 unsafe { *out_kind = kind as u8 };
@@ -979,9 +980,9 @@ pub unsafe extern "C" fn av_net_read_kind(
 }
 
 #[no_mangle]
-pub extern "C" fn av_net_hello(kind: u8, nonce: AvTag) -> AvBytes {
+pub extern "C" fn av_net_hello(kind: u8, nonce: AvTag, previous: bool) -> AvBytes {
     match Kind::from_u8(kind) {
-        Some(k) => AvBytes::from_vec(hello(k, &nonce.bytes)),
+        Some(k) => AvBytes::from_vec(hello(k, &nonce.bytes, previous)),
         None => AvBytes::empty(),
     }
 }
@@ -1013,13 +1014,14 @@ pub extern "C" fn av_net_cookies_issue(
     nonce: AvTag,
     now: u64,
     kind: u8,
+    previous: bool,
 ) -> AvTag {
     let k = unsafe { key.as_slice() };
     let Some(parsed) = Kind::from_u8(kind) else {
         return AvTag::default();
     };
     AvTag {
-        bytes: issue_cookie(k, ipv4, port, &nonce.bytes, now, parsed),
+        bytes: issue_cookie(k, ipv4, port, &nonce.bytes, now, parsed, previous),
     }
 }
 
@@ -1032,12 +1034,13 @@ pub extern "C" fn av_net_cookies_verify(
     cookie: AvTag,
     now: u64,
     kind: u8,
+    previous: bool,
 ) -> bool {
     let k = unsafe { key.as_slice() };
     let Some(parsed) = Kind::from_u8(kind) else {
         return false;
     };
-    verify_cookie(k, ipv4, port, &nonce.bytes, &cookie.bytes, now, parsed)
+    verify_cookie(k, ipv4, port, &nonce.bytes, &cookie.bytes, now, parsed, previous)
 }
 
 #[no_mangle]
@@ -1046,6 +1049,7 @@ pub unsafe extern "C" fn av_net_seal(
     header: AvHeader,
     body: AvSlice,
     key: AvTag,
+    previous: bool,
     out_packet: *mut AvBytes,
 ) -> bool {
     let Some(parsed) = Kind::from_u8(kind) else {
@@ -1061,6 +1065,7 @@ pub unsafe extern "C" fn av_net_seal(
         },
         data,
         &key.bytes,
+        previous,
     ) else {
         return false;
     };
@@ -1075,6 +1080,7 @@ pub unsafe extern "C" fn av_net_open(
     kind: u8,
     packet: AvSlice,
     key: AvTag,
+    previous: bool,
     out_header: *mut AvHeader,
     out_body_offset: *mut usize,
     out_body_len: *mut usize,
@@ -1083,7 +1089,7 @@ pub unsafe extern "C" fn av_net_open(
         return false;
     };
     let data = unsafe { packet.as_slice() };
-    let Some((hdr, rest)) = open(parsed, data, &key.bytes) else {
+    let Some((hdr, rest)) = open(parsed, data, &key.bytes, previous) else {
         return false;
     };
     if !out_header.is_null() {

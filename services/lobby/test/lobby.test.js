@@ -35,10 +35,10 @@ async function fixture(t, settings = {}) {
         active,
         base,
         close,
-        async call(route, body, ip) {
+        async call(route, body, ip, protocol) {
             const result = await fetch(base + route, {
                 method: body === undefined ? 'GET' : 'POST',
-                headers: ip ? { 'X-Real-IP': ip } : {},
+                headers: { ...(ip && { 'X-Real-IP': ip }), ...(protocol && { 'X-AimVal-Game-Protocol': protocol }) },
                 body: body === undefined ? undefined : JSON.stringify(body)
             });
             assert.equal(result.headers.get('cache-control'), 'no-store');
@@ -111,6 +111,13 @@ test('health reports the running game and shared admin protocols alongside the H
                 assert.equal((await call('/join', { code }))[0], 200);
             }
         }
+        status = { gameUdpVersion: 'AV21', previousGameUdpVersion: 'AV20', adminProtocolVersion: 'AV3' };
+        assert.equal((await call('/health'))[1].gameUdpVersion, 'AV20');
+        assert.equal((await call('/health', undefined, undefined, 'AV21'))[1].gameUdpVersion, 'AV21');
+        const [created, { code }] = await call('/rooms', room);
+        assert.equal(created, 201);
+        assert.equal((await call('/join', { code }))[0], 200);
+        assert.equal((await call('/join', { code }, undefined, 'AV21'))[0], 200);
         status = 'Invalid status response';
         assert.deepEqual(await call('/health'), [503, {
             ok: false, lobbyApiVersion: 2, gameUdpVersion: null,

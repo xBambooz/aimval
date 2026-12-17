@@ -34,6 +34,12 @@ const maxPending = 32;
 const seatLeaseMs = 45_000;
 const summaryRetentionMs = 60_000;
 const lobbyApiVersion = 2;
+
+function advertisedProtocol(server, requested) {
+    const current = typeof server?.gameUdpVersion === 'string' ? server.gameUdpVersion : null;
+    const previous = server?.previousGameUdpVersion;
+    return typeof previous === 'string' && (!requested || requested === previous) ? previous : current;
+}
 // Valorant ThreadedChatInputV2 MaxMessageLength.
 const chatMaxLength = 500;
 const chatKeep = 20;
@@ -461,7 +467,7 @@ export function createLobby({
         return { state, seat, count, rows, totals: report?.seats?.[seat] };
     }
 
-    async function party(body) {
+    async function party(body, protocol) {
         const { op } = body;
         if (op === 'finish' || op === 'reconnect' || op === 'results') return sessionAction(body);
         if (op === 'list') {
@@ -475,9 +481,11 @@ export function createLobby({
                     capacity: standing.capacity, arena: true, address, port: gamePort,
                     abilities: standing.abilities, allowedAgents: standing.allowedAgents,
                     forceDefaultModel: standing.forceDefaultModel, secondsLeft: standing.secondsLeft,
-                    gameUdpVersion: standing.gameUdpVersion });
+                    gameUdpVersion: advertisedProtocol(standing, protocol) });
             }
-            rooms.push(...community.list());
+            rooms.push(...community.list().map(room => ({
+                ...room, gameUdpVersion: advertisedProtocol(room, protocol),
+            })));
             for (const [code, entry] of codes) {
                 if (!entry.players || entry.room || entry.launching || entry.bot) continue;
                 expireParty(code, entry);
@@ -775,8 +783,7 @@ export function createLobby({
                 const status = await statusRequest;
                 return reply(response, 200, {
                     ok: true, lobbyApiVersion,
-                    gameUdpVersion: typeof status?.gameUdpVersion === 'string'
-                        ? status.gameUdpVersion : null,
+                    gameUdpVersion: advertisedProtocol(status, request.headers['x-aimval-game-protocol']),
                     adminProtocolVersion: status?.adminProtocolVersion === adminProtocolVersion
                         ? adminProtocolVersion : null,
                     ...(Array.isArray(status?.rejectedScenes) && status.rejectedScenes.length > 0
@@ -812,7 +819,7 @@ export function createLobby({
             } else if (quickRoute) {
                 reply(response, 200, await quick.handle(body, request, clientAddress(request)));
             } else if (partyRoute) {
-                reply(response, 200, await party(body));
+                reply(response, 200, await party(body, request.headers['x-aimval-game-protocol']));
             } else if (createRoute) {
                 const map = mapInfo(body.map);
                 if (!map || map.id === 'random' || typeof body.mode !== 'string'

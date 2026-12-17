@@ -20,7 +20,6 @@
   "fallback": {
     "status": "provisional: existing bank clips used until matching stock and third-person sounds are available",
     "stock_actions_enabled": true,
-    "equip": { "path": "aim-audio/jett/equip-weapon.wav", "gain": 0.5 },
     "reload": { "path": "media/prime-guardian/reload.wav", "gain": 0.5 },
     "jump": { "path": "aim-audio/neon/jump-1.wav", "gain": 0.5 }
   },

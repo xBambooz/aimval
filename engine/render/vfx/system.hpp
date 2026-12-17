@@ -41,6 +41,7 @@ struct Frame {
     bool fire_heavy{};
     std::optional<glm::vec3> muzzle_override{};
     float muzzle_ads_scale{1.f};
+    unsigned melee_combo{};
 };
 
 // One effect's resolved placement in view space, for the dev diagnostic and tests. `center` is the

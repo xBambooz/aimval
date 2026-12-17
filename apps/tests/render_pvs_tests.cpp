@@ -14,6 +14,7 @@
 #include <ranges>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -105,6 +106,44 @@ std::vector<av::MapCamera> probes(const nlohmann::json& poses, const std::string
     return result;
 }
 
+}
+
+TEST_CASE("Bind barrier and wall panel stay visible beyond the object PVS samples")
+{
+    const auto pack = content_root() / "maps" / "duality.pack";
+    Offscreen output;
+    if (!fs::is_regular_file(pack) || !output.create()) {
+        MESSAGE("Skipped Bind barrier check: map pack or hardware D3D11 is unavailable");
+        return;
+    }
+
+    av::StaticMap map(output.device.Get(), pack);
+    av::MapCamera camera;
+    camera.pitch = .1f;
+    const std::pair<std::array<float, 3>, const char*> views[] = {
+        {{-3.8268001f, 1.6742122f, -64.2496033f}, "Kingdom_3_ConstructionBarrier__c2686#2686 |"},
+        {{-54.3824f, 2.839532f, -77.83f}, "Kingdom_0_WallPanelTopA__c3356#3356 |"},
+    };
+
+    av::MapVideo video;
+    video.vfx_seconds = 5.f;
+    video.map_culling = false;
+    for (const auto& [eye, label] : views) {
+        CAPTURE(label);
+        camera.eye = eye;
+        const auto hidden = map.pvs_hidden_batches(eye);
+        CHECK_FALSE(hidden.empty());
+        CHECK_FALSE(std::ranges::any_of(hidden, [&](unsigned batch) {
+            return map.batch_label(batch).starts_with(label);
+        }));
+        const auto stats = map.draw(output.context.Get(), output.target.Get(), width, height,
+                                    camera, {}, video, true);
+        CHECK(stats.pvs_hidden > 0);
+        const auto with_pvs = output.pixels();
+        (void)map.draw(output.context.Get(), output.target.Get(), width, height, camera, {}, video,
+                       false);
+        CHECK(with_pvs == output.pixels());
+    }
 }
 
 // The baked PVS must never remove a batch that reaches the picture. Every probe renders with
