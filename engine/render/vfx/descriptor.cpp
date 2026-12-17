@@ -633,17 +633,41 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
                 throw std::runtime_error("VFX beam tileDistance requires beamTarget and at least .001 cm");
             }
         }
+        if (spec.contains("beamSpeed")) {
+            effect.beam_speed = finite_number(spec.at("beamSpeed"), "beamSpeed");
+            if (effect.beam_target.empty() || effect.beam_speed < 0.f) {
+                throw std::runtime_error("VFX beamSpeed requires beamTarget and a nonnegative speed");
+            }
+        }
         if (effect.kind == Kind::ribbon) {
             const auto& trail = spec.at("trail");
             const auto& max_points = trail.at("maxPoints");
             if (!max_points.is_number_integer() || max_points < 2 || max_points > max_trail_points) {
-                throw std::runtime_error("VFX trail maxPoints must be an integer from 2 to 256");
+                throw std::runtime_error("VFX trail maxPoints must be an integer from 2 to 1024");
             }
-            effect.trail = {max_points.get<int>(), finite_number(trail.at("lifetime"), "trail lifetime"),
-                finite_number(trail.at("minDistance"), "trail minDistance"),
-                finite_number(trail.at("tileDistance"), "trail tileDistance")};
-            if (effect.bone.empty() || effect.trail.lifetime <= 0.f || effect.trail.min_distance < 0.f ||
-                (effect.trail.tile_distance != 0.f && effect.trail.tile_distance < .001f) ||
+            auto& sampling = effect.trail;
+            sampling.max_points = max_points.get<int>();
+            sampling.lifetime = finite_number(trail.at("lifetime"), "trail lifetime");
+            sampling.rate = trail.contains("rate") ? finite_number(trail.at("rate"), "trail rate") : 0.f;
+            if (sampling.rate == 0.f || trail.contains("minDistance")) {
+                sampling.min_distance = finite_number(trail.at("minDistance"), "trail minDistance");
+            }
+            sampling.tile_distance = finite_number(trail.at("tileDistance"), "trail tileDistance");
+            if (trail.contains("velocity")) {
+                const auto [x, y, z] = finite_tuple<3>(trail.at("velocity"), "trail velocity");
+                sampling.velocity = {x, y, z};
+            }
+            if (trail.contains("acceleration")) {
+                const auto [x, y, z] = finite_tuple<3>(trail.at("acceleration"), "trail acceleration");
+                sampling.acceleration = {x, y, z};
+            }
+            sampling.width_curve = normalized_curve<glm::vec2, 2>(trail, "widthCurve");
+            sampling.alpha_curve = normalized_curve<glm::vec2, 2>(trail, "alphaCurve");
+            const auto negative = [](glm::vec2 point) { return point.y < 0.f; };
+            if (effect.bone.empty() || sampling.lifetime <= 0.f || sampling.min_distance < 0.f ||
+                sampling.rate < 0.f || std::ranges::any_of(sampling.width_curve, negative) ||
+                std::ranges::any_of(sampling.alpha_curve, negative) ||
+                (sampling.tile_distance != 0.f && sampling.tile_distance < .001f) ||
                 effect.ribbon != glm::vec2{0} || effect.mote_loop != 0.f) {
                 throw std::runtime_error("VFX trail requires a named attachment and valid sampling parameters");
             }

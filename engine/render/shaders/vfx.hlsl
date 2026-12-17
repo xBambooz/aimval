@@ -115,7 +115,7 @@ Pixel vs_main(Vertex v) {
     float2 uv = v.uv;
     float particle_alpha = 1;
     if (mode.y > 3.5) {
-        view_p = v.p + strip_across(v.n, v.p) * (v.uv.y - .5) * extent.x;
+        view_p = v.p + strip_across(v.n, v.p) * (v.uv.y - .5) * extent.x * v.uv1.x;
     } else if (axis.w > 1.5) {
         float t = v.uv.x;
         float wobble = extent.w * sin(t * 37.0 + mode.x * 23.0) * sin(3.14159265 * t)
@@ -549,9 +549,10 @@ float4 run_program(Pixel i) {
 }
 
 float4 ps_main(Pixel i) : SV_Target {
+    float trail_alpha = mode.y > 3.5 ? i.color.a : 1.0;
     if (program.x > .5) {
         float4 color = run_program(i);
-        return float4(color.rgb * color_multiplier.rgb, color.a);
+        return float4(color.rgb * color_multiplier.rgb, color.a) * trail_alpha;
     }
     float2 uv = i.uv;
     float2 ddx_uv = ddx_coarse(i.uv);
@@ -567,7 +568,7 @@ float4 ps_main(Pixel i) : SV_Target {
     float a = 1;
     float post = 1; // masks applied to the final alpha only, after the LUT read
     int count = (int)mode.z;
-    float vertex_a = lerp(1.0, i.color.a, color_extra.w);
+    float vertex_a = mode.y > 3.5 ? 1.0 : lerp(1.0, i.color.a, color_extra.w);
     if (blades.y > 0) {
         // Blender Texture Coordinate.Generated centered at (0.5, 0.5, 0.5): fades to zero at both
         // the center bottom and the outer rim of the turbine dish.
@@ -656,7 +657,7 @@ float4 ps_main(Pixel i) : SV_Target {
     float raw = a;
     float outer_vc = (radial.x > 0 || turbine_a.w > .5) ? 1.0 : vertex_a;
     float outer_alpha = (turbine_a.w > .5 && turbine_c.w <= .5) ? 1.0 : tint.a;
-    float raw_op = raw * outer_alpha * outer_vc;
+    float raw_op = raw * outer_alpha * outer_vc * trail_alpha;
     if (style.w > 0) {
         float radius = 2 * length(uv - .5);
         float dot_mask = 1 - smoothstep(.18, .26, radius) + .35 * pow(saturate(1 - radius), 6);

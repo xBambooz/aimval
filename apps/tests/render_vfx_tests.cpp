@@ -1083,7 +1083,7 @@ TEST_CASE("vfx native beam and ribbon descriptors validate geometry")
     CHECK(descriptor.effects.at(1).trail.lifetime == .5f);
 
     auto& ribbon = document["effects"]["ribbon"];
-    for (const auto& points : nlohmann::json::array({1, 2.5, 257, 4294967298ull})) {
+    for (const auto& points : nlohmann::json::array({1, 2.5, 1025, 4294967298ull})) {
         ribbon["trail"]["maxPoints"] = points;
         CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
     }
@@ -1426,4 +1426,167 @@ TEST_CASE("Blackthorn Vandal descriptor parses for all four chromas")
         const auto descriptor = av::vfx::parse_descriptor(document, chroma);
         CHECK(descriptor.skin == "blackthorn-vandal");
     }
+}
+
+namespace {
+
+nlohmann::json sampled_strip_descriptor()
+{
+    return nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam", "trail"] },
+      "effects": {
+        "beam": { "type": "beam", "bone": "Root", "beamTarget": "Tip", "beamSpeed": 50,
+          "extent": [2, 1], "on": ["inspect"], "delay": 0.25, "lifetime": 1, "color": [1, 1, 1] },
+        "trail": { "type": "ribbon", "bone": "Root", "extent": [2, 1],
+          "on": ["reload"], "lifetime": 2, "fadeWithLife": false, "color": [2, 2, 2],
+          "trail": { "maxPoints": 1000, "lifetime": 0.8, "tileDistance": 100, "rate": 50,
+            "velocity": [0, 25, 0], "acceleration": [0, 100, 0],
+            "widthCurve": [[0, 0.5], [1, 6]], "alphaCurve": [[0, 0], [0.15, 0.1], [1, 0]] }
+        }
+      } })");
+}
+
+}
+
+TEST_CASE("vfx rate ribbon and propagating beam descriptors validate the new fields")
+{
+    const auto document = sampled_strip_descriptor();
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK(descriptor.effects.at(0).beam_speed == 50.f);
+    const auto& trail = descriptor.effects.at(1).trail;
+    CHECK(trail.rate == 50.f);
+    CHECK(trail.max_points == 1000);
+    CHECK(trail.lifetime == .8f);
+    CHECK(trail.velocity.y == 25.f);
+    CHECK(trail.acceleration.y == 100.f);
+    CHECK(trail.width_curve == std::vector<glm::vec2>{{0, .5f}, {1, 6}});
+    CHECK(trail.alpha_curve.at(1).y == .1f);
+
+    auto invalid = document;
+    invalid["effects"]["beam"]["beamSpeed"] = -1;
+    CHECK_THROWS(av::vfx::parse_descriptor(invalid, "standard"));
+    invalid["effects"]["beam"]["beamSpeed"] = 0;
+    invalid["effects"]["beam"].erase("beamTarget");
+    CHECK_THROWS(av::vfx::parse_descriptor(invalid, "standard"));
+    const nlohmann::json invalid_fields{
+        {"rate", -50}, {"velocity", {0, 0}}, {"acceleration", {0, 0, "up"}},
+        {"widthCurve", {{0, -1}}}, {"alphaCurve", {{.5, 1}, {.5, 0}}}};
+    for (const auto& [key, value] : invalid_fields.items()) {
+        invalid = document;
+        invalid["effects"]["trail"]["trail"][key] = value;
+        CHECK_THROWS(av::vfx::parse_descriptor(invalid, "standard"));
+    }
+}
+
+TEST_CASE("vfx socket beam reach uses time since birth and clamps to its current target")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto descriptor = av::vfx::parse_descriptor(sampled_strip_descriptor(), "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    const std::array<std::string, 2> bones{"Root", "Tip"};
+    std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.25f}),
+                          glm::translate(glm::mat4{1}, {.2f, 0, -.25f})};
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    frame.seconds = 5.f;
+    frame.inspect_seconds = .25f;
+    CHECK_FALSE(system.placements(frame).at(0).active);
+    frame.inspect_seconds = .35f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(5));
+    frame.inspect_seconds = .75f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(20));
+    transforms[1][3].x = .1f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(10));
+    frame.inspect_seconds = .30f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(2.5));
+}
+
+TEST_CASE("vfx rate ribbon ages stationary births, caps a skipped frame and resets on replay")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    auto descriptor = av::vfx::parse_descriptor(sampled_strip_descriptor(), "standard");
+    descriptor.bloom.y = 0.f;
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    descriptor.effects.at(1).trail.max_points = 2;
+    av::vfx::System capped(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    auto& trail = descriptor.effects.at(1).trail;
+    trail.velocity = glm::vec3{0};
+    trail.acceleration = glm::vec3{0};
+    trail.width_curve.clear();
+    trail.alpha_curve.clear();
+    av::vfx::System moving(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    const std::array<std::string, 1> bones{"Root"};
+    std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.25f})};
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
+    av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &target)));
+    REQUIRE(SUCCEEDED(gpu.device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &staging)));
+    const D3D11_VIEWPORT viewport{0, 0, 64, 64, 0, 1};
+    gpu.context->RSSetViewports(1, &viewport);
+    const auto draw = [&](av::vfx::System& instance) {
+        const float clear[4]{};
+        gpu.context->ClearRenderTargetView(rtv.Get(), clear);
+        REQUIRE(instance.begin_hdr(gpu.context.Get(), rtv.Get(), nullptr));
+        instance.draw(gpu.context.Get(), frame);
+    };
+    const auto red_at = [&](int x, int y) {
+        gpu.context->OMSetRenderTargets(0, nullptr, nullptr);
+        gpu.context->CopyResource(staging.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(gpu.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto red = static_cast<const unsigned char*>(mapped.pData)[y * mapped.RowPitch + 4 * x];
+        gpu.context->Unmap(staging.Get(), 0);
+        return red;
+    };
+
+    frame.reload_seconds = 0.f;
+    draw(system);
+    draw(capped);
+    CHECK(system.drawn().empty());
+    frame.seconds = frame.reload_seconds = .161f;
+    draw(system);
+    CHECK(system.drawn() == std::vector<std::string>{"trail"});
+    CHECK(red_at(40, 34) > 10);
+    CHECK(red_at(40, 32) > red_at(33, 32));
+    draw(capped);
+    CHECK(capped.drawn() == std::vector<std::string>{"trail"});
+    CHECK(red_at(40, 32) == 0);
+    frame.seconds = .17f;
+    frame.reload_seconds = 0.f;
+    draw(system);
+    CHECK(system.drawn().empty());
+
+    frame.seconds = frame.reload_seconds = 0.f;
+    draw(moving);
+    frame.seconds = frame.reload_seconds = .101f;
+    transforms[0][3].x = .06f;
+    draw(moving);
+    CHECK(red_at(44, 32) > 32);
+    CHECK(red_at(40, 32) == 0);
+    frame.seconds = frame.reload_seconds = .901f;
+    draw(moving);
+    CHECK(moving.drawn().empty());
 }

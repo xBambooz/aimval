@@ -192,13 +192,18 @@ struct ProgramSpec {
     [[nodiscard]] bool active() const { return id != Program::none; }
 };
 
-inline constexpr int max_trail_points = 256;
+inline constexpr int max_trail_points = 1024;
 
 struct TrailSpec {
     int max_points{};
     float lifetime{};
     float min_distance{};
     float tile_distance{};
+    float rate{}; // births per second, zero uses distance sampling
+    glm::vec3 velocity{0};     // UE world axes, cm/s
+    glm::vec3 acceleration{0}; // UE world axes, cm/s^2
+    std::vector<glm::vec2> width_curve; // normalized age, width multiplier
+    std::vector<glm::vec2> alpha_curve; // normalized age, alpha multiplier
 };
 
 struct Effect {
@@ -284,6 +289,7 @@ struct Effect {
     std::string axis;       // "x", "y" or "z" in the bone frame, empty for a camera facing sprite
     float jitter{0};        // beam wobble in cm
     std::string beam_target;
+    float beam_speed{};     // cm/s, zero reaches the target immediately
     float tile_distance{};  // beam texture repeat distance in cm
     TrailSpec trail;
     glm::vec2 flipbook{0};  // columns, rows of the first layer; the frame follows the effect life
