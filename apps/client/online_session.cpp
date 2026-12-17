@@ -2012,7 +2012,9 @@ ScoreboardHud OnlineSession::scoreboard_hud(int own_color, int enemy_color) cons
 std::optional<av::net::RemoteView> OnlineSession::remote_view() const
 {
     const auto fraction = static_cast<std::uint16_t>(std::clamp(ticks_.alpha() * 65536, 0.0, 65535.0));
-    return client_.remote_view(fraction);
+    if (!connection_.terrain) return client_.remote_view(fraction);
+    return client_.remote_view(fraction,
+        door_collision_ ? *door_collision_ : connection_.terrain->collision, rules_.capsule());
 }
 
 std::optional<av::sim::Vec3> OnlineSession::rope_grip() const
