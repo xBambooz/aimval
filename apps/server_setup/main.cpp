@@ -1,5 +1,6 @@
-// AimVal Server: installs the Windows Duels server from the signed Dev feed, runs its manager
-// and installs newer Dev builds when the server has no players.
+// AimVal Server: installs the Windows Duels server from the signed Live or Dev feed, runs its
+// manager and installs newer builds of that channel when the server has no players.
+// --channel live|dev switches an install; the choice is kept in channel.json.
 #include "distribution.hpp"
 #include "installer.hpp"
 
@@ -43,9 +44,20 @@ struct Settings {
     bool no_shortcuts = false;
     bool no_launch = false;
     bool no_browser = false;
-    // Arguments a restarted launcher keeps: root, feed and check interval.
+    // "live" or "dev". Empty until --channel, channel.json or the setup prompt picks one.
+    std::string channel;
+    // Arguments a restarted launcher keeps: root, feed, channel and check interval.
     std::wstring keep;
 };
+
+std::string channel_label(const std::string& channel) { return channel == "dev" ? "Dev" : "Live"; }
+
+std::optional<std::string> channel_name(std::wstring value) {
+    for (auto& c : value) c = static_cast<wchar_t>(towlower(c));
+    if (value == L"live" || value == L"1") return "live";
+    if (value == L"dev" || value == L"2") return "dev";
+    return std::nullopt;
+}
 
 std::mutex print_mutex;
 void say(const std::string& line) {
@@ -103,6 +115,11 @@ Settings parse(int argc, wchar_t** argv) {
         else if (arg == L"--no-shortcuts") settings.no_shortcuts = true;
         else if (arg == L"--no-launch") settings.no_launch = true;
         else if (arg == L"--no-browser") settings.no_browser = true;
+        else if (arg == L"--channel") {
+            const auto name = channel_name(keep(next()));
+            if (!name) throw std::runtime_error("--channel takes live or dev");
+            settings.channel = *name;
+        }
         else throw std::runtime_error("Unknown argument " + utf8(arg));
     }
     if (!settings.server.ends_with(L'/')) settings.server += L'/';
@@ -113,6 +130,24 @@ Settings parse(int argc, wchar_t** argv) {
             ? self.parent_path() : local_app_data() / L"AimVal Server";
     }
     return settings;
+}
+
+// The saved channel. Installs from before the channel choice only had Dev.
+std::string saved_channel(const fs::path& root) {
+    const auto path = root / L"channel.json";
+    if (fs::exists(path)) {
+        std::ifstream input(path, std::ios::binary);
+        const auto json = Json::parse(input, nullptr, false);
+        if (json.is_object() && json.contains("channel") && json["channel"].is_string()) {
+            if (const auto name = channel_name(wide(json["channel"].get<std::string>()))) return *name;
+        }
+    }
+    return fs::exists(root / L"dev-access.json") ? "dev" : "";
+}
+
+void save_channel(const fs::path& root, const std::string& channel) {
+    if (saved_channel(root) == channel && fs::exists(root / L"channel.json")) return;
+    write_all(root / L"channel.json", Json{{"channel", channel}}.dump());
 }
 
 std::optional<std::string> current_version(const fs::path& root) {
@@ -142,16 +177,31 @@ public:
             fs::remove(partial);
             return bytes;
         };
-        code_ = access();
+        const auto& channel = settings_.channel;
+        const bool gated = channel == "dev";
+        code_ = gated ? access() : std::wstring{};
+        const auto label = channel_label(channel);
         for (int attempt = 0; attempt != 3; ++attempt) {
             const auto channels = read_channels(get(L"channels.json", false));
-            const auto dev = channels.find("dev");
-            if (dev == channels.end()) throw std::runtime_error("Dev has no published build.");
-            auto manifest = read_server_manifest(get(L"dev/server.json", true));
-            if (manifest.version == dev->second) return manifest;
+            const auto published = channels.find(channel);
+            if (published == channels.end()) throw std::runtime_error(label + " has no published build.");
+            std::string bytes;
+            try {
+                bytes = get(wide(channel) + L"/server.json", gated);
+            } catch (const HttpAccessDenied&) {
+                throw;
+            } catch (const std::runtime_error& error) {
+                // Live releases from before the server package have no live/server.json.
+                if (std::string_view(error.what()) == "Download HTTP status 404") {
+                    throw std::runtime_error(label + " has no Windows server yet. Try the Dev channel.");
+                }
+                throw;
+            }
+            auto manifest = read_server_manifest(bytes);
+            if (manifest.version == published->second) return manifest;
             Sleep(2000);
         }
-        throw std::runtime_error("Dev is being published. Retrying later.");
+        throw std::runtime_error(label + " is being published. Retrying later.");
     }
 
     // Downloads one verified file to target, copying it from reuse when the hash matches.
@@ -320,8 +370,21 @@ std::wstring prompt_code() {
     return code;
 }
 
-// Fetches with the saved code, asking again while the server rejects it.
+std::string prompt_channel() {
+    for (;;) {
+        std::wcout << L"Server channel: 1 Live, 2 Dev (Enter for Live): " << std::flush;
+        std::wstring line;
+        if (!std::getline(std::wcin, line)) return "live";
+        while (!line.empty() && iswspace(line.back())) line.pop_back();
+        while (!line.empty() && iswspace(line.front())) line.erase(line.begin());
+        if (line.empty()) return "live";
+        if (const auto name = channel_name(line)) return *name;
+    }
+}
+
+// Fetches the channel's server build. Dev asks for the access code again while the server rejects it.
 Manifest fetch_with_code(Feed& feed, const Settings& settings, bool interactive) {
+    if (settings.channel != "dev") return feed.fetch();
     for (;;) {
         if (feed.access().empty()) {
             if (!interactive) throw std::runtime_error("Missing Dev access code.");
@@ -337,10 +400,13 @@ Manifest fetch_with_code(Feed& feed, const Settings& settings, bool interactive)
     }
 }
 
-int setup(const Settings& settings) {
+int setup(Settings& settings) {
     say("Installing to " + utf8(settings.root.wstring()));
     check_install_root(settings.root);
+    if (settings.channel.empty()) settings.channel = prompt_channel();
+    say("Channel: " + channel_label(settings.channel));
     fs::create_directories(settings.root);
+    save_channel(settings.root, settings.channel);
     Feed feed(settings);
     const auto manifest = fetch_with_code(feed, settings, true);
     const auto old = current_version(settings.root);
@@ -373,7 +439,7 @@ struct Updater {
             try {
                 const auto manifest = fetch_with_code(feed, settings, false);
                 if (manifest.version == current || manifest.version == staged.value_or("")) continue;
-                say("Dev build " + manifest.version + " found. Downloading.");
+                say(channel_label(settings.channel) + " build " + manifest.version + " found. Downloading.");
                 stage(feed, settings, manifest, current);
                 {
                     const std::scoped_lock lock(mutex);
@@ -465,10 +531,16 @@ int serve(const Settings& settings) {
 
 int wmain(int argc, wchar_t** argv) {
     try {
-        const auto settings = parse(argc, argv);
+        auto settings = parse(argc, argv);
         std::error_code same;
         const bool installed = executable().filename() == self_name &&
                                fs::equivalent(executable().parent_path(), settings.root, same);
+        if (settings.channel.empty()) settings.channel = saved_channel(settings.root);
+        if (settings.channel.empty() && (installed || settings.once)) settings.channel = "live";
+        if (installed || settings.once) {
+            fs::create_directories(settings.root);
+            save_channel(settings.root, settings.channel);
+        }
         if (settings.once) {
             Feed feed(settings);
             fs::create_directories(settings.root);
