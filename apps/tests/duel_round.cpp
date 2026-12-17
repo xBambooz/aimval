@@ -2263,6 +2263,50 @@ int diagnose_scene_file_cli(std::string_view map, const std::filesystem::path& f
     return 0;
 }
 
+TEST_CASE("Haven duel peek turns a corner to see the enemy")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto upstream = duel_upstream_dir(root);
+    if (!std::filesystem::exists(upstream / ".git")) {
+        MESSAGE("Skipping Haven peek turn check: upstream not present at ", upstream);
+        return;
+    }
+    const auto rules = net::network_movement_rules();
+    const auto eye = [&](sim::Vec3 feet) {
+        sim::PlayerState p;
+        p.position = feet;
+        return rules.interpolate(p, p, 1).eye;
+    };
+    auto doc = read_json(root / "data/duels/triad.draft.json");
+    nlohmann::json only = nlohmann::json::array();
+    for (const auto& entry : doc.at("setups")) {
+        if (entry.value("id", "") == "c-site-vs-c-garage-d35dc43e") only.push_back(entry);
+    }
+    REQUIRE(only.size() == 1);
+    doc["setups"] = only;
+    const auto assets = net::map_assets("triad");
+    REQUIRE(assets);
+    const auto movement = net::load_movement_map(upstream, *assets, true);
+    const auto list = net::validate_duel_list(doc, "triad", movement, rules,
+                                              [](std::string_view, std::string_view) {});
+    REQUIRE(list.scenes.size() == 1);
+    const auto& setup = list.scenes[0];
+    bool turned = false;
+    for (int slot = 0; slot < 2; ++slot) {
+        const auto& side = setup.sides[slot];
+        const auto other = (setup.sides[1 - slot].low + setup.sides[1 - slot].high) * 0.5;
+        CHECK(side.peek != sim::Vec3{});
+        CHECK(net::duel_visible(movement.projectiles, eye(side.peek), eye(other)));
+        if (side.peekTurn != sim::Vec3{}) {
+            turned = true;
+            const auto start = (side.low + side.high) * 0.5;
+            MESSAGE("side ", slot, " walks ", glm::length(side.peekTurn - start), " m, turns, then ",
+                    glm::length(side.peek - side.peekTurn), " m");
+        }
+    }
+    CHECK(turned);
+}
+
 TEST_CASE("All draft duel scenes pass C++ spawn validation")
 {
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
@@ -2328,7 +2372,6 @@ TEST_CASE("All draft duel scenes pass C++ spawn validation")
         MESSAGE(id, " draft peeks see the enemy: ", peeked, " / ", blocked);
         if (id == "triad") {
             // The dashboard import changed Haven from 24/26 to 46/116 visible peeks.
-            // Some Haven angles need a turn, while the peek search follows one heading.
             CHECK_MESSAGE(peeked * 116 >= blocked * 46, "Haven draft peeks regressed");
         } else {
             blockedOutsideHaven += blocked;
