@@ -309,12 +309,12 @@ TEST_CASE("vfx descriptor validates lightIndex on fire effects")
     auto document = sample();
     auto& effect = document["effects"]["arc"];
     effect["on"] = {"fire"};
-    for (unsigned index = 0; index < 4; ++index) {
+    for (unsigned index = 0; index < 5; ++index) {
         effect["lightIndex"] = index;
         const auto descriptor = av::vfx::parse_descriptor(document, "standard");
         CHECK(descriptor.effects.at(1).light_index == index);
     }
-    for (const auto& index : nlohmann::json::array({-1, 4, 1.5, true, "1", 4294967296ull})) {
+    for (const auto& index : nlohmann::json::array({-1, 5, 1.5, true, "1", 4294967296ull})) {
         effect["lightIndex"] = index;
         CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
     }
@@ -1129,10 +1129,10 @@ TEST_CASE("vfx parent velocity scale requires finite XYZ and supports chroma ove
     auto document = sample();
     auto& rune = document["effects"]["rune"];
     rune["inheritVelocityScale"] = {1, -.5, 0};
-    rune["chroma"]["alternate"]["inheritVelocityScale"] = {0, 0, 2};
+    rune["chroma"]["white"]["inheritVelocityScale"] = {0, 0, 2};
     CHECK((av::vfx::parse_descriptor(document, "standard").effects.at(0).inherit_velocity_scale ==
            glm::vec3{1, -.5f, 0}));
-    CHECK((av::vfx::parse_descriptor(document, "alternate").effects.at(0).inherit_velocity_scale ==
+    CHECK((av::vfx::parse_descriptor(document, "white").effects.at(0).inherit_velocity_scale ==
            glm::vec3{0, 0, 2}));
     rune["inheritVelocityScale"] = {1, 2};
     CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
