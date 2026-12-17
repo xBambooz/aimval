@@ -305,6 +305,9 @@ struct Descriptor {
     // Gun bones that keep their idle motion (orb bob, turbine) while equip, reload and fire clips
     // replace the rest of the pose.
     std::vector<std::string> idle_bones;
+    // Seconds into the equip before idle effects start; their loop clock starts there too. Zero
+    // keeps idle effects running through the equip.
+    float idle_start{};
     // Bloom of the effect layer (the .blend's Glare Bloom): highlight threshold, strength,
     // soft knee (Smoothness) and blur size. Strength 0 turns the bloom off.
     glm::vec4 bloom{1.f, 0.4f, 0.1f, 0.4f};

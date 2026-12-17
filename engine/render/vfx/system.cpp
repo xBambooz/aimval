@@ -335,7 +335,7 @@ float particle_age(const Effect& effect, const Playback& state)
     return effect.lifetime > 0.f ? std::clamp(state.seconds / effect.lifetime, 0.f, 1.f) : 0.f;
 }
 
-Playback playback(const Effect& effect, const Frame& frame)
+Playback playback(const Effect& effect, const Frame& frame, float idle_start)
 {
     if ((effect.hip_only && frame.ads >= 0.5f) ||
         (effect.ads_only && frame.ads < 0.5f)) {
@@ -346,8 +346,13 @@ Playback playback(const Effect& effect, const Frame& frame)
     if (effect.on_idle) {
         // A looping Cascade emitter respawns its particle every period; the baked particle keeps
         // its birth as the delay inside that period.
+        float clock = frame.seconds;
+        if (idle_start > 0 && frame.equip_seconds >= 0) {
+            clock = frame.equip_seconds - idle_start;
+            if (clock < 0) return {false};
+        }
         if (effect.program.loop <= 0) return {};
-        const float clock = (std::max)(frame.seconds, 0.f);
+        clock = (std::max)(clock, 0.f);
         elapsed = std::fmod(clock, effect.program.loop);
         return {timed_active(effect, elapsed), timed_life(effect, elapsed),
                 std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f),
@@ -1061,7 +1066,7 @@ std::vector<Placement> System::placements(const Frame& frame) const
         Placement placement;
         placement.effect = effect.name;
         placement.bone = effect.bone;
-        const auto state = playback(effect, frame);
+        const auto state = playback(effect, frame, s.descriptor.idle_start);
         const float beam_elapsed = s.beam_elapsed(i, frame, state);
         auto* parent = s.parent_velocity(i);
         placement.active = state.active;
@@ -1151,7 +1156,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         if (effect.kind == Kind::material) continue;
         const bool ribbon = effect.kind == Kind::ribbon;
         const bool socket_beam = !effect.beam_target.empty();
-        const auto state = playback(effect, frame);
+        const auto state = playback(effect, frame, s.descriptor.idle_start);
         const float beam_elapsed = s.beam_elapsed(i, frame, state);
         auto* parent = s.parent_velocity(i);
         if (!state.active && !parent) {
