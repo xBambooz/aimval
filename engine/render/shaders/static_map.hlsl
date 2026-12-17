@@ -241,7 +241,8 @@ float3 env_brdf_approx(float3 f0, float roughness, float ndv) {
     return max(0, f0 * ab.x + ab.y);
 }
 
-float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color, float ao) {
+float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 bakeNormal,
+                      float3 color, float ao) {
     float roughness = surface.x > .01 ? clamp(surface.x, .25, .96) : .82;
     float metallic = 0;
     if (flags.x & 4) {
@@ -254,7 +255,7 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 toEye = eye.xyz - input.world;
     float3 view = toEye * rsqrt(max(dot(toEye, toEye), 1e-8));
     float ndv = saturate(dot(normal, view));
-    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) :
+    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal) :
         skyLight.rgb * (.5 + .5 * normal.y);
     float3 rgb = diffuseColor * (light * ao / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
@@ -402,9 +403,11 @@ float4 shade(Pixel input, bool front, bool masked) {
     }
 
     float3 face = cross(ddy(input.world), ddx(input.world));
-    float3 geometric = dot(input.normal, input.normal) > .01
-        ? normalize(input.normal) * (front ? 1 : -1)
-        : normalize(face);
+    bool hasAuthoredNormal = dot(input.normal, input.normal) > .01;
+    float3 authoredNormal = normalize(hasAuthoredNormal ? input.normal : face);
+    float3 geometric = authoredNormal * (hasAuthoredNormal && !front ? -1 : 1);
+    // Directional foliage bakes reference the authored normal on both faces.
+    float3 bakeNormal = (flags.x & 1024) ? authoredNormal : geometric;
     if (flags.w != 0) {
         float3 rgb = arena_light(input, geometric, color.rgb);
         rgb *= agent_ground_visibility(input.world, geometric, agentShadows);
@@ -451,7 +454,7 @@ float4 shade(Pixel input, bool front, bool masked) {
     if (layerParams.w > 0.5) {
         if (layerParams.w < 1.5) return float4(color.rgb, color.a);
         if (layerParams.w < 2.5) return float4(debugBlend.xxx, 1);
-        float3 dbgLight = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric)
+        float3 dbgLight = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal)
                                          : skyLight.rgb * (.5 + .5 * normal.y);
         return float4(dbgLight / pi, 1);
     }
@@ -461,7 +464,7 @@ float4 shade(Pixel input, bool front, bool masked) {
     float3 glow = 0;
     bool texturedGlow = (flags.x & 16) && (lightmap.x <= 0 || emissionParams.y > 0);
     [branch] if (valorant) {
-        rgb = valorant_light(input, normal, geometric, color.rgb, ao);
+        rgb = valorant_light(input, normal, geometric, bakeNormal, color.rgb, ao);
         if (lightmap.x > 0 && !texturedGlow) {
             glow = color.rgb * emissive.rgb;
         }
@@ -479,7 +482,7 @@ float4 shade(Pixel input, bool front, bool masked) {
             }
         }
         float3 ambient = skyLight.rgb * (.5 + .5 * normal.y);
-        float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
+        float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal) : ambient;
         float3 lit = (light * ao + illuminate(input, normal, geometric)) / 3.14159265;
         rgb = diffuse * lit;
         if (lightmap.x > 0 && !texturedGlow) {
