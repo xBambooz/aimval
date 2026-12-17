@@ -33,18 +33,19 @@ struct Exchange {
         : rooms(limit, secret, std::move(factory), RewindMode::enabled, std::move(solo), {},
                 {}, std::move(flags)) {}
 
-    Challenge challenge(UdpEndpoint from, Tick tick, Kind kind = Kind::hello)
+    Challenge challenge(UdpEndpoint from, Tick tick, Kind kind = Kind::hello,
+                        GameProtocol protocol = GameProtocol::current)
     {
         const auto nonce = random_tag();
         replies.clear();
         if (kind == Kind::adminHello) {
             rooms.admin(from, hello(kind, nonce), tick, send);
         } else {
-            rooms.receive(from, hello(kind, nonce), tick, 1000, send);
+            rooms.receive(from, hello(kind, nonce, protocol), tick, 1000, send);
         }
         REQUIRE(replies.size() == 1);
         Reader body(replies[0]);
-        const auto actual = read_kind(body);
+        const auto actual = read_kind(body, protocol);
         REQUIRE(actual == (kind == Kind::hello ? Kind::challenge : Kind::adminChallenge));
         const auto result = read_challenge(body);
         REQUIRE(result.has_value());
@@ -76,9 +77,9 @@ struct Exchange {
     }
 
     static std::string connect(const Challenge& proof, const RoomToken& token,
-                               const SlotSkins& skins = {})
+                               const SlotSkins& skins = {}, GameProtocol protocol = GameProtocol::current)
     {
-        auto writer = message(Kind::connect);
+        auto writer = message(Kind::connect, protocol);
         writer.put(proof.nonce);
         writer.put(proof.cookie);
         write_token(writer, token);
@@ -86,12 +87,12 @@ struct Exchange {
         return writer.data;
     }
 
-    Header welcome(const Tag& key)
+    Header welcome(const Tag& key, GameProtocol protocol = GameProtocol::current)
     {
         REQUIRE(replies.size() == 1);
         Header header;
         Reader body({});
-        REQUIRE(open(Kind::welcome, replies[0], key, header, body));
+        REQUIRE(open(Kind::welcome, replies[0], key, header, body, protocol));
         return header;
     }
 
@@ -1342,6 +1343,74 @@ TEST_CASE("server selects only a snapshot that this peer actually acked")
     CHECK(snapshot_header(4, delta.sequence).ack == 3);
     ack(5, 4, initial.sequence);
     CHECK(snapshot_header(5, delta.sequence).ack == 4);
+}
+
+TEST_CASE("AV20 and AV21 peers share a room with protocol-specific handshakes and snapshots")
+{
+    struct DoorsFixture final : RoomSimulation {
+        bool interaction = true;
+        PlayerStates step(Tick, const std::array<PlayerMove, roomCapacity>&) override { return {}; }
+        Hitboxes hitboxes(const PlayerStates&) const override { return {}; }
+        std::uint64_t fire(const PlayerMove&, av::sim::ShotInput, const Hitboxes&) override { return 0; }
+        void personalize(Snapshot& view, std::size_t) const override { view.mapDoors = 0x1234; }
+        void set_map_door_interaction(bool enabled) override { interaction = enabled; }
+    };
+    DoorsFixture* simulation = nullptr;
+    Exchange fixture(1, [&](auto, auto) {
+        auto value = std::make_unique<DoorsFixture>();
+        simulation = value.get();
+        return value;
+    });
+    const auto room = fixture.create(fixture.create_request(0), 0);
+    const auto join = [&](UdpEndpoint endpoint, GameProtocol protocol) {
+        const auto proof = fixture.challenge(endpoint, 0, Kind::hello, protocol);
+        const auto token = issue_token(fixture.secret, room, 1030);
+        const auto key = session_key(proof, token);
+        fixture.replies.clear();
+        const auto wrong = protocol == GameProtocol::current ? GameProtocol::previous : GameProtocol::current;
+        fixture.rooms.receive(endpoint, fixture.connect(proof, token, {}, wrong), 0, 1000, fixture.send);
+        CHECK(fixture.replies.empty());
+        fixture.rooms.receive(endpoint, fixture.connect(proof, token, {}, protocol), 0, 1000, fixture.send);
+        return std::pair(fixture.welcome(key, protocol).session, key);
+    };
+    const UdpEndpoint live{40, 9000}, dev{41, 9001};
+    const auto [liveSession, liveKey] = join(live, GameProtocol::previous);
+    const auto [devSession, devKey] = join(dev, GameProtocol::current);
+    REQUIRE(fixture.rooms.peer_count() == 2);
+    const auto snapshots = [&](Tick tick, std::uint64_t ack) {
+        unsigned sent = 0;
+        fixture.rooms.step(tick, [&](UdpEndpoint endpoint, std::string_view packet) {
+            ++sent;
+            const bool legacy = endpoint == live;
+            const auto protocol = legacy ? GameProtocol::previous : GameProtocol::current;
+            Reader body({});
+            Header header;
+            REQUIRE(open(Kind::snapshot, packet, legacy ? liveKey : devKey, header, body, protocol));
+            CHECK(header.session == (legacy ? liveSession : devSession));
+            CHECK(header.ack == ack);
+            if (!ack) {
+                const auto snapshot = decode_snapshot(body, SnapshotHistory{});
+                REQUIRE(snapshot);
+                CHECK(snapshot->tick == tick);
+                CHECK(snapshot->mapDoors == (legacy ? 0 : 0x1234));
+            }
+        });
+        CHECK(sent == 2);
+    };
+    snapshots(1, 0);
+    CHECK_FALSE(simulation->interaction);
+    MoveBatch moves;
+    moves.count = 1;
+    moves.moves[0].tick = 2;
+    const auto payload = encode_moves(moves);
+    fixture.rooms.receive(live, seal(Kind::input, {liveSession, 1, 2}, payload, liveKey, GameProtocol::previous),
+                          2, 1000, fixture.send);
+    fixture.rooms.receive(dev, seal(Kind::input, {devSession, 1, 2}, payload, devKey), 2, 1000, fixture.send);
+    snapshots(2, 1);
+    fixture.rooms.receive(live, seal(Kind::leave, {liveSession, 2, 3}, {}, liveKey, GameProtocol::previous),
+                          3, 1000, fixture.send);
+    fixture.rooms.step(3, fixture.send);
+    CHECK(simulation->interaction);
 }
 
 TEST_CASE("Duel room stays open past 60s emptyRoomTimeout while a joined client is still loading")

@@ -19,6 +19,8 @@ inline constexpr int tickRate = 128;
 // AV20 adds rope traversal state so a remote player renders on the same rope.
 // AV21 adds authoritative moving map door poses to snapshots.
 inline constexpr std::string_view gameUdpVersion = "AV21";
+inline constexpr std::string_view previousGameUdpVersion = "AV20";
+enum class GameProtocol { current, previous };
 inline constexpr std::string_view adminProtocolVersion = "AV3";
 inline constexpr std::size_t sealedOverhead = gameUdpVersion.size() + sizeof(std::uint8_t)
     + 3 * sizeof(std::uint64_t) + 16;
@@ -98,21 +100,23 @@ public:
 [[nodiscard]] Tag mac(std::string_view key, std::string_view data);
 [[nodiscard]] bool same_tag(const Tag& a, const Tag& b);
 
-[[nodiscard]] Writer message(Kind kind);
-[[nodiscard]] std::optional<Kind> read_kind(Reader& reader);
+[[nodiscard]] Writer message(Kind kind, GameProtocol protocol = GameProtocol::current);
+[[nodiscard]] std::optional<Kind> read_kind(Reader& reader, GameProtocol protocol = GameProtocol::current);
 
 struct Challenge {
     Tag nonce{};
     Tag cookie{};
 };
 
-[[nodiscard]] std::string hello(Kind kind, const Tag& nonce);
+[[nodiscard]] std::string hello(Kind kind, const Tag& nonce, GameProtocol protocol = GameProtocol::current);
 [[nodiscard]] std::optional<Challenge> read_challenge(Reader& body);
 
 class Cookies {
 public:
-    [[nodiscard]] Tag issue(UdpEndpoint peer, const Tag& nonce, Tick now, Kind kind) const;
-    [[nodiscard]] bool verify(UdpEndpoint peer, const Challenge& proof, Tick now, Kind kind) const;
+    [[nodiscard]] Tag issue(UdpEndpoint peer, const Tag& nonce, Tick now, Kind kind,
+                            GameProtocol protocol = GameProtocol::current) const;
+    [[nodiscard]] bool verify(UdpEndpoint peer, const Challenge& proof, Tick now, Kind kind,
+                              GameProtocol protocol = GameProtocol::current) const;
 
 private:
     std::string key_ = random_secret();
@@ -124,9 +128,10 @@ struct Header {
     std::uint64_t ack = 0;
 };
 
-[[nodiscard]] std::string seal(Kind kind, Header header, std::string_view body, const Tag& key);
+[[nodiscard]] std::string seal(Kind kind, Header header, std::string_view body, const Tag& key,
+                               GameProtocol protocol = GameProtocol::current);
 [[nodiscard]] bool open(Kind kind, std::string_view packet, const Tag& key, Header& header,
-                        Reader& body);
+                        Reader& body, GameProtocol protocol = GameProtocol::current);
 
 class ReceiveWindow {
 public:

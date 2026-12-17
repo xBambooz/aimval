@@ -1162,10 +1162,15 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             entry.instances.push_back(&instance);
             if (object_complete) {
                 entry.object_bits.push_back(pvs_object_bits.at(instance.name));
-                // Vista geometry and the Canyon ceiling light can extend beyond the views
-                // covered by their object bake. Keep the ceiling light match to its family.
+                // These objects have visible surfaces outside their object bake coverage.
+                // The merged bake covers those views without widening every object's mask.
                 if (instance.name.starts_with("Vista_") ||
-                    instance.name.starts_with("FactoryInterior_0_CeilingLight")) {
+                    instance.name.starts_with("FactoryInterior_0_CeilingLight") ||
+                    instance.name == "Kingdom_3_ConstructionBarrier__c2686#2686" ||
+                    instance.name == "Kingdom_0_WallPanelTopA__c3356#3356" ||
+                    instance.name == "KingdomTech_7_ConveyorTableCurve__c3272#3272" ||
+                    instance.name == "Shell_5_MidWindowRoom__c2294#2294" ||
+                    instance.name == "Light_Fluor_Flat_Hang__c2221#2221") {
                     if (const auto fallback = pvs_objects.find(instance.name);
                         fallback != pvs_objects.end()) {
                         entry.object_bits.insert(entry.object_bits.end(), fallback->second.begin(),

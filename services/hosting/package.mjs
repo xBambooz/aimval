@@ -63,6 +63,7 @@ export function pack(target, binary, published, output, node) {
     mkdirSync(join(output,'data','duels'),{recursive:true});
     for (const [map,feed] of feeds) writeFileSync(join(output,'data','duels',map + '.json'),feed);
     for (const rule of rules) copy('data/rulesets/' + rule);
+    copy('data/map-doors.json');
     copy('data/duels/bot-ranks.json');
     copy('README.md',join(root,'services/hosting/README.md'));
     writeFileSync(join(output,'catalog.json'),JSON.stringify({maps,hashes,rules,agents:supportedAgents,capacity:64,target}));

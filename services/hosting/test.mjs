@@ -149,6 +149,7 @@ test('portable release allowlist, first launch and panel formats', async t => {
         assert(Number.isSafeInteger(revision) && revision > 0);
         assert.equal(JSON.parse(bytes).revision,revision);
         assert.deepEqual(JSON.parse(readFileSync(join(dest,'catalog.json'),'utf8')).agents,supportedAgents);
+        assert.ok(JSON.parse(readFileSync(join(dest,'data','map-doors.json'),'utf8')).maps.duality);
         assert.doesNotMatch(bytes,/private|aimvalFlags|approved|ignored/);
         assert.equal(JSON.parse(bytes).setups[0].sides.attacker.loadout,'rifle-heavy');
         for (const dll of windowsDlls) assert.equal(files.includes(dll),target === 'win-x64');

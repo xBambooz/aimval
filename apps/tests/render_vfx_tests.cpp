@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <span>
 #include <vector>
@@ -197,6 +198,87 @@ TEST_CASE("vfx placement mirrors Unreal locations into the gun skeleton")
     CHECK(glm::length(glm::vec3{matrix[0]}) == doctest::Approx(2));
 }
 
+TEST_CASE("vfx descriptor accepts independent particle fields and rejects invalid keys")
+{
+    auto document = sample();
+    auto& rune = document["effects"]["rune"];
+    rune["spriteRotation"] = .25;
+    rune["spriteRotationRate"] = -.5;
+    rune["spritePivot"] = {.25, -.125};
+    rune["sizeCurve"] = {{.25, 0, -1, 2}, {.75, 3, 4, 5}};
+    rune["colorCurve"] = {{0, 1, .5, 0}};
+    auto& arc = document["effects"]["arc"];
+    arc["type"] = "mesh";
+    arc["rotation"] = {0, 0, 45};
+    arc["location"] = {2, 3, 4};
+    arc["size"] = {2, 3, 4};
+    arc["meshRotationRate"] = {0, 0, .5};
+    const auto parsed = av::vfx::parse_descriptor(document, "standard");
+    const auto& sprite = parsed.effects[0];
+    CHECK_FALSE(sprite.program.active());
+    CHECK(sprite.sprite_rotation == .25f);
+    CHECK(sprite.sprite_rotation_rate == -.5f);
+    CHECK((sprite.sprite_pivot == glm::vec2{.25f, -.125f}));
+    REQUIRE(sprite.size_curve.size() == 2);
+    CHECK((sprite.size_curve[0] == glm::vec4{.25f, 0, -1, 2}));
+    REQUIRE(sprite.color_curve.size() == 1);
+    CHECK((sprite.color_curve[0] == glm::vec4{0, 1, .5f, 0}));
+    const auto& mesh = parsed.effects[1];
+    const auto rotated = av::vfx::local_matrix(mesh, .25f);
+    CHECK(glm::all(glm::epsilonEqual(glm::vec3{rotated[0]}, glm::vec3{0, -2, 0}, tolerance)));
+    CHECK((glm::vec3{rotated[3]} == glm::vec3{2, -3, 4}));
+
+    const auto valid_rune = rune;
+    rune["sizeCurve"] = {{.5, 1, 1, 1}, {.5, 2, 2, 2}};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune = valid_rune;
+    rune["colorCurve"] = {{1.1, 1, 1, 1}};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune = valid_rune;
+    rune["spritePivot"] = {0, 0, 0};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune = valid_rune;
+    rune["spriteRotationRate"] = std::numeric_limits<double>::infinity();
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("vfx transform curves require finite, ordered normalized keys")
+{
+    auto document = sample();
+    auto& rune = document["effects"]["rune"];
+    for (const auto* key : {"cameraOffsetCurve", "spriteRotationCurve", "meshRotationCurve", "displacementCurve",
+                            "worldDisplacementCurve"}) {
+        const bool scalar = std::string_view(key) == "cameraOffsetCurve" || std::string_view(key) == "spriteRotationCurve";
+        const nlohmann::json point = scalar ? nlohmann::json{.5, -2} : nlohmann::json{.5, -2, 3, 4};
+        CAPTURE(key);
+        rune[key] = nlohmann::json::array({point});
+        CHECK_NOTHROW((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key] = nlohmann::json::array({point, point});
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key] = nlohmann::json::array({point});
+        rune[key][0][0] = -0.1;
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key][0][0] = .5;
+        rune[key][0][1] = std::numeric_limits<double>::infinity();
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key] = nlohmann::json::array({nlohmann::json::array({.5})});
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune.erase(key);
+    }
+}
+
+TEST_CASE("vfx explicit mesh matrix keeps its translation when adding particle turns")
+{
+    av::vfx::Effect mesh;
+    mesh.kind = av::vfx::Kind::mesh;
+    const auto start = glm::translate(glm::mat4{1}, {2, 3, 4});
+    mesh.matrix = glm::scale(start, {2, 3, 4});
+    mesh.mesh_rotation_rate.z = .5f;
+    const auto rotated = av::vfx::local_matrix(mesh, .25f, {0, 0, .125f});
+    CHECK(glm::all(glm::epsilonEqual(glm::vec3{rotated[0]}, glm::vec3{0, -3, 0}, tolerance)));
+    CHECK(rotated[3] == start[3]);
+}
+
 TEST_CASE("vfx rotator matches Unreal for single axis rotations")
 {
     // A 90 degree yaw takes forward (+X) to +Y in Unreal's left handed frame.
@@ -220,6 +302,82 @@ TEST_CASE("vfx effect bones resolve the Muzzle to MuzzlePoint fallback")
     CHECK(av::vfx::find_effect_bone(point_only, "Muzzle") == 2);
     CHECK(av::vfx::find_effect_bone(neither, "Muzzle") == -1);
     CHECK(av::vfx::find_effect_bone(both, "Root") == 1);
+}
+
+TEST_CASE("vfx descriptor validates lightIndex on fire effects")
+{
+    auto document = sample();
+    auto& effect = document["effects"]["arc"];
+    effect["on"] = {"fire"};
+    for (unsigned index = 0; index < 5; ++index) {
+        effect["lightIndex"] = index;
+        const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+        CHECK(descriptor.effects.at(1).light_index == index);
+    }
+    for (const auto& index : nlohmann::json::array({-1, 5, 1.5, true, "1", 4294967296ull})) {
+        effect["lightIndex"] = index;
+        CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    }
+    effect["lightIndex"] = 0;
+    effect["on"] = {"heavyFire"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    effect["on"] = {"fire", "heavyFire"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    effect["on"] = {"fire", "idle"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    effect["lightIndex"] = nullptr;
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK_FALSE(descriptor.effects.at(1).light_index.has_value());
+}
+
+TEST_CASE("vfx fire playback selects light combos and preserves heavy routing")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr)));
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["first", "fourth", "fire", "primary", "heavy", "both"] },
+      "effects": {
+        "first": { "type": "sprite", "bone": "Root", "on": ["fire"], "lightIndex": 0,
+                   "delay": 0.1, "lifetime": 0.2, "color": [1, 1, 1] },
+        "fourth": { "type": "sprite", "bone": "Root", "on": ["fire"], "lightIndex": 3,
+                    "primaryOnly": true, "lifetime": 0.2, "color": [1, 1, 1] },
+        "fire": { "type": "sprite", "bone": "Root", "on": ["fire"], "lifetime": 0.2, "color": [1, 1, 1] },
+        "primary": { "type": "sprite", "bone": "Root", "on": ["fire"], "primaryOnly": true,
+                     "lifetime": 0.2, "color": [1, 1, 1] },
+        "heavy": { "type": "sprite", "bone": "Root", "on": ["heavyFire"], "lifetime": 0.2, "color": [1, 1, 1] },
+        "both": { "type": "sprite", "bone": "Root", "on": ["fire", "heavyFire"],
+                  "lifetime": 0.2, "color": [1, 1, 1] }
+      } })");
+    av::vfx::System system(device.Get(), av::vfx::parse_descriptor(document, "standard"),
+        nlohmann::json::object(), {}, [](const std::string&, bool) { return nullptr; });
+    const std::array<std::string, 1> bones{"Root"};
+    const std::array<glm::mat4, 1> transforms{glm::mat4{1}};
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    const auto active = [&] {
+        std::vector<std::string> names;
+        for (const auto& placement : system.placements(frame)) {
+            if (placement.active) names.push_back(placement.effect);
+        }
+        return names;
+    };
+
+    CHECK(active().empty());
+    frame.fire_seconds = .05f;
+    CHECK(active() == std::vector<std::string>{"fire", "primary", "both"});
+    frame.fire_seconds = .15f;
+    CHECK(active() == std::vector<std::string>{"first", "fire", "primary", "both"});
+    frame.melee_combo = 1;
+    CHECK(active() == std::vector<std::string>{"fire", "primary", "both"});
+    frame.melee_combo = 3;
+    CHECK(active() == std::vector<std::string>{"fourth", "fire", "primary", "both"});
+    frame.fire_heavy = true;
+    for (unsigned combo : {0u, 3u}) {
+        frame.melee_combo = combo;
+        CHECK(active() == std::vector<std::string>{"fire", "heavy", "both"});
+    }
+    frame.fire_seconds = .31f;
+    CHECK(active().empty());
 }
 
 TEST_CASE("vfx Jade sword has independent light and heavy swipe timelines")
@@ -877,9 +1035,10 @@ struct Gpu {
         REQUIRE(SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &textures[name])));
     }
 
-    // Draws one idle effect 20 cm in front of the camera and returns the center pixel's RGB.
+    // Draws one effect 20 cm in front of the camera and samples its RGB.
     glm::vec3 center(av::vfx::Descriptor descriptor, const nlohmann::json& meshes,
-                     std::span<const std::byte> mesh_bytes)
+                     std::span<const std::byte> mesh_bytes, float reload_seconds = -1.f,
+                     glm::ivec2 pixel = {32, 32})
     {
         using Microsoft::WRL::ComPtr;
         descriptor.bloom.y = 0;
@@ -905,7 +1064,9 @@ struct Gpu {
         const std::vector<std::string> bones{"Root"};
         const std::vector<glm::mat4> transforms{glm::translate(glm::mat4{1}, {0, 0, -.2f})};
         REQUIRE(system.begin_hdr(context.Get(), rtv.Get(), nullptr));
-        system.draw(context.Get(), {projection, glm::mat4{1}, bones, transforms, 0, -1, -1, -1, -1, 0});
+        av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
+        frame.reload_seconds = reload_seconds;
+        system.draw(context.Get(), frame);
         desc.BindFlags = 0;
         desc.Usage = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -915,13 +1076,394 @@ struct Gpu {
         context->CopyResource(staging.Get(), target.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
-        const auto* p = static_cast<const unsigned char*>(mapped.pData) + 32 * mapped.RowPitch + 32 * 4;
+        const auto* p = static_cast<const unsigned char*>(mapped.pData) + pixel.y * mapped.RowPitch + pixel.x * 4;
         const glm::vec3 rgb{p[0] / 255.f, p[1] / 255.f, p[2] / 255.f};
         context->Unmap(staging.Get(), 0);
         return rgb;
     }
 };
 
+}
+
+TEST_CASE("vfx sprite rotation and RGB curves start at delayed birth")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["splash"] },
+      "effects": { "splash": { "type": "sprite", "bone": "Root", "on": ["reload"],
+        "extent": [8, 2], "spritePivot": [0.25, 0], "spriteRotationRate": 1,
+        "sizeCurve": [[0, 1, 1, 1], [1, 2, 0.5, 3]],
+        "colorCurve": [[0.25, 1, 0, 0], [0.75, 0, 1, 0]],
+        "delay": 1, "lifetime": 0.5, "fadeWithLife": false, "color": [1, 1, 1] } } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    // AgX mixes channels, so compare against a constant linear tint through the same composite.
+    auto reference = descriptor;
+    auto& reference_effect = reference.effects.at(0);
+    reference_effect.color_curve.clear();
+    reference_effect.color.rgb = {1, 0, 0};
+    CHECK(gpu.center(descriptor, meshes, {}, .99f, {24, 32}).r < .02f);
+    const auto birth = gpu.center(descriptor, meshes, {}, 1.f, {24, 32});
+    CHECK(birth.r > .2f);
+    CHECK(birth == gpu.center(reference, meshes, {}, 1.f, {24, 32}));
+    CHECK(gpu.center(descriptor, meshes, {}, 1.25f, {24, 32}).r < .02f);
+    const auto midpoint = gpu.center(descriptor, meshes, {}, 1.25f, {32, 49});
+    CHECK(midpoint.r > .2f);
+    reference_effect.color.rgb = {.5f, .5f, 0};
+    CHECK(midpoint == gpu.center(reference, meshes, {}, 1.25f, {32, 49}));
+
+    auto curved = document;
+    auto& effect = curved["effects"]["splash"];
+    effect["spriteRotationRate"] = .5;
+    effect["spriteRotationCurve"] = {{0, 0}, {1, .25}};
+    const auto curved_descriptor = av::vfx::parse_descriptor(curved, "standard");
+    CHECK(gpu.center(curved_descriptor, meshes, {}, 1.f, {24, 32}).r > .2f);
+    CHECK(gpu.center(curved_descriptor, meshes, {}, 1.25f, {24, 32}).r < .02f);
+    CHECK(gpu.center(curved_descriptor, meshes, {}, 1.25f, {32, 49}).r > .2f);
+}
+
+TEST_CASE("vfx displacement and camera offset curves follow delayed particle age")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["particle"] },
+      "effects": { "particle": { "type": "sprite", "bone": "Root", "on": ["reload"],
+        "delay": 1, "lifetime": 2, "cameraOffsetCurve": [[0, -5], [1, 15]],
+        "worldDisplacementCurve": [[0.25, 0, 0, 0], [0.75, 10, 20, -40]],
+        "displacementCurve": [[0, 0, 0, 0], [1, 0, 20, 40]], "color": [1, 1, 1] } } })");
+    auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    REQUIRE_FALSE(descriptor.effects[0].program.active());
+    descriptor.effects[0].program.camera_offset = 30;
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    av::vfx::System system(gpu.device.Get(), std::move(descriptor), meshes, {},
+        [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; });
+    const std::vector<std::string> bones{"Root"};
+    const auto root = glm::translate(glm::mat4{1}, {0, 0, -1});
+    const std::vector<glm::mat4> transforms{glm::scale(root, glm::vec3{.01f})};
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    frame.reload_seconds = .99f;
+    CHECK_FALSE(system.placements(frame).at(0).active);
+    frame.reload_seconds = 1.f;
+    const auto birth = system.placements(frame).at(0);
+    CHECK(birth.active);
+    CHECK(birth.center.z == doctest::Approx(-1.05f));
+    frame.reload_seconds = 1.5f;
+    CHECK(system.placements(frame).at(0).center.z == doctest::Approx(-.9f));
+    frame.reload_seconds = 2.f;
+    const glm::vec3 displaced{.1f, -.3f, -.85f};
+    const auto expected = displaced - glm::normalize(displaced) * .05f;
+    CHECK(glm::all(glm::epsilonEqual(system.placements(frame).at(0).center, expected, tolerance)));
+}
+
+TEST_CASE("vfx parent velocity scale requires finite XYZ and supports chroma overrides")
+{
+    auto document = sample();
+    auto& rune = document["effects"]["rune"];
+    rune["inheritVelocityScale"] = {1, -.5, 0};
+    rune["chroma"]["white"]["inheritVelocityScale"] = {0, 0, 2};
+    CHECK((av::vfx::parse_descriptor(document, "standard").effects.at(0).inherit_velocity_scale ==
+           glm::vec3{1, -.5f, 0}));
+    CHECK((av::vfx::parse_descriptor(document, "white").effects.at(0).inherit_velocity_scale ==
+           glm::vec3{0, 0, 2}));
+    rune["inheritVelocityScale"] = {1, 2};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    rune["inheritVelocityScale"] = {1, 2, "3"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    rune["inheritVelocityScale"] = {1, 2, 1e100};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("vfx timed local birth holds parent velocity through drag and resets on restart and seek")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["particle"] },
+      "effects": { "particle": { "type": "sprite", "bone": "Root", "on": ["inspect"],
+        "delay": 0.25, "lifetime": 1, "inheritVelocityScale": [0.5, -0.25, 0],
+        "velocity": [25, 0, 0], "drag": 2, "color": [1, 1, 1] } } })");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    av::vfx::System system(gpu.device.Get(), av::vfx::parse_descriptor(document, "standard"), meshes, {},
+        [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; });
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &target)));
+    REQUIRE(SUCCEEDED(gpu.device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    REQUIRE(system.begin_hdr(gpu.context.Get(), rtv.Get(), nullptr));
+
+    const std::vector<std::string> bones{"Root"};
+    std::vector<glm::mat4> transforms{glm::mat4{1}};
+    const auto set_pose = [&](glm::vec3 location) {
+        transforms[0] = glm::scale(glm::translate(glm::mat4{1}, location), glm::vec3{.01f});
+    };
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    const auto place = [&] { return system.placements(frame).at(0); };
+    set_pose({0, 0, -.5f});
+    frame.inspect_seconds = .125f;
+    CHECK_FALSE(place().active);
+
+    set_pose({.125f, .25f, -.5f});
+    frame.seconds = .125f;
+    frame.inspect_seconds = .25f;
+    CHECK(place().active);
+    system.draw(gpu.context.Get(), frame);
+
+    frame.seconds = .25f;
+    frame.inspect_seconds = .375f;
+    system.draw(gpu.context.Get(), frame);
+    const float drift_time = (1.f - std::exp(-.25f)) / 2.f;
+    CHECK(place().center.x == doctest::Approx(.125f + .75f * drift_time));
+    CHECK(place().center.y == doctest::Approx(.25f - .5f * drift_time));
+
+    frame.seconds = .375f;
+    frame.inspect_seconds = .125f;
+    CHECK_FALSE(place().active);
+    frame.seconds = .5f;
+    frame.inspect_seconds = .25f;
+    CHECK(place().active);
+    frame.seconds = .625f;
+    frame.inspect_seconds = .375f;
+    CHECK(place().center.x == doctest::Approx(.125f + .25f * drift_time));
+    CHECK(place().center.y == doctest::Approx(.25f));
+
+    frame.seconds = .75f;
+    frame.inspect_seconds = .125f;
+    CHECK_FALSE(place().active);
+    set_pose({.25f, .25f, -.5f});
+    frame.seconds = .875f;
+    frame.inspect_seconds = .25f;
+    CHECK(place().active);
+    frame.seconds = 1.f;
+    frame.inspect_seconds = .75f;
+    const float seek_drift_time = (1.f - std::exp(-1.f)) / 2.f;
+    CHECK(place().center.x == doctest::Approx(.25f + .25f * seek_drift_time));
+
+    frame.seconds = 1.125f;
+    frame.inspect_seconds = .125f;
+    transforms[0] = glm::mat4{0};
+    CHECK_FALSE(place().active);
+    frame.seconds = 1.25f;
+    frame.inspect_seconds = .25f;
+    set_pose({.375f, .25f, -.5f});
+    CHECK(place().active);
+    frame.seconds = 1.375f;
+    frame.inspect_seconds = .375f;
+    CHECK(place().center.x == doctest::Approx(.375f + .25f * drift_time));
+}
+
+TEST_CASE("vfx beam size curve follows width and length extent order")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam"] },
+      "effects": { "beam": { "type": "beam", "bone": "Root", "on": ["idle"],
+        "extent": [6, 2], "pivot": 0.5, "sizeCurve": [[0, 0.5, 3, 1]],
+        "color": [1, 1, 1] } } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    CHECK(gpu.center(descriptor, meshes, {}, -1.f, {32, 26}).r > .2f);
+    CHECK(gpu.center(descriptor, meshes, {}, -1.f, {26, 32}).r < .02f);
+}
+
+TEST_CASE("vfx native beam and ribbon descriptors validate geometry")
+{
+    auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam", "ribbon"] },
+      "effects": {
+        "beam": { "type": "beam", "bone": "Root", "beamTarget": "Tip",
+          "tileDistance": 5, "extent": [2, 1], "on": ["idle"], "color": [1, 1, 1] },
+        "ribbon": { "type": "ribbon", "bone": "Tip", "extent": [3, 1],
+          "trail": { "maxPoints": 75, "lifetime": 0.5, "minDistance": 1, "tileDistance": 100 },
+          "on": ["idle"], "color": [1, 1, 1] }
+      } })");
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK(descriptor.effects.at(0).beam_target == "Tip");
+    CHECK(descriptor.effects.at(0).tile_distance == 5);
+    CHECK(descriptor.effects.at(1).kind == av::vfx::Kind::ribbon);
+    CHECK(descriptor.effects.at(1).trail.max_points == 75);
+    CHECK(descriptor.effects.at(1).trail.lifetime == .5f);
+
+    auto& ribbon = document["effects"]["ribbon"];
+    for (const auto& points : nlohmann::json::array({1, 2.5, 1025, 4294967298ull})) {
+        ribbon["trail"]["maxPoints"] = points;
+        CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    }
+    ribbon["trail"]["maxPoints"] = 2;
+    ribbon["trail"]["lifetime"] = 0;
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    ribbon["trail"]["lifetime"] = .5f;
+    ribbon["extent"][0] = 0;
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    ribbon["extent"][0] = 3;
+    document["effects"]["beam"]["beamTarget"] = "";
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    document["effects"]["beam"].erase("beamTarget");
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    document["effects"]["beam"].erase("tileDistance");
+    CHECK_NOTHROW(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam", "ribbon"] },
+      "effects": {
+        "beam": { "type": "beam", "bone": "Muzzle", "beamTarget": "Tip",
+          "tileDistance": 5, "extent": [2, 1], "on": ["idle"], "color": [1, 1, 1] },
+        "ribbon": { "type": "ribbon", "bone": "Muzzle", "extent": [2, 1],
+          "trail": { "maxPoints": 2, "lifetime": 0.25, "minDistance": 1, "tileDistance": 10 },
+          "on": ["reload"], "lifetime": 1, "fadeWithLife": false, "color": [1, 1, 1] }
+      } })");
+    auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    descriptor.bloom.y = 0;
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    av::vfx::System other(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    const std::array<std::string, 2> bones{"Muzzle", "Tip"};
+    std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.2f}),
+                          glm::translate(glm::mat4{1}, {.1f, 0, -.2f})};
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
+    av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
+
+    frame.ads = 1.f;
+    frame.muzzle_override = glm::vec3{.15f, 0, -.2f};
+    const auto beam = system.placements(frame).at(0);
+    CHECK(beam.active);
+    CHECK(beam.center.x == doctest::Approx(0));
+    CHECK(beam.extent.y == doctest::Approx(10));
+    CHECK(beam.long_axis.x == doctest::Approx(1));
+    frame.bone_world = std::span{transforms}.first(1);
+    CHECK_FALSE(system.placements(frame).at(0).active);
+    frame.bone_world = transforms;
+    transforms[1] = transforms[0];
+    CHECK_FALSE(system.placements(frame).at(0).active);
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &target)));
+    REQUIRE(SUCCEEDED(gpu.device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    const D3D11_VIEWPORT viewport{0, 0, 64, 64, 0, 1};
+    gpu.context->RSSetViewports(1, &viewport);
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &staging)));
+    const auto red_at = [&](int x) {
+        gpu.context->OMSetRenderTargets(0, nullptr, nullptr);
+        gpu.context->CopyResource(staging.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(gpu.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto red = static_cast<const unsigned char*>(mapped.pData)[32 * mapped.RowPitch + 4 * x];
+        gpu.context->Unmap(staging.Get(), 0);
+        return red;
+    };
+    const auto draw = [&](av::vfx::System& instance) {
+        const float clear[4]{};
+        gpu.context->ClearRenderTargetView(rtv.Get(), clear);
+        REQUIRE(instance.begin_hdr(gpu.context.Get(), rtv.Get(), nullptr));
+        instance.draw(gpu.context.Get(), frame);
+        return std::ranges::find(instance.drawn(), "ribbon") != instance.drawn().end();
+    };
+    transforms[1] = glm::translate(glm::mat4{1}, {.1f, 0, -.2f});
+    CHECK_FALSE(draw(system));
+    CHECK(system.drawn() == std::vector<std::string>{"beam"});
+    CHECK(red_at(36) > 32);
+    frame.muzzle_override.reset();
+    frame.bones = std::span{bones}.first(1);
+    CHECK_FALSE(draw(system));
+    CHECK(system.drawn().empty());
+
+    frame.reload_seconds = 0;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .05f;
+    transforms[0][3].x = .005f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .1f;
+    transforms[0][3].x = .03f;
+    CHECK(draw(system));
+    CHECK(red_at(36) > 32);
+    CHECK_FALSE(draw(other));
+    frame.seconds = frame.reload_seconds = .12f;
+    transforms[0][3].x = .038f;
+    CHECK(draw(system));
+    CHECK(red_at(41) > 32);
+    frame.seconds = frame.reload_seconds = .15f;
+    transforms[0][3].x = .06f;
+    CHECK(draw(system));
+    CHECK(red_at(36) < 5);
+    CHECK(red_at(44) > 32);
+    frame.seconds = frame.reload_seconds = .37f;
+    CHECK_FALSE(draw(system));
+    // The .15 sample has now expired, so this position seeds a fresh strip.
+    frame.seconds = frame.reload_seconds = .41f;
+    transforms[0][3].x = .075f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = frame.reload_seconds = .44f;
+    transforms[0][3].x = .09f;
+    CHECK(draw(system));
+    frame.seconds = .45f;
+    frame.reload_seconds = 0;
+    transforms[0][3].x = .12f;
+    CHECK_FALSE(draw(system));
+    frame.seconds = .5f;
+    frame.reload_seconds = .05f;
+    transforms[0][3].x = .15f;
+    CHECK(draw(system));
+    frame.seconds = .55f;
+    frame.reload_seconds = .1f;
+    transforms[0][3].x = 2.f;
+    CHECK_FALSE(draw(system));
+
+    auto& trail = descriptor.effects.at(1);
+    trail.on_reload = false;
+    trail.on_idle = true;
+    trail.lifetime = .1f;
+    trail.program.loop = .1f;
+    av::vfx::System looping(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    frame.seconds = 0;
+    transforms[0][3].x = 0;
+    CHECK_FALSE(draw(looping));
+    frame.seconds = .01f;
+    transforms[0][3].x = .03f;
+    CHECK(draw(looping));
+    frame.seconds = .12f;
+    transforms[0][3].x = .06f;
+    CHECK_FALSE(draw(looping));
+    frame.seconds = .14f;
+    transforms[0][3].x = .09f;
+    CHECK(draw(looping));
 }
 
 TEST_CASE("vfx afterLut masks scale alpha without moving the LUT read")
@@ -985,21 +1527,88 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
     const nlohmann::json meshes{{"textures", {"white.png"}},
         {"meshes", {{"quad", {{"verts", 4}, {"tris", 2}, {"color", true}}}}},
         {"offsets", {{"quad.mesh", {0, bytes.size()}}}}};
-    const auto render = [&](bool rgb) {
-        auto document = nlohmann::json::parse(R"({
+    const auto document = nlohmann::json::parse(R"({
           "skin": "test", "levels": { "base": [], "vfx": ["fire"] },
           "effects": { "fire": { "type": "mesh", "bone": "Root", "mesh": "quad", "on": ["idle"], "alpha": 0.5,
             "layers": [ { "texture": "white.png" } ], "color": [0.5, 0.5, 0.5] } } })");
-        document["effects"]["fire"]["vertexRgb"] = rgb;
-        return gpu.center(av::vfx::parse_descriptor(document, "standard"), meshes, bytes);
-    };
-    const auto plain = render(false);
-    const auto tinted = render(true);
-    INFO("plain ", plain.r, " ", plain.g, " ", plain.b, " tinted ", tinted.r, " ", tinted.g, " ", tinted.b);
-    CHECK(plain.r > .1f);
-    CHECK(std::abs(plain.r - plain.g) < .05f);
-    CHECK(tinted.r > .1f);
-    CHECK(tinted.g < tinted.r * .6f);
+    SUBCASE("vertex color") {
+        auto descriptor = av::vfx::parse_descriptor(document, "standard");
+        const auto plain = gpu.center(descriptor, meshes, bytes);
+        descriptor.effects[0].vertex_rgb = true;
+        const auto tinted = gpu.center(descriptor, meshes, bytes);
+        INFO("plain ", plain.r, " ", plain.g, " ", plain.b, " tinted ", tinted.r, " ", tinted.g, " ", tinted.b);
+        CHECK(plain.r > .1f);
+        CHECK(std::abs(plain.r - plain.g) < .05f);
+        CHECK(tinted.r > .1f);
+        CHECK(tinted.g < tinted.r * .6f);
+    }
+    SUBCASE("delayed rotation of an anisotropically scaled mesh") {
+        auto input = document;
+        auto& spec = input["effects"]["fire"];
+        spec["on"] = {"reload"};
+        spec["delay"] = 1;
+        spec["lifetime"] = 1;
+        spec["sizeCurve"] = {{0, 1, .25, 2}};
+        spec["meshRotationRate"] = {0, 0, 1};
+        const auto descriptor = av::vfx::parse_descriptor(input, "standard");
+        CHECK(gpu.center(descriptor, meshes, bytes, 1.f, {40, 32}).r > .1f);
+        CHECK(gpu.center(descriptor, meshes, bytes, 1.25f, {40, 32}).r < .02f);
+        CHECK(gpu.center(descriptor, meshes, bytes, 1.25f, {32, 40}).r > .1f);
+
+        spec["meshRotationRate"] = {0, 0, .5};
+        spec["meshRotationCurve"] = {{0, 0, 0, 0}, {1, 0, 0, .5}};
+        const auto curved = av::vfx::parse_descriptor(input, "standard");
+        CHECK(gpu.center(curved, meshes, bytes, 1.f, {40, 32}).r > .1f);
+        CHECK(gpu.center(curved, meshes, bytes, 1.25f, {40, 32}).r < .02f);
+        CHECK(gpu.center(curved, meshes, bytes, 1.25f, {32, 40}).r > .1f);
+    }
+    SUBCASE("mesh fresnel follows the animated inverse transpose and a collapsed axis") {
+        auto input = document;
+        auto& spec = input["effects"]["fire"];
+        spec["on"] = {"reload"};
+        spec["lifetime"] = 1;
+        spec["fadeWithLife"] = false;
+        spec["fresnel"] = {1, 1};
+        const std::array<glm::vec3, 4> tilted{{{1, 0, 1}, {1, 0, 1}, {1, 0, 1}, {1, 0, 1}}};
+        std::memcpy(bytes.data() + sizeof positions, tilted.data(), sizeof tilted);
+        const auto legacy = av::vfx::parse_descriptor(input, "standard");
+        const float base = gpu.center(legacy, meshes, bytes, 0.f).r;
+        CHECK(base > .02f);
+
+        spec["sizeCurve"] = {{0, 1, 1, 1}, {.5, .25, 1, 1}, {1, .25, 1, 0}};
+        const auto curved = av::vfx::parse_descriptor(input, "standard");
+        CHECK(gpu.center(curved, meshes, bytes, 0.f).r == doctest::Approx(base));
+        const float anisotropic = gpu.center(curved, meshes, bytes, .5f).r;
+        CHECK(anisotropic > base + .05f);
+        CHECK(gpu.center(curved, meshes, bytes, 1.f).r < .02f);
+
+        const std::array<glm::vec3, 4> tangent{{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}};
+        std::memcpy(bytes.data() + sizeof positions, tangent.data(), sizeof tangent);
+        CHECK(gpu.center(curved, meshes, bytes, 1.f).r > anisotropic);
+    }
+    SUBCASE("signed mesh fresnel keeps its facing when a reflected transform collapses") {
+        auto input = document;
+        auto& spec = input["effects"]["fire"];
+        spec["on"] = {"reload"};
+        spec["lifetime"] = 1;
+        spec["fadeWithLife"] = false;
+        spec["fresnel"] = {1, 1};
+        spec["fresnelSchlick"] = true;
+        spec["sizeCurve"] = {{0, -1, 1, 1}, {1, -1, 1, 0}};
+        const auto reflected = av::vfx::parse_descriptor(input, "standard");
+        const float before = gpu.center(reflected, meshes, bytes, .75f).r;
+        CHECK(before > 0.f);
+        CHECK(gpu.center(reflected, meshes, bytes, 1.f).r == doctest::Approx(before));
+
+        spec["sizeCurve"] = {{0, 1, 1, 1}, {1, 1, 1, 0}};
+        const auto control = av::vfx::parse_descriptor(input, "standard");
+        const float front = gpu.center(control, meshes, bytes, .75f).r;
+        CHECK(before == doctest::Approx(front));
+
+        const std::array<glm::vec3, 4> back_normals{{{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}}};
+        std::memcpy(bytes.data() + sizeof positions, back_normals.data(), sizeof back_normals);
+        CHECK(gpu.center(control, meshes, bytes, .75f).r > front);
+    }
 }
 
 TEST_CASE("vfx layer channel and ramp range parse and validate")
@@ -1045,5 +1654,255 @@ TEST_CASE("Blackthorn Vandal descriptor parses for all four chromas")
     for (const auto chroma : {"standard", "gold", "blue", "purple"}) {
         const auto descriptor = av::vfx::parse_descriptor(document, chroma);
         CHECK(descriptor.skin == "blackthorn-vandal");
+    }
+}
+
+namespace {
+
+nlohmann::json sampled_strip_descriptor()
+{
+    return nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["beam", "trail"] },
+      "effects": {
+        "beam": { "type": "beam", "bone": "Root", "beamTarget": "Tip", "beamSpeed": 50,
+          "extent": [2, 1], "on": ["inspect"], "delay": 0.25, "lifetime": 1, "color": [1, 1, 1] },
+        "trail": { "type": "ribbon", "bone": "Root", "extent": [2, 1],
+          "on": ["reload"], "lifetime": 2, "fadeWithLife": false, "color": [2, 2, 2],
+          "trail": { "maxPoints": 1000, "lifetime": 0.8, "tileDistance": 100, "rate": 50,
+            "velocity": [0, 25, 0], "acceleration": [0, 100, 0],
+            "widthCurve": [[0, 0.5], [1, 6]], "alphaCurve": [[0, 0], [0.15, 0.1], [1, 0]] }
+        }
+      } })");
+}
+
+}
+
+TEST_CASE("vfx rate ribbon and propagating beam descriptors validate the new fields")
+{
+    const auto document = sampled_strip_descriptor();
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK(descriptor.effects.at(0).beam_speed == 50.f);
+    const auto& trail = descriptor.effects.at(1).trail;
+    CHECK(trail.rate == 50.f);
+    CHECK(trail.max_points == 1000);
+    CHECK(trail.lifetime == .8f);
+    CHECK(trail.velocity.y == 25.f);
+    CHECK(trail.acceleration.y == 100.f);
+    CHECK(trail.width_curve == std::vector<glm::vec2>{{0, .5f}, {1, 6}});
+    CHECK(trail.alpha_curve.at(1).y == .1f);
+
+    auto invalid = document;
+    invalid["effects"]["beam"]["beamSpeed"] = -1;
+    CHECK_THROWS(av::vfx::parse_descriptor(invalid, "standard"));
+    invalid["effects"]["beam"]["beamSpeed"] = 0;
+    invalid["effects"]["beam"].erase("beamTarget");
+    CHECK_THROWS(av::vfx::parse_descriptor(invalid, "standard"));
+    const nlohmann::json invalid_fields{
+        {"rate", -50}, {"velocity", {0, 0}}, {"acceleration", {0, 0, "up"}},
+        {"widthCurve", {{0, -1}}}, {"alphaCurve", {{.5, 1}, {.5, 0}}}};
+    for (const auto& [key, value] : invalid_fields.items()) {
+        invalid = document;
+        invalid["effects"]["trail"]["trail"][key] = value;
+        CHECK_THROWS(av::vfx::parse_descriptor(invalid, "standard"));
+    }
+}
+
+TEST_CASE("vfx socket beam reach uses time since birth and clamps to its current target")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto descriptor = av::vfx::parse_descriptor(sampled_strip_descriptor(), "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    const std::array<std::string, 2> bones{"Root", "Tip"};
+    std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.25f}),
+                          glm::translate(glm::mat4{1}, {.2f, 0, -.25f})};
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    frame.seconds = 5.f;
+    frame.inspect_seconds = .25f;
+    CHECK_FALSE(system.placements(frame).at(0).active);
+    frame.inspect_seconds = .35f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(5));
+    frame.inspect_seconds = .75f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(20));
+    transforms[1][3].x = .1f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(10));
+    frame.inspect_seconds = .30f;
+    CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(2.5));
+}
+
+TEST_CASE("vfx propagating ADS and nonloop idle beams restart their reach on activation")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    auto descriptor = av::vfx::parse_descriptor(sampled_strip_descriptor(), "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    const std::array<std::string, 2> bones{"Root", "Tip"};
+    const std::array transforms{glm::mat4{1}, glm::translate(glm::mat4{1}, {.2f, 0, 0})};
+    auto& beam = descriptor.effects.at(0);
+    beam.on_inspect = false;
+    for (const bool ads : {true, false}) {
+        CAPTURE(ads);
+        beam.on_ads = ads;
+        beam.on_idle = !ads;
+        beam.ads_only = !ads;
+        av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+        av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+        const auto reach = [&] { return system.placements(frame).at(0).extent.y; };
+        frame.seconds = 100.f;
+        frame.ads = 1.f;
+        CHECK(reach() == 0.f);
+        frame.seconds = 100.125f;
+        CHECK(reach() == doctest::Approx(6.25f));
+        CHECK(reach() == doctest::Approx(6.25f));
+        frame.ads = 0.f;
+        CHECK_FALSE(system.placements(frame).at(0).active);
+        frame.ads = 1.f;
+        frame.seconds = 101.f;
+        CHECK(reach() == 0.f);
+        frame.seconds = 101.5f;
+        CHECK(reach() == doctest::Approx(20.f));
+        frame.seconds = 1.f;
+        CHECK(reach() == 0.f);
+        frame.seconds = 1.25f;
+        CHECK(reach() == doctest::Approx(12.5f));
+        frame.seconds = 100.f;
+        CHECK(reach() == 0.f);
+    }
+}
+
+TEST_CASE("vfx rate ribbon ages stationary births and preserves geometry and tile phase")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    auto descriptor = av::vfx::parse_descriptor(sampled_strip_descriptor(), "standard");
+    descriptor.bloom.y = 0.f;
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    descriptor.effects.at(1).trail.max_points = 2;
+    av::vfx::System capped(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    auto& trail = descriptor.effects.at(1).trail;
+    trail.velocity = glm::vec3{0};
+    trail.acceleration = glm::vec3{0};
+    trail.width_curve.clear();
+    trail.alpha_curve.clear();
+    av::vfx::System moving(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    trail.max_points = 1000;
+    av::vfx::System stopping(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    const std::array<std::string, 1> bones{"Root"};
+    std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.25f})};
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
+    av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &target)));
+    REQUIRE(SUCCEEDED(gpu.device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &staging)));
+    const D3D11_VIEWPORT viewport{0, 0, 64, 64, 0, 1};
+    gpu.context->RSSetViewports(1, &viewport);
+    const auto draw = [&](av::vfx::System& instance) {
+        const float clear[4]{};
+        gpu.context->ClearRenderTargetView(rtv.Get(), clear);
+        REQUIRE(instance.begin_hdr(gpu.context.Get(), rtv.Get(), nullptr));
+        instance.draw(gpu.context.Get(), frame);
+    };
+    const auto red_at = [&](int x, int y) {
+        gpu.context->OMSetRenderTargets(0, nullptr, nullptr);
+        gpu.context->CopyResource(staging.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(gpu.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto red = static_cast<const unsigned char*>(mapped.pData)[y * mapped.RowPitch + 4 * x];
+        gpu.context->Unmap(staging.Get(), 0);
+        return red;
+    };
+
+    frame.reload_seconds = 0.f;
+    draw(system);
+    draw(capped);
+    CHECK(system.drawn().empty());
+    frame.seconds = frame.reload_seconds = .161f;
+    draw(system);
+    CHECK(system.drawn() == std::vector<std::string>{"trail"});
+    CHECK(red_at(40, 34) > 10);
+    CHECK(red_at(40, 32) > red_at(33, 32));
+    draw(capped);
+    CHECK(capped.drawn() == std::vector<std::string>{"trail"});
+    CHECK(red_at(40, 32) == 0);
+    frame.seconds = .17f;
+    frame.reload_seconds = 0.f;
+    draw(system);
+    CHECK(system.drawn().empty());
+
+    frame.seconds = frame.reload_seconds = 0.f;
+    draw(moving);
+    draw(stopping);
+    frame.seconds = frame.reload_seconds = .101f;
+    transforms[0][3].x = .06f;
+    draw(moving);
+    CHECK(red_at(44, 32) > 32);
+    CHECK(red_at(40, 32) == 0);
+    draw(stopping);
+    frame.seconds = frame.reload_seconds = .901f;
+    draw(moving);
+    CHECK(moving.drawn().empty());
+    frame.seconds = frame.reload_seconds = .161f;
+    draw(stopping);
+    CHECK(red_at(44, 32) > 32);
+    CHECK(red_at(46, 32) == 0);
+
+    gpu.texture("tile.png", {0xff101010u, 0xff606060u, 0xffa0a0a0u, 0xffe0e0e0u});
+    const auto tile_lookup = [&](const std::string& name, bool) -> ID3D11ShaderResourceView* {
+        return name == "tile.png" ? gpu.textures.at(name).Get() : nullptr;
+    };
+    descriptor.effects.at(1).color.rgb = glm::vec3{1};
+    descriptor.effects.at(1).layers.emplace_back().texture = "tile.png";
+    trail.rate = 8.f;
+    trail.tile_distance = 8.f;
+    for (const bool drift : {false, true}) {
+        CAPTURE(drift);
+        trail.velocity.y = drift ? 4.f : 0.f;
+        trail.max_points = 8;
+        trail.lifetime = 1.f;
+        av::vfx::System full(gpu.device.Get(), descriptor, meshes, {}, tile_lookup);
+        trail.lifetime = .375f;
+        av::vfx::System expiring(gpu.device.Get(), descriptor, meshes, {}, tile_lookup);
+        trail.lifetime = 1.f;
+        trail.max_points = 3;
+        av::vfx::System evicting(gpu.device.Get(), descriptor, meshes, {}, tile_lookup);
+        for (int step = 0; step < 4; ++step) {
+            frame.seconds = frame.reload_seconds = step * .125f;
+            transforms[0][3].x = step * .02f;
+            draw(full);
+            draw(expiring);
+            draw(evicting);
+        }
+        draw(full);
+        const int expected = red_at(40, 32);
+        REQUIRE(expected > 10);
+        draw(expiring);
+        CHECK(std::abs(red_at(40, 32) - expected) <= 2);
+        draw(evicting);
+        CHECK(std::abs(red_at(40, 32) - expected) <= 2);
     }
 }
