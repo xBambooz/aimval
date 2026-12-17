@@ -894,7 +894,7 @@ test('lobby chat delivers lines to both seats, caps length, rate limits and stay
         const code = host.code;
         const [, guest] = await call('/party', { op: 'join', code, name: 'Guest' });
         const from = (seat, op, fields) => call('/party', { op, code, ticket: seat.ticket, ...fields });
-        assert.equal(host.chatMax, 120);
+        assert.equal(host.chatMax, 500);
         assert.equal('chat' in (await from(host, 'poll'))[1], false);
 
         const [status, sent] = await from(host, 'chat', { text: '  gl   hf  ' });
@@ -915,12 +915,12 @@ test('lobby chat delivers lines to both seats, caps length, rate limits and stay
         assert.equal(polled.revision, host.revision + 1);
         assert.equal((await from(host, 'poll'))[1].revision, polled.revision);
 
-        for (const text of ['', '   ', 'x'.repeat(121), 'bad\u0007text', 'a\u200Eb', 5, undefined]) {
+        for (const text of ['', '   ', 'x'.repeat(501), 'bad\u0007text', 'a\u200Eb', 5, undefined]) {
             clock += 500;
             assert.equal((await from(host, 'chat', { text }))[0], 400, JSON.stringify(text));
         }
         clock += 500;
-        assert.equal((await from(host, 'chat', { text: 'x'.repeat(120) }))[0], 200);
+        assert.equal((await from(host, 'chat', { text: 'x'.repeat(500) }))[0], 200);
 
         // Spacing and burst limits apply per player.
         assert.equal((await from(host, 'chat', { text: 'again' }))[0], 429);
