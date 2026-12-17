@@ -20,6 +20,7 @@
 
 #include <doctest/doctest.h>
 #include <d3dcompiler.h>
+#include <DirectXMath.h>
 #include <glm/geometric.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -564,6 +565,102 @@ TEST_CASE("Agent nextBotXray draws highlight silhouette behind occluder and keep
     CHECK(left_purple_glow);
     CHECK(right_bot_drawn);
     CHECK(right_identical);
+}
+
+TEST_CASE("Agents project depth like the map so a far bot stays in front of the wall behind it")
+{
+    using namespace av::agents;
+    using namespace DirectX;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto packs = find_packs(root);
+    if (packs.empty() || !fs::is_regular_file(packs / "default.pack") ||
+        !fs::is_regular_file(packs / "rig.pack")) {
+        MESSAGE("Agent depth render test requires content/agents/default.pack");
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    // A full-screen wall 33 m from the eye, at the depth the map pass writes for it.
+    const auto map_projection = XMMatrixPerspectiveFovRH(1, 1, av::map_camera_near, av::map_camera_far);
+    const auto clip = XMVector4Transform(XMVectorSet(0, 0, -33, 1), map_projection);
+    const float wall_depth = XMVectorGetZ(clip) / XMVectorGetW(clip);
+    const std::string wall_shader = "float4 vs(uint id : SV_VERTEXID) : SV_POSITION {"
+        " float2 p = float2((id << 1) & 2, id & 2); return float4(p * float2(2, -2) + float2(-1, 1), " +
+        std::to_string(wall_depth) + ", 1); }"
+        " float4 ps() : SV_TARGET { return float4(0, 0, 1, 1); }";
+    Microsoft::WRL::ComPtr<ID3DBlob> vs_blob, ps_blob;
+    REQUIRE(SUCCEEDED(D3DCompile(wall_shader.data(), wall_shader.size(), "wall", nullptr, nullptr,
+                                 "vs", "vs_5_0", 0, 0, &vs_blob, nullptr)));
+    REQUIRE(SUCCEEDED(D3DCompile(wall_shader.data(), wall_shader.size(), "wall", nullptr, nullptr,
+                                 "ps", "ps_5_0", 0, 0, &ps_blob, nullptr)));
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> wall_vs;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> wall_ps;
+    REQUIRE(SUCCEEDED(device->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(),
+                                                 nullptr, &wall_vs)));
+    REQUIRE(SUCCEEDED(device->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(),
+                                                nullptr, &wall_ps)));
+
+    const float bg[]{0.f, 0.f, 0.f, 1.f};
+    context->ClearRenderTargetView(rtv.Get(), bg);
+    context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+    ID3D11RenderTargetView* targets[]{rtv.Get()};
+    context->OMSetRenderTargets(1, targets, dsv.Get());
+    const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+    context->RSSetViewports(1, &vp);
+    context->RSSetState(nullptr);
+    context->IASetInputLayout(nullptr);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(wall_vs.Get(), nullptr, 0);
+    context->PSSetShader(wall_ps.Get(), nullptr, 0);
+    context->Draw(3, 0);
+
+    Renderer renderer(device.Get(), root);
+    REQUIRE(renderer.available());
+    av::MapCamera camera{{0.f, 1.f, 3.f}, 0.f, 0.f};
+    camera.fov_16_9 = 20;
+    Instance bot{};
+    bot.id = 1;
+    bot.born = 1;
+    bot.position = {0.f, 0.f, -27.f}; // 30 m from the eye
+    bot.look = "default";
+    bot.motion = "stand";
+    renderer.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, av::MapEnvironment{},
+                  false, 1.0, {&bot, 1});
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->CopyResource(staging_tex.Get(), color_tex.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    unsigned bot_pixels = 0;
+    for (unsigned y = 0; y < size; ++y) {
+        const auto* row = static_cast<const unsigned char*>(mapped.pData) + y * mapped.RowPitch;
+        for (unsigned x = 0; x < size; ++x) {
+            const auto* p = row + x * 4;
+            if (p[0] || p[1] || p[2] != 255) ++bot_pixels;
+        }
+    }
+    context->Unmap(staging_tex.Get(), 0);
+    CHECK(bot_pixels > 20);
+    CHECK(bot_pixels < size * size / 4);
 }
 
 TEST_CASE("snapshot-driven gait selects walk, run, crouch, jump, fall, and land clips")

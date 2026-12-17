@@ -40,7 +40,7 @@ constexpr double C = .01;                   // UE cm -> m
 constexpr double PI = std::numbers::pi;
 constexpr int MAX = 512;                    // sprites per batch
 constexpr int RN = 48;                      // ribbon points
-constexpr float camera_near = .1f, camera_far = 200.f;
+constexpr float camera_near = .1f, camera_far = av::map_camera_far;
 
 void require(HRESULT hr, const char* what)
 {
