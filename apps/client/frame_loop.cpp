@@ -292,6 +292,13 @@ nlohmann::json run(Options options, const Settings& settings,
     std::optional<std::uint64_t> connect_started;
     std::future<nlohmann::json> party_request;
     std::future<nlohmann::json> party_heartbeat;
+    // In-match all chat runs beside the menu party requests, which only run while a menu is open.
+    std::future<nlohmann::json> match_chat_request;
+    auto next_match_chat_poll = std::chrono::steady_clock::now();
+    bool match_chat_was_open = false;
+    // Dev aid for the match chat check: AIMVAL_TEST_MATCH_CHAT sends one line once chat is ready.
+    const char* test_match_chat = std::getenv("AIMVAL_TEST_MATCH_CHAT");
+    bool test_match_chat_sent = false;
     std::string party_operation;
     bool update_restart_pending = false;
     auto next_party_refresh = std::chrono::steady_clock::now();
@@ -912,6 +919,19 @@ nlohmann::json run(Options options, const Settings& settings,
                 std::ofstream json(*shape_dump_dir / jsonName);
                 json << doc;
             }
+        }
+        // Dev aid: AIMVAL_TEST_MATCH_CHAT_SHOT=<png> saves the frame once another player's
+        // match chat line is on the HUD.
+        static const char* match_chat_shot = std::getenv("AIMVAL_TEST_MATCH_CHAT_SHOT");
+        static bool match_chat_shot_saved = false;
+        if (match_chat_shot && !match_chat_shot_saved && frame.ingame_hud.active &&
+            std::ranges::any_of(frame.ingame_hud.chat, [](const ChatHudLine& line) { return !line.you; })) {
+            const std::filesystem::path output = match_chat_shot;
+            auto temporary = output;
+            temporary += L".tmp";
+            save_render_target_png(temporary, renderer.device(), renderer.context(), renderer.target());
+            std::filesystem::rename(temporary, output);
+            match_chat_shot_saved = true;
         }
         if (frame.duel_smoke_tick && duel_smoke_image.is_null()) {
             const auto output = av::executable_folder() / "duel-smoke.png";
@@ -1724,6 +1744,7 @@ nlohmann::json run(Options options, const Settings& settings,
         const bool match_overlay = menus && menus->match_overlay_open();
         const bool buy_menu = menus && menus->buy_menu_open();
         const bool ui_overlay = match_overlay || buy_menu;
+        const bool match_chat = menus && menus->match_chat_open();
         const auto& player = player_settings();
         const auto new_background_cap = !focused && !options.perf_idle && player.limit_fps_background
             ? static_cast<unsigned>(player.max_fps_background) : 0U;
@@ -2628,7 +2649,52 @@ nlohmann::json run(Options options, const Settings& settings,
             rosterSession = roster[rosterSelection].session;
             rosterStart = std::clamp(rosterStart, rosterSelection - visibleRows + 1, rosterSelection);
         }
-        const bool pressed_buy_bind = menus && !showRoster && !(online && online->client().watching()) &&
+        if (menus && online) {
+            if (match_chat_request.valid() &&
+                match_chat_request.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                try {
+                    auto response = match_chat_request.get();
+                    const auto fresh = menus->duel_chat.absorb(response);
+                    if (fresh.others && audio) (void)audio->ui_sound("chat");
+                    const auto& lines = menus->duel_chat.lines();
+                    for (auto i = lines.size() - std::min(fresh.lines, lines.size()); i < lines.size(); ++i)
+                        av::log(av::LogLevel::info, std::format("Match chat: {}: {}", lines[i].name, lines[i].text));
+                } catch (const std::exception& error) {
+                    av::log(av::LogLevel::warning, std::format("Match chat: {}", error.what()));
+                }
+            }
+            const bool chat_ready = !menus->party_state.is_null() && menus->duel_chat.supported();
+            if (!match_chat_request.valid() && chat_ready) {
+                auto text = menus->take_match_chat();
+                if (text.empty() && test_match_chat && !std::exchange(test_match_chat_sent, true))
+                    text = test_match_chat;
+                const auto now = std::chrono::steady_clock::now();
+                if (!text.empty() || now >= next_match_chat_poll) {
+                    nlohmann::json command{{"op", text.empty() ? "poll" : "chat"},
+                                           {"code", menus->party_state.at("code")},
+                                           {"ticket", menus->party_state.at("ticket")},
+                                           {"chatSince", menus->duel_chat.cursor()}};
+                    if (!text.empty()) command["text"] = std::move(text);
+                    match_chat_request = std::async(std::launch::async, duel_lobby_request, root,
+                                                    std::move(command), options.online.lobby);
+                    next_match_chat_poll = now + std::chrono::seconds(1);
+                }
+            }
+            const auto& chat_keys = menus->settings().binds.find("allChat");
+            const bool chat_bind = chat_keys != menus->settings().binds.end() && chat_keys->is_array() &&
+                std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
+                    return edge.down && edge.key != 0 &&
+                        std::ranges::any_of(*chat_keys, [&](const nlohmann::json& key) { return key == edge.key; });
+                });
+            if (chat_ready && !match_chat && !ui_overlay && !showRoster && chat_bind &&
+                (GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+                menus->open_match_chat();
+                input.drain(false);
+                continue;
+            }
+        }
+        if (std::exchange(match_chat_was_open, match_chat) && !match_chat) first_game_frame = true;
+        const bool pressed_buy_bind = menus && !match_chat && !showRoster && !(online && online->client().watching()) &&
             std::ranges::any_of(sample.edges,
             [&](const av::KeyEdge& edge) {
                 return edge.down && edge.key != awaiting_buy_release &&
@@ -2642,6 +2708,14 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (awaiting_agent_release && !(GetAsyncKeyState('N') & 0x8000)) {
             awaiting_agent_release = false;
+        }
+        if (match_chat && std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
+                return edge.down && std::ranges::find(exit_keys, edge.key) != exit_keys.end();
+            })) {
+            menus->close_match_chat();
+            awaiting_escape_release = true;
+            input.drain(false);
+            continue;
         }
         const bool flow_pause = options.menu_flow &&
             ((flow_step == 1 && id == 7) || (flow_step == 2 && id == 13));
@@ -2808,7 +2882,7 @@ nlohmann::json run(Options options, const Settings& settings,
         frame.trace.record(FrameStep::apply_look);
         const av::InputSample empty;
         const bool first_game_input = std::exchange(first_game_frame, false);
-        const bool suppress_game_input = ui_overlay || (first_game_input && !options.play_test);
+        const bool suppress_game_input = ui_overlay || match_chat || (first_game_input && !options.play_test);
         av::InputSample inspect_test_sample;
         if (inspect_test_delay >= 0 && !inspect_test_done && !suppress_game_input && menus &&
             (drill || online)) {
@@ -2825,10 +2899,10 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         const bool was_overlay = movement_overlay;
         const bool roster_overlay = scoreboard_suppresses_combat(scoreboardMode, showRoster, showArenaRoster);
-        movement_overlay = (buy_menu || roster_overlay) && !match_overlay && options.capture && window.focused();
+        movement_overlay = (buy_menu || roster_overlay || match_chat) && !match_overlay && options.capture && window.focused();
         const bool restore_movement = was_overlay && first_game_input && !match_overlay &&
             options.capture && window.focused();
-        auto movement = movement_overlay || restore_movement
+        auto movement = (movement_overlay && !match_chat) || restore_movement
             ? overlay_movement(player.binds, [](unsigned key) { return (GetAsyncKeyState(key) & 0x8000) != 0; })
             : av::InputSample{};
         if (roster_overlay && !buy_menu && !suppress_game_input) {
@@ -3605,6 +3679,15 @@ nlohmann::json run(Options options, const Settings& settings,
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
+            if (online) {
+                const auto now = std::chrono::steady_clock::now();
+                for (const auto& line : menus->duel_chat.lines()) {
+                    frame.ingame_hud.chat.push_back({line.name, line.text, line.color,
+                        std::chrono::duration<float>(now - line.at).count(), line.you});
+                }
+                frame.ingame_hud.chat_open = menus->match_chat_open();
+                frame.ingame_hud.chat_input = menus->match_chat_text();
+            }
             // The HUD projection uses 1.5 at the default 0.9 setting.
             frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom / .6f;
             frame.ingame_hud.minimap_centered = menus->settings().minimap_centered;
