@@ -25,6 +25,7 @@ struct Batch {
     BoundingBox box;
     unsigned material{};
     int atlas{-1};
+    bool foliage{};
     unsigned start{};
     unsigned count{};
     std::vector<unsigned> pvs_bits;
