@@ -181,16 +181,20 @@
                     <label for="panel-bot-rank">Bot rank</label>
                     <select id="panel-bot-rank" class="es-control"></select>
                 </div>
+                <div class="dh-field">
+                    <label for="panel-bot-server">Bot server</label>
+                    <select id="panel-bot-server" class="es-control"></select>
+                </div>
                 <div id="panel-quick-field" class="dh-field hidden">
-                    <label for="panel-quick-relay">Quick Host</label>
-                    <select id="panel-quick-relay" class="es-control"></select>
+                    <label for="panel-friend-server">Server</label>
+                    <select id="panel-friend-server" class="es-control"></select>
                 </div>
                 <div class="dh-actions">
                     <button id="panel-host" action="panel-host" class="es-primary">Host a lobby</button>
-                    <button id="panel-quick-host" action="panel-quick-host" class="es-control hidden">Quick Host</button>
+                    <button id="panel-quick-host" action="panel-quick-host" class="es-control hidden">Host on this PC</button>
                     <button action="panel-solo" class="es-control">Play vs bot</button>
                 </div>
-                <div id="panel-quick-warn" class="dh-note es-muted hidden">Direct connections reveal your IP address.</div>
+                <div id="panel-quick-warn" class="dh-note es-muted hidden">Friends connect through a private relay that hides your IP.</div>
                 <div id="panel-quick-status" class="dh-quick-status hidden"></div>
             </section>
             <section class="dh-section es-line">
@@ -206,7 +210,7 @@
                     <input id="panel-code" type="text" class="es-input" maxlength="96"/>
                     <button id="panel-join" action="panel-join" class="es-control">Join</button>
                 </div>
-                <div id="panel-quick-join-warn" class="dh-note es-muted hidden">Quick Host join reveals your IP address.</div>
+                <div id="panel-quick-join-warn" class="dh-note es-muted hidden">Private invites connect through a relay that hides your IP.</div>
                 <div id="panel-lobbies" class="dh-list"></div>
             </section>
             <section class="dh-section es-line">
