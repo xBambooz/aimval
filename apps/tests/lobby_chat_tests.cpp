@@ -140,6 +140,24 @@ TEST_CASE("Lobby chat resets for another lobby and reports a service without cha
     CHECK(legacy.absorb(not_object).lines == 0);
 }
 
+TEST_CASE("Lobby chat typing encodes UTF-8, erases code points and stops at the limit")
+{
+    std::string text;
+    char16_t pending{};
+    for (const std::uintptr_t unit : {std::uintptr_t{'h'}, std::uintptr_t{0xE9}, std::uintptr_t{0x20AC},
+                                      std::uintptr_t{0xD83D}, std::uintptr_t{0xDE00}, std::uintptr_t{13}})
+        type_chat_unit(text, pending, unit, 120);
+    CHECK(text == "h\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    type_chat_unit(text, pending, 8, 120);
+    CHECK(text == "h\xC3\xA9\xE2\x82\xAC");
+    type_chat_unit(text, pending, 8, 120);
+    type_chat_unit(text, pending, 8, 120);
+    CHECK(text == "h");
+    type_chat_unit(text, pending, 'i', 2);
+    type_chat_unit(text, pending, '!', 2);
+    CHECK(text == "hi");
+}
+
 TEST_CASE("Lobby chat keeps only the newest lines")
 {
     LobbyChat chat;

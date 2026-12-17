@@ -7,7 +7,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +22,7 @@ struct LobbyChatLine {
     int color{};
     std::string text;
     bool you{};
+    std::chrono::steady_clock::time_point at{}; // When this client received it.
 };
 
 class LobbyChat {
@@ -55,7 +58,8 @@ public:
             if (id <= cursor_) continue;
             cursor_ = id;
             lines_.push_back({id, text(item, "name"), number(item, "color"), text(item, "text"),
-                              item.contains("you") && item.at("you") == true});
+                              item.contains("you") && item.at("you") == true,
+                              std::chrono::steady_clock::now()});
             ++added.lines;
             if (!lines_.back().you) ++added.others;
         }
@@ -100,5 +104,48 @@ private:
     int cursor_{};
     int max_length_{};
 };
+
+// Applies one WM_CHAR UTF-16 unit to UTF-8 text: 8 (Backspace) removes the last code point,
+// other control units are ignored, and text stops growing at limit code points. A high
+// surrogate waits in pending for its low half.
+inline void type_chat_unit(std::string& text, char16_t& pending, std::uintptr_t unit, int limit)
+{
+    if (unit == 8) {
+        while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80)
+            text.pop_back();
+        if (!text.empty()) text.pop_back();
+        return;
+    }
+    if (unit < 0x20 || unit == 0x7F || unit > 0xFFFF) return;
+    auto code = static_cast<char32_t>(unit);
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+        pending = static_cast<char16_t>(unit);
+        return;
+    }
+    if (unit >= 0xDC00 && unit <= 0xDFFF) {
+        if (!pending) return;
+        code = 0x10000 + ((static_cast<char32_t>(pending) - 0xD800) << 10) + (code - 0xDC00);
+        pending = 0;
+    }
+    const auto points = std::ranges::count_if(text,
+        [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+    if (points >= limit) return;
+    const auto put = [&](char32_t byte) { text += static_cast<char>(byte); };
+    if (code < 0x80) {
+        put(code);
+    } else if (code < 0x800) {
+        put(0xC0 | code >> 6);
+        put(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        put(0xE0 | code >> 12);
+        put(0x80 | (code >> 6 & 0x3F));
+        put(0x80 | (code & 0x3F));
+    } else {
+        put(0xF0 | code >> 18);
+        put(0x80 | (code >> 12 & 0x3F));
+        put(0x80 | (code >> 6 & 0x3F));
+        put(0x80 | (code & 0x3F));
+    }
+}
 
 } // namespace aimval
