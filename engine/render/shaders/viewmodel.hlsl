@@ -268,7 +268,15 @@ float3 material_emission(float2 fade, float3 n, float3 view, float3 glow, float3
     return original;
 }
 
+// Packed linear masks: ambient occlusion, crack emission, inner sphere.
+float3 inner_glow(float3 n, float3 v, float3 masks) {
+    float core = pow(saturate(dot(n, v)), skinParams.x);
+    float3 interior = skinColor.rgb * skinColor.a * masks.b * masks.r;
+    return core * (interior + emissive.rgb * masks.g);
+}
+
 float3 skin_emission(Pixel i, float3 n, float3 v, float3 glow, float3 base_emit, float3 ch_emit) {
+    if (skinMode.x == 11) return inner_glow(n, v, glow);
     if (skinMode.x > 8.5 && skinMode.x < 9.5) {
         return float3(0, 0, 0); // reconProjectedCamo suppresses glowMap emission
     }
@@ -646,6 +654,7 @@ float4 ps_emissive(Pixel i) : SV_Target {
         float m = glowMask.x < 1.5 ? glow.g : color.a;
         emitMask = m.xxx;
     }
+    if (skinMode.x == 11) return float4(inner_glow(sample_normal(i), -normalize(i.p), glow), 0);
     float3 original = display_emission(emitTint, emitMask);
     if (fadeAxis.w > 1.5 || fresnelLut.w > 0)
         original = material_emission(fade, sample_normal(i), -normalize(i.p), glow, original);

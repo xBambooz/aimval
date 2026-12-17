@@ -48,6 +48,8 @@ struct MaterialMotion {
 struct ColorSpec {
     glm::vec3 rgb{1};
     glm::vec3 low_rgb{0};
+    float vertex_v_power{};
+    float inverse_u_power{};
     std::string lut;
     float exponent{1};
     std::string gradient;
@@ -97,6 +99,7 @@ struct Layer {
     glm::vec3 wave_y{0};  // period, speed, amplitude for UV.y sine distortion
     // [age, U offset] sampled by normalized particle age, from Cascade ParameterDynamic.
     std::vector<glm::vec2> offset_curve;
+    std::vector<glm::vec2> v_offset_curve;
     // Multiply only the final alpha, after the LUT color is read. Riot's DStone_IdleBeam_MAT
     // reads its ramp at (pow(Opacity) + OpacityLayer1) * ParticleColor.a and then scales the alpha
     // by a third mask, which therefore never changes the color.
@@ -221,6 +224,7 @@ struct Effect {
     std::optional<float> sprite_rotation; // Turns.
     float sprite_rotation_rate{}; // Turns per second after birth.
     std::optional<glm::vec2> sprite_pivot; // Cascade PivotOffset.
+    glm::vec3 mesh_pivot_offset{0}; // Mesh-local centimeters before particle size and rotation.
     glm::vec3 mesh_rotation_rate{0}; // Unreal roll, pitch, yaw in turns per second.
     std::vector<glm::vec2> camera_offset_curve; // Normalized age, then cm toward the camera.
     std::vector<glm::vec2> sprite_rotation_curve; // Normalized age, then additive turns.
@@ -243,6 +247,7 @@ struct Effect {
     DistortSpec distort;
     glm::vec2 fresnel{0};   // multiplier, power; zero multiplier is off
     bool fresnel_schlick{false};
+    float u_edge_gain{};
     glm::vec2 gradient{0};  // Gradient Mult, Gradient Power along the mesh V coordinate; zero is off
     // Multiply opacity by the mesh's baked vertex color alpha (Riot's mesh particle shaders do;
     // the .blend ports of the other Prelude effects do not).

@@ -61,6 +61,16 @@ ColorSpec color(const json& spec, std::string_view chroma)
     }
     result.rgb = vec3(value, "rgb", glm::vec3{1});
     result.low_rgb = vec3(value, "lowRgb", glm::vec3{0});
+    if (value.contains("vertexVPower") || value.contains("inverseUPower")) {
+        const bool vertex = value.contains("vertexVPower");
+        auto& power = vertex ? result.vertex_v_power : result.inverse_u_power;
+        power = value.at(vertex ? "vertexVPower" : "inverseUPower").get<float>();
+        if (!(power > 0.f) || !std::isfinite(power) || (vertex && value.contains("inverseUPower")) ||
+            !value.contains("lowRgb") || !value.contains("rgb") || value.contains("lut") ||
+            value.contains("gradient")) {
+            throw std::runtime_error("VFX color blend requires two colors and one positive power");
+        }
+    }
     result.lut = read<std::string>(value, "lut", "");
     result.exponent = read(value, "exponent", 1.f);
     result.gradient = read<std::string>(value, "gradient", "");
@@ -236,6 +246,7 @@ Layer layer(const json& spec)
     result.scroll = vec2(spec, "scroll", {0, 0});
     result.age_scroll = vec2(spec, "ageScroll", {0, 0});
     result.offset_curve = curve(spec, "offsetCurve");
+    result.v_offset_curve = normalized_curve<glm::vec2, 2>(spec, "vOffsetCurve");
     result.rotate = read(spec, "rotate", 0.f);
     result.power = read(spec, "power", 1.f);
     result.bias = read(spec, "bias", 0.f);
@@ -531,6 +542,11 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
             const auto [x, y] = finite_tuple<2>(spec.at("spritePivot"), "spritePivot");
             effect.sprite_pivot = glm::vec2{x, y};
         }
+        if (spec.contains("meshPivotOffset")) {
+            if (effect.kind != Kind::mesh) throw std::runtime_error("VFX mesh pivot requires a mesh");
+            const auto [x, y, z] = finite_tuple<3>(spec.at("meshPivotOffset"), "meshPivotOffset");
+            effect.mesh_pivot_offset = {x, y, z};
+        }
         if (spec.contains("meshRotationRate")) {
             const auto [roll, pitch, yaw] = finite_tuple<3>(spec.at("meshRotationRate"), "meshRotationRate");
             effect.mesh_rotation_rate = {roll, pitch, yaw};
@@ -573,6 +589,10 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         }
         effect.fresnel = vec2(spec, "fresnel", {0, 1});
         effect.fresnel_schlick = read(spec, "fresnelSchlick", false);
+        effect.u_edge_gain = read(spec, "uEdgeGain", 0.f);
+        if (!std::isfinite(effect.u_edge_gain) || effect.u_edge_gain < 0.f) {
+            throw std::runtime_error("Invalid VFX U edge gain");
+        }
         effect.gradient = vec2(spec, "gradient", {0, 1});
         effect.cull = read<std::string>(spec, "cull", "");
         effect.vertex_color = read(spec, "vertexColor", false);

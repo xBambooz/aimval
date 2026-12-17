@@ -36,7 +36,7 @@ cbuffer Effect : register(b0) {
     float4 ramp_control; // brightness layer (one-based), mesh V, age scroll, wrap brightness
     float4 post_mask;    // xyz: 1 multiplies that layer into alpha after the LUT, w: vertex RGB
     float4 layer_channel; // per-layer texture channel selector (0 r, 1 g, 2 b, 3 a)
-    float4 ramp_range;    // x LUT_Min, y LUT_Max
+    float4 ramp_range;    // x LUT_Min, y LUT_Max, z +vertex V or -inverse layer U power, w U edge gain
     // Material programs (run_program below).
     float4 program;       // x id, y clock seconds, z normalized age, w LUT nearest
     float4 particle;      // x particle alpha (unclamped), yzw particle rgb
@@ -78,6 +78,7 @@ struct Pixel {
     float2 uv : TEXCOORD2;
     float3 gen : TEXCOORD3;
     float2 uv1 : TEXCOORD4;
+    float color_weight : TEXCOORD5;
     float4 color : COLOR0;
 };
 
@@ -207,6 +208,8 @@ Pixel vs_main(Vertex v) {
     o.clip = mul(projection, float4(view_p, 1));
     o.n = normal;
     o.uv = uv;
+    // The material raises V to the power before rasterization.
+    o.color_weight = ramp_range.z > 0 && v.uv.y > 0 ? pow(v.uv.y, ramp_range.z) : 0;
     o.uv1 = mode.y < .5 ? v.uv1 : uv;
     o.gen = (v.p - bounds_min.xyz) / max(bounds_span.xyz, 1e-5);
     o.color = v.color * float4(1, 1, 1, particle_alpha);
@@ -646,6 +649,9 @@ float4 ps_main(Pixel i) : SV_Target {
             a *= shape.x * pow(facing, shape.y);
         }
     }
+    if (ramp_range.w > 0) {
+        a *= saturate(i.uv.x * (1 - i.uv.x) * ramp_range.w);
+    }
     if (shape.z > 0) {
         // Riot's LinearGradient: pow(max(0, uv.y * GradientMult), GradientPower). The meshes' V
         // runs from 1 at the narrow base to 0 at the open end.
@@ -665,6 +671,14 @@ float4 ps_main(Pixel i) : SV_Target {
     }
     float opacity = saturate(raw_op);
     float3 c = tint.rgb;
+    if (ramp_range.z != 0) {
+        float weight = i.color_weight;
+        if (ramp_range.z < 0) {
+            float u = 1 - layer_uv(uv, 0).x;
+            weight = u > 0 ? pow(u, -ramp_range.z) : 0;
+        }
+        c = max(0, lerp(emission.rgb, c, weight));
+    }
     if (mode.w > .5 && mode.w < 1.5) {
         // The LUT is sampled at the unpowered opacity and can be desaturated (VALORANT's Saturation
         // and Saturation Multiplier on DStone_v3_IdleRune_Godrays_MAT).
