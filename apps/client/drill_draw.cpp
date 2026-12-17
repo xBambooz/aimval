@@ -734,7 +734,7 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
         }
         try {
             const auto doc = av::read_json(*json_file);
-            set->sim.emplace(doc, rd());
+            set->sim.emplace(doc, rd(), dir);
             const auto& names = set->sim->textures();
             for (std::size_t i = 0; i < names.size() && i < ImpactEmitters::NT; ++i) {
                 if (names[i].empty()) {
@@ -743,6 +743,10 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
                 if (const auto tex_file = layers.resolve(std::string(dir) + "/" + names[i])) {
                     set->textures[i] = load_emitter_texture(device, *tex_file);
                 }
+            }
+            if (std::ranges::none_of(set->textures, [](const auto& texture) { return bool(texture); })) {
+                set->sim.reset();
+                continue;
             }
             const D3D11_BUFFER_DESC vb_desc{
                 static_cast<UINT>(ImpactEmitters::MAXP * 4 * sizeof(EmitterBatchVertex)),
@@ -781,7 +785,11 @@ DrillDraw::DrillDraw(ID3D11Device* device, const std::filesystem::path& root)
         if (!file) {
             continue;
         }
-        burst_atlases_.push_back(load_sprite(device, *file));
+        try {
+            burst_atlases_.push_back(load_sprite(device, *file));
+        } catch (const std::exception&) {
+            continue;
+        }
     }
 }
 
@@ -1182,7 +1190,7 @@ void DrillDraw::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targe
         }
     }
     for (const auto& burst : active_bursts) {
-        if (burst.headshot) continue;
+        if (burst.headshot && !burst_atlases_.empty()) continue;
         const auto age = seconds - burst.seconds;
         const auto opacity = static_cast<float>(std::clamp(1 - age / .12, 0., 1.));
         billboard(burst.point, .09 + age * .3, Vec3{1, .88, .66}, opacity,
@@ -1339,6 +1347,31 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
         last_effects_epoch_ = effects_epoch;
     }
 
+    // Apply pose changes to existing particles before spawning hits at current world positions.
+    for (auto it = blood_anchor_last_.begin(); it != blood_anchor_last_.end();) {
+        const auto key = it->first;
+        const bool live = std::ranges::any_of(blood_impacts, [key](const DrillBloodImpact& impact) {
+            return blood_anchor_key(impact.actor, impact.zone) == key;
+        });
+        if (!live) {
+            it = blood_anchor_last_.erase(it);
+            continue;
+        }
+        const auto actor = static_cast<std::uint32_t>((key - 1) >> 2);
+        const auto zone = static_cast<std::size_t>((key - 1) & 3);
+        const auto pose = std::ranges::find(blood_anchors_, actor, &BloodAnchorPose::actor);
+        if (pose != blood_anchors_.end() && zone < pose->zone.size()) {
+            auto& last = it->second;
+            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
+                if (set->sim) {
+                    set->sim->follow(key, last.origin, pose->zone[zone], pose->yaw - last.yaw);
+                }
+            }
+            last = {pose->zone[zone], pose->yaw};
+        }
+        ++it;
+    }
+
     const Vec3 camera_eye{camera.eye[0], camera.eye[1], camera.eye[2]};
     for (const auto& impact : blood_impacts) {
         if (impact.id <= last_blood_impact_id_) {
@@ -1377,31 +1410,6 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
             fallback_bursts_.erase(fallback_bursts_.begin());
         }
         fallback_bursts_.push_back({impact.point, variant, impact.seconds, headshot});
-    }
-
-    // Blood follows the part it hit. An actor that is gone leaves its blood where it was.
-    for (auto it = blood_anchor_last_.begin(); it != blood_anchor_last_.end();) {
-        const auto key = it->first;
-        const bool live = std::ranges::any_of(blood_impacts, [key](const DrillBloodImpact& impact) {
-            return blood_anchor_key(impact.actor, impact.zone) == key;
-        });
-        if (!live) {
-            it = blood_anchor_last_.erase(it);
-            continue;
-        }
-        const auto actor = static_cast<std::uint32_t>((key - 1) >> 2);
-        const auto zone = static_cast<std::size_t>((key - 1) & 3);
-        const auto pose = std::ranges::find(blood_anchors_, actor, &BloodAnchorPose::actor);
-        if (pose != blood_anchors_.end() && zone < pose->zone.size()) {
-            auto& last = it->second;
-            for (auto* set : {&blood_headshot_, &blood_body_, &blood_leg_, &spark_}) {
-                if (set->sim) {
-                    set->sim->follow(key, last.origin, pose->zone[zone], pose->yaw - last.yaw);
-                }
-            }
-            last = {pose->zone[zone], pose->yaw};
-        }
-        ++it;
     }
 
     std::erase_if(fallback_bursts_, [this, seconds](const DrillHitBurst& burst) {
