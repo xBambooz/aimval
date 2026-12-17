@@ -12,10 +12,10 @@ TEST_CASE("Minimap player stays at the centre")
     CHECK_FALSE(p.clamped);
 }
 
-TEST_CASE("Minimap zoom and edge clamp match openVaim")
+TEST_CASE("Minimap zoom widens coverage and clamps distant markers")
 {
     const auto near = project_minimap(10, 0, 0, 0, 0, .007, .014);
-    CHECK(near.x == doctest::Approx(22.5));
+    CHECK(near.x == doctest::Approx(13.5));
     const auto p = project_minimap(100, 100, 0, 0, 0, .007, .007);
     CHECK(p.clamped);
     CHECK(std::hypot(p.x, p.y) == doctest::Approx(95 - 13));
@@ -31,7 +31,7 @@ TEST_CASE("Minimap rotation puts straight ahead straight up")
         const auto p = project_minimap(-10 * std::sin(yaw), -10 * std::cos(yaw),
                                       0, 0, yaw, .007, .007, 1.5f, true);
         CHECK(p.x == doctest::Approx(0).epsilon(.00001));
-        CHECK(p.y == doctest::Approx(-22.5));
+        CHECK(p.y == doctest::Approx(-13.5));
     }
 }
 
@@ -42,7 +42,7 @@ TEST_CASE("Minimap north follows the upstream map image rotation")
     const auto p = project_minimap(10, 0, 0, 0, 1.f, .007, .007,
                                   1.5f, false, 1.f, 1);
     CHECK(p.x == doctest::Approx(0).epsilon(.00001));
-    CHECK(p.y == doctest::Approx(22.5));
+    CHECK(p.y == doctest::Approx(13.5));
 }
 
 TEST_CASE("Kill banner pips spread evenly with the newest at the top")
@@ -102,7 +102,7 @@ TEST_CASE("Fixed minimap layout puts the map centre at the circle centre")
     CHECK(c.x == doctest::Approx(0));
     CHECK(c.y == doctest::Approx(0));
     const auto e = project_minimap_fixed(1.0, .5, 1.f, 0, false);
-    CHECK(e.x == doctest::Approx(190 * minimap_fixed_fraction * .5f));
+    CHECK(e.x == doctest::Approx(83.6));
     CHECK(e.y == doctest::Approx(0).epsilon(.001));
     const auto zoomed = project_minimap_fixed(.75, .5, 1.f, 0, false, 3.f);
     CHECK(zoomed.x == doctest::Approx(e.x));

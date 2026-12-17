@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -261,9 +262,10 @@ constexpr char minimap_shader[] = R"(
             abs(side) < forward * 0.3249197) {
             // rgba(129, 237, 224, .16) over whatever is below, map or world.
             const float cone_a = 0.16;
-            const float merged = out_col.a + cone_a * (1.0 - out_col.a);
-            out_col.rgb = (out_col.rgb * out_col.a +
-                           float3(0.506, 0.929, 0.878) * cone_a * (1.0 - out_col.a)) / merged;
+            const float map_a = out_col.a * (1.0 - cone_a);
+            const float merged = cone_a + map_a;
+            out_col.rgb = (out_col.rgb * map_a +
+                           float3(0.506, 0.929, 0.878) * cone_a) / merged;
             out_col.a = merged;
         }
         out_col.a *= edge_aa;
@@ -765,8 +767,11 @@ void IngameHud::set_map(std::string_view map_id)
         return;
     }
     loaded_map_ = std::string(map_id);
+    minimap_callouts_.clear();
     map_srv_.Reset();
     has_map_ = false;
+    scale_u_ = scale_v_ = 1.0;
+    offset_u_ = offset_v_ = 0.0;
     if (map_id.empty() || map_id == "range") {
         return;
     }
@@ -811,6 +816,33 @@ void IngameHud::set_map(std::string_view map_id)
                 offset_u_ = t.value("offsetU", 0.0);
                 scale_v_ = t.value("scaleV", 1.0);
                 offset_v_ = t.value("offsetV", 0.0);
+            }
+            if (const auto callouts = json.find("callouts");
+                callouts != json.end() && callouts->is_array()) {
+                for (const auto& entry : *callouts) {
+                    if (!entry.is_object() || !entry.contains("name") || !entry["name"].is_string() ||
+                        !entry.contains("x") || !entry["x"].is_number() ||
+                        !entry.contains("z") || !entry["z"].is_number()) continue;
+                    MinimapCallout callout{entry["name"].get<std::string>(),
+                                          entry["x"].get<float>(), entry["z"].get<float>()};
+                    if (callout.name.empty() || !std::isfinite(callout.x) ||
+                        !std::isfinite(callout.z)) continue;
+                    constexpr std::string_view source_separator = " \xE2\x80\x93 ";
+                    if (const auto pos = callout.name.find(source_separator); pos != std::string::npos) {
+                        callout.name.replace(pos, source_separator.size(), " ");
+                    }
+                    if (const auto id = entry.find("id"); id != entry.end() && id->is_string()) {
+                        const auto& value = id->get_ref<const std::string&>();
+                        if (value.size() >= 7 && value.ends_with("-site") &&
+                            value[value.size() - 7] == ':') {
+                            const char letter = value[value.size() - 6];
+                            if (letter >= 'a' && letter <= 'c') {
+                                callout.site[0] = static_cast<char>('A' + letter - 'a');
+                            }
+                        }
+                    }
+                    minimap_callouts_.push_back(std::move(callout));
+                }
             }
             break;
         }
@@ -868,7 +900,7 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const float backing_r = 238.f * mm_scale;
     const float map_r = 234.f * mm_scale;
     const float cx_px = 18.f * scale + backing_r;
-    const float cy_px = 10.f * scale + backing_r;
+    const float cy_px = minimap_top() * scale + backing_r;
     const bool fixed_layout = !data.minimap_centered;
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
@@ -878,15 +910,14 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const bool rotates = data.minimap_rotates;
     const float rotation = minimap_rotation(data.player_yaw, rotates,
                                              minimap_quarter_turns(data.map_id));
-    // Centered: 1.5 px per meter times zoom around the player. Fixed: the whole map, 80% wide.
-    const double pixels_per_uv = fixed_layout ? 190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5
-        : 1.5 * data.minimap_zoom * hud_scale / scale_u_;
+    const double pixels_per_uv = fixed_layout
+        ? 190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5
+        : minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale / scale_u_;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
         data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, rotates,
         hud_scale, minimap_quarter_turns(data.map_id), false);
     const float facing_angle = std::atan2(facing.y, facing.x);
-    (void)facing_angle;
     // Where the player sits relative to the circle centre.
     const auto player_point = fixed_layout
         ? project_minimap_fixed(u0, v0, hud_scale, minimap_quarter_turns(data.map_id), false,
@@ -1269,7 +1300,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         const float hud_scale = mm_scale * minimap_canvas_scale;
         const float radius_px = 238.f * mm_scale;
         const float mm_cx = 18.f * scale + radius_px;
-        const float mm_cy = 10.f * scale + radius_px;
+        const float mm_cy = minimap_top() * scale + radius_px;
         dl->AddCircle({mm_cx, mm_cy}, 235.f * mm_scale, IM_COL32(255, 255, 255, 97), 96, scale);
         const auto highlight_rgb = [&]() -> std::array<int, 3> {
             if (data.enemy_highlight == 1) return {196, 112, 255};
@@ -1296,12 +1327,34 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const auto* sprite = killfeed_portrait(agent.empty() ? "kayo" : agent, color);
             if (sprite && sprite->view) {
                 const auto image = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite->view.Get()));
-                const float inner = radius * .82f;
+                const float inner = radius * .94f;
                 dl->AddImage(image, {pt.x - inner, pt.y - inner}, {pt.x + inner, pt.y + inner},
                              {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
             }
             dl->AddCircle(pt, radius, ring, 24, 2.f * scale * std::max(1.f, mm_scale * .7f));
         };
+        const MinimapCallout* current_callout = nullptr;
+        float nearest_distance = std::numeric_limits<float>::infinity();
+        for (const auto& callout : minimap_callouts_) {
+            const float distance = std::hypot(callout.x - data.player_x, callout.z - data.player_z);
+            if (distance < nearest_distance) {
+                nearest_distance = distance;
+                current_callout = &callout;
+            }
+            if (!callout.site.front()) continue;
+            const auto point = project(callout.x, callout.z, false);
+            if (std::hypot(point.x, point.y) >= radius_px - 18.f * mm_scale) continue;
+            const ImVec2 at(mm_cx + point.x, mm_cy + point.y);
+            draw_centered_text(dl, f_med, 26.f * mm_scale, at,
+                               IM_COL32(77, 79, 75, 255), callout.site.data());
+        }
+        if (current_callout) {
+            const ImVec2 at(mm_cx, mm_cy - radius_px - 9.f * scale);
+            draw_centered_text(dl, f_med, 20.f * mm_scale, {at.x + scale, at.y + scale},
+                               IM_COL32(12, 16, 22, 235), current_callout->name.c_str());
+            draw_centered_text(dl, f_med, 20.f * mm_scale, at,
+                               IM_COL32(246, 250, 252, 250), current_callout->name.c_str());
+        }
         // Self portrait at the local player position.
         {
             const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
@@ -1329,8 +1382,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const auto alpha = static_cast<int>(std::clamp(220.f * fade, 0.f, 255.f));
                 const float r = 4.5f * osc * scale;
                 const float cross = 3.2f * osc * scale;
-                const ImU32 fill = p.enemy ? IM_COL32(255, 70, 85, alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
-                const ImU32 edge = p.enemy ? IM_COL32(255, 70, 85, alpha) : IM_COL32(86, 232, 184, alpha);
+                const ImU32 fill = p.enemy ? highlight_u32(alpha / 2) : IM_COL32(86, 232, 184, alpha / 2);
+                const ImU32 edge = p.enemy ? highlight_u32(alpha) : IM_COL32(86, 232, 184, alpha);
                 dl->AddCircleFilled(pt, r, fill, 16);
                 dl->AddCircle(pt, r, edge, 16, 1.4f * scale);
                 dl->AddLine({pt.x - cross, pt.y - cross}, {pt.x + cross, pt.y + cross},
@@ -1345,7 +1398,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const ImU32 col = p.enemy ? highlight_u32(alpha) : IM_COL32(86, 232, 184, alpha);
             if (p.radius_meters > 0.f) {
                 const float pixels_per_meter = data.minimap_centered
-                    ? 1.5f * data.minimap_zoom * hud_scale
+                    ? minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale
                     : static_cast<float>(190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5 * scale_u_);
                 const float area_px = p.radius_meters * pixels_per_meter;
                 dl->AddCircleFilled(pt, area_px, highlight_u32(36), 32);
@@ -1373,7 +1426,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 dl->AddTriangleFilled(tip, left, right, col);
                 dl->AddTriangle(tip, left, right, IM_COL32(23, 36, 43, 255), 1.5f * scale);
             } else if (m.enemy) {
-                draw_portrait_marker(pt, 10.5f * mm_scale, data.enemy_agent, data.enemy_color,
+                draw_portrait_marker(pt, 12.5f * mm_scale, data.enemy_agent, data.enemy_color,
                                      highlight_u32(250), highlight_u32(170), 245);
             } else {
                 dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
