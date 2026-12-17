@@ -147,7 +147,7 @@ void prepare_root(const fs::path& root) {
     if (!fs::exists(marker)) {
         for (const auto& entry : fs::directory_iterator(root)) {
             const auto name = entry.path().filename();
-            if (name != L".lock" && name != L"dev-access.json") {
+            if (name != L".lock" && name != L".skip-dev-warning") {
                 throw std::runtime_error("Choose an empty install folder.");
             }
         }
@@ -319,7 +319,7 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
                                      batch.network_bytes.fetch_add(delta, std::memory_order_relaxed);
                                      batch.emit();
                                  },
-                                 &cancel, pause, blob ? std::wstring_view{} : dev_access_header(options));
+                                 &cancel, pause);
             };
             bool unpacked = false;
             if (!blob && file.packed_size != 0) {
@@ -376,7 +376,7 @@ bool obtain_bundle(const Options& options, DownloadSession& session,
                 received += delta;
                 batch.network_bytes += delta;
                 batch.emit();
-            }, &cancel, pause, dev_access_header(options));
+            }, &cancel, pause);
         std::uint64_t size = 0;
         for (const auto* item : group) size += item->file->size;
         if (received != size || sha256(path) != digest) throw std::runtime_error("Invalid bundle");
@@ -550,7 +550,7 @@ Manifest fetch(const Options& options, const UpdatePause& pause, std::string_vie
         fs::remove(partial);
         DownloadSession session;
         session.download(options.server + std::wstring(name), options.key, partial, {}, nullptr,
-                         pause, dev_access_header(options));
+                         pause);
         auto bytes = read(partial);
         fs::remove(partial);
         return bytes;
@@ -675,27 +675,8 @@ bool UpdateControl::pause_for_valorant(bool headless) {
     return game_running;
 }
 
-void save_dev_access_code(const fs::path& root, std::wstring_view code) {
-    if (code.empty() || code.find_first_of(L"\r\n") != code.npos ||
-        code.find(L'\0') != code.npos) {
-        throw std::runtime_error("Invalid dev access code.");
-    }
-    fs::create_directories(root);
-    write(root / L"dev-access.json", Json{{"code", utf8(code)}});
-}
-
-void clear_dev_access_code(const fs::path& root) {
-    std::error_code ignored;
-    fs::remove(root / L"dev-access.json", ignored);
-}
-
-std::wstring_view dev_access_header(const Options& options) {
-    return options.channel == "dev" ? std::wstring_view(options.dev_access) : std::wstring_view{};
-}
-
 bool apply_release(const Options& options, const Progress& progress, UpdateControl* control,
                    std::string_view verification_key) {
-    try {
     UpdateControl headless;
     auto& update = control ? *control : headless;
     if (update.coexistence_watch.empty() && !options.coexistence_watch.empty()) {
@@ -942,22 +923,6 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
         fs::remove(previous, error);
     }
     return restart;
-    } catch (const HttpAccessDenied& denied) {
-        if (options.channel == "dev" && denied.status == 403) {
-            clear_dev_access_code(options.root);
-            const auto settings_path = options.root / L"launcher.json";
-            if (fs::exists(settings_path)) {
-                try {
-                    auto settings = Json::parse(read(settings_path));
-                    settings["channel"] = "live";
-                    write(settings_path, settings);
-                } catch (const std::exception&) {
-                }
-            }
-            throw DevAccessDeniedError("Access code changed. Enter the new code.");
-        }
-        throw;
-    }
 }
 
 void play(const Options& options) {
