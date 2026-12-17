@@ -8,12 +8,19 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <cstdlib>
 #include <deque>
+#include <exception>
+#include <fstream>
 #include <map>
+#include <mutex>
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 #include <vector>
 #include <utility>
@@ -307,6 +314,102 @@ void welcome(const Room& room, const Peer& peer, std::size_t seat, const SendPac
     send(peer.endpoint, seal(Kind::welcome, {peer.session, 1, 0}, payload.data, peer.key, peer.protocol));
 }
 
+// Threads for room simulation steps: AIMVAL_ROOM_THREADS, else the CPU quota, at most 8.
+unsigned room_step_threads()
+{
+    if (const char* value = std::getenv("AIMVAL_ROOM_THREADS"); value && *value)
+        return static_cast<unsigned>(std::clamp(std::atoi(value), 1, 8));
+    unsigned count = std::max(1u, std::thread::hardware_concurrency());
+    // Docker --cpus sets a cgroup quota that hardware_concurrency ignores.
+    if (std::ifstream file("/sys/fs/cgroup/cpu.max"); file) {
+        std::string quota;
+        double period = 0;
+        if (file >> quota >> period && quota != "max" && period > 0)
+            count = std::min(count, std::max(1u, static_cast<unsigned>(std::ceil(std::stod(quota) / period))));
+    }
+    return std::min(count, 8u);
+}
+
+// Runs job(0..count) on the calling thread plus workers that start on first use.
+class StepPool {
+public:
+    explicit StepPool(unsigned threads) : threads_(threads) {}
+    StepPool(const StepPool&) = delete;
+    StepPool& operator=(const StepPool&) = delete;
+    ~StepPool()
+    {
+        {
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_all();
+        for (auto& worker : workers_) worker.join();
+    }
+
+    void run(std::size_t count, const std::function<void(std::size_t)>& job)
+    {
+        if (threads_ < 2 || count < 2) {
+            for (std::size_t i = 0; i < count; ++i) job(i);
+            return;
+        }
+        while (workers_.size() + 1 < threads_) workers_.emplace_back([this] { work(); });
+        {
+            std::lock_guard lock(mutex_);
+            job_ = &job;
+            count_ = count;
+            next_ = 0;
+            busy_ = workers_.size();
+            error_ = nullptr;
+            ++generation_;
+        }
+        wake_.notify_all();
+        drain();
+        std::unique_lock lock(mutex_);
+        done_.wait(lock, [this] { return busy_ == 0; });
+        job_ = nullptr;
+        if (error_) std::rethrow_exception(std::exchange(error_, nullptr));
+    }
+
+private:
+    void drain()
+    {
+        for (std::size_t i; (i = next_.fetch_add(1)) < count_;) {
+            try {
+                (*job_)(i);
+            } catch (...) {
+                std::lock_guard lock(mutex_);
+                if (!error_) error_ = std::current_exception();
+            }
+        }
+    }
+
+    void work()
+    {
+        std::uint64_t seen = 0;
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [&] { return stop_ || generation_ != seen; });
+            if (stop_) return;
+            seen = generation_;
+            lock.unlock();
+            drain();
+            lock.lock();
+            if (--busy_ == 0) done_.notify_one();
+        }
+    }
+
+    unsigned threads_;
+    std::vector<std::thread> workers_;
+    std::mutex mutex_;
+    std::condition_variable wake_, done_;
+    const std::function<void(std::size_t)>* job_ = nullptr;
+    std::size_t count_ = 0, busy_ = 0;
+    std::atomic<std::size_t> next_{0};
+    std::uint64_t generation_ = 0;
+    std::exception_ptr error_;
+    bool stop_ = false;
+};
+
 } // namespace
 
 void write_welcome(Writer& writer, Tick tick, std::uint8_t seat,
@@ -337,6 +440,7 @@ struct Rooms::State {
     std::uint64_t hits = 0;
     std::optional<Arena> arena;
     std::function<void(std::string)> movementLog;
+    StepPool pool{room_step_threads()};
 
     void report(const Room& room, Peer& peer, Tick now, std::string_view event)
     {
@@ -1386,6 +1490,16 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
     auto& state = *state_;
     std::size_t activeRooms = 0;
     if (state.arena) state.arena_step(now);
+    struct Job {
+        Tag id;
+        Room* room;
+        std::array<PlayerMove, roomCapacity> moves{};
+        std::array<ShotViews, roomCapacity> views{};
+        std::uint32_t previousRound = 0, previousMapGeneration = 0;
+        PlayerStates players{};
+    };
+    std::vector<Job> jobs;
+    jobs.reserve(state.rooms.size());
     for (auto& [id, room] : state.rooms) {
         if (room.endedAt && !room.simulation->duel_state()) {
             for (auto& peer : room.players) state.remove(room, peer, now);
@@ -1437,8 +1551,9 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 if (!packet.empty()) receive(soloEndpoint, packet, now, state.unixSeconds, sendPeer);
             }
         }
-        std::array<PlayerMove, roomCapacity> moves{};
-        std::array<ShotViews, roomCapacity> views{};
+        auto& job = jobs.emplace_back(Job{id, &room});
+        auto& moves = job.moves;
+        auto& views = job.views;
         bool active = false;
         for (std::size_t i = 0; i < room.players.size(); ++i) {
             auto& peer = room.players[i];
@@ -1452,18 +1567,35 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             }
         }
         if (!active) {
+            jobs.pop_back();
             continue;
         }
         ++activeRooms;
-        const auto previousRound = room.simulation->round();
+        job.previousRound = room.simulation->round();
         const auto* beforeDuel = room.simulation->duel_state();
-        const auto previousMapGeneration = beforeDuel ? beforeDuel->mapGeneration : 0;
+        job.previousMapGeneration = beforeDuel ? beforeDuel->mapGeneration : 0;
         // AV20 predicts against static doors, so the room keeps its doors closed while an AV20 seat is active.
         const auto hasPreviousPeer = std::ranges::any_of(room.players, [](const Peer& peer) {
             return peer.session != 0 && peer.protocol == GameProtocol::previous;
         });
         room.simulation->set_map_door_interaction(!hasPreviousPeer);
-        const auto players = room.simulation->step(now, moves);
+    }
+    // Room simulations share only read-only map data, so they step in parallel.
+    state.pool.run(jobs.size(), [&](std::size_t i) {
+        jobs[i].players = jobs[i].room->simulation->step(now, jobs[i].moves);
+    });
+    for (auto& job : jobs) {
+        const auto& id = job.id;
+        auto& room = *job.room;
+        const auto& moves = job.moves;
+        const auto& views = job.views;
+        const auto& players = job.players;
+        const auto previousRound = job.previousRound;
+        const auto previousMapGeneration = job.previousMapGeneration;
+        const SendPacket sendPeer = [&](UdpEndpoint to, std::string_view packet) {
+            if (to == soloEndpoint && room.botClient) room.botClient->receive(packet, now);
+            else send(to, packet);
+        };
         room.record_controls(now);
         const auto round = room.simulation->round();
         const auto* afterDuel = room.simulation->duel_state();
