@@ -43,6 +43,12 @@ TEST_CASE("kill banner config returns the exported Primordium banner")
     CHECK(rose.primary[0] == doctest::Approx(0.947307f));
     CHECK(rose.pip_radius_fraction == doctest::Approx(140.f / 256.f));
 
+    // KillBannerData_Fallen: PrimaryColor 46A78D, KillWheel_Slice_Radius 140.
+    const auto fallen = banner.config_for("fallen");
+    CHECK(fallen.primary[1] == doctest::Approx(0.38643f));
+    CHECK(fallen.frame_primary);
+    CHECK(fallen.pip_radius_fraction == doctest::Approx(140.f / 256.f));
+
     // Skins without a banner family keep the default green config.
     const auto fallback = banner.config_for("missing-banner");
     CHECK(fallback.primary[0] == doctest::Approx(0.06301f));

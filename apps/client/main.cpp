@@ -446,11 +446,13 @@ Options parse(int argc, wchar_t** argv)
             *result.viewmodel_state != L"ads" && *result.viewmodel_state != L"ads-fire") {
             throw std::runtime_error("Solo Duel --state must be idle, fire, reload, ads or ads-fire");
         }
-        if (*result.viewmodel_state == L"fire" || *result.viewmodel_state == L"ads-fire" ||
-            *result.viewmodel_state == L"alt-fire" ||
-            *result.viewmodel_state == L"fire2" || *result.viewmodel_state == L"heavy") {
+        const auto& state = *result.viewmodel_state;
+        const bool numbered_swing = state.size() == 5 && state.starts_with(L"fire") &&
+            state.back() >= L'2' && state.back() <= L'5';
+        if (state == L"fire" || state == L"ads-fire" || state == L"alt-fire" ||
+            numbered_swing || state == L"heavy") {
             result.weapon_view.fire_heavy = *result.viewmodel_state == L"alt-fire";
-            result.weapon_view.melee_combo = *result.viewmodel_state == L"fire2" ? 1 : 0;
+            result.weapon_view.melee_combo = numbered_swing ? static_cast<unsigned>(state.back() - L'1') : 0;
             result.weapon_view.melee_heavy = *result.viewmodel_state == L"heavy";
             if (*result.viewmodel_state == L"ads-fire") {
                 result.weapon_view.ads = 1;
@@ -526,7 +528,7 @@ Options parse(int argc, wchar_t** argv)
             result.weapon_view.ads = 1;
         } else if (*result.viewmodel_state != L"idle") {
             throw std::runtime_error(
-                "--state must be idle, walk, run, jump, fire, alt-fire, fire2, heavy, reload, equip, "
+                "--state must be idle, walk, run, jump, fire, alt-fire, fire2 to fire5, heavy, reload, equip, "
                 "inspect, kunai, kunai-fire, kunai-heavy, kunai-inspect, to-kunai, to-katana or ads");
         }
     }

@@ -2,7 +2,7 @@ cbuffer Effect : register(b0) {
     float4x4 world;      // effect local space to viewmodel view space
     float4x4 projection;
     float4 tint;         // rgb peak color, a overall alpha
-    float4 mode;         // x time, y kind (0 mesh, 1 sprite, 2 beam), z layer count, w color mode
+    float4 mode;         // x time, y kind (0 mesh, 1 sprite, 2 beam, 4 ribbon), z layer count, w color mode
     float4 shape;        // fresnel mult, fresnel power, gradient mult, gradient power
     float4 extent;       // width, length (view meters), pivot, jitter (view meters)
     float4 axis;         // bone frame axis, w nonzero when axis locked
@@ -47,6 +47,7 @@ cbuffer Effect : register(b0) {
     float4 ptex_srgb[2];  // 1 linearizes program texture i
     float4 ptex_address[2]; // 0 wrap, 1 clamp, 2 clip
     float4 params[12];
+    float4 color_multiplier; // RGB by normalized particle age, w is curved mesh handedness (0 for legacy).
 };
 Texture2D layer0 : register(t0);
 Texture2D layer1 : register(t1);
@@ -80,6 +81,32 @@ struct Pixel {
     float4 color : COLOR0;
 };
 
+float3 strip_across(float3 tangent, float3 position) {
+    float3 eye = position * rsqrt(max(dot(position, position), 1e-8));
+    float3 across = cross(tangent, eye);
+    if (dot(across, across) < 1e-6) {
+        float3 fallback = abs(tangent.z) < .9 ? float3(0, 0, 1) : float3(0, 1, 0);
+        across = cross(tangent, fallback);
+    }
+    return normalize(across);
+}
+
+float3 curved_mesh_normal(float3 n) {
+    float3x3 columns = transpose((float3x3)world);
+    float3 c0 = cross(columns[1], columns[2]);
+    float3 c1 = cross(columns[2], columns[0]);
+    float3 c2 = cross(columns[0], columns[1]);
+    // The cofactor transform also preserves surface normals when only one axis collapses.
+    float3 transformed = (c0 * n.x + c1 * n.y + c2 * n.z) * color_multiplier.w;
+    float length_sq = dot(transformed, transformed);
+    if (!isfinite(length_sq) || length_sq < 1e-30) {
+        transformed = mul((float3x3)world, n);
+        length_sq = dot(transformed, transformed);
+    }
+    return isfinite(length_sq) && length_sq >= 1e-30
+        ? transformed * rsqrt(length_sq) : float3(0, 0, 1);
+}
+
 Pixel vs_main(Vertex v) {
     Pixel o;
     float3 center = float3(world[0][3], world[1][3], world[2][3]);
@@ -87,7 +114,16 @@ Pixel vs_main(Vertex v) {
     float3 normal = float3(0, 0, 1);
     float2 uv = v.uv;
     float particle_alpha = 1;
-    if (style.w > 0) {
+    if (mode.y > 3.5) {
+        view_p = v.p + strip_across(v.n, v.p) * (v.uv.y - .5) * extent.x * v.uv1.x;
+    } else if (axis.w > 1.5) {
+        float t = v.uv.x;
+        float wobble = extent.w * sin(t * 37.0 + mode.x * 23.0) * sin(3.14159265 * t)
+            * sin(t * 11.0 - mode.x * 17.0);
+        view_p = center + axis.xyz * t * extent.y;
+        view_p += strip_across(axis.xyz, view_p) * ((v.uv.y - .5) * extent.x + wobble);
+        uv.x *= extent.z;
+    } else if (style.w > 0) {
         float life = frac(mode.x / style.w + v.uv1.x);
         float angle = 6.28318531 * (life + v.uv1.x);
         float3 drift = mote_offset.xyz * float3(sin(angle), cos(angle), life);
@@ -103,7 +139,8 @@ Pixel vs_main(Vertex v) {
         view_p += across * (v.uv.x - .5) * style.y + eye * style.z;
     } else if (mode.y < .5) {
         view_p = mul(world, float4(v.p, 1)).xyz;
-        normal = normalize(mul((float3x3)world, v.n));
+        normal = color_multiplier.w != 0.0 ? curved_mesh_normal(v.n)
+                                           : normalize(mul((float3x3)world, v.n));
     } else if (program.x > .5 && mode.y < 1.5) {
         // Cascade sprite: PivotOffset, StartRotation, then either facing the camera or locked to
         // the bone plane whose normal is x or y (EPAL_X, EPAL_Y).
@@ -148,7 +185,14 @@ Pixel vs_main(Vertex v) {
         float side = v.uv.y - .5;
         if (mode.y < 1.5) {
             // Sprite: a quad centered on the bone, uv.x across and uv.y along.
-            view_p = center + across * (v.uv.x - .5) * extent.x + along * (.5 - v.uv.y + extent.z) * extent.y;
+            if (any(sprite_geo.xyz != 0)) {
+                float2 q = float2(v.uv.x - .5 - sprite_geo.y, .5 - v.uv.y + extent.z - sprite_geo.z) * extent.xy;
+                float s, k;
+                sincos(sprite_geo.x, s, k);
+                view_p = center + across * (q.x * k - q.y * s) + along * (q.x * s + q.y * k);
+            } else {
+                view_p = center + across * (v.uv.x - .5) * extent.x + along * (.5 - v.uv.y + extent.z) * extent.y;
+            }
             uv = v.uv;
         } else {
             // Beam: a strip of segments, uv.x along the length, pivoting at one end.
@@ -505,8 +549,10 @@ float4 run_program(Pixel i) {
 }
 
 float4 ps_main(Pixel i) : SV_Target {
+    float trail_alpha = mode.y > 3.5 ? i.color.a : 1.0;
     if (program.x > .5) {
-        return run_program(i);
+        float4 color = run_program(i);
+        return float4(color.rgb * color_multiplier.rgb, color.a) * trail_alpha;
     }
     float2 uv = i.uv;
     float2 ddx_uv = ddx_coarse(i.uv);
@@ -522,7 +568,7 @@ float4 ps_main(Pixel i) : SV_Target {
     float a = 1;
     float post = 1; // masks applied to the final alpha only, after the LUT read
     int count = (int)mode.z;
-    float vertex_a = lerp(1.0, i.color.a, color_extra.w);
+    float vertex_a = mode.y > 3.5 ? 1.0 : lerp(1.0, i.color.a, color_extra.w);
     if (blades.y > 0) {
         // Blender Texture Coordinate.Generated centered at (0.5, 0.5, 0.5): fades to zero at both
         // the center bottom and the outer rim of the turbine dish.
@@ -611,7 +657,7 @@ float4 ps_main(Pixel i) : SV_Target {
     float raw = a;
     float outer_vc = (radial.x > 0 || turbine_a.w > .5) ? 1.0 : vertex_a;
     float outer_alpha = (turbine_a.w > .5 && turbine_c.w <= .5) ? 1.0 : tint.a;
-    float raw_op = raw * outer_alpha * outer_vc;
+    float raw_op = raw * outer_alpha * outer_vc * trail_alpha;
     if (style.w > 0) {
         float radius = 2 * length(uv - .5);
         float dot_mask = 1 - smoothstep(.18, .26, radius) + .35 * pow(saturate(1 - radius), 6);
@@ -661,7 +707,7 @@ float4 ps_main(Pixel i) : SV_Target {
     opacity = saturate(raw_op * post);
     // BLEND_TranslucentGreyTransmittance: emissive * opacity + background * (1 - opacity). The
     // HDR layer keeps the premultiplied emission; ps_composite tone maps it after the bloom.
-    return float4(c * opacity, style.x > .5 ? 0 : opacity);
+    return float4(c * opacity * color_multiplier.rgb, style.x > .5 ? 0 : opacity);
 }
 
 // ---- post: bloom and tone mapping of the effect layer ----

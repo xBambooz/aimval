@@ -97,6 +97,9 @@ public:
         connection_.reset(WinHttpConnect(session_.get(), host.c_str(), parts.nPort, 0));
         if (!connection_) throw std::runtime_error("Could not connect to the lobby");
         headers_ = L"Content-Type: application/json\r\n";
+        headers_ += L"X-AimVal-Game-Protocol: ";
+        headers_.append(av::net::gameUdpVersion.begin(), av::net::gameUdpVersion.end());
+        headers_ += L"\r\n";
         if (host == L"bambooz.dev" && secure_) {
             const auto key = lobby_key(root);
             if (!key.empty()) headers_ += L"X-AimVal-Key: " + key + L"\r\n";
