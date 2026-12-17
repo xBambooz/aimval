@@ -125,15 +125,19 @@ export function quickHostService({
     turn = cloudflareTurn(),
     turnKill = process.env.AIMVAL_TURN_DISABLED === '1',
     turnLimits = {},
+    guestTtlMs = 15 * 60_000,
     accounts
 } = {}) {
     const limits = {
+        guestAddressHour: 6, guestsPerDay: 500, guestCredentials: 3, maxGuests: 2048,
         perAccountHour: 12, perAddressHour: 24, perDay: 2000, breakerFailures: 5, breakerMs: 60_000,
         ...turnLimits
     };
     const hourly = new Map();
     const issued = new Map();
+    const guests = new Map();
     let day = { start: 0, count: 0 };
+    let guestDay = { start: 0, count: 0 };
     let failures = 0;
     let breakerUntil = 0;
     const rooms = new Map();
@@ -172,8 +176,13 @@ export function quickHostService({
     }
 
     async function issueCloudflare(account, address) {
-        admitRelay(account, address);
         const key = principal(account, address);
+        if (String(account).startsWith('guest:')) {
+            let live = 0;
+            for (const item of issued.values()) if (item.key === key) ++live;
+            if (live >= limits.guestCredentials) throw new RequestError(429, 'Guest relay limit reached');
+        }
+        admitRelay(account, address);
         const identifier = createHash('sha256').update(key).digest('hex').slice(0, 16);
         try {
             const credential = await turn.generate(boundedTurnTtl, identifier);
@@ -198,6 +207,48 @@ export function quickHostService({
             issued.delete(name);
             turn.revoke(name).catch(() => {});
         }
+    }
+
+    const relayReady = () => Boolean(turn) && !turn.broken && !turnKill && now() >= breakerUntil;
+
+    // A guest is one short-lived, address-bound session for one room, never an account.
+    function identify(body, request, address) {
+        const account = accounts?.identity(request)?.id;
+        if (account) return account;
+        if (body.guestToken === undefined) return null;
+        const guest = typeof body.guestToken === 'string' ? guests.get(body.guestToken) : undefined;
+        if (!guest || guest.expiresAt <= now() || guest.address !== address) {
+            throw new RequestError(401, 'Guest session expired, start again');
+        }
+        return guest.id;
+    }
+
+    function openGuest(address) {
+        const time = now();
+        for (const [token, guest] of guests) if (guest.expiresAt <= time) guests.delete(token);
+        if (!relayReady()) throw new RequestError(503, 'Quick Host relay unavailable');
+        if (time - guestDay.start >= 86_400_000) guestDay = { start: time, count: 0 };
+        requireValue(guests.size < limits.maxGuests && guestDay.count < limits.guestsPerDay,
+            'Guest sessions are full, sign in instead', 503);
+        if (!underHourlyCap('guest:' + address, limits.guestAddressHour, time)) {
+            throw new RequestError(429, 'Too many guest sessions, sign in instead');
+        }
+        ++guestDay.count;
+        const token = randomBytes(24).toString('hex');
+        guests.set(token, { id: 'guest:' + token.slice(0, 12), address, expiresAt: time + guestTtlMs });
+        return { guestToken: token, expiresInMs: guestTtlMs };
+    }
+
+    function closeGuest(id) {
+        for (const [token, guest] of guests) if (guest.id === id) guests.delete(token);
+    }
+
+    function guestBusy(id, time = now()) {
+        if (!String(id).startsWith('guest:')) return false;
+        for (const room of rooms.values()) {
+            if (room.expiresAt > time && (room.hostAccount === id || room.guestAccount === id)) return true;
+        }
+        return false;
     }
 
     async function buildIceServers(account, address, relayOnly) {
@@ -238,8 +289,19 @@ export function quickHostService({
     async function handle(body, request, address) {
         sweep();
         const { op } = body;
+        if (op === 'caps') {
+            return {
+                version: 1,
+                available: true,
+                relay: relayReady() || (!turn && turnList.length > 0),
+                guest: relayReady(),
+                signInRequired: !relayReady(),
+                modes: ['relay', 'direct']
+            };
+        }
+        if (op === 'guest') return openGuest(address);
         if (op === 'ice') {
-            return { iceServers: await buildIceServers(accounts?.identity(request)?.id, address, relayModeOf(body)) };
+            return { iceServers: await buildIceServers(identify(body, request, address), address, relayModeOf(body)) };
         }
         if (op === 'host') {
             requireValue(rooms.size < maxRooms, 'Quick host capacity reached', 503);
@@ -254,7 +316,8 @@ export function quickHostService({
             const hostFingerprint = normalizeFingerprint(body.fingerprint);
             const offer = validateSdp(body.offer, 'offer', hostFingerprint);
             const hostCandidates = validateCandidates(body.candidates);
-            const hostAccount = accounts?.identity(request)?.id ?? null;
+            const hostAccount = identify(body, request, address);
+            requireValue(!guestBusy(hostAccount), 'Guests can use one room at a time', 429);
             let active = 0;
             for (const room of rooms.values()) {
                 if (room.address === address || (hostAccount && room.hostAccount === hostAccount)) ++active;
@@ -301,13 +364,14 @@ export function quickHostService({
             const color = validColor(body.color);
             const guestFingerprint = body.fingerprint === undefined
                 ? null : normalizeFingerprint(body.fingerprint);
-            const guestAccount = accounts?.identity(request)?.id ?? null;
+            const guestAccount = identify(body, request, address);
             if (!entry || entry.expiresAt <= now()) {
                 throw new RequestError(404, 'Quick invite invalid or expired');
             }
             if (entry.claimed) {
                 throw new RequestError(409, 'Quick invite already used');
             }
+            requireValue(!guestBusy(guestAccount), 'Guests can use one room at a time', 429);
             // Direct play needs both players to ask for it, and the host's choice is stored server side.
             if (relayModeOf(body) !== entry.relayOnly) {
                 throw new RequestError(409, entry.relayOnly
@@ -360,8 +424,9 @@ export function quickHostService({
 
         if (op === 'close') {
             rooms.delete(invite);
-            if (isHost) revokeFor(entry.hostAccount, entry.address);
-            else revokeFor(entry.guestAccount, address);
+            const closer = isHost ? entry.hostAccount : entry.guestAccount;
+            revokeFor(closer, isHost ? entry.address : address);
+            if (String(closer).startsWith('guest:')) closeGuest(closer);
             return { ok: true, closed: true };
         }
 
