@@ -450,9 +450,25 @@ struct BeamSpan {
     float length{};
 };
 
+struct BeamClock {
+    float start{};
+    std::optional<float> last;
+
+    float elapsed(float time, bool active)
+    {
+        if (!active || !std::isfinite(time)) {
+            last.reset();
+            return 0.f;
+        }
+        if (!last || time < *last || time - *last > 60.f) start = time;
+        last = time;
+        return time - start;
+    }
+};
+
 BeamSpan beam_span(const Effect& effect, std::span<const std::string> bones,
                    std::span<const glm::mat4> bone_world, const glm::mat4& mount, glm::vec3 origin,
-                   const Frame& frame, const Playback& state)
+                   float elapsed)
 {
     const auto target = resolve_effect_bone(bones, effect.beam_target);
     if (target.index < 0 || static_cast<std::size_t>(target.index) >= bone_world.size()) return {};
@@ -461,9 +477,6 @@ BeamSpan beam_span(const Effect& effect, std::span<const std::string> bones,
     const float length = glm::length(delta);
     if (!std::isfinite(length) || length <= 1e-6f) return {};
     if (effect.beam_speed == 0.f) return {delta / length, length};
-    const bool timed = !effect.on_ads && (effect.on_idle ? effect.program.loop > 0.f
-        : effect.on_fire || effect.on_heavy_fire || effect.on_equip || effect.on_reload || effect.on_inspect);
-    const float elapsed = timed ? state.seconds : frame.seconds;
     const float reach = elapsed > 0.f ? effect.beam_speed * .01f * elapsed : 0.f;
     return {delta / length, (std::min)(reach, length)};
 }
@@ -471,11 +484,20 @@ BeamSpan beam_span(const Effect& effect, std::span<const std::string> bones,
 struct TrailSample {
     glm::vec3 position;
     double time;
-    double distance;
 };
+
+glm::vec3 trail_position(const TrailSpec& spec, const TrailSample& point, double time)
+{
+    const double age = time - point.time;
+    const auto drift = (glm::dvec3{spec.velocity} + glm::dvec3{spec.acceleration} * (.5 * age)) *
+        (.01 * age);
+    return point.position + glm::vec3{drift.y, drift.z, -drift.x};
+}
 
 struct TrailHistory {
     std::deque<TrailSample> samples;
+    std::optional<glm::vec3> expired_position;
+    double front_distance{};
     glm::vec3 last_position{0};
     float last_time{};
     float playback_time{};
@@ -487,16 +509,35 @@ struct TrailHistory {
     void reset()
     {
         samples.clear();
+        expired_position.reset();
+        front_distance = 0;
         initialized = false;
         birth_phase = 0;
     }
 
-    void append(const TrailSpec& spec, glm::vec3 position, double time)
+    void drop_front(const TrailSpec& spec, double previous_time)
     {
-        const double distance = samples.empty() ? 0 :
-            samples.back().distance + glm::distance(position, samples.back().position);
-        if (samples.size() == static_cast<std::size_t>(spec.max_points)) samples.pop_front();
-        samples.push_back({position, time, distance});
+        const auto removed = samples.front();
+        samples.pop_front();
+        if (samples.empty()) {
+            expired_position = removed.position;
+            return;
+        }
+        const auto& next = samples.front();
+        // Keep the phase already drawn on surviving samples, including the distance from drift.
+        const double reference = next.time <= previous_time ? previous_time : last_time;
+        front_distance += glm::distance(trail_position(spec, removed, reference),
+                                        trail_position(spec, next, reference));
+    }
+
+    void append(const TrailSpec& spec, glm::vec3 position, double time, double previous_time)
+    {
+        if (expired_position) {
+            front_distance += glm::distance(position, *expired_position);
+            expired_position.reset();
+        }
+        samples.push_back({position, time});
+        if (samples.size() > static_cast<std::size_t>(spec.max_points)) drop_front(spec, previous_time);
     }
 
     void sample(const TrailSpec& spec, glm::vec3 position, float time, const Playback& playback, bool mirror)
@@ -512,7 +553,8 @@ struct TrailHistory {
             reset();
         }
         const auto previous_position = last_position;
-        const double dt = static_cast<double>(time) - last_time;
+        const double previous_time = last_time;
+        const double dt = static_cast<double>(time) - previous_time;
         last_time = time;
         last_position = position;
         playback_time = playback.seconds;
@@ -520,11 +562,13 @@ struct TrailHistory {
         mirrored = mirror;
         if (!initialized) {
             initialized = true;
-            append(spec, position, time);
+            append(spec, position, time, previous_time);
             return;
         }
         if (dt == 0) return;
-        while (!samples.empty() && time - samples.front().time >= spec.lifetime) samples.pop_front();
+        while (!samples.empty() && time - samples.front().time >= spec.lifetime) {
+            drop_front(spec, previous_time);
+        }
         if (spec.rate > 0.f) {
             const double clock = birth_phase + dt * spec.rate;
             const double births = std::floor(clock);
@@ -535,13 +579,13 @@ struct TrailHistory {
                 const double age = (i + birth_phase) / spec.rate;
                 if (age >= spec.lifetime) continue;
                 const float fraction = static_cast<float>(std::clamp(1.0 - age / dt, 0.0, 1.0));
-                append(spec, glm::mix(previous_position, position, fraction), time - age);
+                append(spec, glm::mix(previous_position, position, fraction), time - age, previous_time);
             }
             return;
         }
         if (samples.empty() || glm::distance(position, samples.back().position) >=
             (std::max)(1e-6f, spec.min_distance * .01f)) {
-            append(spec, position, time);
+            append(spec, position, time, previous_time);
         }
     }
 
@@ -549,23 +593,14 @@ struct TrailHistory {
     {
         out.clear();
         if (samples.empty() || (spec.rate == 0.f && samples.size() < 2)) return;
-        const auto position_at = [&](const TrailSample& point) {
-            const double age = last_time - point.time;
-            const auto drift = (glm::dvec3{spec.velocity} + glm::dvec3{spec.acceleration} * (.5 * age)) *
-                (.01 * age);
-            return point.position + glm::vec3{drift.y, drift.z, -drift.x};
-        };
-        const bool dynamic_distance = spec.rate > 0.f || spec.velocity != glm::vec3{0} ||
-            spec.acceleration != glm::vec3{0};
-        const float head_distance = glm::distance(last_position, position_at(samples.back()));
-        const TrailSample head{last_position, last_time, samples.back().distance + head_distance};
+        const float head_distance = glm::distance(last_position, trail_position(spec, samples.back(), last_time));
+        const TrailSample head{last_position, last_time};
         const auto count = samples.size() + (head_distance > 1e-6f ? 1 : 0);
         if (count < 2) return;
         double length = 0;
-        const double first = samples.front().distance;
         for (std::size_t i = 0; i < count; ++i) {
             const auto& point = i < samples.size() ? samples[i] : head;
-            const auto position = position_at(point);
+            const auto position = trail_position(spec, point, last_time);
             if (i > 0) length += glm::distance(position, out.back().position);
             const float age = static_cast<float>((last_time - point.time) / spec.lifetime);
             const float width = spec.width_curve.empty() ? 1.f : curve_at(spec.width_curve, age, 0.f);
@@ -577,24 +612,30 @@ struct TrailHistory {
             out.clear();
             return;
         }
-        const double step = spec.tile_distance > 0 ? spec.tile_distance * .01
-            : dynamic_distance ? length : head.distance - first;
-        const double phase = spec.tile_distance > 0 && !dynamic_distance ? std::fmod(first, step) / step : 0;
+        const double step = spec.tile_distance > 0 ? spec.tile_distance * .01 : length;
+        const double phase = spec.tile_distance > 0 ? std::fmod(front_distance, step) / step : 0;
         double distance = 0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto position = out[2 * i].position;
-            const auto incoming = i > 0 ? position - out[2 * (i - 1)].position : glm::vec3{0};
-            const auto outgoing = i + 1 < count ? out[2 * (i + 1)].position - position : glm::vec3{0};
+        for (std::size_t first = 0; first < count;) {
+            const auto position = out[2 * first].position;
+            std::size_t end = first + 1;
+            for (; end < count; ++end) {
+                const auto delta = out[2 * end].position - position;
+                if (glm::dot(delta, delta) > 1e-12f) break;
+            }
+            const auto incoming = first > 0 ? position - out[2 * (first - 1)].position : glm::vec3{0};
+            const auto outgoing = end < count ? out[2 * end].position - position : glm::vec3{0};
             auto tangent = incoming + outgoing;
             if (glm::dot(tangent, tangent) <= 1e-12f) tangent = incoming;
             if (glm::dot(tangent, tangent) <= 1e-12f) tangent = outgoing;
             const auto normal = glm::dot(tangent, tangent) > 1e-12f ? glm::normalize(tangent) : glm::vec3{0, 1, 0};
-            distance = dynamic_distance ? distance + glm::length(incoming)
-                : (i < samples.size() ? samples[i].distance : head.distance) - first;
-            const float u = static_cast<float>(distance / step + phase);
-            out[2 * i].normal = out[2 * i + 1].normal = normal;
-            out[2 * i].uv = {u, 0};
-            out[2 * i + 1].uv = {u, 1};
+            for (std::size_t i = first; i < end; ++i) {
+                if (i > 0) distance += glm::distance(out[2 * i].position, out[2 * (i - 1)].position);
+                const float u = static_cast<float>(distance / step + phase);
+                out[2 * i].normal = out[2 * i + 1].normal = normal;
+                out[2 * i].uv = {u, 0};
+                out[2 * i + 1].uv = {u, 1};
+            }
+            first = end;
         }
     }
 };
@@ -648,7 +689,20 @@ struct System::Impl {
     Mesh beam;
     Mesh ribbon;
     std::unordered_map<std::size_t, TrailHistory> trails;
+    mutable std::unordered_map<std::size_t, BeamClock> beam_clocks;
     std::vector<Vertex> trail_vertices;
+
+    float beam_elapsed(std::size_t i, const Frame& frame, const Playback& state) const
+    {
+        const auto& effect = descriptor.effects[i];
+        if (effect.beam_target.empty() || effect.beam_speed == 0.f) return 0.f;
+        if (effect.on_ads || (effect.on_idle && effect.program.loop <= 0.f)) {
+            return beam_clocks[i].elapsed(frame.seconds, state.active);
+        }
+        if (effect.on_idle || effect.on_fire || effect.on_heavy_fire || effect.on_equip ||
+            effect.on_reload || effect.on_inspect) return state.seconds;
+        return frame.seconds;
+    }
 };
 
 System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json& table,
@@ -917,12 +971,14 @@ std::vector<Placement> System::placements(const Frame& frame) const
 {
     const auto& s = *impl_;
     std::vector<Placement> result;
-    for (const auto& effect : s.descriptor.effects) {
+    for (std::size_t i = 0; i < s.descriptor.effects.size(); ++i) {
+        const auto& effect = s.descriptor.effects[i];
         if (effect.kind == Kind::material) continue;
         Placement placement;
         placement.effect = effect.name;
         placement.bone = effect.bone;
         const auto state = playback(effect, frame);
+        const float beam_elapsed = s.beam_elapsed(i, frame, state);
         placement.active = state.active;
         placement.life = state.life;
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
@@ -953,7 +1009,7 @@ std::vector<Placement> System::placements(const Frame& frame) const
             placement.long_axis = glm::normalize(glm::mat3(world) * axis_vector(effect.axis));
         }
         if (!effect.beam_target.empty()) {
-            const auto span = beam_span(effect, bones, bone_world, mount, placement.center, frame, state);
+            const auto span = beam_span(effect, bones, bone_world, mount, placement.center, beam_elapsed);
             placement.active &= span.length > 0.f;
             placement.long_axis = span.direction;
             placement.extent.y = span.length * 100.f;
@@ -1004,6 +1060,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         const bool ribbon = effect.kind == Kind::ribbon;
         const bool socket_beam = !effect.beam_target.empty();
         const auto state = playback(effect, frame);
+        const float beam_elapsed = s.beam_elapsed(i, frame, state);
         if (!state.active) {
             if (ribbon) s.trails.at(i).reset();
             continue;
@@ -1037,7 +1094,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             glm::any(glm::lessThanEqual(glm::abs(program_scale), glm::vec3{1e-5f}))) continue;
         BeamSpan span;
         if (socket_beam) {
-            span = beam_span(effect, bones, bone_world, mount, glm::vec3{world[3]}, frame, state);
+            span = beam_span(effect, bones, bone_world, mount, glm::vec3{world[3]}, beam_elapsed);
             if (span.length <= 0.f) continue;
         }
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)

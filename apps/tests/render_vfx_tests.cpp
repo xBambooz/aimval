@@ -1514,7 +1514,51 @@ TEST_CASE("vfx socket beam reach uses time since birth and clamps to its current
     CHECK(system.placements(frame).at(0).extent.y == doctest::Approx(2.5));
 }
 
-TEST_CASE("vfx rate ribbon ages stationary births, caps a skipped frame and resets on replay")
+TEST_CASE("vfx propagating ADS and nonloop idle beams restart their reach on activation")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    auto descriptor = av::vfx::parse_descriptor(sampled_strip_descriptor(), "standard");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
+    const std::array<std::string, 2> bones{"Root", "Tip"};
+    const std::array transforms{glm::mat4{1}, glm::translate(glm::mat4{1}, {.2f, 0, 0})};
+    auto& beam = descriptor.effects.at(0);
+    beam.on_inspect = false;
+    for (const bool ads : {true, false}) {
+        CAPTURE(ads);
+        beam.on_ads = ads;
+        beam.on_idle = !ads;
+        beam.ads_only = !ads;
+        av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
+        av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+        const auto reach = [&] { return system.placements(frame).at(0).extent.y; };
+        frame.seconds = 100.f;
+        frame.ads = 1.f;
+        CHECK(reach() == 0.f);
+        frame.seconds = 100.125f;
+        CHECK(reach() == doctest::Approx(6.25f));
+        CHECK(reach() == doctest::Approx(6.25f));
+        frame.ads = 0.f;
+        CHECK_FALSE(system.placements(frame).at(0).active);
+        frame.ads = 1.f;
+        frame.seconds = 101.f;
+        CHECK(reach() == 0.f);
+        frame.seconds = 101.5f;
+        CHECK(reach() == doctest::Approx(20.f));
+        frame.seconds = 1.f;
+        CHECK(reach() == 0.f);
+        frame.seconds = 1.25f;
+        CHECK(reach() == doctest::Approx(12.5f));
+        frame.seconds = 100.f;
+        CHECK(reach() == 0.f);
+    }
+}
+
+TEST_CASE("vfx rate ribbon ages stationary births and preserves geometry and tile phase")
 {
     Gpu gpu;
     if (!gpu.create()) {
@@ -1534,6 +1578,8 @@ TEST_CASE("vfx rate ribbon ages stationary births, caps a skipped frame and rese
     trail.width_curve.clear();
     trail.alpha_curve.clear();
     av::vfx::System moving(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    trail.max_points = 1000;
+    av::vfx::System stopping(gpu.device.Get(), descriptor, meshes, {}, lookup);
     const std::array<std::string, 1> bones{"Root"};
     std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.25f})};
     const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
@@ -1589,12 +1635,53 @@ TEST_CASE("vfx rate ribbon ages stationary births, caps a skipped frame and rese
 
     frame.seconds = frame.reload_seconds = 0.f;
     draw(moving);
+    draw(stopping);
     frame.seconds = frame.reload_seconds = .101f;
     transforms[0][3].x = .06f;
     draw(moving);
     CHECK(red_at(44, 32) > 32);
     CHECK(red_at(40, 32) == 0);
+    draw(stopping);
     frame.seconds = frame.reload_seconds = .901f;
     draw(moving);
     CHECK(moving.drawn().empty());
+    frame.seconds = frame.reload_seconds = .161f;
+    draw(stopping);
+    CHECK(red_at(44, 32) > 32);
+    CHECK(red_at(46, 32) == 0);
+
+    gpu.texture("tile.png", {0xff101010u, 0xff606060u, 0xffa0a0a0u, 0xffe0e0e0u});
+    const auto tile_lookup = [&](const std::string& name, bool) -> ID3D11ShaderResourceView* {
+        return name == "tile.png" ? gpu.textures.at(name).Get() : nullptr;
+    };
+    descriptor.effects.at(1).color.rgb = glm::vec3{1};
+    descriptor.effects.at(1).layers.emplace_back().texture = "tile.png";
+    trail.rate = 8.f;
+    trail.tile_distance = 8.f;
+    for (const bool drift : {false, true}) {
+        CAPTURE(drift);
+        trail.velocity.y = drift ? 4.f : 0.f;
+        trail.max_points = 8;
+        trail.lifetime = 1.f;
+        av::vfx::System full(gpu.device.Get(), descriptor, meshes, {}, tile_lookup);
+        trail.lifetime = .375f;
+        av::vfx::System expiring(gpu.device.Get(), descriptor, meshes, {}, tile_lookup);
+        trail.lifetime = 1.f;
+        trail.max_points = 3;
+        av::vfx::System evicting(gpu.device.Get(), descriptor, meshes, {}, tile_lookup);
+        for (int step = 0; step < 4; ++step) {
+            frame.seconds = frame.reload_seconds = step * .125f;
+            transforms[0][3].x = step * .02f;
+            draw(full);
+            draw(expiring);
+            draw(evicting);
+        }
+        draw(full);
+        const int expected = red_at(40, 32);
+        REQUIRE(expected > 10);
+        draw(expiring);
+        CHECK(std::abs(red_at(40, 32) - expected) <= 2);
+        draw(evicting);
+        CHECK(std::abs(red_at(40, 32) - expected) <= 2);
+    }
 }
