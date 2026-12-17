@@ -729,6 +729,28 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
         CHECK(render({}, {}, body.seconds + .05, "body-blood.ppm") != before);
         CHECK(draw.blood_live_count() > 0);
     }
+
+    if (av::FileLayers::from_content(source).resolve("aim-impact/val-headshot/emitters.json")) {
+        constexpr double spark_time = 6.;
+        const DrillBloodImpact spark{4, point, direction, HitZone::head, spark_time, 1, true};
+        BloodAnchorPose pose{1, 0, {point}};
+        draw.set_blood_anchors({&pose, 1});
+        render({}, {}, spark_time, nullptr, {}, {&spark, 1});
+        const double sample_time = spark_time + .05;
+        const auto anchored = render({}, {}, sample_time, "spark-before.ppm", {}, {&spark, 1});
+        pose.zone[static_cast<std::size_t>(HitZone::head)] +=
+            glm::normalize(glm::cross(direction, Vec3{0, 1, 0})) * 2.;
+        draw.set_blood_anchors({&pose, 1});
+        // Freeze particle age so only the actor's motion can alter the image.
+        const auto moved = render({}, {}, sample_time, "spark-after.ppm", {}, {&spark, 1});
+        unsigned stayed = 0, appeared = 0;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            stayed += anchored[i] != before[i] && moved[i] == anchored[i];
+            appeared += anchored[i] == before[i] && moved[i] != before[i];
+        }
+        CHECK(stayed > 10);
+        CHECK(appeared > 10);
+    }
 }
 
 TEST_CASE("Playfix presets produce distinct static crosses and a small dot")
