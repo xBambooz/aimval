@@ -225,6 +225,7 @@ struct Effect {
     std::vector<glm::vec2> sprite_rotation_curve; // Normalized age, then additive turns.
     std::vector<glm::vec4> mesh_rotation_curve; // Normalized age, then additive roll, pitch, yaw turns.
     std::vector<glm::vec4> displacement_curve; // Normalized age, then additive Unreal bone-local cm.
+    std::vector<glm::vec4> world_displacement_curve; // Same axes and units as world_offset().
     std::vector<glm::vec4> size_curve; // Normalized age, then axis multipliers.
     std::vector<glm::vec4> color_curve; // Normalized age, then RGB multipliers.
     float alpha{1};

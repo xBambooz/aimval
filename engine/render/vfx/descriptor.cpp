@@ -535,6 +535,7 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.sprite_rotation_curve = normalized_curve<glm::vec2, 2>(spec, "spriteRotationCurve");
         effect.mesh_rotation_curve = normalized_curve<glm::vec4, 4>(spec, "meshRotationCurve");
         effect.displacement_curve = normalized_curve<glm::vec4, 4>(spec, "displacementCurve");
+        effect.world_displacement_curve = normalized_curve<glm::vec4, 4>(spec, "worldDisplacementCurve");
         if (spec.contains("matrix")) {
             const auto rows = spec.at("matrix").get<std::array<std::array<float, 4>, 4>>();
             glm::mat4 matrix{1};

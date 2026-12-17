@@ -435,6 +435,10 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
         const auto drift = curve3_at(effect.displacement_curve, age, glm::vec3{0}, 0.f);
         world[3] += anchor * glm::vec4{drift.x, -drift.y, drift.z, 0.f};
     }
+    if (!effect.world_displacement_curve.empty()) {
+        const auto drift = curve3_at(effect.world_displacement_curve, age, glm::vec3{0}, 0.f) * .01f;
+        world[3] += glm::vec4{drift.y, drift.z, -drift.x, 0.f};
+    }
     const float camera_offset = effect.camera_offset_curve.empty() ? effect.program.camera_offset
         : curve_at(effect.camera_offset_curve, age, 0.f);
     if (camera_offset != 0.f) {

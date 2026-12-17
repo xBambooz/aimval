@@ -246,7 +246,8 @@ TEST_CASE("vfx transform curves require finite, ordered normalized keys")
 {
     auto document = sample();
     auto& rune = document["effects"]["rune"];
-    for (const auto* key : {"cameraOffsetCurve", "spriteRotationCurve", "meshRotationCurve", "displacementCurve"}) {
+    for (const auto* key : {"cameraOffsetCurve", "spriteRotationCurve", "meshRotationCurve", "displacementCurve",
+                            "worldDisplacementCurve"}) {
         const bool scalar = std::string_view(key) == "cameraOffsetCurve" || std::string_view(key) == "spriteRotationCurve";
         const nlohmann::json point = scalar ? nlohmann::json{.5, -2} : nlohmann::json{.5, -2, 3, 4};
         CAPTURE(key);
@@ -1097,6 +1098,7 @@ TEST_CASE("vfx displacement and camera offset curves follow delayed particle age
       "skin": "test", "levels": { "base": [], "vfx": ["particle"] },
       "effects": { "particle": { "type": "sprite", "bone": "Root", "on": ["reload"],
         "delay": 1, "lifetime": 2, "cameraOffsetCurve": [[0, -5], [1, 15]],
+        "worldDisplacementCurve": [[0.25, 0, 0, 0], [0.75, 10, 20, -40]],
         "displacementCurve": [[0, 0, 0, 0], [1, 0, 20, 40]], "color": [1, 1, 1] } } })");
     auto descriptor = av::vfx::parse_descriptor(document, "standard");
     REQUIRE_FALSE(descriptor.effects[0].program.active());
@@ -1117,7 +1119,7 @@ TEST_CASE("vfx displacement and camera offset curves follow delayed particle age
     frame.reload_seconds = 1.5f;
     CHECK(system.placements(frame).at(0).center.z == doctest::Approx(-.9f));
     frame.reload_seconds = 2.f;
-    const glm::vec3 displaced{0, -.1f, -.8f};
+    const glm::vec3 displaced{.1f, -.3f, -.85f};
     const auto expected = displaced - glm::normalize(displaced) * .05f;
     CHECK(glm::all(glm::epsilonEqual(system.placements(frame).at(0).center, expected, tolerance)));
 }
