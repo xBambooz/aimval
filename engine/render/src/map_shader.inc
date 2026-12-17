@@ -405,7 +405,8 @@ float3 apply_map_fog(float3 rgb, float depth) {
     return lerp(rgb, fog.rgb, factor);
 }
 
-float4 shade(Pixel input, bool front, bool masked) {
+)"
+R"(float4 shade(Pixel input, bool front, bool masked) {
     bool valorant = lightingParams.x != 0;
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
     // Cutout and blended surfaces keep their textures, as upstream does.
