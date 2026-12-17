@@ -100,6 +100,9 @@ public:
     void add_rope(MapRope rope) { ropes_.push_back(std::move(rope)); }
     [[nodiscard]] std::size_t triangle_count() const;
     [[nodiscard]] std::span<const Triangle> terrain_triangles() const { return terrain_.triangles; }
+    // Moving geometry (doors) that replaces the dynamic BVH used by every query.
+    void set_dynamic_triangles(std::vector<Triangle> triangles);
+    [[nodiscard]] bool has_dynamic_triangles() const noexcept { return !dynamic_.triangles.empty(); }
 
 private:
     friend DrillMapWorlds load_drill_map_worlds(
@@ -157,6 +160,7 @@ private:
 
     Tree blocks_;
     Tree terrain_;
+    Tree dynamic_;
     std::vector<KillVolume> killVolumes_;
     std::vector<MapRope> ropes_;
     std::shared_ptr<const StepSurfaceMap> stepSurfaces_;

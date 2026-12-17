@@ -4,6 +4,8 @@
 #include "av/assets/pack.hpp"
 #include "av/core/file_layers.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <optional>
 #include <set>
 
@@ -32,6 +34,9 @@ struct Inputs {
     std::optional<assets::SourceFile> pvs_objects;
     // Map packs bake an offline AO atlas into the pack from the map render geometry.
     bool map_ao{};
+    // Optional moving door model GLBs (FModel exports staged under aim-maps).
+    nlohmann::json map_doors = nlohmann::json::array();
+    std::vector<assets::SourceFile> map_door_models;
 
     [[nodiscard]] std::uint64_t key() const;
     [[nodiscard]] assets::Pack build(std::uint64_t source_key) const;

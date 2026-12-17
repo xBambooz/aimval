@@ -364,6 +364,93 @@ void compact_textures(assets::Scene& scene)
     }
 }
 
+std::array<float, 16> door_matrix(const json& entry)
+{
+    std::array<float, 16> out{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (entry.contains("matrix")) {
+        const auto m = entry.at("matrix").get<std::array<double, 12>>();
+        // glb (gx, gy, gz) -> collision local cm (gx*100, gz*100, gy*100) -> world.
+        out = {
+            static_cast<float>(m[0] * 100), static_cast<float>(m[4] * 100), static_cast<float>(m[8] * 100), 0,
+            static_cast<float>(m[2] * 100), static_cast<float>(m[6] * 100), static_cast<float>(m[10] * 100), 0,
+            static_cast<float>(m[1] * 100), static_cast<float>(m[5] * 100), static_cast<float>(m[9] * 100), 0,
+            static_cast<float>(m[3]), static_cast<float>(m[7]), static_cast<float>(m[11]), 1};
+    } else {
+        const auto center = entry.at("center").get<std::array<double, 3>>();
+        const double yaw = entry.value("yaw", 0.0) * 3.14159265358979323846 / 180.0;
+        const float s = static_cast<float>(std::sin(yaw));
+        const float c = static_cast<float>(std::cos(yaw));
+        out = {
+            s, 0, -c, 0,
+            0, 1, 0, 0,
+            c, 0, s, 0,
+            static_cast<float>(center[0]), static_cast<float>(center[1]),
+            static_cast<float>(center[2]), 1};
+    }
+    return out;
+}
+
+std::array<float, 16> multiply_column_major(const std::array<float, 16>& a,
+                                            const std::array<float, 16>& b)
+{
+    std::array<float, 16> out{};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) sum += a[k * 4 + row] * b[col * 4 + k];
+            out[col * 4 + row] = sum;
+        }
+    }
+    return out;
+}
+
+void merge_door_models(assets::Scene& scene, const json& entries,
+                       const std::vector<assets::SourceFile>& models)
+{
+    unsigned index = 0;
+    for (const auto& entry : entries) {
+        const auto model = entry.at("model").get<std::string>();
+        const auto id = entry.at("id").get<std::string>();
+        const auto found = std::ranges::find(models, "aim-maps/" + model, &assets::SourceFile::name);
+        if (found == models.end()) continue;
+        auto door = assets::load_glb(found->path);
+        const auto textureBase = static_cast<std::uint32_t>(scene.textures.size());
+        const auto materialBase = static_cast<std::uint32_t>(scene.materials.size());
+        const auto meshBase = static_cast<std::uint32_t>(scene.meshes.size());
+        for (auto& texture : door.textures) scene.textures.push_back(std::move(texture));
+        for (auto& material : door.materials) {
+            for (auto* slot : {&material.base_color_texture, &material.normal_texture,
+                               &material.metallic_roughness_texture, &material.occlusion_texture,
+                               &material.emissive_texture}) {
+                if (slot->texture != assets::no_index) {
+                    slot->texture += textureBase;
+                }
+            }
+            scene.materials.push_back(std::move(material));
+        }
+        for (auto& mesh : door.meshes) {
+            for (auto& primitive : mesh.primitives) {
+                if (primitive.material != assets::no_index) {
+                    primitive.material += materialBase;
+                }
+            }
+            scene.meshes.push_back(std::move(mesh));
+        }
+        const auto placement = door_matrix(entry);
+        for (std::size_t i = 0; i < door.nodes.size(); ++i) {
+            const auto& node = door.nodes[i];
+            if (node.mesh == assets::no_index) continue;
+            assets::Node added;
+            added.name = "AimValDoor:" + id + ":" + std::to_string(index++);
+            added.mesh = node.mesh + meshBase;
+            added.world = multiply_column_major(placement, node.world);
+            added.local = added.world;
+            scene.roots.push_back(static_cast<std::uint32_t>(scene.nodes.size()));
+            scene.nodes.push_back(std::move(added));
+        }
+    }
+}
+
 void add_visual_floors(assets::Scene& scene, const json& sidecar)
 {
     constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -412,6 +499,7 @@ std::uint64_t Inputs::key() const
     if (map_visual) {
         sources.push_back(*map_visual);
     }
+    sources.insert(sources.end(), map_door_models.begin(), map_door_models.end());
     for (const auto& file : map_visual_textures) {
         sources.push_back(file.source);
     }
@@ -438,6 +526,17 @@ assets::SceneCounts Inputs::expected_scene_counts() const
         counts.nodes += floors;
         counts.meshes += floors;
         counts.primitives += floors;
+    }
+    for (const auto& entry : map_doors) {
+        const auto model = entry.at("model").get<std::string>();
+        const auto found = std::ranges::find(map_door_models, "aim-maps/" + model,
+                                             &assets::SourceFile::name);
+        if (found == map_door_models.end()) continue;
+        const auto door = assets::read_glb_counts(found->path);
+        counts.meshes += door.meshes;
+        counts.nodes += door.nodes;
+        counts.primitives += door.primitives;
+        counts.materials += door.materials;
     }
     return counts;
 }
@@ -475,6 +574,7 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
         const auto sidecar = read_json(map_visual->path);
         merge_visual(pack.scene, sidecar, textures);
         add_visual_floors(pack.scene, sidecar);
+        merge_door_models(pack.scene, map_doors, map_door_models);
         for (const auto& emitter : assets::read_map_emitters(sidecar)) {
             if (!emitter.mesh.empty() &&
                 std::ranges::count(pack.scene.meshes, emitter.mesh, &assets::Mesh::name) != 1) {
@@ -762,6 +862,19 @@ Inputs Sources::map(const std::string& id) const
     std::set<std::pair<std::string, ImageUsage>> visual_textures;
     if (inputs.map_visual) {
         const auto sidecar = read_json(inputs.map_visual->path);
+        if (sidecar.is_object() && sidecar.contains("doors")) {
+            const auto& doors = sidecar.at("doors");
+            if (!doors.is_array()) {
+                throw std::runtime_error("Map visual doors must be an array");
+            }
+            inputs.map_doors = doors;
+            for (const auto& entry : doors) {
+                const auto model = "aim-maps/" + entry.at("model").get<std::string>();
+                if (auto file = resolve(model)) {
+                    inputs.map_door_models.push_back(std::move(*file));
+                }
+            }
+        }
         for (const auto& material : visual_entries(sidecar, "materials")) {
             for (const auto& [key, slot] : assets::visual_slots) {
                 if (material.contains(key)) {

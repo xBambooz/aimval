@@ -831,14 +831,22 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     };
     std::map<const Group*, std::string> pvs_names;
     std::map<const Group*, std::vector<unsigned>> group_indices;
-    std::map<std::pair<unsigned, int>, std::vector<const Group*>> singles;
+    std::map<std::tuple<unsigned, int, std::string>, std::vector<const Group*>> singles;
+    const auto door_of = [](const std::string& name) -> std::string {
+        constexpr std::string_view prefix = "AimValDoor:";
+        if (!name.starts_with(prefix)) return {};
+        const auto end = name.find(':', prefix.size());
+        return name.substr(prefix.size(), end == std::string::npos
+            ? std::string::npos : end - prefix.size());
+    };
     for (const auto& group : groups) {
         const auto& primitive = *group.first->primitive;
         if (group.instances->size() > 1) {
             pvs_names[&group] = batch_key(group.first->name, material_of(group).name,
                                           group.instances->size(), primitive.indices.size() / 3);
         } else {
-            singles[{primitive.material, group.first->lightmap.atlas}].push_back(&group);
+            singles[{primitive.material, group.first->lightmap.atlas,
+                     door_of(group.first->name)}].push_back(&group);
         }
     }
     for (const auto& [bucket, members] : singles) {
@@ -944,6 +952,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             const auto id = first.primitive->material;
             batch.label = first.name + " | " +
                 (id < scene.materials.size() ? scene.materials[id].name : std::string{"none"});
+            batch.door = door_of(first.name);
         }
         for (const auto* instance : instances) {
             append_geometry(result, batch, *instance);

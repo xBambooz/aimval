@@ -1,0 +1,62 @@
+{
+  "maps": {
+    "duality": {
+      "motion": [[0, 0, 0.0004537, 0.0004537, false], [1, 1, 0, 0, true]],
+      "sounds": ["aim-audio/map-doors/bind-close-end.wav", "aim-audio/map-doors/bind-open-start.wav", "aim-audio/map-doors/bind-open-end.wav", "aim-audio/map-doors/bind-close-start.wav"],
+      "doors": [
+        {
+          "id": "bind-a",
+          "kind": "slide",
+          "duration": 0.3,
+          "useDistance": 3.5,
+          "distance": 2.0,
+          "center": [50.44, 3.0, -76.42],
+          "panels": [
+            { "name": "KingdomTech_1_TeleporterDoorB2" },
+            { "name": "KingdomTech_1_TeleporterDoorA2" }
+          ]
+        },
+        {
+          "id": "bind-b",
+          "kind": "slide",
+          "duration": 0.3,
+          "useDistance": 3.5,
+          "distance": 2.0,
+          "center": [-24.65, 6.88, -88.98],
+          "panels": [
+            { "name": "KingdomTech_1_TeleporterDoorB1" },
+            { "name": "KingdomTech_1_TeleporterDoorA1" }
+          ]
+        }
+      ]
+    },
+    "jam": {
+      "sounds": ["aim-audio/map-doors/lotus-end.wav", "aim-audio/map-doors/lotus-rotate.wav", "aim-audio/map-doors/lotus-end.wav", "aim-audio/map-doors/lotus-rotate.wav"],
+      "motion": [[0, 0, 1.5, 1.5, false], [0.3, 0.45, 0.7857143, 0.7857143, true], [0.7, 0.55, 0.7857143, 0.7857143, false], [1, 1, 1.5, 1.5, false]],
+      "doors": [
+        {
+          "id": "lotus-a",
+          "kind": "rotate",
+          "duration": 10.0,
+          "useDistance": 4.5,
+          "name": "Prop_0_JamDoorA",
+          "center": [-16.5, 1.5, -48.0],
+          "yaw": 90.0,
+          "angle": 180.0,
+          "cycle": true
+        },
+        {
+          "id": "lotus-b",
+          "kind": "rotate",
+          "duration": 10.0,
+          "useDistance": 4.5,
+          "name": "Prop_0_JamDoorA",
+          "center": [52.04, 3.0, -55.75],
+          "yaw": 0.0,
+          "angle": 180.0,
+          "cycle": true
+        }
+      ]
+    }
+  }
+}

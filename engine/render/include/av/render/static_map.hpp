@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,17 @@ struct MapDrawStats {
     unsigned shadow_passes{};
 };
 
+// Moving map door state passed by the simulation each frame. Slide doors move every batch whose
+// label starts with AimValDoor:<id> away from center; rotate doors turn about the vertical axis.
+struct MapDoorTransform {
+    std::string id;
+    std::array<float, 3> center{};
+    float progress = 0;
+    float angle = 0;
+    std::array<float, 2> slide{};
+    bool rotate = false;
+};
+
 struct ViewmodelLocalLight {
     std::array<float, 3> position{};
     float inv_radius2{};
@@ -155,6 +167,7 @@ public:
     // classifies the main camera's batches on its workers inside draw(); null keeps the
     // legacy serial loop. The caller owns the pool and keeps it alive while it is set.
     void set_render_jobs(render_mt::RenderJobPool* pool);
+    void set_doors(std::span<const MapDoorTransform> doors);
     [[nodiscard]] MapDrawStats draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                                     unsigned width, unsigned height, const MapCamera& camera,
                                     const MapEnvironment& environment, const MapVideo& video,
