@@ -296,6 +296,37 @@
           "chroma": "standard"
         }
       ]
+    },
+    {
+      "family": "ruined-king-blade",
+      "weapon": "melee",
+      "name": "Broken Blade of the Ruined King",
+      "variants": [
+        {
+          "id": "ruined-king-blade-standard",
+          "label": "Standard",
+          "swatch": "#65ebdd",
+          "chroma": "standard"
+        },
+        {
+          "id": "ruined-king-blade-purple",
+          "label": "Variant 1 Purple",
+          "swatch": "#c3a1cd",
+          "chroma": "purple"
+        },
+        {
+          "id": "ruined-king-blade-red-yellow",
+          "label": "Variant 2 Red/Yellow",
+          "swatch": "#fec881",
+          "chroma": "red-yellow"
+        },
+        {
+          "id": "ruined-king-blade-green",
+          "label": "Variant 3 Green",
+          "swatch": "#b0e488",
+          "chroma": "green"
+        }
+      ]
     }
   ]
 }
