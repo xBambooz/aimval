@@ -1,0 +1,36 @@
+{
+  "vfx": [
+    {
+      "kind": "card",
+      "system": "pitt.mid.roofline.filtered.light.near",
+      "position": [34, 16.5, -26],
+      "size": [4.4, 6.6, 1],
+      "color": [0.56, 1.22, 1.42, 0.23],
+      "depthFade": 1.4,
+      "displacement": 0.06,
+      "frequency": 0.34,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "speed": [0.011, 0.008]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "pitt.mid.roofline.filtered.light.far",
+      "position": [39.5, 18.7, -31.5],
+      "size": [5.2, 7.4, 1],
+      "color": [0.66, 1.32, 1.54, 0.17],
+      "depthFade": 1.65,
+      "displacement": 0.08,
+      "frequency": 0.29,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "speed": [-0.008, 0.006]
+        }
+      ]
+    }
+  ]
+}

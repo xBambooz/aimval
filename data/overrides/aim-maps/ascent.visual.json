@@ -7,5 +7,41 @@
       "material": "Stone_Old_Floor_M0_MI",
       "lightmapInstance": 3090
     }
+  ],
+  "vfx": [
+    {
+      "kind": "card",
+      "system": "ascent.godray.a.site.arch",
+      "position": [-64.5, 10.2, -59.5],
+      "size": [4.4, 11, 1],
+      "color": [2.1, 1.65, 1.15, 0.23],
+      "depthFade": 1.4,
+      "displacement": 0.08,
+      "frequency": 0.3,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [0.004, 0.012]
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "system": "ascent.godray.a.site.roofline",
+      "position": [-67.5, 12.1, -64],
+      "size": [3.6, 10.5, 1],
+      "color": [2.1, 1.65, 1.15, 0.15],
+      "depthFade": 1.4,
+      "displacement": 0.06,
+      "frequency": 0.25,
+      "layers": [
+        {
+          "texture": "jam.godray-beam.png",
+          "scale": [1, 1],
+          "speed": [-0.003, 0.009]
+        }
+      ]
+    }
   ]
 }
