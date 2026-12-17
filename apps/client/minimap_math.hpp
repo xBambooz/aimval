@@ -24,10 +24,9 @@ inline float minimap_rotation(float yaw, bool rotates, int quarter_turns)
     return rotates ? yaw : quarter_turns * std::numbers::pi_v<float> * .5f;
 }
 
-// Not centered (VALORANT Keep Player Centered off), openVaim OkAdunfX.js:950: the whole map
-// fills 80% of the 190 px canvas and every point sits at its own map coordinate. u and v are the
-// point's map texture coordinates; the result is relative to the circle centre.
-inline constexpr float minimap_fixed_fraction = .8f;
+// The fixed view fits the map texture inside the circle at the default zoom.
+inline constexpr float minimap_fixed_fraction = .88f;
+inline constexpr float minimap_centered_pixels_per_meter = .9f;
 
 inline MinimapPoint project_minimap_fixed(double u, double v, float hud_scale = 1.f,
                                           int quarter_turns = 0, bool clamp_marker = true,
@@ -56,9 +55,7 @@ inline MinimapPoint project_minimap(float x, float z, float player_x, float play
                                    float hud_scale = 1.f, int quarter_turns = 0,
                                    bool clamp_marker = true)
 {
-    // ue = LO * zoom * D / (scaleU * B), X = ue * B, LO = 1.5.
-    // Offsets and image width cancel in the centred projection.
-    const double pixels_per_uv = 1.5 * zoom * hud_scale / scale_u;
+    const double pixels_per_uv = minimap_centered_pixels_per_meter * zoom * hud_scale / scale_u;
     const float u = static_cast<float>((x - player_x) * scale_u * pixels_per_uv);
     const float v = static_cast<float>((z - player_z) * scale_v * pixels_per_uv);
     const float angle = minimap_rotation(yaw, rotates, quarter_turns);
