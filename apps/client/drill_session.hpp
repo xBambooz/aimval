@@ -1,5 +1,7 @@
 #pragma once
 
+#include "av/sim/doors.hpp"
+
 #include "client.hpp"
 #include "damage_indicator.hpp"
 #include "drill_audio.hpp"
@@ -380,6 +382,7 @@ public:
         return route_session_ ? &*route_session_ : nullptr;
     }
     [[nodiscard]] const av::sim::CollisionWorld& collision() const noexcept { return collision_; }
+    [[nodiscard]] const av::sim::MapDoors& map_doors() const noexcept { return map_doors_; }
     [[nodiscard]] std::shared_ptr<const std::vector<HeadWallLine>> head_wall_lines();
     [[nodiscard]] bool used_unranked_aids() const { return used_unranked_aids_; }
     [[nodiscard]] const av::sim::WeaponDefinition& weapon() const { return round_.weapon(); }
@@ -471,6 +474,8 @@ private:
     // Kill Contract: the covers drop mid round, so their bullet blocks go away.
     bool covers_dropped_{};
     av::sim::CollisionWorld collision_;
+    av::sim::MapDoors map_doors_;
+    bool door_use_ = false;
     mutable std::mutex sight_mutex_;
     av::sim::ProjectileWorld projectiles_, ground_;
     AngleAidSettings active_angle_aids(const PlayerSettings&) const;

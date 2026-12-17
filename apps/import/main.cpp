@@ -175,6 +175,15 @@ void import_audio(const fs::path& root, const fs::path& packs, const auto& check
 {
     const av::audio::Bank bank(root);
     auto references = bank.references();
+    const auto doors_path = root / "data/map-doors.json";
+    if (fs::is_regular_file(doors_path)) {
+        const auto doors = av::read_json(doors_path);
+        for (const auto& map : doors.at("maps")) {
+            for (const auto& sound : map.at("sounds")) {
+                references.push_back(sound.get<std::string>());
+            }
+        }
+    }
     references.push_back("aim-audio/arcane/manifest.json");
     references.push_back("aim-audio/primordium-vandal/timelines.json");
     for (const auto& manifest : av::audio::Bank::melee_manifests()) {

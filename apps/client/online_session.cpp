@@ -155,7 +155,8 @@ std::shared_ptr<av::net::MovementMap> load_online_terrain(const std::filesystem:
 {
     const auto path = map_collision_path(root, map);
     return std::make_shared<av::net::MovementMap>(av::net::MovementMap{
-        av::sim::CollisionWorld::load_map(path), {}, av::sim::ProjectileWorld::load_map(path)});
+        av::sim::CollisionWorld::load_map(path), {}, av::sim::ProjectileWorld::load_map(path),
+        av::sim::MapDoors::load(root / "data/map-doors.json", map, path)});
 }
 
 nlohmann::json duel_lobby_request(const std::filesystem::path& root, const nlohmann::json& command,
@@ -281,6 +282,7 @@ OnlineSession::OnlineSession(RoomConnection connection, const std::filesystem::p
           return predict(state, input);
       })
 {
+    reset_map_doors();
     loadout_.reset(connection_.weapon == "any" || connection_.weapon.starts_with("random-")
                        ? "vandal" : connection_.weapon);
     remote_primary_weapon_ = std::string(loadout_.start_weapon());
@@ -642,7 +644,9 @@ av::net::PlayerState OnlineSession::predict(av::net::PlayerState state,
             blockers[blocker_count++] = player_blocker(rules_, other);
             break;
         }
-        state = predict_movement(state, input, rules_, connection_.terrain->collision,
+        sync_map_doors();
+        state = predict_movement(state, input, rules_,
+                                 door_collision_ ? *door_collision_ : connection_.terrain->collision,
             definition.id, av::sim::weapon_movement_ratio(loadout_.gun(), definition),
             std::span<const av::sim::MovementBlocker>(blockers.data(), blocker_count));
     }
@@ -927,10 +931,12 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             staged_map_->name != connection_.map && staged_map_->terrain) {
             connection_.map = std::move(staged_map_->name);
             connection_.terrain = std::move(staged_map_->terrain);
+            reset_map_doors();
         }
         staged_map_.reset();
         client_.map_ready(0);
     }
+    sync_map_doors();
     const auto round = duel ? duel->round : 0;
     if ((round_ != round || (client_.in_arena() && combat_generation_ != snapshot.generation))
         && client_.id() && (!duel || round || client_.in_arena())) {
@@ -1214,6 +1220,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     if (audio) {
         audio->set_announcer_volume(player.announcer_volume);
     }
+    if (audio) audio->map_doors(map_doors_);
     combat_feedback(audio);
     shot_effects_.expire(seconds());
     const auto active_remote = remote_view();
@@ -1239,6 +1246,23 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         enemy_death_minimap_visible_ = enemy_visible_on_minimap_;
     }
     return fired;
+}
+
+void OnlineSession::reset_map_doors()
+{
+    door_collision_.reset();
+    map_doors_ = connection_.terrain ? connection_.terrain->doors : av::sim::MapDoors{};
+    if (!map_doors_.empty()) {
+        door_collision_.emplace(connection_.terrain->collision);
+        map_doors_.write_collision(*door_collision_);
+    }
+}
+
+void OnlineSession::sync_map_doors()
+{
+    if (door_collision_ && map_doors_.apply_state(client_.latest().mapDoors)) {
+        map_doors_.write_collision(*door_collision_);
+    }
 }
 
 void OnlineSession::combat_feedback(DrillAudio* audio)

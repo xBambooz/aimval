@@ -127,6 +127,7 @@ aimval_module(sim engine/sim av_core)
 target_include_directories(av_sim PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_sources(av_sim PRIVATE
     engine/sim/src/collision.cpp
+    engine/sim/src/doors.cpp
     engine/sim/src/map_collision.cpp
     engine/sim/src/step_surface_map.cpp
     engine/sim/src/route_planner.cpp

@@ -132,13 +132,19 @@ bool CollisionWorld::Tree::traverse(const Visit& overlaps, auto&& visit) const
 
 CollisionWorld::CollisionWorld(std::span<const Triangle> blocks)
     : blocks_(std::vector<Triangle>(blocks.begin(), blocks.end())),
-      terrain_(std::vector<Triangle>{})
+      terrain_(std::vector<Triangle>{}),
+      dynamic_(std::vector<Triangle>{})
 {
+}
+
+void CollisionWorld::set_dynamic_triangles(std::vector<Triangle> triangles)
+{
+    dynamic_ = Tree(std::move(triangles));
 }
 
 std::size_t CollisionWorld::triangle_count() const
 {
-    return blocks_.triangles.size() + terrain_.triangles.size();
+    return blocks_.triangles.size() + terrain_.triangles.size() + dynamic_.triangles.size();
 }
 
 // Port: app/studio/map-data.js:54-70, 90-104, 396-439, 518-548, 574-576 @91eb5be.
@@ -291,7 +297,8 @@ bool CollisionWorld::query_capsule(Vec3 center, double radius, double halfSegmen
         };
         return count == contacts->size();
     };
-    return blocks_.traverse(overlaps, visit) || terrain_.traverse(overlaps, visit);
+    return blocks_.traverse(overlaps, visit) || terrain_.traverse(overlaps, visit) ||
+        dynamic_.traverse(overlaps, visit);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3660-3790) @f74986c
@@ -315,6 +322,7 @@ double CollisionWorld::floor_hit(Vec3 origin, double reach, double minNormal) co
     };
     blocks_.traverse(overlaps, visit);
     terrain_.traverse(overlaps, visit);
+    dynamic_.traverse(overlaps, visit);
     return reach;
 }
 
@@ -380,6 +388,7 @@ std::optional<double> CollisionWorld::ray_hit(Vec3 origin, Vec3 direction, doubl
     };
     blocks_.traverse(overlaps, visit);
     terrain_.traverse(overlaps, visit);
+    dynamic_.traverse(overlaps, visit);
     return hit ? std::optional(bestT) : std::nullopt;
 }
 
@@ -411,7 +420,8 @@ bool CollisionWorld::ray_blocked(Vec3 origin, Vec3 direction, double maxDistance
         const double t = collision_math::ray_triangle(origin, direction, tri, 1e-12);
         return t > 1e-7 && t < maxDistance;
     };
-    return blocks_.traverse(overlaps, visit) || terrain_.traverse(overlaps, visit);
+    return blocks_.traverse(overlaps, visit) || terrain_.traverse(overlaps, visit) ||
+        dynamic_.traverse(overlaps, visit);
 }
 
 bool CollisionWorld::overlaps_capsule(Vec3 center, double radius, double halfSegment) const
