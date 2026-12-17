@@ -149,6 +149,36 @@ TEST_CASE("Quick Host requires approved local duel scenes and issues distinct se
     CHECK(conn.token.nonce != guest_token.nonce);
 }
 
+TEST_CASE("Bot duels on this PC start in process with no lobby, ticket or socket")
+{
+    TempRoot root("this-pc-bot");
+    const auto source = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels";
+    std::filesystem::copy_file(source / "bot-ranks.json", root.path / "data/duels/bot-ranks.json",
+                               std::filesystem::copy_options::overwrite_existing);
+    aimval::RoomRequest request{{}, "ascent", "duels", "gold", "vandal"};
+    request.local = true;
+    auto empty_map = std::make_shared<av::net::MovementMap>();
+
+    // No approved scenes means a clear failure that names the explicit alternative.
+    try {
+        (void)aimval::connect_room(root.path, request, L"http://127.0.0.1:1/unreachable");
+        FAIL("expected missing scenes to fail");
+    } catch (const std::exception& failure) {
+        CHECK(std::string(failure.what()).find("Official (NAE)") != std::string::npos);
+    }
+
+    std::filesystem::copy_file(source / "ascent.draft.json", root.path / "data/duels/ascent.json",
+                               std::filesystem::copy_options::overwrite_existing);
+    auto conn = aimval::connect_local_duel(root.path, request, empty_map, 7);
+    CHECK(conn.local != nullptr);
+    CHECK(conn.bot);
+    CHECK(conn.this_pc);
+    CHECK(conn.bot_rank == "gold");
+    CHECK(conn.code.empty());
+    CHECK(conn.ticket.empty());
+    CHECK(conn.quick_peer == nullptr);
+}
+
 TEST_CASE("Quick Host invite validation rejects malformed invites")
 {
     CHECK(aimval::valid_quick_invite("AbCdEfGhIjKlMnOpQrStUvWx"));

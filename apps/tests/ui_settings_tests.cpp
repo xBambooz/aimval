@@ -151,6 +151,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.duel_map = "random";
     settings.duel_weapon = "random-Mid";
     settings.duel_bot_rank = 6;
+    settings.duel_friend_server = 1;
+    settings.duel_bot_server = 1;
     settings.duel_color = 5;
     settings.duel_name = "Ace Player";
     settings.movement_ruleset = "upstream";
@@ -186,6 +188,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.duel_map == "random");
     CHECK(loaded.duel_weapon == "random-Mid");
     CHECK(loaded.duel_bot_rank == 6);
+    CHECK(loaded.duel_friend_server == 1);
+    CHECK(loaded.duel_bot_server == 1);
     CHECK(loaded.duel_color == 5);
     CHECK(loaded.duel_name == "Ace Player");
     CHECK(loaded.movement_ruleset == "upstream");

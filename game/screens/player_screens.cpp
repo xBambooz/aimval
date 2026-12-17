@@ -1081,13 +1081,14 @@ void PlayerScreens::initialize_duel_panel()
         bots.Add(std::string(duel_bot_label(rank)), std::string(rank));
     }
     bots.SetValue(std::string(duel_bot_ids.at(menus_.settings_.duel_bot_rank)));
-    for (const auto* id : {"panel-quick-field", "panel-quick-host", "panel-quick-warn", "panel-quick-join-warn"}) {
-        document_->GetElementById(id)->SetClass("hidden", !menus_.quick_host_enabled());
-    }
-    auto& quick_relay = select("panel-quick-relay");
-    quick_relay.Add("Direct (P2P)", "direct");
-    quick_relay.Add("Relay only", "relay");
-    quick_relay.SetValue(menus_.duel_quick_relay_only_ ? "relay" : "direct");
+    auto& bot_server = select("panel-bot-server");
+    bot_server.Add("This PC", "0");
+    bot_server.Add("Official (NAE)", "1");
+    bot_server.SetValue(std::to_string(menus_.settings_.duel_bot_server));
+    auto& friend_server = select("panel-friend-server");
+    friend_server.Add("Official (NAE)", "0");
+    friend_server.Add("Host on this PC", "1");
+    friend_server.SetValue(std::to_string(menus_.settings_.duel_friend_server));
     static_cast<Rml::ElementFormControl*>(document_->GetElementById("panel-code"))
         ->SetValue(menus_.duel_panel_code_);
     duel_panel_markup_ = {};
@@ -1112,12 +1113,15 @@ void PlayerScreens::change_duel_panel_control(Rml::Element& target)
         return;
     }
     if (value.empty()) return;
-    if (target.GetId() == "panel-quick-relay") {
-        menus_.duel_quick_relay_only_ = (value == "relay");
+    auto& settings = menus_.settings_;
+    if (target.GetId() == "panel-bot-server" || target.GetId() == "panel-friend-server") {
+        if (value != "0" && value != "1") return;
+        (target.GetId() == "panel-bot-server" ? settings.duel_bot_server
+                                              : settings.duel_friend_server) = value == "1";
+        menus_.save();
         update_duel_panel_ = true;
         return;
     }
-    auto& settings = menus_.settings_;
     if (target.GetId() == "panel-map") settings.duel_map = value;
     if (target.GetId() == "panel-weapon") settings.duel_weapon = value;
     if (target.GetId() == "panel-bot-rank") {
@@ -1230,9 +1234,17 @@ void PlayerScreens::update_duel_panel()
     update(3, "panel-account", std::move(who));
     if (auto* account_row = document_->GetElementById("panel-account"))
         account_row->SetClass("hidden", !signed_in);
+    const bool quick = menus_.quick_host_enabled();
+    const bool this_pc = quick && menus_.settings_.duel_friend_server == 1;
+    const bool guest_ok = quick && menus_.quick_host_guest_ok();
+    for (const auto* id : {"panel-quick-field", "panel-quick-warn", "panel-quick-join-warn"})
+        document_->GetElementById(id)->SetClass("hidden", !quick);
+    document_->GetElementById("panel-quick-host")->SetClass("hidden", !this_pc);
+    document_->GetElementById("panel-host")->SetClass("hidden", this_pc);
     for (const char* id : {"panel-host", "panel-join", "panel-quick-host"}) {
         if (auto* button = document_->GetElementById(id)) {
-            if (signed_in) button->RemoveAttribute("disabled");
+            const bool usable = signed_in || (guest_ok && std::string_view(id) != "panel-host");
+            if (usable) button->RemoveAttribute("disabled");
             else button->SetAttribute("disabled", "disabled");
         }
     }
@@ -1246,16 +1258,6 @@ void PlayerScreens::update_duel_panel()
                   "<button action='account-sign-in' class='es-primary'>Sign in</button>";
             if (prompt->GetInnerRML() != prompt_rml) prompt->SetInnerRML(prompt_rml);
         }
-    }
-    if (auto* warn_el = document_->GetElementById("panel-quick-warn")) {
-        warn_el->SetInnerRML(menus_.duel_quick_relay_only_
-            ? "Relay only requires sign in."
-            : "Direct connections reveal your IP address.");
-    }
-    if (auto* join_warn_el = document_->GetElementById("panel-quick-join-warn")) {
-        join_warn_el->SetInnerRML(menus_.duel_quick_relay_only_
-            ? "Quick Host join uses relay only."
-            : "Quick Host join reveals your IP address.");
     }
     if (auto* quick_el = document_->GetElementById("panel-quick-status")) {
         const bool active = menus_.quick_host_active();
@@ -2089,7 +2091,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
                 ->SetValue(element->GetAttribute<Rml::String>("code", {}));
         menus_.duel_lobby_action("join", element->GetAttribute<Rml::String>("code", {}));
     } else if (action == "panel-join") {
-        if (!menus_.account_signed_in()) {
+        if (!menus_.account_signed_in() && !menus_.guest_can_join(menus_.duel_panel_code_)) {
             menus_.account_action("account-sign-in");
             return;
         }
@@ -2103,10 +2105,6 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         }
         action_ = menus_.launch_panel_duel(action == "panel-solo");
     } else if (action == "panel-quick-host") {
-        if (!menus_.account_signed_in()) {
-            menus_.account_action("account-sign-in");
-            return;
-        }
         menus_.start_quick_host();
     } else if (action == "panel-quick-copy") {
         menus_.copy_quick_invite();

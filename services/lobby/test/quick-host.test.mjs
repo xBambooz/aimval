@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { cloudflareTurn } from '../cloudflare-turn.mjs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { cloudflareTurn, loadTurnCredentials } from '../cloudflare-turn.mjs';
 import { createLobby } from '../lobby.mjs';
 
 const hostFp = 'sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF';
@@ -455,4 +458,95 @@ test('Cloudflare provider sends the key only to Cloudflare and keeps UDP relays'
         await assert.rejects(cloudflareTurn({ keyId, token, fetchImpl: reply(bad) }).generate(60, 'x'),
             error => !error.message.includes(token));
     }
+});
+
+test('capabilities report relay availability and follow the kill switch', async t => {
+    const on = await quickFixture(t, { quickHost: { turn: fakeTurn() } });
+    assert.deepEqual((await on.call('/quick', { op: 'caps' }))[1],
+        { version: 1, available: true, relay: true, guest: true, signInRequired: false, modes: ['relay', 'direct'] });
+    const off = await quickFixture(t, { quickHost: { turn: fakeTurn(), turnKill: true } });
+    const caps = (await off.call('/quick', { op: 'caps' }))[1];
+    assert.equal(caps.relay, false);
+    assert.equal(caps.signInRequired, true);
+    assert.equal((await off.call('/quick', { op: 'guest' }))[0], 503);
+    const none = await quickFixture(t, { quickHost: { turn: null, turnUrls: [] } });
+    assert.equal((await none.call('/quick', { op: 'caps' }))[1].relay, false);
+});
+
+test('guest sessions are bounded to one room, a few credentials and a short life', async t => {
+    const turn = fakeTurn();
+    const { call, advance } = await quickFixture(t, { quickHost: { turn, guestTtlMs: 60_000 } });
+    const [status, session] = await call('/quick', { op: 'guest' });
+    assert.equal(status, 200);
+    assert.match(session.guestToken, /^[0-9a-f]{48}$/);
+    const guestToken = session.guestToken;
+    assert.equal((await call('/quick', { op: 'ice', guestToken: 'bad' }))[0], 401);
+    assert.equal((await call('/quick', { op: 'ice' }))[0], 401);
+    const [iceStatus, ice] = await call('/quick', { op: 'ice', guestToken });
+    assert.equal(iceStatus, 200);
+    assert.equal(ice.iceServers[0].username, 'user0');
+
+    const hosted = (await call('/quick', hostBody({ guestToken })))[1];
+    assert.match(hosted.invite, /^[A-Za-z0-9_-]{24}$/);
+    const [busy] = await call('/quick', hostBody({ guestToken }));
+    assert.equal(busy, 429);
+
+    // Credential cap: two more succeed (three total), then the guest is refused.
+    assert.equal((await call('/quick', { op: 'ice', guestToken }))[0], 200);
+    assert.equal((await call('/quick', { op: 'ice', guestToken }))[0], 200);
+    assert.equal((await call('/quick', { op: 'ice', guestToken }))[0], 429);
+
+    await call('/quick', { op: 'close', invite: hosted.invite, ticket: hosted.hostTicket });
+    assert.equal((await call('/quick', { op: 'ice', guestToken }))[0], 401, 'closing a room ends the guest');
+    assert.equal(turn.calls.revoked.length, 3);
+
+    const second = (await call('/quick', { op: 'guest' }))[1].guestToken;
+    advance(61_000);
+    assert.equal((await call('/quick', { op: 'ice', guestToken: second }))[0], 401);
+});
+
+test('guest issuance is limited per address and per day', async t => {
+    const perAddress = await quickFixture(t, { quickHost: { turn: fakeTurn(), turnLimits: { guestAddressHour: 2 } } });
+    const codes = [];
+    for (let i = 0; i < 3; ++i) codes.push((await perAddress.call('/quick', { op: 'guest' }))[0]);
+    assert.deepEqual(codes, [200, 200, 429]);
+    const perDay = await quickFixture(t, { quickHost: { turn: fakeTurn(), turnLimits: { guestsPerDay: 1 } } });
+    assert.equal((await perDay.call('/quick', { op: 'guest' }))[0], 200);
+    assert.equal((await perDay.call('/quick', { op: 'guest' }))[0], 503);
+});
+
+test('systemd credentials load from CREDENTIALS_DIRECTORY and fail closed when unusable', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'aimval-cred-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const keyId = 'b'.repeat(32);
+    const secret = 'dummy-secret-' + 'x'.repeat(40);
+    assert.equal(loadTurnCredentials(undefined), null, 'no directory means unconfigured');
+    assert.equal(loadTurnCredentials(dir), null, 'empty directory means unconfigured');
+    writeFileSync(join(dir, 'cf-turn-key-id'), keyId + '\n');
+    assert.deepEqual(loadTurnCredentials(dir), { broken: true }, 'half configured is broken');
+    writeFileSync(join(dir, 'cf-turn-key-token'), secret + '\n');
+    assert.deepEqual(loadTurnCredentials(dir), { keyId, token: secret });
+    writeFileSync(join(dir, 'cf-turn-key-token'), 'short');
+    assert.deepEqual(loadTurnCredentials(dir), { broken: true });
+    writeFileSync(join(dir, 'cf-turn-key-token'), secret);
+    writeFileSync(join(dir, 'cf-turn-key-id'), 'not-a-key-id');
+    assert.deepEqual(loadTurnCredentials(dir), { broken: true });
+
+    // A broken value disables relay with a redacted log, and nothing weaker takes over.
+    const logged = [];
+    const original = console.error;
+    console.error = (...args) => logged.push(args.join(' '));
+    let provider;
+    try { provider = cloudflareTurn({ credentials: loadTurnCredentials(dir) }); } finally { console.error = original; }
+    assert(!logged.join('\n').includes(secret) && !logged.join('\n').includes('not-a-key-id'));
+    await assert.rejects(provider.generate(60, 'x'), error => !error.message.includes(secret));
+    const { call } = await quickFixture(t, { quickHost: { turn: provider, accounts: signedIn('p1') } });
+    assert.equal((await call('/quick', { op: 'caps' }))[1].relay, false);
+    assert.equal((await call('/quick', { op: 'guest' }))[0], 503);
+    assert.equal((await call('/quick', { op: 'ice', relayOnly: true }))[0], 503);
+});
+
+test('the deploy unit does not put TURN credentials in the environment', () => {
+    const unit = readFileSync(new URL('../deploy/aimval-lobby.service', import.meta.url), 'utf8');
+    assert.doesNotMatch(unit, /CF_TURN|TURN_KEY|TURN_SECRET/);
 });

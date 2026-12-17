@@ -144,6 +144,9 @@ struct PlayerSettings {
     std::string duel_map{"ascent"};
     std::string duel_weapon{"vandal"};
     int duel_bot_rank{};
+    // Server choices are kept apart: friends default to Official (0), bots to This PC (0).
+    int duel_friend_server{};
+    int duel_bot_server{};
     int duel_color{};
     std::string duel_name{"Player"};
     // "valorant" applies data/rulesets/valorant.json over upstream movement.

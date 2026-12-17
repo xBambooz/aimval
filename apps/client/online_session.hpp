@@ -36,6 +36,7 @@ struct RoomConnection {
     std::wstring lobby;
     std::shared_ptr<QuickPeer> quick_peer;
     std::string bot_rank;
+    bool this_pc{};
 };
 
 class QuickPeer {
@@ -77,10 +78,10 @@ public:
 
     void start_host(const std::filesystem::path& root, RoomRequest request,
                     std::string name, int color, std::wstring_view lobby_override,
-                    bool relay_only = false);
+                    bool relay_only = false, bool as_guest = false);
     void start_join(const std::filesystem::path& root, std::string invite,
                     std::string name, int color, std::wstring_view lobby_override,
-                    bool relay_only = false);
+                    bool relay_only = false, bool as_guest = false);
     void poll();
     void cancel();
 
@@ -103,6 +104,9 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Rollout availability from the lobby: available, relay, guest, signInRequired. Null when unreachable.
+[[nodiscard]] nlohmann::json quick_host_capabilities(const std::filesystem::path& root,
+                                                     std::wstring_view lobby_override);
 [[nodiscard]] bool valid_quick_invite(std::string_view value);
 [[nodiscard]] std::string parse_quick_invite(std::string_view value);
 [[nodiscard]] RoomConnection connect_quick_local_duel(
@@ -228,7 +232,7 @@ public:
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
     [[nodiscard]] int reserve() const { return loadout_.weapon().reserveAmmo; }
-    [[nodiscard]] bool preview() const { return bool(connection_.local) && !connection_.quick_peer; }
+    [[nodiscard]] bool preview() const { return bool(connection_.local) && !connection_.quick_peer && !connection_.this_pc; }
     [[nodiscard]] bool minimap_enemy_visible() const { return enemy_visible_on_minimap_; }
     [[nodiscard]] std::optional<av::sim::DuelSessionSummary> take_summary()
     {
