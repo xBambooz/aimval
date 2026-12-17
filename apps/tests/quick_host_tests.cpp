@@ -559,3 +559,52 @@ TEST_CASE("Quick Host relay-only rejects anonymous signaling, missing TURN, and 
     }
     relay_child.close();
 }
+
+// Real Cloudflare relay. Runs only when AIMVAL_TEST_TURN_CREDS_DIR points at a folder holding
+// cf-turn-key-id and cf-turn-key-token (the same layout systemd LoadCredential provides).
+TEST_CASE("Quick Host connects two guests through the real Cloudflare TURN relay")
+{
+    char creds[MAX_PATH]{};
+    if (GetEnvironmentVariableA("AIMVAL_TEST_TURN_CREDS_DIR", creds, sizeof(creds)) == 0) {
+        MESSAGE("AIMVAL_TEST_TURN_CREDS_DIR not set, skipping real relay test");
+        return;
+    }
+    TempRoot root("quick-host-real-relay");
+    const auto draft = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/duels/ascent.draft.json";
+    std::filesystem::copy_file(draft, root.path / "data/duels/ascent.json",
+                               std::filesystem::copy_options::overwrite_existing);
+
+    // The lobby child inherits this, exactly like a systemd unit with LoadCredential.
+    SetEnvironmentVariableA("CREDENTIALS_DIRECTORY", creds);
+    LobbyFixtureProcess lobby(root.path);
+    SetEnvironmentVariableA("CREDENTIALS_DIRECTORY", nullptr);
+    const std::wstring lobby_w(lobby.url.begin(), lobby.url.end());
+
+    aimval::QuickHostSession host;
+    aimval::QuickHostSession guest;
+    host.start_host(root.path, {{}, "ascent", "duels", {}, "vandal"}, "HostPeer", 1, lobby_w, true, true);
+    const auto invite_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (host.invite().empty() && host.state() != aimval::QuickHostSession::State::failed &&
+           std::chrono::steady_clock::now() < invite_deadline) {
+        host.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    INFO("host error: ", host.error());
+    REQUIRE_FALSE(host.invite().empty());
+    CHECK(host.relay_only());
+
+    guest.start_join(root.path, host.invite_link(), "GuestPeer", 3, lobby_w, true, true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while ((!host.ready_to_connect() || !guest.ready_to_connect()) &&
+           std::chrono::steady_clock::now() < deadline) {
+        host.poll();
+        guest.poll();
+        INFO("host=", host.status_text(), " ", host.error(), " guest=", guest.status_text(), " ", guest.error());
+        REQUIRE(host.state() != aimval::QuickHostSession::State::failed);
+        REQUIRE(guest.state() != aimval::QuickHostSession::State::failed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    // Relay-only filters every host and srflx candidate, so a connected pair used the relay.
+    REQUIRE(host.ready_to_connect());
+    REQUIRE(guest.ready_to_connect());
+}
