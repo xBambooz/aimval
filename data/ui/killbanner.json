@@ -7,7 +7,7 @@
   "layerOrder": ["frame", "ring", "pips", "emblem", "headshot"],
   "layout": {
     "frameFraction": 1.0,
-    "ringFraction": 0.703,
+    "ringFraction": 0.664,
     "emblemWidthFraction": 0.297,
     "emblemHeightFraction": 0.391,
     "pipFraction": 0.25,
@@ -37,6 +37,16 @@
     "badgeBounceInterval": 0.05,
     "flickerInterval": 0.05,
     "flickerSeconds": 0.35
+  },
+  "fx": {
+    "shadowSize": 512,
+    "flipbooks": {
+      "hero_flame": {"frames": 8, "fps": 35, "lead": 2, "run": 2, "size": [199, 224], "offsetY": -30},
+      "tier1": {"frames": 20, "fps": 40, "lead": 2, "run": 2, "size": [256, 256]},
+      "tier2": {"frames": 21, "fps": 40, "lead": 1, "run": 2, "size": [256, 256]},
+      "tier3": {"frames": 21, "fps": 40, "lead": 0, "run": 2, "size": [256, 256]},
+      "large_sparks": {"frames": 20, "fps": 40, "lead": 5, "run": 2, "size": [300, 300]}
+    }
   },
   "families": {
     "default": {
