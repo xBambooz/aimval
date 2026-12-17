@@ -130,21 +130,27 @@ std::array<float, N> finite_tuple(const json& value, const char* key)
     return values;
 }
 
-std::vector<glm::vec4> multiplier_curve(const json& spec, const char* key)
+template<typename Point, std::size_t N>
+std::vector<Point> normalized_curve(const json& spec, const char* key)
 {
     if (!spec.contains(key)) return {};
     const auto& points = spec.at(key);
     if (!points.is_array()) {
         throw std::runtime_error(std::string("VFX ") + key + " expects an array of keys");
     }
-    std::vector<glm::vec4> result;
+    std::vector<Point> result;
     result.reserve(points.size());
     for (const auto& point : points) {
-        const auto [age, x, y, z] = finite_tuple<4>(point, key);
+        const auto values = finite_tuple<N>(point, key);
+        const float age = values[0];
         if (age < 0.f || age > 1.f || (!result.empty() && age <= result.back().x)) {
             throw std::runtime_error(std::string("VFX ") + key + " expects increasing ages in [0, 1]");
         }
-        result.emplace_back(age, x, y, z);
+        if constexpr (N == 2) {
+            result.emplace_back(age, values[1]);
+        } else {
+            result.emplace_back(age, values[1], values[2], values[3]);
+        }
     }
     return result;
 }
@@ -509,8 +515,12 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
             const auto [roll, pitch, yaw] = finite_tuple<3>(spec.at("meshRotationRate"), "meshRotationRate");
             effect.mesh_rotation_rate = {roll, pitch, yaw};
         }
-        effect.size_curve = multiplier_curve(spec, "sizeCurve");
-        effect.color_curve = multiplier_curve(spec, "colorCurve");
+        effect.size_curve = normalized_curve<glm::vec4, 4>(spec, "sizeCurve");
+        effect.color_curve = normalized_curve<glm::vec4, 4>(spec, "colorCurve");
+        effect.camera_offset_curve = normalized_curve<glm::vec2, 2>(spec, "cameraOffsetCurve");
+        effect.sprite_rotation_curve = normalized_curve<glm::vec2, 2>(spec, "spriteRotationCurve");
+        effect.mesh_rotation_curve = normalized_curve<glm::vec4, 4>(spec, "meshRotationCurve");
+        effect.displacement_curve = normalized_curve<glm::vec4, 4>(spec, "displacementCurve");
         if (spec.contains("matrix")) {
             const auto rows = spec.at("matrix").get<std::array<std::array<float, 4>, 4>>();
             glm::mat4 matrix{1};
@@ -633,16 +643,19 @@ glm::quat unreal_rotator(float roll, float pitch, float yaw)
             cr * cp * sy - sr * sp * cy};          // z
 }
 
-glm::mat4 local_matrix(const Effect& effect, float particle_seconds)
+glm::mat4 local_matrix(const Effect& effect, float particle_seconds, glm::vec3 mesh_turns)
 {
     const glm::mat3 mirror{1, 0, 0, 0, -1, 0, 0, 0, 1};
     glm::vec3 delta{0};
-    if (effect.kind == Kind::mesh && particle_seconds > 0.f && effect.mesh_rotation_rate != glm::vec3{0}) {
-        const auto degrees = [particle_seconds](float rate) {
-            return static_cast<float>(std::fmod(static_cast<double>(rate) * particle_seconds, 1.0) * 360.0);
+    if (effect.kind == Kind::mesh &&
+        (mesh_turns != glm::vec3{0} || (particle_seconds > 0.f && effect.mesh_rotation_rate != glm::vec3{0}))) {
+        const auto degrees = [particle_seconds](float turns, float rate) {
+            const double seconds = (std::max)(particle_seconds, 0.f);
+            return static_cast<float>(std::fmod(turns + static_cast<double>(rate) * seconds, 1.0) * 360.0);
         };
-        delta = {degrees(effect.mesh_rotation_rate.x), degrees(effect.mesh_rotation_rate.y),
-                 degrees(effect.mesh_rotation_rate.z)};
+        delta = {degrees(mesh_turns.x, effect.mesh_rotation_rate.x),
+                 degrees(mesh_turns.y, effect.mesh_rotation_rate.y),
+                 degrees(mesh_turns.z, effect.mesh_rotation_rate.z)};
     }
     const auto mirrored_rotation = [&](glm::vec3 angles) {
         return glm::mat4{mirror * glm::mat3_cast(unreal_rotator(angles.x, angles.y, angles.z)) * mirror};

@@ -242,6 +242,42 @@ TEST_CASE("vfx descriptor accepts independent particle fields and rejects invali
     CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
 }
 
+TEST_CASE("vfx transform curves require finite, ordered normalized keys")
+{
+    auto document = sample();
+    auto& rune = document["effects"]["rune"];
+    for (const auto* key : {"cameraOffsetCurve", "spriteRotationCurve", "meshRotationCurve", "displacementCurve"}) {
+        const bool scalar = std::string_view(key) == "cameraOffsetCurve" || std::string_view(key) == "spriteRotationCurve";
+        const nlohmann::json point = scalar ? nlohmann::json{.5, -2} : nlohmann::json{.5, -2, 3, 4};
+        CAPTURE(key);
+        rune[key] = {point};
+        CHECK_NOTHROW((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key] = {point, point};
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key] = {point};
+        rune[key][0][0] = -0.1;
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key][0][0] = .5;
+        rune[key][0][1] = std::numeric_limits<double>::infinity();
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune[key] = {{.5}};
+        CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+        rune.erase(key);
+    }
+}
+
+TEST_CASE("vfx explicit mesh matrix keeps its translation when adding particle turns")
+{
+    av::vfx::Effect mesh;
+    mesh.kind = av::vfx::Kind::mesh;
+    const auto start = glm::translate(glm::mat4{1}, {2, 3, 4});
+    mesh.matrix = glm::scale(start, {2, 3, 4});
+    mesh.mesh_rotation_rate.z = .5f;
+    const auto rotated = av::vfx::local_matrix(mesh, .25f, {0, 0, .125f});
+    CHECK(glm::all(glm::epsilonEqual(glm::vec3{rotated[0]}, glm::vec3{0, -3, 0}, tolerance)));
+    CHECK(rotated[3] == start[3]);
+}
+
 TEST_CASE("vfx rotator matches Unreal for single axis rotations")
 {
     // A 90 degree yaw takes forward (+X) to +Y in Unreal's left handed frame.
@@ -958,6 +994,51 @@ TEST_CASE("vfx sprite rotation and RGB curves start at delayed birth")
     CHECK(midpoint.r > .2f);
     CHECK(midpoint.g == doctest::Approx(midpoint.r).epsilon(.02));
     CHECK(midpoint.b < .02f);
+
+    auto curved = document;
+    auto& effect = curved["effects"]["splash"];
+    effect["spriteRotationRate"] = .5;
+    effect["spriteRotationCurve"] = {{0, 0}, {1, .25}};
+    const auto curved_descriptor = av::vfx::parse_descriptor(curved, "standard");
+    CHECK(gpu.center(curved_descriptor, meshes, {}, 1.f, {24, 32}).r > .2f);
+    CHECK(gpu.center(curved_descriptor, meshes, {}, 1.25f, {24, 32}).r < .02f);
+    CHECK(gpu.center(curved_descriptor, meshes, {}, 1.25f, {32, 49}).r > .2f);
+}
+
+TEST_CASE("vfx displacement and camera offset curves follow delayed particle age")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["particle"] },
+      "effects": { "particle": { "type": "sprite", "bone": "Root", "on": ["reload"],
+        "delay": 1, "lifetime": 2, "cameraOffsetCurve": [[0, -5], [1, 15]],
+        "displacementCurve": [[0, 0, 0, 0], [1, 0, 20, 40]] } } })");
+    auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    REQUIRE_FALSE(descriptor.effects[0].program.active());
+    descriptor.effects[0].program.camera_offset = 30;
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    av::vfx::System system(gpu.device.Get(), std::move(descriptor), meshes, {},
+        [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; });
+    const std::vector<std::string> bones{"Root"};
+    const auto root = glm::translate(glm::mat4{1}, {0, 0, -1});
+    const std::vector<glm::mat4> transforms{glm::scale(root, glm::vec3{.01f})};
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    frame.reload_seconds = .99f;
+    CHECK_FALSE(system.placements(frame).at(0).active);
+    frame.reload_seconds = 1.f;
+    const auto birth = system.placements(frame).at(0);
+    CHECK(birth.active);
+    CHECK(birth.center.z == doctest::Approx(-1.05f));
+    frame.reload_seconds = 1.5f;
+    CHECK(system.placements(frame).at(0).center.z == doctest::Approx(-.9f));
+    frame.reload_seconds = 2.f;
+    const glm::vec3 displaced{0, -.1f, -.8f};
+    const auto expected = displaced - glm::normalize(displaced) * .05f;
+    CHECK(glm::all(glm::epsilonEqual(system.placements(frame).at(0).center, expected, tolerance)));
 }
 
 TEST_CASE("vfx beam size curve follows width and length extent order")
@@ -1066,6 +1147,13 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
         CHECK(gpu.center(descriptor, meshes, bytes, 1.f, {40, 32}).r > .1f);
         CHECK(gpu.center(descriptor, meshes, bytes, 1.25f, {40, 32}).r < .02f);
         CHECK(gpu.center(descriptor, meshes, bytes, 1.25f, {32, 40}).r > .1f);
+
+        spec["meshRotationRate"] = {0, 0, .5};
+        spec["meshRotationCurve"] = {{0, 0, 0, 0}, {1, 0, 0, .5}};
+        const auto curved = av::vfx::parse_descriptor(input, "standard");
+        CHECK(gpu.center(curved, meshes, bytes, 1.f, {40, 32}).r > .1f);
+        CHECK(gpu.center(curved, meshes, bytes, 1.25f, {40, 32}).r < .02f);
+        CHECK(gpu.center(curved, meshes, bytes, 1.25f, {32, 40}).r > .1f);
     }
 }
 

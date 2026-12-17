@@ -230,7 +230,7 @@ glm::vec3 axis_vector(std::string_view axis)
          : axis == "z" ? glm::vec3{0, 0, 1} : glm::vec3{0};
 }
 
-float curve_at(const std::vector<glm::vec2>& points, float t)
+float curve_at(const std::vector<glm::vec2>& points, float t, float min_span = 1e-6f)
 {
     if (points.empty()) {
         return 0.f;
@@ -241,7 +241,7 @@ float curve_at(const std::vector<glm::vec2>& points, float t)
     for (std::size_t i = 1; i < points.size(); ++i) {
         if (t <= points[i].x) {
             const float span = points[i].x - points[i - 1].x;
-            const float mix = span > 1e-6f ? (t - points[i - 1].x) / span : 0.f;
+            const float mix = span > min_span ? (t - points[i - 1].x) / span : 0.f;
             return glm::mix(points[i - 1].y, points[i].y, mix);
         }
     }
@@ -368,12 +368,15 @@ bool is_muzzle_effect(const Effect& effect)
 }
 
 glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4& mount,
-                       const glm::mat4& bone_world, const glm::mat4& socket, float motion_seconds,
+                       const glm::mat4& bone_world, const glm::mat4& socket, const Playback& state,
                        glm::vec3 size_multiplier)
 {
     const bool muzzle = is_muzzle_effect(effect);
     const float scale = muzzle ? frame.muzzle_ads_scale : 1.f;
-    glm::mat4 local = local_matrix(effect, motion_seconds);
+    const float motion_seconds = state.seconds;
+    const float age = particle_age(effect, state);
+    const auto mesh_turns = curve3_at(effect.mesh_rotation_curve, age, glm::vec3{0}, 0.f);
+    glm::mat4 local = local_matrix(effect, motion_seconds, mesh_turns);
     if (scale != 1.f && !effect.matrix) {
         local[3] *= glm::vec4{scale, scale, scale, 1.f};
     }
@@ -382,8 +385,8 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
     }
     if (effect.program.active() && effect.kind == Kind::mesh) {
         // Cascade SizeOverLife and an FXC scale track scale the mesh about its own origin.
-        const float age = std::clamp(motion_seconds / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f);
-        local = local * glm::scale(glm::mat4{1}, program_size(effect, age, motion_seconds));
+        const float program_age = std::clamp(motion_seconds / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f);
+        local = local * glm::scale(glm::mat4{1}, program_size(effect, program_age, motion_seconds));
         const float spin = glm::length(effect.program.spin);
         if (spin > 1e-6f) {
             // MeshRotationRate turns the particle about its own origin, before its start rotation.
@@ -398,7 +401,8 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
         const glm::vec3 drift = effect.motion.offset(motion_seconds) * scale;
         local[3] += glm::vec4{drift.x, -drift.y, drift.z, 0};
     }
-    glm::mat4 world = mount * bone_world * socket * local;
+    const glm::mat4 anchor = mount * bone_world * socket;
+    glm::mat4 world = anchor * local;
     if (effect.motion.world_acceleration != glm::vec3{0}) {
         // World axes with a level camera: Unreal X forward, Y right, Z up to view x right, y up,
         // z back, in meters.
@@ -415,12 +419,18 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
             world[3] = glm::vec4(glm::mix(glm::vec3(world[3]), target, blend), 1.f);
         }
     }
-    if (effect.program.camera_offset != 0.f) {
+    if (!effect.displacement_curve.empty()) {
+        const auto drift = curve3_at(effect.displacement_curve, age, glm::vec3{0}, 0.f);
+        world[3] += anchor * glm::vec4{drift.x, -drift.y, drift.z, 0.f};
+    }
+    const float camera_offset = effect.camera_offset_curve.empty() ? effect.program.camera_offset
+        : curve_at(effect.camera_offset_curve, age, 0.f);
+    if (camera_offset != 0.f) {
         // Cascade CameraOffset: slide toward the camera at the view origin, in cm.
         const glm::vec3 at{world[3]};
         const float distance = glm::length(at);
         if (distance > 1e-5f) {
-            world[3] -= glm::vec4(at / distance * (effect.program.camera_offset * .01f), 0.f);
+            world[3] -= glm::vec4(at / distance * (camera_offset * .01f), 0.f);
         }
     }
     return world;
@@ -749,7 +759,7 @@ std::vector<Placement> System::placements(const Frame& frame) const
         placement.bone = bone >= 0 ? bones[static_cast<std::size_t>(bone)] : effect.bone;
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
         const auto size_multiplier = curve3_at(effect.size_curve, particle_age(effect, state), glm::vec3{1}, 0.f);
-        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds, size_multiplier);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier);
         placement.center = glm::vec3{world[3]};
         placement.axis_locked = !effect.axis.empty();
         placement.extent = effect.extent * glm::vec2{size_multiplier} *
@@ -820,7 +830,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         const float normalized_age = particle_age(effect, state);
         const auto size_multiplier = curve3_at(effect.size_curve, normalized_age, glm::vec3{1}, 0.f);
         if (effect.kind == Kind::mesh && size_multiplier == glm::vec3{0}) continue;
-        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state.seconds, size_multiplier);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier);
         const Mesh& mesh = effect.kind == Kind::mesh ? s.meshes.at(effect.mesh)
                          : effect.kind == Kind::sprite ? s.sprite : s.beam;
 
@@ -857,7 +867,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         cb.ramp_range = {effect.color.ramp_range.x, effect.color.ramp_range.y, 0.f, 0.f};
         // The camera sits at the view origin looking down -Z.
         const auto camera_world = effect.kind == Kind::mesh && glm::any(glm::equal(size_multiplier, glm::vec3{0}))
-            ? effect_world(effect, frame, mount, bw, resolved.socket, state.seconds, glm::vec3{1}) : world;
+            ? effect_world(effect, frame, mount, bw, resolved.socket, state, glm::vec3{1}) : world;
         const auto to_bone = glm::inverse(glm::mat3(camera_world));
         cb.camera = {glm::normalize(to_bone * glm::vec3{0, 0, -1}), effect.color.glow_intensity};
         // A rising or non-monotonic opacity curve cannot serve as the particle clock.
@@ -934,9 +944,11 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         if (effect.kind == Kind::sprite) {
             const float start = effect.sprite_rotation.value_or(program.active() ? program.sprite_rotation : 0.f);
             const auto pivot = effect.sprite_pivot.value_or(program.active() ? program.sprite_pivot : glm::vec2{0});
-            const float turns = effect.sprite_rotation || effect.sprite_rotation_rate != 0.f
+            const float curve_turns = curve_at(effect.sprite_rotation_curve, normalized_age, 0.f);
+            const float turns = effect.sprite_rotation || effect.sprite_rotation_rate != 0.f ||
+                !effect.sprite_rotation_curve.empty()
                 ? static_cast<float>(std::fmod(static_cast<double>(start) +
-                    static_cast<double>(effect.sprite_rotation_rate) * state.seconds, 1.0))
+                    static_cast<double>(effect.sprite_rotation_rate) * state.seconds + curve_turns, 1.0))
                 : start;
             cb.sprite_geo = {turns * glm::two_pi<float>(), pivot, static_cast<float>(program.lock)};
             if (effect.sprite_pivot) cb.extent.z = 0.f;
