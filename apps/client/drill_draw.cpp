@@ -1383,8 +1383,7 @@ void DrillDraw::update_blood_emitters(double seconds, const av::MapCamera& camer
                   : impact.zone == HitZone::legs ? &blood_leg_
                                                  : &blood_body_;
         const double spawn_tick = seconds_to_impact_tick(impact.seconds);
-        // The spark set is world-anchored, like openVaim's valHeadshot spawn.
-        const auto key = impact.spark ? 0 : blood_anchor_key(impact.actor, impact.zone);
+        const auto key = blood_anchor_key(impact.actor, impact.zone);
         if (key) {
             const auto pose = std::ranges::find(blood_anchors_, impact.actor, &BloodAnchorPose::actor);
             if (pose != blood_anchors_.end()) {
