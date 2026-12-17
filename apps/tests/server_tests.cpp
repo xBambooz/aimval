@@ -103,7 +103,7 @@ TEST_CASE("server status JSON exposes the version, tick and room counts")
     const auto status = av::server::status_json({"AimVal \"test\"", 42}, "0.1.0", "abc123",
                                                896, 7s);
     CHECK(status.size() == 12);
-    CHECK(status.at("previousGameUdpVersion") == av::net::previousGameUdpVersion);
+    CHECK(status.at("previousGameUdpVersion").get<std::string>() == av::net::previousGameUdpVersion);
     CHECK(status.at("name") == "AimVal \"test\"");
     CHECK(status.at("version") == "0.1.0");
     CHECK(status.at("commit") == "abc123");
