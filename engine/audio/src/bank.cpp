@@ -58,6 +58,7 @@ constexpr std::array base_fire{
 constexpr auto vandal_fallback = "aim-audio/default-weapons/vandal.ogg";
 constexpr auto guardian_reload = "media/prime-guardian/reload.wav";
 constexpr auto headhunter_equip = "media/headhunter/equip.wav";
+constexpr auto classic_equip = "media/default-classic/equip.wav";
 // Upstream app/fan-audio.js:4-5,41-49 @ f74986c.
 constexpr std::array headhunter_fire{
     "media/headhunter/fire-1.wav", "media/headhunter/fire-2.wav",
@@ -604,6 +605,7 @@ std::vector<std::string> Bank::references() const
     std::set<std::string> refs(base_fire.begin(), base_fire.end());
     for (const auto& path : ability_references()) refs.insert(path);
     refs.insert({vandal_fallback, guardian_reload, headhunter_equip, landing, grid_hit});
+    if (resolve(classic_equip)) refs.insert(classic_equip);
     for (const auto& clip : extra_clips_) {
         if (!clip.path.empty()) refs.insert(clip.path);
     }
@@ -1132,8 +1134,8 @@ bool Bank::play(Mixer& mixer, Cue cue, std::string_view weapon, std::string_view
         }
         if (const auto folder = rifle_folder(weapon, skin); !position && !folder.empty())
             return emit({"media/" + folder + "/equip.wav", .8f});
-        return (weapon == "headhunter" && emit({headhunter_equip})) ||
-            ((position || (weapon != "sheriff" && weapon != "guardian" && weapon != "ghost")) && stock_actions && stock_actions_enabled_ && emit(fallback));
+        if (weapon == "classic" && !position) return emit({classic_equip, .8f});
+        return weapon == "headhunter" && emit({headhunter_equip});
     }
     if (cue == Cue::reload) {
         if (local && !local->reload.empty()) {
