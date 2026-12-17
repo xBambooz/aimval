@@ -267,6 +267,7 @@ struct Effect {
     bool on_fire{};
     bool on_heavy_fire{};
     bool primary_only{};
+    std::optional<unsigned> light_index;
     bool on_ads{};
     bool hip_only{};
     bool ads_only{};

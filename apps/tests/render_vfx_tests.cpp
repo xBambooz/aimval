@@ -303,6 +303,82 @@ TEST_CASE("vfx effect bones resolve the Muzzle to MuzzlePoint fallback")
     CHECK(av::vfx::find_effect_bone(both, "Root") == 1);
 }
 
+TEST_CASE("vfx descriptor validates lightIndex on fire effects")
+{
+    auto document = sample();
+    auto& effect = document["effects"]["arc"];
+    effect["on"] = {"fire"};
+    for (unsigned index = 0; index < 4; ++index) {
+        effect["lightIndex"] = index;
+        const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+        CHECK(descriptor.effects.at(1).light_index == index);
+    }
+    for (const auto& index : nlohmann::json::array({-1, 4, 1.5, true, "1", 4294967296ull})) {
+        effect["lightIndex"] = index;
+        CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    }
+    effect["lightIndex"] = 0;
+    effect["on"] = {"heavyFire"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    effect["on"] = {"fire", "heavyFire"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    effect["on"] = {"fire", "idle"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    effect["lightIndex"] = nullptr;
+    const auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK_FALSE(descriptor.effects.at(1).light_index.has_value());
+}
+
+TEST_CASE("vfx fire playback selects light combos and preserves heavy routing")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr)));
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["first", "fourth", "fire", "primary", "heavy", "both"] },
+      "effects": {
+        "first": { "type": "sprite", "bone": "Root", "on": ["fire"], "lightIndex": 0,
+                   "delay": 0.1, "lifetime": 0.2, "color": [1, 1, 1] },
+        "fourth": { "type": "sprite", "bone": "Root", "on": ["fire"], "lightIndex": 3,
+                    "primaryOnly": true, "lifetime": 0.2, "color": [1, 1, 1] },
+        "fire": { "type": "sprite", "bone": "Root", "on": ["fire"], "lifetime": 0.2, "color": [1, 1, 1] },
+        "primary": { "type": "sprite", "bone": "Root", "on": ["fire"], "primaryOnly": true,
+                     "lifetime": 0.2, "color": [1, 1, 1] },
+        "heavy": { "type": "sprite", "bone": "Root", "on": ["heavyFire"], "lifetime": 0.2, "color": [1, 1, 1] },
+        "both": { "type": "sprite", "bone": "Root", "on": ["fire", "heavyFire"],
+                  "lifetime": 0.2, "color": [1, 1, 1] }
+      } })");
+    av::vfx::System system(device.Get(), av::vfx::parse_descriptor(document, "standard"),
+        nlohmann::json::object(), {}, [](const std::string&, bool) { return nullptr; });
+    const std::array<std::string, 1> bones{"Root"};
+    const std::array<glm::mat4, 1> transforms{glm::mat4{1}};
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    const auto active = [&] {
+        std::vector<std::string> names;
+        for (const auto& placement : system.placements(frame)) {
+            if (placement.active) names.push_back(placement.effect);
+        }
+        return names;
+    };
+
+    CHECK(active().empty());
+    frame.fire_seconds = .05f;
+    CHECK(active() == std::vector<std::string>{"fire", "primary", "both"});
+    frame.fire_seconds = .15f;
+    CHECK(active() == std::vector<std::string>{"first", "fire", "primary", "both"});
+    frame.melee_combo = 1;
+    CHECK(active() == std::vector<std::string>{"fire", "primary", "both"});
+    frame.melee_combo = 3;
+    CHECK(active() == std::vector<std::string>{"fourth", "fire", "primary", "both"});
+    frame.fire_heavy = true;
+    for (unsigned combo : {0u, 3u}) {
+        frame.melee_combo = combo;
+        CHECK(active() == std::vector<std::string>{"fire", "heavy", "both"});
+    }
+    frame.fire_seconds = .31f;
+    CHECK(active().empty());
+}
+
 TEST_CASE("vfx Jade sword has independent light and heavy swipe timelines")
 {
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);

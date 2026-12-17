@@ -492,6 +492,17 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         Effect effect;
         effect.name = name;
         effect.kind = kind(spec.at("type").get<std::string>());
+        if (const auto index = spec.find("lightIndex"); index != spec.end() && !index->is_null()) {
+            if (!index->is_number_integer() || *index < 0 || *index > 3) {
+                throw std::runtime_error("VFX lightIndex must be an integer from 0 to 3");
+            }
+            const auto events = spec.find("on");
+            if (effect.kind == Kind::material || events == spec.end() || !events->is_array() ||
+                events->size() != 1 || events->front() != "fire") {
+                throw std::runtime_error("VFX lightIndex requires on: [\"fire\"]");
+            }
+            effect.light_index = index->get<unsigned>();
+        }
         if (effect.kind == Kind::material) {
             effect.material = {spec.at("group").get<std::string>(), read(spec, "base", 0.f),
                 read(spec, "idleGain", 0.f), read(spec, "inspectGain", 0.f),

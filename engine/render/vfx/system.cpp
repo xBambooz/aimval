@@ -356,6 +356,9 @@ Playback playback(const Effect& effect, const Frame& frame)
     if (effect.on_fire || effect.on_heavy_fire) {
         if ((effect.primary_only && frame.fire_heavy) ||
             (!effect.on_fire && !frame.fire_heavy)) return {false};
+        if (effect.light_index && (frame.fire_heavy || *effect.light_index != frame.melee_combo)) {
+            return {false};
+        }
         elapsed = frame.fire_seconds;
     } else if (effect.on_equip) {
         elapsed = frame.equip_seconds;
