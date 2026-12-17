@@ -18,7 +18,7 @@
 // it can be tested without a GPU; system.cpp draws it.
 namespace av::vfx {
 
-enum class Kind { mesh, sprite, beam, material };
+enum class Kind { mesh, sprite, beam, material, ribbon };
 
 struct MaterialEffect {
     std::string group;
@@ -120,6 +120,7 @@ struct Motion {
     // part under the same drag.
     [[nodiscard]] glm::vec3 offset(float seconds) const;
     [[nodiscard]] glm::vec3 world_offset(float seconds) const;
+    [[nodiscard]] float velocity_time(float seconds) const;
 };
 
 struct DistortSpec {
@@ -192,6 +193,20 @@ struct ProgramSpec {
     [[nodiscard]] bool active() const { return id != Program::none; }
 };
 
+inline constexpr int max_trail_points = 1024;
+
+struct TrailSpec {
+    int max_points{};
+    float lifetime{};
+    float min_distance{};
+    float tile_distance{};
+    float rate{}; // births per second, zero uses distance sampling
+    glm::vec3 velocity{0};     // UE world axes, cm/s
+    glm::vec3 acceleration{0}; // UE world axes, cm/s^2
+    std::vector<glm::vec2> width_curve; // normalized age, width multiplier
+    std::vector<glm::vec2> alpha_curve; // normalized age, alpha multiplier
+};
+
 struct Effect {
     std::string name;
     Kind kind{Kind::mesh};
@@ -203,6 +218,17 @@ struct Effect {
     glm::vec3 rotation{0};
     glm::vec3 size{1};
     std::optional<glm::mat4> matrix; // Row major, in mirrored skeleton centimeters.
+    std::optional<float> sprite_rotation; // Turns.
+    float sprite_rotation_rate{}; // Turns per second after birth.
+    std::optional<glm::vec2> sprite_pivot; // Cascade PivotOffset.
+    glm::vec3 mesh_rotation_rate{0}; // Unreal roll, pitch, yaw in turns per second.
+    std::vector<glm::vec2> camera_offset_curve; // Normalized age, then cm toward the camera.
+    std::vector<glm::vec2> sprite_rotation_curve; // Normalized age, then additive turns.
+    std::vector<glm::vec4> mesh_rotation_curve; // Normalized age, then additive roll, pitch, yaw turns.
+    std::vector<glm::vec4> displacement_curve; // Normalized age, then additive Unreal bone-local cm.
+    std::vector<glm::vec4> world_displacement_curve; // Same axes and units as world_offset().
+    std::vector<glm::vec4> size_curve; // Normalized age, then axis multipliers.
+    std::vector<glm::vec4> color_curve; // Normalized age, then RGB multipliers.
     float alpha{1};
     bool additive{};
     bool fade_with_life{true};
@@ -225,6 +251,7 @@ struct Effect {
     // (Elderflame's DragonFire_MeshFlipBook materials).
     bool vertex_rgb{};
     Motion motion;
+    glm::vec3 inherit_velocity_scale{0}; // Component-wise scale in Unreal local axes.
     // "back" or "front" culls like VALORANT's single sided effect materials. Empty draws both
     // faces, which is what most VFX use.
     std::string cull;
@@ -243,6 +270,7 @@ struct Effect {
     bool on_fire{};
     bool on_heavy_fire{};
     bool primary_only{};
+    std::optional<unsigned> light_index;
     bool on_ads{};
     bool hip_only{};
     bool ads_only{};
@@ -264,6 +292,10 @@ struct Effect {
     float pivot{0};
     std::string axis;       // "x", "y" or "z" in the bone frame, empty for a camera facing sprite
     float jitter{0};        // beam wobble in cm
+    std::string beam_target;
+    float beam_speed{};     // cm/s, zero reaches the target immediately
+    float tile_distance{};  // beam texture repeat distance in cm
+    TrailSpec trail;
     glm::vec2 flipbook{0};  // columns, rows of the first layer; the frame follows the effect life
     ProgramSpec program;
 };
@@ -323,7 +355,8 @@ struct EffectBone {
 // Placement in the bone frame of the mirrored gun skeleton (positions have Y negated). A particle
 // with Unreal location L, rotation R and size S sits at T(S*L) * (S R S) * diag(size) where S
 // mirrors Y. Mesh vertices are already mirrored by the importer.
-[[nodiscard]] glm::mat4 local_matrix(const Effect& effect);
+[[nodiscard]] glm::mat4 local_matrix(const Effect& effect, float particle_seconds = 0,
+                                    glm::vec3 mesh_turns = glm::vec3{0});
 
 // One vertex of a packed effect mesh (<id>.vfx.bin). Positions and normals are UE centimeters in
 // the mirrored skeleton frame, uv is top-down like Unreal's, and color is the mesh's baked vertex

@@ -3803,8 +3803,9 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         const vfx::Frame effect_frame{cb.projection, gun_mount, gun.names, gun_bones,
                                       input.seconds, input.fire_seconds, input.equip_seconds,
                                       input.reload_seconds, pose.inspect_seconds, ads,
-                                      mount, arms_rig_ref.names, arms_bones, input.fire_heavy,
-                                      muzzle_override, muzzle_ads_scale};
+                                      mount, arms_rig_ref.names, arms_bones,
+                                      input.fire_heavy || input.melee_heavy,
+                                      muzzle_override, muzzle_ads_scale, input.melee_combo};
         // Dev aid: AIMVAL_VFX_DIAG=<path> prints the animated Muzzle frame next to every effect's
         // resolved center and long axis at the captured fire time, so a muzzle offset can be measured
         // instead of guessed.

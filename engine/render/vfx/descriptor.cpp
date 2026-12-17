@@ -110,6 +110,51 @@ std::vector<glm::vec4> curve4(const json& spec, const char* key)
     return result;
 }
 
+float finite_number(const json& value, const char* key)
+{
+    if (value.is_number()) {
+        const float number = value.get<float>();
+        if (std::isfinite(number)) return number;
+    }
+    throw std::runtime_error(std::string("VFX ") + key + " expects finite numbers");
+}
+
+template<std::size_t N>
+std::array<float, N> finite_tuple(const json& value, const char* key)
+{
+    if (!value.is_array() || value.size() != N) {
+        throw std::runtime_error(std::string("VFX ") + key + " has an invalid tuple size");
+    }
+    std::array<float, N> values{};
+    for (std::size_t i = 0; i < N; ++i) values[i] = finite_number(value[i], key);
+    return values;
+}
+
+template<typename Point, std::size_t N>
+std::vector<Point> normalized_curve(const json& spec, const char* key)
+{
+    if (!spec.contains(key)) return {};
+    const auto& points = spec.at(key);
+    if (!points.is_array()) {
+        throw std::runtime_error(std::string("VFX ") + key + " expects an array of keys");
+    }
+    std::vector<Point> result;
+    result.reserve(points.size());
+    for (const auto& point : points) {
+        const auto values = finite_tuple<N>(point, key);
+        const float age = values[0];
+        if (age < 0.f || age > 1.f || (!result.empty() && age <= result.back().x)) {
+            throw std::runtime_error(std::string("VFX ") + key + " expects increasing ages in [0, 1]");
+        }
+        if constexpr (N == 2) {
+            result.emplace_back(age, values[1]);
+        } else {
+            result.emplace_back(age, values[1], values[2], values[3]);
+        }
+    }
+    return result;
+}
+
 ProgramSpec program_spec(const json& spec)
 {
     static constexpr std::pair<std::string_view, Program> names[] = {
@@ -279,6 +324,9 @@ Kind kind(const std::string& name)
     if (name == "material") {
         return Kind::material;
     }
+    if (name == "ribbon") {
+        return Kind::ribbon;
+    }
     throw std::runtime_error("Unknown VFX effect type: " + name);
 }
 
@@ -406,6 +454,11 @@ glm::vec3 Motion::world_offset(float seconds) const
     return world_acceleration * drag_terms(drag, seconds).y;
 }
 
+float Motion::velocity_time(float seconds) const
+{
+    return drag_terms(drag, seconds).x;
+}
+
 Descriptor parse_descriptor(const json& document, std::string_view chroma)
 {
     Descriptor result;
@@ -444,6 +497,17 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         Effect effect;
         effect.name = name;
         effect.kind = kind(spec.at("type").get<std::string>());
+        if (const auto index = spec.find("lightIndex"); index != spec.end() && !index->is_null()) {
+            if (!index->is_number_integer() || *index < 0 || *index > 4) {
+                throw std::runtime_error("VFX lightIndex must be an integer from 0 to 4");
+            }
+            const auto events = spec.find("on");
+            if (effect.kind == Kind::material || events == spec.end() || !events->is_array() ||
+                events->size() != 1 || events->front() != "fire") {
+                throw std::runtime_error("VFX lightIndex requires on: [\"fire\"]");
+            }
+            effect.light_index = index->get<unsigned>();
+        }
         if (effect.kind == Kind::material) {
             effect.material = {spec.at("group").get<std::string>(), read(spec, "base", 0.f),
                 read(spec, "idleGain", 0.f), read(spec, "inspectGain", 0.f),
@@ -456,6 +520,27 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.location = vec3(spec, "location", {0, 0, 0});
         effect.rotation = vec3(spec, "rotation", {0, 0, 0});
         effect.size = vec3(spec, "size", {1, 1, 1});
+        if (spec.contains("spriteRotation")) {
+            effect.sprite_rotation = finite_number(spec.at("spriteRotation"), "spriteRotation");
+        }
+        if (spec.contains("spriteRotationRate")) {
+            effect.sprite_rotation_rate = finite_number(spec.at("spriteRotationRate"), "spriteRotationRate");
+        }
+        if (spec.contains("spritePivot")) {
+            const auto [x, y] = finite_tuple<2>(spec.at("spritePivot"), "spritePivot");
+            effect.sprite_pivot = glm::vec2{x, y};
+        }
+        if (spec.contains("meshRotationRate")) {
+            const auto [roll, pitch, yaw] = finite_tuple<3>(spec.at("meshRotationRate"), "meshRotationRate");
+            effect.mesh_rotation_rate = {roll, pitch, yaw};
+        }
+        effect.size_curve = normalized_curve<glm::vec4, 4>(spec, "sizeCurve");
+        effect.color_curve = normalized_curve<glm::vec4, 4>(spec, "colorCurve");
+        effect.camera_offset_curve = normalized_curve<glm::vec2, 2>(spec, "cameraOffsetCurve");
+        effect.sprite_rotation_curve = normalized_curve<glm::vec2, 2>(spec, "spriteRotationCurve");
+        effect.mesh_rotation_curve = normalized_curve<glm::vec4, 4>(spec, "meshRotationCurve");
+        effect.displacement_curve = normalized_curve<glm::vec4, 4>(spec, "displacementCurve");
+        effect.world_displacement_curve = normalized_curve<glm::vec4, 4>(spec, "worldDisplacementCurve");
         if (spec.contains("matrix")) {
             const auto rows = spec.at("matrix").get<std::array<std::array<float, 4>, 4>>();
             glm::mat4 matrix{1};
@@ -492,6 +577,10 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.vertex_color = read(spec, "vertexColor", false);
         effect.vertex_rgb = read(spec, "vertexRgb", false);
         effect.motion = motion(spec);
+        if (spec.contains("inheritVelocityScale")) {
+            const auto [x, y, z] = finite_tuple<3>(spec.at("inheritVelocityScale"), "inheritVelocityScale");
+            effect.inherit_velocity_scale = {x, y, z};
+        }
         if (!effect.cull.empty() && effect.cull != "back" && effect.cull != "front") {
             throw std::runtime_error("VFX cull must be back or front");
         }
@@ -553,6 +642,63 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
             effect.fade_out = vec2(fade, "out", {0, 0});
         }
         effect.extent = vec2(spec, "extent", {1, 1});
+        if (spec.contains("beamTarget")) {
+            effect.beam_target = spec.at("beamTarget").get<std::string>();
+            if (effect.kind != Kind::beam || effect.bone.empty() || effect.beam_target.empty()) {
+                throw std::runtime_error("VFX beamTarget requires a beam with two named attachments");
+            }
+        }
+        if (spec.contains("tileDistance")) {
+            effect.tile_distance = finite_number(spec.at("tileDistance"), "tileDistance");
+            if (effect.beam_target.empty() || effect.tile_distance < .001f) {
+                throw std::runtime_error("VFX beam tileDistance requires beamTarget and at least .001 cm");
+            }
+        }
+        if (spec.contains("beamSpeed")) {
+            effect.beam_speed = finite_number(spec.at("beamSpeed"), "beamSpeed");
+            if (effect.beam_target.empty() || effect.beam_speed < 0.f) {
+                throw std::runtime_error("VFX beamSpeed requires beamTarget and a nonnegative speed");
+            }
+        }
+        if (effect.kind == Kind::ribbon) {
+            const auto& trail = spec.at("trail");
+            const auto& max_points = trail.at("maxPoints");
+            if (!max_points.is_number_integer() || max_points < 2 || max_points > max_trail_points) {
+                throw std::runtime_error("VFX trail maxPoints must be an integer from 2 to 1024");
+            }
+            auto& sampling = effect.trail;
+            sampling.max_points = max_points.get<int>();
+            sampling.lifetime = finite_number(trail.at("lifetime"), "trail lifetime");
+            sampling.rate = trail.contains("rate") ? finite_number(trail.at("rate"), "trail rate") : 0.f;
+            if (sampling.rate == 0.f || trail.contains("minDistance")) {
+                sampling.min_distance = finite_number(trail.at("minDistance"), "trail minDistance");
+            }
+            sampling.tile_distance = finite_number(trail.at("tileDistance"), "trail tileDistance");
+            if (trail.contains("velocity")) {
+                const auto [x, y, z] = finite_tuple<3>(trail.at("velocity"), "trail velocity");
+                sampling.velocity = {x, y, z};
+            }
+            if (trail.contains("acceleration")) {
+                const auto [x, y, z] = finite_tuple<3>(trail.at("acceleration"), "trail acceleration");
+                sampling.acceleration = {x, y, z};
+            }
+            sampling.width_curve = normalized_curve<glm::vec2, 2>(trail, "widthCurve");
+            sampling.alpha_curve = normalized_curve<glm::vec2, 2>(trail, "alphaCurve");
+            const auto negative = [](glm::vec2 point) { return point.y < 0.f; };
+            if (effect.bone.empty() || sampling.lifetime <= 0.f || sampling.min_distance < 0.f ||
+                sampling.rate < 0.f || std::ranges::any_of(sampling.width_curve, negative) ||
+                std::ranges::any_of(sampling.alpha_curve, negative) ||
+                (sampling.tile_distance != 0.f && sampling.tile_distance < .001f) ||
+                effect.ribbon != glm::vec2{0} || effect.mote_loop != 0.f) {
+                throw std::runtime_error("VFX trail requires a named attachment and valid sampling parameters");
+            }
+        } else if (spec.contains("trail")) {
+            throw std::runtime_error("VFX trail requires a ribbon effect");
+        }
+        if ((effect.kind == Kind::ribbon || !effect.beam_target.empty()) &&
+            (!spec.contains("extent") || !std::isfinite(effect.extent.x) || effect.extent.x <= 0.f)) {
+            throw std::runtime_error("VFX ribbon and socket beam require a positive extent width");
+        }
         effect.pivot = read(spec, "pivot", 0.f);
         effect.axis = read<std::string>(spec, "axis", "");
         effect.jitter = read(spec, "jitter", 0.f);
@@ -578,13 +724,27 @@ glm::quat unreal_rotator(float roll, float pitch, float yaw)
             cr * cp * sy - sr * sp * cy};          // z
 }
 
-glm::mat4 local_matrix(const Effect& effect)
+glm::mat4 local_matrix(const Effect& effect, float particle_seconds, glm::vec3 mesh_turns)
 {
-    if (effect.matrix) return *effect.matrix;
     const glm::mat3 mirror{1, 0, 0, 0, -1, 0, 0, 0, 1};
-    const auto rotation = glm::mat3_cast(unreal_rotator(effect.rotation.x, effect.rotation.y,
-                                                         effect.rotation.z));
-    glm::mat4 result{mirror * rotation * mirror};
+    glm::vec3 delta{0};
+    if (effect.kind == Kind::mesh &&
+        (mesh_turns != glm::vec3{0} || (particle_seconds > 0.f && effect.mesh_rotation_rate != glm::vec3{0}))) {
+        const auto degrees = [particle_seconds](float turns, float rate) {
+            const double seconds = (std::max)(particle_seconds, 0.f);
+            return static_cast<float>(std::fmod(turns + static_cast<double>(rate) * seconds, 1.0) * 360.0);
+        };
+        delta = {degrees(mesh_turns.x, effect.mesh_rotation_rate.x),
+                 degrees(mesh_turns.y, effect.mesh_rotation_rate.y),
+                 degrees(mesh_turns.z, effect.mesh_rotation_rate.z)};
+    }
+    const auto mirrored_rotation = [&](glm::vec3 angles) {
+        return glm::mat4{mirror * glm::mat3_cast(unreal_rotator(angles.x, angles.y, angles.z)) * mirror};
+    };
+    if (effect.matrix) {
+        return delta == glm::vec3{0} ? *effect.matrix : *effect.matrix * mirrored_rotation(delta);
+    }
+    glm::mat4 result = mirrored_rotation(effect.rotation + delta);
     result = result * glm::scale(glm::mat4{1}, effect.size);
     result[3] = glm::vec4{mirror * effect.location, 1};
     return result;
