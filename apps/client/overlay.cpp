@@ -137,22 +137,16 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
     auto* font = fps_font_ ? fps_font_ : ImGui::GetFont();
     auto* draw = ImGui::GetForegroundDrawList();
     if (damage_indicator && damage_indicator_ && damage_indicator->age < .75f) {
-        // DirectionalIndicator_UpdateOwnerLocation: TX_HUD_DmgIndicator2 at 190x48, Color
-        // #FF3A3A, 0.15 s Intro (1.57 to 286 px, scale 0.8 to 1, alpha 0.2 to 1 in 0.083 s)
-        // and a 0.25 s Outro fade ending at 0.75 s.
+        // DirectionalIndicator_UpdateOwnerLocation plays Loop and Outro, leaving the image at its default Y of -300.
         const float t = std::max(0.f, damage_indicator->age);
         const auto ease = [](float v) { v = std::clamp(v, 0.f, 1.f); return v * v * (3.f - 2.f * v); };
-        const float intro = ease(t / .15f);
-        const float appear = ease(t / .0833333f);
-        const float scale_anim = .8f + .2f * intro;
-        const float offset = (1.5708f + (286.f - 1.5708f) * intro) * scale;
-        float alpha = .2f + .8f * appear;
-        if (t > .5f) alpha *= 1.f - ease((t - .5f) / .25f);
+        const float offset = 300.f * scale;
+        const float alpha = 1.f - ease((t - .5f) / .25f);
         const float rotation = -damage_indicator->angle;
         const float cs = std::cos(rotation), sn = std::sin(rotation);
         const ImVec2 center{io.DisplaySize.x * .5f, io.DisplaySize.y * .5f};
-        const float hw = 95.f * scale * scale_anim;
-        const float hh = 24.f * scale * scale_anim;
+        const float hw = 95.f * scale;
+        const float hh = 24.f * scale;
         const auto corner = [&](float x, float y) {
             return ImVec2(center.x + x * cs - y * sn, center.y + x * sn + y * cs);
         };
