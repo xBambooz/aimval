@@ -17,6 +17,8 @@ struct DuelSide {
     std::vector<sim::Vec3> checkedSpawns;
     // Extra authored spawns for this side. A round spawns on the primary area or one of these.
     std::vector<DuelSide> alts;
+    // Where a peek that needs a turn changes heading. Zero for a straight peek.
+    sim::Vec3 peekTurn{};
 };
 inline constexpr std::size_t maxDuelSpawnAlts = 16;
 
