@@ -838,11 +838,12 @@ Inputs Sources::viewmodel(const std::string& id) const
         const auto rule = read_json(attach_rule_path);
         const auto replaces = rule.value("replaces", std::string{});
         const auto bone = rule.value("bone", std::string{});
-        const auto& arms = manifest.at("arms").at("skeleton").at("names");
-        const bool has_bone = std::any_of(arms.begin(), arms.end(),
-            [&](const json& name) { return name == bone; });
+        const auto arm_names = json::json_pointer("/arms/skeleton/names");
         if (!replaces.empty() && !bone.empty() && manifest.contains("attach") &&
-            manifest.at("attach").value("bone", std::string{}) == replaces && has_bone) {
+            manifest.at("attach").value("bone", std::string{}) == replaces &&
+            manifest.contains(arm_names) && manifest.at(arm_names).is_array() &&
+            std::ranges::any_of(manifest.at(arm_names),
+                [&](const json& name) { return name == bone; })) {
             // The exported FP_Core_Skeleton socket WeaponPoint sits on the animated
             // R_WeaponMaster bone. Upstream attaches to its parent MasterWeapon and misses
             // that bone's per animation offset.
