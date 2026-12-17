@@ -662,6 +662,45 @@ TEST_CASE("vfx weapon muzzle table blends hip and ADS points and mirrors left-ha
     CHECK(ads_left.z == doctest::Approx(ads.z));
 }
 
+TEST_CASE("vfx idle effects wait for idleStart during the equip")
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context))) {
+        return;
+    }
+    auto document = sample();
+    document["idleStart"] = 0.8;
+    auto descriptor = av::vfx::parse_descriptor(document, "standard");
+    CHECK(descriptor.idle_start == doctest::Approx(0.8f));
+    CHECK(av::vfx::parse_descriptor(sample(), "standard").idle_start == 0.f);
+    std::erase_if(descriptor.effects, [](const auto& e) { return e.name != "rune"; });
+    REQUIRE(descriptor.effects.size() == 1);
+    const nlohmann::json meshes{{"textures", {"rune.png"}}};
+    av::vfx::System system(device.Get(), std::move(descriptor), meshes, {},
+        [](const std::string&, bool) { return nullptr; });
+    const std::vector<std::string> bones{"Root"};
+    const std::vector<glm::mat4> bone_world{glm::mat4{1.f}};
+    av::vfx::Frame frame;
+    frame.projection = glm::mat4{1.f};
+    frame.mount = glm::mat4{1.f};
+    frame.bones = bones;
+    frame.bone_world = bone_world;
+    frame.seconds = 5.f;
+    const auto active_at = [&](float equip_seconds) {
+        frame.equip_seconds = equip_seconds;
+        const auto placements = system.placements(frame);
+        REQUIRE(placements.size() == 1);
+        return placements[0].active;
+    };
+    CHECK_FALSE(active_at(0.3f));
+    CHECK_FALSE(active_at(0.79f));
+    CHECK(active_at(0.81f));
+    CHECK(active_at(-1.f));
+}
+
 TEST_CASE("vfx placements apply muzzle override and ADS scale to Muzzle effects")
 {
     using Microsoft::WRL::ComPtr;

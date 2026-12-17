@@ -2,6 +2,7 @@
   "skin": "blackthorn-vandal",
   "muzzleFlash": "skin",
   "idleBones": [],
+  "idleStart": 0.8,
   "bloom": {
     "threshold": 1,
     "strength": 0.5,

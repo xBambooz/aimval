@@ -411,6 +411,7 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
     Descriptor result;
     result.skin = document.at("skin").get<std::string>();
     result.idle_bones = read(document, "idleBones", std::vector<std::string>{});
+    result.idle_start = read(document, "idleStart", 0.f);
     const auto flash = read<std::string>(document, "muzzleFlash", "stock");
     if (flash != "stock" && flash != "skin") {
         throw std::runtime_error("VFX muzzleFlash must be stock or skin");

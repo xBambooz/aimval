@@ -320,7 +320,7 @@ struct Playback {
     float seconds{}; // since the effect's delay, the particle motion clock
 };
 
-Playback playback(const Effect& effect, const Frame& frame)
+Playback playback(const Effect& effect, const Frame& frame, float idle_start)
 {
     if ((effect.hip_only && frame.ads >= 0.5f) ||
         (effect.ads_only && frame.ads < 0.5f)) {
@@ -331,8 +331,13 @@ Playback playback(const Effect& effect, const Frame& frame)
     if (effect.on_idle) {
         // A looping Cascade emitter respawns its particle every period; the baked particle keeps
         // its birth as the delay inside that period.
+        float clock = frame.seconds;
+        if (idle_start > 0 && frame.equip_seconds >= 0) {
+            clock = frame.equip_seconds - idle_start;
+            if (clock < 0) return {false};
+        }
         if (effect.program.loop <= 0) return {};
-        elapsed = std::fmod((std::max)(frame.seconds, 0.f), effect.program.loop);
+        elapsed = std::fmod((std::max)(clock, 0.f), effect.program.loop);
         return {timed_active(effect, elapsed), timed_life(effect, elapsed),
                 std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f),
                 (std::max)(elapsed - effect.delay, 0.f)};
@@ -721,7 +726,7 @@ std::vector<Placement> System::placements(const Frame& frame) const
         Placement placement;
         placement.effect = effect.name;
         placement.bone = effect.bone;
-        const auto state = playback(effect, frame);
+        const auto state = playback(effect, frame, s.descriptor.idle_start);
         placement.active = state.active;
         placement.life = state.life;
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
@@ -787,7 +792,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
 
     for (const auto& effect : s.descriptor.effects) {
         if (effect.kind == Kind::material) continue;
-        const auto state = playback(effect, frame);
+        const auto state = playback(effect, frame, s.descriptor.idle_start);
         if (!state.active) continue;
         const float life = state.life;
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
