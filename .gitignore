@@ -42,6 +42,7 @@ services/workshop/*.db
 # Local workflow, scripts, skills, docs and captures
 .agents/
 .mcp.json
+/aimval_mcp/
 AGENTS.md
 docs/
 tools/
