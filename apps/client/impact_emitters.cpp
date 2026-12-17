@@ -1,4 +1,4 @@
-// Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.0.
+// Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.1.
 #include "impact_emitters.hpp"
 
 #include <glm/geometric.hpp>
@@ -111,6 +111,24 @@ float vec_at(const std::vector<float>& v, std::size_t idx, float fallback)
     return idx < v.size() ? v[idx] : fallback;
 }
 
+double legacy_blood_delay(std::string_view directory, std::string_view emitter,
+                          std::string_view texture)
+{
+    // The bundled blood manifests omit Cascade's RequiredModule EmitterDelay in seconds.
+    if (directory == "aim-impact/val-headshot-blood") {
+        if (emitter == "ParticleSpriteEmitter_2" && texture == "ImpactDroplets_2x2.png") return .1;
+        if (emitter == "Spurt_Strand" && texture == "HeadShotDirectional_8x1.png") return .01;
+    }
+    if ((directory == "aim-impact/val-bodyshot-blood" || directory == "aim-impact/val-legshot-blood") &&
+        emitter == "ParticleSpriteEmitter_10" && texture == "ImpactDroplets_2x2.png") {
+        return .05;
+    }
+    if (directory == "aim-impact/val-legshot-blood" && emitter == "Radial_Burst") {
+        if (texture == "BlastRadialB_4x4.png" || texture == "ImpactRadial_4x2.png") return .04;
+    }
+    return 0.0;
+}
+
 } // namespace
 
 EmitterCurve parse_emitter_curve(const nlohmann::json& j)
@@ -210,7 +228,7 @@ const std::vector<float>* curve(
     return &out;
 }
 
-ImpactEmitters::ImpactEmitters(const nlohmann::json& data, unsigned seed)
+ImpactEmitters::ImpactEmitters(const nlohmann::json& data, unsigned seed, std::string_view directory)
     : rng_(seed)
 {
     if (!data.is_object()) {
@@ -245,6 +263,11 @@ ImpactEmitters::ImpactEmitters(const nlohmann::json& data, unsigned seed)
             EmitterDef e;
             e.tex = opt_int(ej, "tex", 0);
             e.count = opt_int(ej, "count", 1);
+            e.local = opt_bool(ej, "local", false);
+            const auto texture = static_cast<std::size_t>(e.tex);
+            const double legacy_delay = texture < textures_.size()
+                ? legacy_blood_delay(directory, opt_string(ej, "name"), textures_[texture]) : 0.0;
+            e.delay = std::max(0.0, opt_double(ej, "delay", legacy_delay));
             e.life = parse_curve_field(ej, "life");
             e.loc = parse_curve_field(ej, "loc");
             e.vel = parse_curve_field(ej, "vel");
@@ -364,7 +387,6 @@ void ImpactEmitters::follow(std::uint64_t anchor, Vec3 from, Vec3 to, double yaw
 bool ImpactEmitters::spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec3 camera,
                            std::uint64_t anchor)
 {
-    spawn_anchor_ = anchor;
     if (emitters_.empty()) {
         return false;
     }
@@ -423,7 +445,7 @@ bool ImpactEmitters::spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec
             const auto& acc = acc_vec ? *acc_vec : zero3;
 
             p.emitter = ei;
-            p.t0 = tick;
+            p.t0 = tick + seconds_to_impact_tick(e.delay / speed_);
             p.life = std::max(0.02, life);
             auto size_vec = pick(e.size, rnd());
             p.size = size_vec ? std::move(*size_vec) : default_size;
@@ -462,7 +484,7 @@ bool ImpactEmitters::spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec
 
             p.mode = e.mode;
             p.tint = e.tint;
-            p.anchor = spawn_anchor_;
+            p.anchor = e.local ? anchor : 0;
             live_.push_back(std::move(p));
         }
     }
@@ -515,6 +537,10 @@ void ImpactEmitters::update(double tick, const av::MapCamera& camera)
     for (std::size_t i = 0; i < live_.size();) {
         auto& p = live_[i];
         const auto& e = emitters_[p.emitter];
+        if (e.delay > 0.0 && tick < p.t0) {
+            ++i;
+            continue;
+        }
         const double age = std::max(0.0, (tick - p.t0) * ve * sp);
         const double t = age / p.life;
         if (t >= 1.0) {
@@ -523,11 +549,12 @@ void ImpactEmitters::update(double tick, const av::MapCamera& camera)
             continue;
         }
         if (dt > 0.0 && age > 0.0) {
+            const double elapsed = e.delay > 0.0 ? std::min(dt, age) : dt;
             if (e.drag != 0.0) {
-                p.vel *= std::max(0.0, 1.0 - e.drag * dt);
+                p.vel *= std::max(0.0, 1.0 - e.drag * elapsed);
             }
-            p.vel += p.acc * dt;
-            p.pos += p.vel * dt;
+            p.vel += p.acc * elapsed;
+            p.pos += p.vel * elapsed;
         }
 
         const auto* sl_ptr = curve(e.size_life, t, p.r_size, cs_);
