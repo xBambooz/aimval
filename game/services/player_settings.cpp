@@ -127,6 +127,8 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read(doc, "duelMap", value.duel_map);
     read(doc, "duelWeapon", value.duel_weapon);
     read_range(doc, "duelBotRank", value.duel_bot_rank, 0, 13);
+    read_range(doc, "duelFriendServer", value.duel_friend_server, 0, 1);
+    read_range(doc, "duelBotServer", value.duel_bot_server, 0, 1);
     read_range(doc, "duelColor", value.duel_color, 0, 7);
     std::string duel_name;
     read(doc, "duelName", duel_name);
@@ -422,6 +424,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"ambienceVolume", value.ambience_volume},
         {"duelMap", value.duel_map}, {"duelWeapon", value.duel_weapon},
         {"duelBotRank", value.duel_bot_rank},
+        {"duelFriendServer", value.duel_friend_server}, {"duelBotServer", value.duel_bot_server},
         {"duelColor", value.duel_color}, {"duelName", value.duel_name},
         {"movementRuleset", value.movement_ruleset},
         {"kayoTint", value.kayo_tint},

@@ -1816,6 +1816,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
                 renderer.set_width_scale(1); // The menus use the whole window.
                 action = menus->draw(renderer, settings.fov_16_9, latency.available());
+                if (menus->take_local_start()) action = MenuAction::connect;
                 update_audio_volume();
                 if (std::exchange(duel_smoke_begin, false)) {
                     menus->duel_name = duel_smoke_host ? "Install host" : "Install guest";

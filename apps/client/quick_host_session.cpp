@@ -62,7 +62,7 @@ nlohmann::json quick_lobby_request(const std::filesystem::path& root, const nloh
 {
     Lobby lobby(root, lobby_override);
     const auto op = command.value("op", std::string{});
-    if (op == "ice" || op == "host" || op == "join") lobby.check_protocols();
+    if (op == "ice" || op == "host" || op == "join" || op == "guest") lobby.check_protocols();
     return lobby.post(L"/quick", command);
 }
 
@@ -300,6 +300,7 @@ struct QuickHostSession::Impl {
     Role role{Role::host};
     State state{State::idle};
     bool relay_only{false};
+    std::string guest_token;
     std::filesystem::path root;
     std::wstring lobby_override;
     std::string name;
@@ -393,11 +394,21 @@ struct QuickHostSession::Impl {
 
 QuickHostSession::QuickHostSession() = default;
 
+nlohmann::json quick_host_capabilities(const std::filesystem::path& root, std::wstring_view lobby_override)
+{
+    try {
+        auto caps = quick_lobby_request(root, {{"op", "caps"}}, lobby_override);
+        return caps.value("version", 0) == 1 ? caps : nlohmann::json(nullptr);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
 QuickHostSession::~QuickHostSession() { cancel(); }
 
 void QuickHostSession::start_host(const std::filesystem::path& root, RoomRequest request,
                                   std::string name, int color, std::wstring_view lobby_override,
-                                  bool relay_only)
+                                  bool relay_only, bool as_guest)
 {
     cancel();
     impl_ = std::make_unique<Impl>();
@@ -425,15 +436,16 @@ void QuickHostSession::start_host(const std::filesystem::path& root, RoomRequest
     s.state = State::hosting;
     s.status_text = "Preparing Quick Host...";
     s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    s.rpc_op = "ice";
-    nlohmann::json ice_payload{{"op", "ice"}, {"relayOnly", s.relay_only}};
+    s.rpc_op = as_guest ? "guest" : "ice";
+    nlohmann::json ice_payload = as_guest ? nlohmann::json{{"op", "guest"}}
+                                          : nlohmann::json{{"op", "ice"}, {"relayOnly", s.relay_only}};
     s.rpc = std::async(std::launch::async, quick_lobby_request, s.root,
                        std::move(ice_payload), s.lobby_override);
 }
 
 void QuickHostSession::start_join(const std::filesystem::path& root, std::string invite,
                                   std::string name, int color, std::wstring_view lobby_override,
-                                  bool relay_only)
+                                  bool relay_only, bool as_guest)
 {
     cancel();
     impl_ = std::make_unique<Impl>();
@@ -456,9 +468,10 @@ void QuickHostSession::start_join(const std::filesystem::path& root, std::string
     s.state = State::joining;
     s.status_text = "Joining Quick Host...";
     s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    s.rpc_op = "join";
-    nlohmann::json payload{{"op", "join"}, {"invite", s.invite}, {"name", s.name}, {"color", s.color},
-                           {"relayOnly", s.relay_only}};
+    s.rpc_op = as_guest ? "guest" : "join";
+    nlohmann::json payload = as_guest ? nlohmann::json{{"op", "guest"}}
+        : nlohmann::json{{"op", "join"}, {"invite", s.invite}, {"name", s.name}, {"color", s.color},
+                         {"relayOnly", s.relay_only}};
     s.rpc = std::async(std::launch::async, quick_lobby_request, s.root, std::move(payload), s.lobby_override);
 }
 
@@ -491,6 +504,22 @@ void QuickHostSession::poll()
                 s.state = State::failed;
                 s.error = "Quick Host session closed";
                 if (s.peer) s.peer->close();
+                return;
+            }
+            if (op == "guest") {
+                // A guest session is one short-lived token for this room, never stored.
+                s.guest_token = response.at("guestToken").get<std::string>();
+                nlohmann::json next;
+                if (s.role == Role::host) {
+                    s.rpc_op = "ice";
+                    next = {{"op", "ice"}, {"relayOnly", s.relay_only}, {"guestToken", s.guest_token}};
+                } else {
+                    s.rpc_op = "join";
+                    next = {{"op", "join"}, {"invite", s.invite}, {"name", s.name}, {"color", s.color},
+                            {"relayOnly", s.relay_only}, {"guestToken", s.guest_token}};
+                }
+                s.rpc = std::async(std::launch::async, quick_lobby_request, s.root, std::move(next),
+                                   s.lobby_override);
                 return;
             }
             if (op == "ice") {
@@ -624,6 +653,7 @@ void QuickHostSession::poll()
                 {"offer", offer_sdp},
                 {"relayOnly", s.relay_only}
             };
+            if (!s.guest_token.empty()) payload["guestToken"] = s.guest_token;
             if (!initial_candidates.empty()) payload["candidates"] = std::move(initial_candidates);
             s.rpc = std::async(std::launch::async, quick_lobby_request, s.root,
                                std::move(payload), s.lobby_override);

@@ -1297,6 +1297,9 @@ void Menus::duel_lobby_action(std::string_view action, const std::string& value)
                          {"color", settings_.duel_color}, {"ready", ready}};
         if (account_profile_.signed_in && !account_profile_.discord_id.empty())
             party_command["discordId"] = account_profile_.discord_id;
+    } else if (action == "ready" && start_party_bot_locally()) {
+        error({});
+        return;
     } else {
         if (party_state.is_null()) return;
         party_command = {{"code", party_state.at("code")}, {"ticket", party_state.at("ticket")}};
@@ -1451,39 +1454,85 @@ void Menus::refresh_party()
     if (player_screens_) player_screens_->invalidate();
 }
 
-MenuAction Menus::launch_panel_duel(bool solo)
+void Menus::resolve_room_loadout(RoomRequest& request) const
 {
-    if (connecting || party_busy || !party_command.is_null()) return MenuAction::none;
     std::mt19937 random(std::random_device{}());
-    auto map = settings_.duel_map;
-    auto weapon = settings_.duel_weapon;
-    if (map == "random") {
+    if (request.map == "random") {
         const auto maps = av::net::duel_map_ids();
-        map = maps[std::uniform_int_distribution<std::size_t>(0, maps.size() - 1)(random)];
+        request.map = maps[std::uniform_int_distribution<std::size_t>(0, maps.size() - 1)(random)];
     }
     for (const auto& [tier, weapons] : duel_weapon_tiers_) {
-        if (weapon == "random-" + tier && !weapons.empty()) {
-            weapon = weapons[std::uniform_int_distribution<std::size_t>(0, weapons.size() - 1)(random)];
+        if (request.weapon == "random-" + tier && !weapons.empty()) {
+            request.weapon = weapons[std::uniform_int_distribution<std::size_t>(0, weapons.size() - 1)(random)];
             break;
         }
     }
-    room_request = {{}, std::move(map), "duels",
+}
+
+MenuAction Menus::launch_panel_duel(bool solo)
+{
+    if (connecting || party_busy || !party_command.is_null()) return MenuAction::none;
+    room_request = {{}, settings_.duel_map, "duels",
                     solo ? std::string(duel_bot_ids.at(settings_.duel_bot_rank)) : std::string{},
-                    std::move(weapon)};
-    if (solo) return MenuAction::connect;
+                    settings_.duel_weapon};
+    resolve_room_loadout(room_request);
+    if (solo) {
+        // Bots default to this PC: no sign in, relay or guest is involved.
+        if (settings_.duel_bot_server == 0) {
+            room_request.local = true;
+            if (room_request.weapon == "any") room_request.weapon = "vandal";
+        }
+        return MenuAction::connect;
+    }
     duel_lobby_action("host");
     return MenuAction::none;
 }
 
-bool Menus::quick_host_enabled()
+bool Menus::start_party_bot_locally()
 {
-    const auto flag = _wgetenv(L"AIMVAL_QUICK_HOST");
-    return flag && std::wstring_view(flag) == L"1";
+    if (settings_.duel_bot_server != 0 || party_state.is_null() || !party_state.value("host", false) ||
+        party_state.at("players").size() != 1 || !party_state.at("bot").is_string()) return false;
+    const auto me = party_state.at("players").front();
+    if (me.value("ready", false)) return false;
+    room_request = {{}, party_state.at("map").get<std::string>(), "duels",
+                    party_state.at("bot").get<std::string>(), party_state.at("weapon").get<std::string>()};
+    resolve_room_loadout(room_request);
+    if (room_request.weapon == "any") room_request.weapon = "vandal";
+    room_request.local = true;
+    // Close the official lobby in the background so it does not linger as a listed room.
+    party_leave_ = std::async(std::launch::async, [root = av::executable_folder(), endpoint = duel_lobby_override,
+        command = nlohmann::json{{"op", "leave"}, {"code", party_state.at("code")},
+                                 {"ticket", party_state.at("ticket")}}] {
+        try { duel_lobby_request(root, command, endpoint); } catch (const std::exception&) {}
+    });
+    party_state = nullptr;
+    party_command = nullptr;
+    local_start_ = true;
+    return true;
+}
+
+bool Menus::quick_host_enabled() const
+{
+    return quick_caps_.is_object() && quick_caps_.value("available", false);
+}
+
+bool Menus::guest_can_join(const std::string& text) const
+{
+    return quick_host_guest_ok() && valid_quick_invite(text);
+}
+
+bool Menus::quick_host_guest_ok() const
+{
+    return quick_caps_.is_object() && quick_caps_.value("guest", false);
 }
 
 void Menus::start_quick_host()
 {
     if (!quick_host_enabled()) return;
+    if (!account_signed_in() && !quick_host_guest_ok()) {
+        error("Sign in to host on this PC");
+        return;
+    }
     if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
     std::mt19937 random(std::random_device{}());
     auto map = settings_.duel_map;
@@ -1504,7 +1553,7 @@ void Menus::start_quick_host()
     quick_host->start_host(av::executable_folder(),
                            RoomRequest{{}, std::move(map), "duels", {}, std::move(weapon)},
                            duel_identity_name(), settings_.duel_color, duel_lobby_override,
-                           duel_quick_relay_only_);
+                           duel_quick_relay_only_, !account_signed_in());
     if (quick_host->state() == QuickHostSession::State::failed) {
         error(quick_host->error());
         quick_host.reset();
@@ -1515,14 +1564,18 @@ void Menus::start_quick_host()
 void Menus::start_quick_join(const std::string& invite)
 {
     if (!quick_host_enabled()) {
-        error("Quick Host is unavailable");
+        error("Hosting on a PC is unavailable right now");
+        return;
+    }
+    if (!account_signed_in() && !quick_host_guest_ok()) {
+        error("Sign in to join a private match");
         return;
     }
     if (connecting || party_busy || !party_command.is_null() || quick_host_active()) return;
     error({});
     quick_host = std::make_unique<QuickHostSession>();
     quick_host->start_join(av::executable_folder(), invite, duel_identity_name(), settings_.duel_color,
-                           duel_lobby_override, duel_quick_relay_only_);
+                           duel_lobby_override, duel_quick_relay_only_, !account_signed_in());
     if (quick_host->state() == QuickHostSession::State::failed) {
         error(quick_host->error());
         quick_host.reset();
@@ -1912,6 +1965,7 @@ void Menus::poll_duel_panel()
         duel_list_request_.wait_for(seconds(0)) == std::future_status::ready) {
         auto result = duel_list_request_.get();
         if (duel_refresh_pending_) return;
+        quick_caps_ = std::move(result.quick_caps);
         duel_list_failed_ = result.list.is_null();
         duel_list_ = std::move(result.list);
         servers = duel_list_failed_ ? nlohmann::json(nullptr) : duel_list_.at("rooms");
@@ -1930,6 +1984,7 @@ void Menus::poll_duel_panel()
     duel_list_request_ = std::async(std::launch::async, [this, root = av::executable_folder(),
         endpoint = duel_lobby_override, profile = path_.parent_path()] {
         DuelPanelUpdate update;
+        update.quick_caps = quick_host_capabilities(root, endpoint);
         try {
             auto response = duel_lobby_request(root, {{"op", "list"}}, endpoint);
             if (response.at("rooms").is_array()) {
@@ -2111,6 +2166,7 @@ MenuAction Menus::draw(const av::D3D11Renderer& renderer, double fov, bool refle
         }
         if (button("Solo Duels")) {
             room_request = {{}, selected_map, "duels", std::string(duel_bot_ids[room_rank_])};
+            room_request.local = settings_.duel_bot_server == 0;
             action = MenuAction::connect;
         }
         ImGui::InputText("Room code", room_code_.data(), room_code_.size());

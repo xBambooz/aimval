@@ -61,6 +61,8 @@ struct RoomRequest {
     nlohmann::json preview;
     std::string ticket;
     std::string opponent_name;
+    // Solo bot on this PC: in process, no lobby, no sockets, no account.
+    bool local{};
 };
 
 struct Drill {
@@ -262,7 +264,12 @@ public:
     void refresh_duel_panel();
     void copy_match_code(bool invite = false);
     std::unique_ptr<QuickHostSession> quick_host;
-    static bool quick_host_enabled();
+    // Rollout availability comes from the lobby (caps op), never from the client environment.
+    [[nodiscard]] bool quick_host_enabled() const;
+    [[nodiscard]] bool quick_host_guest_ok() const;
+    [[nodiscard]] bool guest_can_join(const std::string& text) const;
+    // True once when a solo party Start was turned into a local bot match.
+    [[nodiscard]] bool take_local_start() { return std::exchange(local_start_, false); }
     void start_quick_host();
     void start_quick_join(const std::string& invite);
     void cancel_quick_host();
@@ -345,6 +352,7 @@ private:
     int room_rank_{};
     struct DuelPanelUpdate {
         nlohmann::json list;
+        nlohmann::json quick_caps;
         std::optional<std::array<av::sim::DuelStats, 2>> stats;
         std::vector<av::sim::DuelSceneRecord> history;
     };
@@ -368,6 +376,11 @@ private:
     bool duel_list_failed_{}, duel_refresh_pending_{}, duel_return_to_drills_{};
     std::string duel_panel_code_;
     bool duel_quick_relay_only_{true};
+    nlohmann::json quick_caps_;
+    bool local_start_{};
+    std::future<void> party_leave_;
+    bool start_party_bot_locally();
+    void resolve_room_loadout(RoomRequest& request) const;
     std::string error_;
     DrillResult result_;
     CombatReport combat_report_;

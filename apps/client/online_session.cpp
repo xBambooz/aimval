@@ -99,7 +99,13 @@ RoomConnection connect_local_duel(const std::filesystem::path& root, RoomRequest
     if (!map_assets(request.map)) throw std::runtime_error("Unsupported Duel map");
     const auto data = root / "data";
     if (!terrain) terrain = load_online_terrain(root, request.map);
-    auto stages = parse_duel_setups(request.preview, request.map);
+    auto stages = request.local ? load_duel_setups(data / "duels", request.map, false)
+                                : parse_duel_setups(request.preview, request.map);
+    if (stages.empty()) {
+        throw std::runtime_error(request.local
+            ? "No local duel scenes for this map. Pick Official (NAE) as the bot server."
+            : "No duel scenes for this map");
+    }
     auto setups = std::make_shared<std::vector<DuelSetup>>(std::move(stages));
     auto duel_rules = std::make_shared<DuelRules>(data / "rulesets");
     auto local = std::make_shared<LocalDuel>();
@@ -146,6 +152,7 @@ RoomConnection connect_local_duel(const std::filesystem::path& root, RoomRequest
     RoomConnection result{{}, std::move(request.map), "duels", weapon,
         issue_token(secret, id, local_time + 30), {}, std::move(terrain), std::move(local)};
     result.bot = true;
+    result.this_pc = request.local;
     result.bot_rank = std::move(request.bot);
     return result;
 }
@@ -178,7 +185,7 @@ bool valid_room_loadout(std::string_view weapon)
 RoomConnection connect_room(const std::filesystem::path& root, RoomRequest request,
                             std::wstring_view lobby_override)
 {
-    if (!request.preview.is_null()) return connect_local_duel(root, std::move(request));
+    if (request.local || !request.preview.is_null()) return connect_local_duel(root, std::move(request));
     const auto connect_started = std::chrono::steady_clock::now();
     const auto elapsed_ms = [](auto since) {
         return std::chrono::duration<double, std::milli>(
