@@ -47,7 +47,7 @@ cbuffer Effect : register(b0) {
     float4 ptex_srgb[2];  // 1 linearizes program texture i
     float4 ptex_address[2]; // 0 wrap, 1 clamp, 2 clip
     float4 params[12];
-    float4 color_multiplier; // RGB multiplier by normalized particle age.
+    float4 color_multiplier; // RGB by normalized particle age, w selects curved mesh normals.
 };
 Texture2D layer0 : register(t0);
 Texture2D layer1 : register(t1);
@@ -91,6 +91,23 @@ float3 strip_across(float3 tangent, float3 position) {
     return normalize(across);
 }
 
+float3 curved_mesh_normal(float3 n) {
+    float3x3 columns = transpose((float3x3)world);
+    float3 c0 = cross(columns[1], columns[2]);
+    float3 c1 = cross(columns[2], columns[0]);
+    float3 c2 = cross(columns[0], columns[1]);
+    // The cofactor transform also preserves surface normals when only one axis collapses.
+    float3 transformed = (c0 * n.x + c1 * n.y + c2 * n.z)
+        * (dot(columns[0], c0) < 0.0 ? -1.0 : 1.0);
+    float length_sq = dot(transformed, transformed);
+    if (!isfinite(length_sq) || length_sq < 1e-30) {
+        transformed = mul((float3x3)world, n);
+        length_sq = dot(transformed, transformed);
+    }
+    return isfinite(length_sq) && length_sq >= 1e-30
+        ? transformed * rsqrt(length_sq) : float3(0, 0, 1);
+}
+
 Pixel vs_main(Vertex v) {
     Pixel o;
     float3 center = float3(world[0][3], world[1][3], world[2][3]);
@@ -123,7 +140,8 @@ Pixel vs_main(Vertex v) {
         view_p += across * (v.uv.x - .5) * style.y + eye * style.z;
     } else if (mode.y < .5) {
         view_p = mul(world, float4(v.p, 1)).xyz;
-        normal = normalize(mul((float3x3)world, v.n));
+        normal = color_multiplier.w > .5 ? curved_mesh_normal(v.n)
+                                         : normalize(mul((float3x3)world, v.n));
     } else if (program.x > .5 && mode.y < 1.5) {
         // Cascade sprite: PivotOffset, StartRotation, then either facing the camera or locked to
         // the bone plane whose normal is x or y (EPAL_X, EPAL_Y).

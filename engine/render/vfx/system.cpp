@@ -326,6 +326,7 @@ struct Playback {
     float life{1};
     float age{};
     float seconds{}; // since the effect's delay, the particle motion clock
+    double loop_cycle{};
 };
 
 float particle_age(const Effect& effect, const Playback& state)
@@ -345,10 +346,12 @@ Playback playback(const Effect& effect, const Frame& frame)
         // A looping Cascade emitter respawns its particle every period; the baked particle keeps
         // its birth as the delay inside that period.
         if (effect.program.loop <= 0) return {};
-        elapsed = std::fmod((std::max)(frame.seconds, 0.f), effect.program.loop);
+        const float clock = (std::max)(frame.seconds, 0.f);
+        elapsed = std::fmod(clock, effect.program.loop);
         return {timed_active(effect, elapsed), timed_life(effect, elapsed),
                 std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f),
-                (std::max)(elapsed - effect.delay, 0.f)};
+                (std::max)(elapsed - effect.delay, 0.f),
+                std::floor(static_cast<double>(clock) / effect.program.loop)};
     }
     if (effect.on_fire || effect.on_heavy_fire) {
         if ((effect.primary_only && frame.fire_heavy) ||
@@ -415,7 +418,7 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
         const glm::vec3 fall = effect.motion.world_offset(motion_seconds) * .01f;
         world[3] += glm::vec4{fall.y, fall.z, -fall.x, 0};
     }
-    if (muzzle && frame.muzzle_override) {
+    if (muzzle && frame.muzzle_override && effect.beam_target.empty()) {
         const glm::vec3 target = *frame.muzzle_override +
             glm::mat3(mount * bone_world) * (effect.location * scale * .01f);
         if (effect.hip_only || effect.ads_only) {
@@ -470,9 +473,10 @@ struct TrailHistory {
     glm::vec3 last_position{0};
     float last_time{};
     float playback_time{};
+    double loop_cycle{};
     bool mirrored{};
 
-    void sample(const TrailSpec& spec, glm::vec3 position, float time, float playback, bool mirror)
+    void sample(const TrailSpec& spec, glm::vec3 position, float time, const Playback& playback, bool mirror)
     {
         if (!std::isfinite(time) || !std::isfinite(glm::dot(position, position))) {
             samples.clear();
@@ -480,15 +484,17 @@ struct TrailHistory {
         }
         // Viewmodel samples are in meters. A one-meter jump spans more than a viewmodel swing.
         if (!samples.empty() && (time < last_time || time - last_time >= spec.lifetime ||
-            playback < playback_time || mirror != mirrored ||
+            playback.seconds < playback_time || playback.loop_cycle != loop_cycle || mirror != mirrored ||
             glm::distance(position, last_position) > 1.f)) {
             samples.clear();
         }
-        if (!samples.empty() && time == last_time) return;
+        const bool repeated_frame = !samples.empty() && time == last_time;
         last_time = time;
         last_position = position;
-        playback_time = playback;
+        playback_time = playback.seconds;
+        loop_cycle = playback.loop_cycle;
         mirrored = mirror;
+        if (repeated_frame) return;
         while (!samples.empty() && time - samples.front().time >= spec.lifetime) samples.pop_front();
         if (samples.empty()) {
             samples.push_back({position, time, 0});
@@ -504,14 +510,20 @@ struct TrailHistory {
     {
         out.clear();
         if (samples.size() < 2) return;
+        const float head_distance = glm::distance(last_position, samples.back().position);
+        const TrailSample head{last_position, last_time, samples.back().distance + head_distance};
+        const auto count = samples.size() + (head_distance > 1e-6f ? 1 : 0);
         const double step = spec.tile_distance > 0 ? spec.tile_distance * .01
-            : samples.back().distance - samples.front().distance;
+            : head.distance - samples.front().distance;
         const double first = samples.front().distance;
         const double phase = spec.tile_distance > 0 ? std::fmod(first, step) / step : 0;
-        for (std::size_t i = 0; i < samples.size(); ++i) {
-            const auto& point = samples[i];
-            const auto& previous = samples[i == 0 ? i : i - 1];
-            const auto& next = samples[(std::min)(i + 1, samples.size() - 1)];
+        const auto point_at = [&](std::size_t i) -> const TrailSample& {
+            return i < samples.size() ? samples[i] : head;
+        };
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& point = point_at(i);
+            const auto& previous = point_at(i == 0 ? i : i - 1);
+            const auto& next = point_at((std::min)(i + 1, count - 1));
             auto tangent = next.position - previous.position;
             if (glm::dot(tangent, tangent) <= 1e-12f) tangent = point.position - previous.position;
             const float u = static_cast<float>((point.distance - first) / step + phase);
@@ -699,15 +711,16 @@ System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json
     s.sprite = quad(device);
     s.beam = strip(device);
     if (std::ranges::any_of(s.descriptor.effects, [](const Effect& e) { return e.kind == Kind::ribbon; })) {
-        const auto indices = strip_indices(max_trail_points - 1);
+        // The current pose can extend the strip by one point between history samples.
+        const auto indices = strip_indices(max_trail_points);
         s.ribbon.indices = buffer(device, static_cast<unsigned>(indices.size() * sizeof(std::uint16_t)),
                                   D3D11_BIND_INDEX_BUFFER, indices.data());
-        s.ribbon.vertices = buffer(device, 2 * max_trail_points * sizeof(Vertex),
+        s.ribbon.vertices = buffer(device, 2 * (max_trail_points + 1) * sizeof(Vertex),
                                    D3D11_BIND_VERTEX_BUFFER, nullptr);
         for (std::size_t i = 0; i < s.descriptor.effects.size(); ++i) {
             if (s.descriptor.effects[i].kind == Kind::ribbon) s.trails.try_emplace(i);
         }
-        s.trail_vertices.reserve(2 * max_trail_points);
+        s.trail_vertices.reserve(2 * (max_trail_points + 1));
     }
     // Mesh table: { meshes: { name: { verts, tris, color } }, offsets: { "name.mesh": [at, size] } }
     // with positions, normals, uvs, an optional RGBA8 vertex color and 16 bit indices in the binary,
@@ -947,7 +960,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         if (effect.kind == Kind::mesh && size_multiplier == glm::vec3{0}) continue;
         const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier);
         if (ribbon) {
-            s.trails.at(i).sample(effect.trail, glm::vec3{world[3]}, frame.seconds, state.seconds,
+            s.trails.at(i).sample(effect.trail, glm::vec3{world[3]}, frame.seconds, state,
                                   glm::determinant(glm::mat3(mount)) < 0.f);
         }
         if (!ribbon && !socket_beam &&
@@ -977,7 +990,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             (is_muzzle_effect(effect) ? frame.muzzle_ads_scale : 1.f);
         cb.extent = {effect.extent * (.01f * extent_scale) * glm::vec2{size_multiplier},
                      effect.pivot, effect.jitter * .01f};
-        cb.color_multiplier = {curve3_at(effect.color_curve, normalized_age, glm::vec3{1}, 0.f), 0.f};
+        cb.color_multiplier = {curve3_at(effect.color_curve, normalized_age, glm::vec3{1}, 0.f),
+                               effect.size_curve.empty() ? 0.f : 1.f};
         cb.style = {effect.additive ? 1.f : 0.f, effect.ribbon * .01f, effect.mote_loop};
         cb.mote_offset = {effect.mote_offset, 0};
         cb.ramp_control = {static_cast<float>(effect.color.ramp_layer + 1),

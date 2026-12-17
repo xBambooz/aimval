@@ -1107,9 +1107,9 @@ TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
     const auto document = nlohmann::json::parse(R"({
       "skin": "test", "levels": { "base": [], "vfx": ["beam", "ribbon"] },
       "effects": {
-        "beam": { "type": "beam", "bone": "Root", "beamTarget": "Tip",
+        "beam": { "type": "beam", "bone": "Muzzle", "beamTarget": "Tip",
           "tileDistance": 5, "extent": [2, 1], "on": ["idle"], "color": [1, 1, 1] },
-        "ribbon": { "type": "ribbon", "bone": "Root", "extent": [2, 1],
+        "ribbon": { "type": "ribbon", "bone": "Muzzle", "extent": [2, 1],
           "trail": { "maxPoints": 2, "lifetime": 0.25, "minDistance": 1, "tileDistance": 10 },
           "on": ["reload"], "lifetime": 1, "fadeWithLife": false, "color": [1, 1, 1] }
       } })");
@@ -1119,14 +1119,17 @@ TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
     const auto lookup = [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; };
     av::vfx::System system(gpu.device.Get(), descriptor, meshes, {}, lookup);
     av::vfx::System other(gpu.device.Get(), descriptor, meshes, {}, lookup);
-    const std::array<std::string, 2> bones{"Root", "Tip"};
+    const std::array<std::string, 2> bones{"Muzzle", "Tip"};
     std::array transforms{glm::translate(glm::mat4{1}, {0, 0, -.2f}),
                           glm::translate(glm::mat4{1}, {.1f, 0, -.2f})};
     const auto projection = glm::perspectiveRH_ZO(glm::radians(60.f), 1.f, .01f, 20.f);
     av::vfx::Frame frame{projection, glm::mat4{1}, bones, transforms};
 
+    frame.ads = 1.f;
+    frame.muzzle_override = glm::vec3{.15f, 0, -.2f};
     const auto beam = system.placements(frame).at(0);
     CHECK(beam.active);
+    CHECK(beam.center.x == doctest::Approx(0));
     CHECK(beam.extent.y == doctest::Approx(10));
     CHECK(beam.long_axis.x == doctest::Approx(1));
     frame.bone_world = std::span{transforms}.first(1);
@@ -1170,6 +1173,8 @@ TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
     transforms[1] = glm::translate(glm::mat4{1}, {.1f, 0, -.2f});
     CHECK_FALSE(draw(system));
     CHECK(system.drawn() == std::vector<std::string>{"beam"});
+    CHECK(red_at(36) > 32);
+    frame.muzzle_override.reset();
     frame.bones = std::span{bones}.first(1);
     CHECK_FALSE(draw(system));
     CHECK(system.drawn().empty());
@@ -1184,6 +1189,10 @@ TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
     CHECK(draw(system));
     CHECK(red_at(36) > 32);
     CHECK_FALSE(draw(other));
+    frame.seconds = frame.reload_seconds = .12f;
+    transforms[0][3].x = .038f;
+    CHECK(draw(system));
+    CHECK(red_at(41) > 32);
     frame.seconds = frame.reload_seconds = .15f;
     transforms[0][3].x = .06f;
     CHECK(draw(system));
@@ -1206,6 +1215,25 @@ TEST_CASE("vfx socket beam and ribbon follow their attachments across frames")
     frame.reload_seconds = .1f;
     transforms[0][3].x = 2.f;
     CHECK_FALSE(draw(system));
+
+    auto& trail = descriptor.effects.at(1);
+    trail.on_reload = false;
+    trail.on_idle = true;
+    trail.lifetime = .1f;
+    trail.program.loop = .1f;
+    av::vfx::System looping(gpu.device.Get(), descriptor, meshes, {}, lookup);
+    frame.seconds = 0;
+    transforms[0][3].x = 0;
+    CHECK_FALSE(draw(looping));
+    frame.seconds = .01f;
+    transforms[0][3].x = .03f;
+    CHECK(draw(looping));
+    frame.seconds = .12f;
+    transforms[0][3].x = .06f;
+    CHECK_FALSE(draw(looping));
+    frame.seconds = .14f;
+    transforms[0][3].x = .09f;
+    CHECK(draw(looping));
 }
 
 TEST_CASE("vfx afterLut masks scale alpha without moving the LUT read")
@@ -1303,6 +1331,30 @@ TEST_CASE("vfx vertexRgb tints mesh effects by the baked vertex color")
         CHECK(gpu.center(curved, meshes, bytes, 1.f, {40, 32}).r > .1f);
         CHECK(gpu.center(curved, meshes, bytes, 1.25f, {40, 32}).r < .02f);
         CHECK(gpu.center(curved, meshes, bytes, 1.25f, {32, 40}).r > .1f);
+    }
+    SUBCASE("mesh fresnel follows the animated inverse transpose and a collapsed axis") {
+        auto input = document;
+        auto& spec = input["effects"]["fire"];
+        spec["on"] = {"reload"};
+        spec["lifetime"] = 1;
+        spec["fadeWithLife"] = false;
+        spec["fresnel"] = {1, 1};
+        const std::array<glm::vec3, 4> tilted{{{1, 0, 1}, {1, 0, 1}, {1, 0, 1}, {1, 0, 1}}};
+        std::memcpy(bytes.data() + sizeof positions, tilted.data(), sizeof tilted);
+        const auto legacy = av::vfx::parse_descriptor(input, "standard");
+        const float base = gpu.center(legacy, meshes, bytes, 0.f).r;
+        CHECK(base > .02f);
+
+        spec["sizeCurve"] = {{0, 1, 1, 1}, {.5, .25, 1, 1}, {1, .25, 1, 0}};
+        const auto curved = av::vfx::parse_descriptor(input, "standard");
+        CHECK(gpu.center(curved, meshes, bytes, 0.f).r == doctest::Approx(base));
+        const float anisotropic = gpu.center(curved, meshes, bytes, .5f).r;
+        CHECK(anisotropic > base + .05f);
+        CHECK(gpu.center(curved, meshes, bytes, 1.f).r < .02f);
+
+        const std::array<glm::vec3, 4> tangent{{{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}}};
+        std::memcpy(bytes.data() + sizeof positions, tangent.data(), sizeof tangent);
+        CHECK(gpu.center(curved, meshes, bytes, 1.f).r > anisotropic);
     }
 }
 
