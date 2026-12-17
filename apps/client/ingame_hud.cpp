@@ -368,6 +368,11 @@ void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float he
         const int alpha = static_cast<int>(a * 255.f);
         const std::string name = "(All) " + line.name + ": ";
         const float name_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, name.c_str()).x;
+        const float text_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, line.text.c_str()).x;
+        // Translucent strip per line so text reads over bright map areas.
+        dl.AddRectFilled({left - pad * .5f, y - (row - size) * .5f},
+                         {left + name_w + text_w + pad * .5f, y + size + (row - size) * .5f},
+                         IM_COL32(10, 12, 16, static_cast<int>(a * 150.f)), 2.f * scale);
         const ImU32 shadow = IM_COL32(0, 0, 0, static_cast<int>(a * 175.f));
         dl.AddText(font, size, {left + 1.f, y + 1.f}, shadow, name.c_str());
         dl.AddText(font, size, {left, y},
