@@ -234,6 +234,28 @@ TEST_CASE("Equip and reload cues dispatch to a registry skin's action metadata")
     CHECK(bank.play(mixer, av::audio::Cue::reload, "vandal") == bank.resolve("media/default-vandal/reload.wav").has_value());
 }
 
+TEST_CASE("Weapon equip uses the Classic clip and skips unbound weapon sounds")
+{
+    const Sandbox sandbox;
+    const auto overrides = sandbox.root / "data" / "overrides";
+    const auto classic = overrides / "media" / "default-classic";
+    fs::create_directories(classic);
+    tone(classic / "equip.wav");
+    const auto jett = overrides / "aim-audio" / "jett";
+    fs::create_directories(jett);
+    tone(jett / "equip-weapon.wav");
+    fs::create_directories(sandbox.root / "data" / "audio");
+    fs::copy_file(source_root / "data" / "audio" / "duel-cues.json",
+                  sandbox.root / "data" / "audio" / "duel-cues.json");
+    av::audio::Bank bank(sandbox.root);
+    av::audio::Mixer mixer;
+    using av::audio::Cue;
+    CHECK(references(bank, "media/default-classic/equip.wav"));
+    CHECK(bank.play(mixer, Cue::equip, "classic", {}, 1, {}, {}, false, true));
+    CHECK(bank.last_clip().path == "media/default-classic/equip.wav");
+    CHECK_FALSE(bank.play(mixer, Cue::equip, "frenzy", {}, 1, {}, {}, false, true));
+}
+
 TEST_CASE("The Prelude to Chaos sounds resolve and decode when the assets layer is present")
 {
     av::audio::Bank bank(source_root);
