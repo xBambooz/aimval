@@ -120,6 +120,7 @@ struct Motion {
     // part under the same drag.
     [[nodiscard]] glm::vec3 offset(float seconds) const;
     [[nodiscard]] glm::vec3 world_offset(float seconds) const;
+    [[nodiscard]] float velocity_time(float seconds) const;
 };
 
 struct DistortSpec {
@@ -250,6 +251,7 @@ struct Effect {
     // (Elderflame's DragonFire_MeshFlipBook materials).
     bool vertex_rgb{};
     Motion motion;
+    glm::vec3 inherit_velocity_scale{0}; // Component-wise scale in Unreal local axes.
     // "back" or "front" culls like VALORANT's single sided effect materials. Empty draws both
     // faces, which is what most VFX use.
     std::string cull;

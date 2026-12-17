@@ -454,6 +454,11 @@ glm::vec3 Motion::world_offset(float seconds) const
     return world_acceleration * drag_terms(drag, seconds).y;
 }
 
+float Motion::velocity_time(float seconds) const
+{
+    return drag_terms(drag, seconds).x;
+}
+
 Descriptor parse_descriptor(const json& document, std::string_view chroma)
 {
     Descriptor result;
@@ -572,6 +577,10 @@ Descriptor parse_descriptor(const json& document, std::string_view chroma)
         effect.vertex_color = read(spec, "vertexColor", false);
         effect.vertex_rgb = read(spec, "vertexRgb", false);
         effect.motion = motion(spec);
+        if (spec.contains("inheritVelocityScale")) {
+            const auto [x, y, z] = finite_tuple<3>(spec.at("inheritVelocityScale"), "inheritVelocityScale");
+            effect.inherit_velocity_scale = {x, y, z};
+        }
         if (!effect.cull.empty() && effect.cull != "back" && effect.cull != "front") {
             throw std::runtime_error("VFX cull must be back or front");
         }

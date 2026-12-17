@@ -1124,6 +1124,110 @@ TEST_CASE("vfx displacement and camera offset curves follow delayed particle age
     CHECK(glm::all(glm::epsilonEqual(system.placements(frame).at(0).center, expected, tolerance)));
 }
 
+TEST_CASE("vfx parent velocity scale requires finite XYZ and supports chroma overrides")
+{
+    auto document = sample();
+    auto& rune = document["effects"]["rune"];
+    rune["inheritVelocityScale"] = {1, -.5, 0};
+    rune["chroma"]["alternate"]["inheritVelocityScale"] = {0, 0, 2};
+    CHECK((av::vfx::parse_descriptor(document, "standard").effects.at(0).inherit_velocity_scale ==
+           glm::vec3{1, -.5f, 0}));
+    CHECK((av::vfx::parse_descriptor(document, "alternate").effects.at(0).inherit_velocity_scale ==
+           glm::vec3{0, 0, 2}));
+    rune["inheritVelocityScale"] = {1, 2};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    rune["inheritVelocityScale"] = {1, 2, "3"};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+    rune["inheritVelocityScale"] = {1, 2, 1e100};
+    CHECK_THROWS(av::vfx::parse_descriptor(document, "standard"));
+}
+
+TEST_CASE("vfx timed local birth holds parent velocity through drag and resets on restart and seek")
+{
+    Gpu gpu;
+    if (!gpu.create()) {
+        MESSAGE("No D3D11 hardware device");
+        return;
+    }
+    const auto document = nlohmann::json::parse(R"({
+      "skin": "test", "levels": { "base": [], "vfx": ["particle"] },
+      "effects": { "particle": { "type": "sprite", "bone": "Root", "on": ["inspect"],
+        "delay": 0.25, "lifetime": 1, "inheritVelocityScale": [0.5, -0.25, 0],
+        "velocity": [25, 0, 0], "drag": 2, "color": [1, 1, 1] } } })");
+    const nlohmann::json meshes{{"textures", nlohmann::json::array()}};
+    av::vfx::System system(gpu.device.Get(), av::vfx::parse_descriptor(document, "standard"), meshes, {},
+        [](const std::string&, bool) -> ID3D11ShaderResourceView* { return nullptr; });
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu.device->CreateTexture2D(&desc, nullptr, &target)));
+    REQUIRE(SUCCEEDED(gpu.device->CreateRenderTargetView(target.Get(), nullptr, &rtv)));
+    REQUIRE(system.begin_hdr(gpu.context.Get(), rtv.Get(), nullptr));
+
+    const std::vector<std::string> bones{"Root"};
+    std::vector<glm::mat4> transforms{glm::mat4{1}};
+    const auto set_pose = [&](glm::vec3 location) {
+        transforms[0] = glm::scale(glm::translate(glm::mat4{1}, location), glm::vec3{.01f});
+    };
+    av::vfx::Frame frame{glm::mat4{1}, glm::mat4{1}, bones, transforms};
+    const auto place = [&] { return system.placements(frame).at(0); };
+    set_pose({0, 0, -.5f});
+    frame.inspect_seconds = .125f;
+    CHECK_FALSE(place().active);
+
+    set_pose({.125f, .25f, -.5f});
+    frame.seconds = .125f;
+    frame.inspect_seconds = .25f;
+    CHECK(place().active);
+    system.draw(gpu.context.Get(), frame);
+
+    frame.seconds = .25f;
+    frame.inspect_seconds = .375f;
+    system.draw(gpu.context.Get(), frame);
+    const float drift_time = (1.f - std::exp(-.25f)) / 2.f;
+    CHECK(place().center.x == doctest::Approx(.125f + .75f * drift_time));
+    CHECK(place().center.y == doctest::Approx(.25f - .5f * drift_time));
+
+    frame.seconds = .375f;
+    frame.inspect_seconds = .125f;
+    CHECK_FALSE(place().active);
+    frame.seconds = .5f;
+    frame.inspect_seconds = .25f;
+    CHECK(place().active);
+    frame.seconds = .625f;
+    frame.inspect_seconds = .375f;
+    CHECK(place().center.x == doctest::Approx(.125f + .25f * drift_time));
+    CHECK(place().center.y == doctest::Approx(.25f));
+
+    frame.seconds = .75f;
+    frame.inspect_seconds = .125f;
+    CHECK_FALSE(place().active);
+    set_pose({.25f, .25f, -.5f});
+    frame.seconds = .875f;
+    frame.inspect_seconds = .25f;
+    CHECK(place().active);
+    frame.seconds = 1.f;
+    frame.inspect_seconds = .75f;
+    const float seek_drift_time = (1.f - std::exp(-1.f)) / 2.f;
+    CHECK(place().center.x == doctest::Approx(.25f + .25f * seek_drift_time));
+
+    frame.seconds = 1.125f;
+    frame.inspect_seconds = .125f;
+    transforms[0] = glm::mat4{0};
+    CHECK_FALSE(place().active);
+    frame.seconds = 1.25f;
+    frame.inspect_seconds = .25f;
+    set_pose({.375f, .25f, -.5f});
+    CHECK(place().active);
+    frame.seconds = 1.375f;
+    frame.inspect_seconds = .375f;
+    CHECK(place().center.x == doctest::Approx(.375f + .25f * drift_time));
+}
+
 TEST_CASE("vfx beam size curve follows width and length extent order")
 {
     Gpu gpu;

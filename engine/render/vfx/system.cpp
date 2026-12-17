@@ -327,6 +327,7 @@ struct Playback {
     float age{};
     float seconds{}; // since the effect's delay, the particle motion clock
     double loop_cycle{};
+    float event_seconds{-1.f};
 };
 
 float particle_age(const Effect& effect, const Playback& state)
@@ -371,7 +372,7 @@ Playback playback(const Effect& effect, const Frame& frame)
     }
     return {timed_active(effect, elapsed), timed_life(effect, elapsed),
             std::clamp((elapsed - effect.delay) / (std::max)(effect.lifetime, 1e-4f), 0.f, 1.f),
-            (std::max)(elapsed - effect.delay, 0.f)};
+            (std::max)(elapsed - effect.delay, 0.f), 0, elapsed};
 }
 
 bool is_muzzle_effect(const Effect& effect)
@@ -379,9 +380,67 @@ bool is_muzzle_effect(const Effect& effect)
     return !effect.arms && (effect.bone == "Muzzle" || effect.bone == "MuzzlePoint");
 }
 
+struct ParentVelocityHistory {
+    float time{};
+    float event_time{-1.f};
+    glm::vec3 origin{0};
+    glm::vec3 velocity{0};
+    bool initialized{};
+    bool active{};
+    bool mirrored{};
+
+    glm::vec3 sample(const Effect& effect, const Playback& state, float seconds, const glm::mat4& anchor)
+    {
+        const glm::mat3 basis{anchor};
+        const glm::vec3 position{anchor[3]};
+        const float determinant = glm::determinant(basis);
+        if (!std::isfinite(seconds) || !std::isfinite(state.event_seconds) ||
+            !std::isfinite(glm::dot(position, position)) ||
+            !std::isfinite(determinant) || determinant == 0.f) {
+            *this = {};
+            return velocity;
+        }
+
+        const bool mirror = determinant < 0.f;
+        const float dt = seconds - time;
+        const glm::vec3 delta = position - origin;
+        // Match the trail's one-meter cutoff for viewmodel jumps. Gaps over a quarter second
+        // are also too coarse to estimate a birth velocity.
+        const bool adjacent = initialized && dt >= 0.f && dt <= .25f &&
+            mirror == mirrored && glm::dot(delta, delta) <= 1.f;
+        if (adjacent && dt == 0.f && active == state.active && event_time == state.event_seconds) {
+            return velocity; // placements() and draw() can both visit the same frame.
+        }
+
+        constexpr float clock_slop = .001f;
+        const float event_dt = state.event_seconds - event_time;
+        const bool continuous = dt > 0.f && event_time >= 0.f && event_dt >= 0.f &&
+            event_dt <= dt + clock_slop;
+        if (!(adjacent && continuous && active && state.active)) {
+            velocity = glm::vec3{0};
+            const bool new_event = state.event_seconds <= dt + clock_slop;
+            const bool crossed_delay = continuous && !active && state.seconds <= dt + clock_slop;
+            if (adjacent && dt > 0.f && state.active && (new_event || crossed_delay)) {
+                // The anchor basis already includes the conversion from local centimeters.
+                const glm::vec3 local = glm::inverse(basis) * (delta / dt);
+                const glm::vec3 inherited = glm::vec3{local.x, -local.y, local.z} *
+                    effect.inherit_velocity_scale;
+                if (std::isfinite(glm::dot(inherited, inherited))) velocity = inherited;
+            }
+        }
+        time = seconds;
+        event_time = state.event_seconds;
+        origin = position;
+        active = state.active;
+        mirrored = mirror;
+        initialized = true;
+        return velocity;
+    }
+};
+
 glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4& mount,
                        const glm::mat4& bone_world, const glm::mat4& socket, const Playback& state,
-                       glm::vec3 size_multiplier)
+                       glm::vec3 size_multiplier, glm::vec3 inherited_velocity)
 {
     const bool muzzle = is_muzzle_effect(effect);
     const float scale = muzzle ? frame.muzzle_ads_scale : 1.f;
@@ -430,6 +489,10 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
             const float blend = std::clamp(frame.ads, 0.f, 1.f);
             world[3] = glm::vec4(glm::mix(glm::vec3(world[3]), target, blend), 1.f);
         }
+    }
+    if (inherited_velocity != glm::vec3{0}) {
+        const glm::vec3 drift = inherited_velocity * effect.motion.velocity_time(motion_seconds);
+        world[3] += anchor * glm::vec4{drift.x, -drift.y, drift.z, 0.f};
     }
     if (!effect.displacement_curve.empty()) {
         const auto drift = curve3_at(effect.displacement_curve, age, glm::vec3{0}, 0.f);
@@ -697,7 +760,15 @@ struct System::Impl {
     Mesh ribbon;
     std::unordered_map<std::size_t, TrailHistory> trails;
     mutable std::unordered_map<std::size_t, BeamClock> beam_clocks;
+    mutable std::unordered_map<std::size_t, ParentVelocityHistory> parent_velocities;
     std::vector<Vertex> trail_vertices;
+
+    ParentVelocityHistory* parent_velocity(std::size_t i) const
+    {
+        if (parent_velocities.empty()) return nullptr;
+        const auto it = parent_velocities.find(i);
+        return it == parent_velocities.end() ? nullptr : &it->second;
+    }
 
     float beam_elapsed(std::size_t i, const Frame& frame, const Playback& state) const
     {
@@ -840,6 +911,12 @@ System::System(ID3D11Device* device, Descriptor descriptor, const nlohmann::json
     int trail_capacity = 0;
     for (std::size_t i = 0; i < s.descriptor.effects.size(); ++i) {
         const auto& effect = s.descriptor.effects[i];
+        if (effect.inherit_velocity_scale != glm::vec3{0} && effect.lifetime > 0.f &&
+            (effect.kind == Kind::sprite || effect.kind == Kind::mesh) && effect.beam_target.empty() &&
+            !effect.on_idle && !effect.on_ads &&
+            (effect.on_fire || effect.on_heavy_fire || effect.on_equip || effect.on_reload || effect.on_inspect)) {
+            s.parent_velocities.try_emplace(i);
+        }
         if (effect.kind != Kind::ribbon) continue;
         s.trails.try_emplace(i);
         trail_capacity = (std::max)(trail_capacity, effect.trail.max_points);
@@ -986,6 +1063,7 @@ std::vector<Placement> System::placements(const Frame& frame) const
         placement.bone = effect.bone;
         const auto state = playback(effect, frame);
         const float beam_elapsed = s.beam_elapsed(i, frame, state);
+        auto* parent = s.parent_velocity(i);
         placement.active = state.active;
         placement.life = state.life;
         const auto& bones = effect.arms && !frame.arms_bones.empty() ? frame.arms_bones : frame.bones;
@@ -998,14 +1076,21 @@ std::vector<Placement> System::placements(const Frame& frame) const
             (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
         if ((bone < 0 && !use_override) ||
             (bone >= 0 && static_cast<std::size_t>(bone) >= bone_world.size())) {
+            if (parent) *parent = {};
             placement.active = false;
             result.push_back(std::move(placement));
             continue;
         }
         placement.bone = bone >= 0 ? bones[static_cast<std::size_t>(bone)] : effect.bone;
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
+        glm::vec3 inherited_velocity{0};
+        if (parent) {
+            if (bone < 0) *parent = {};
+            else inherited_velocity = parent->sample(effect, state, frame.seconds, mount * bw * resolved.socket);
+        }
         const auto size_multiplier = curve3_at(effect.size_curve, particle_age(effect, state), glm::vec3{1}, 0.f);
-        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier,
+                                        inherited_velocity);
         placement.center = glm::vec3{world[3]};
         placement.axis_locked = !effect.axis.empty();
         placement.extent = effect.extent * glm::vec2{size_multiplier} *
@@ -1068,7 +1153,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         const bool socket_beam = !effect.beam_target.empty();
         const auto state = playback(effect, frame);
         const float beam_elapsed = s.beam_elapsed(i, frame, state);
-        if (!state.active) {
+        auto* parent = s.parent_velocity(i);
+        if (!state.active && !parent) {
             if (ribbon) s.trails.at(i).reset();
             continue;
         }
@@ -1082,17 +1168,25 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             (effect.hip_only || effect.ads_only) && frame.muzzle_override.has_value();
         if ((bone < 0 && !use_override) ||
             (bone >= 0 && static_cast<std::size_t>(bone) >= bone_world.size())) {
+            if (parent) *parent = {};
             if (ribbon) s.trails.at(i).reset();
             continue;
         }
         const glm::mat4 bw = bone >= 0 ? bone_world[static_cast<std::size_t>(bone)] : glm::mat4{1.f};
+        glm::vec3 inherited_velocity{0};
+        if (parent) {
+            if (bone < 0) *parent = {};
+            else inherited_velocity = parent->sample(effect, state, frame.seconds, mount * bw * resolved.socket);
+        }
+        if (!state.active) continue;
         const auto& program = effect.program;
         const glm::vec3 program_scale = program.active()
             ? program_size(effect, state.age, state.seconds) : glm::vec3{1};
         const float normalized_age = particle_age(effect, state);
         const auto size_multiplier = curve3_at(effect.size_curve, normalized_age, glm::vec3{1}, 0.f);
         if (effect.kind == Kind::mesh && size_multiplier == glm::vec3{0}) continue;
-        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier);
+        const auto world = effect_world(effect, frame, mount, bw, resolved.socket, state, size_multiplier,
+                                        inherited_velocity);
         if (ribbon) {
             s.trails.at(i).sample(effect.trail, glm::vec3{world[3]}, frame.seconds, state,
                                   glm::determinant(glm::mat3(mount)) < 0.f);
@@ -1130,7 +1224,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             // Approach collapsed axes from positive scale while keeping the surviving reflections.
             const auto reference_world = glm::any(collapsed)
                 ? effect_world(effect, frame, mount, bw, resolved.socket, state,
-                               glm::mix(size_multiplier, glm::vec3{1}, collapsed))
+                               glm::mix(size_multiplier, glm::vec3{1}, collapsed), inherited_velocity)
                 : world;
             cb.color_multiplier.w = glm::determinant(glm::mat3(reference_world)) < 0.f ? -1.f : 1.f;
         }
@@ -1149,7 +1243,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
         cb.ramp_range = {effect.color.ramp_range.x, effect.color.ramp_range.y, 0.f, 0.f};
         // The camera sits at the view origin looking down -Z.
         const auto camera_world = effect.kind == Kind::mesh && glm::any(glm::equal(size_multiplier, glm::vec3{0}))
-            ? effect_world(effect, frame, mount, bw, resolved.socket, state, glm::vec3{1}) : world;
+            ? effect_world(effect, frame, mount, bw, resolved.socket, state, glm::vec3{1}, inherited_velocity)
+            : world;
         const auto to_bone = ribbon || socket_beam ? glm::mat3{1} : glm::inverse(glm::mat3(camera_world));
         cb.camera = {glm::normalize(to_bone * glm::vec3{0, 0, -1}), effect.color.glow_intensity};
         // A rising or non-monotonic opacity curve cannot serve as the particle clock.
