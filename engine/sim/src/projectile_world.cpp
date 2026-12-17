@@ -152,6 +152,8 @@ std::vector<ShotSurface> volume_surfaces(const std::filesystem::path& path, cons
 
 ProjectileWorld::ProjectileWorld(std::span<const ProjectileTriangle> triangles)
 {
+    auto bvh = std::make_shared<Bvh>();
+    auto& [triangles_, order_, nodes_] = *bvh;
     if (triangles.size() > std::numeric_limits<std::uint32_t>::max() / 2) {
         throw std::invalid_argument("Projectile BVH exceeds 32-bit capacity");
     }
@@ -170,8 +172,9 @@ ProjectileWorld::ProjectileWorld(std::span<const ProjectileTriangle> triangles)
     order_.resize(triangles_.size());
     std::iota(order_.begin(), order_.end(), 0u);
     if (!order_.empty()) {
-        build(0, static_cast<std::uint32_t>(order_.size()));
+        build(*bvh, 0, static_cast<std::uint32_t>(order_.size()));
     }
+    bvh_ = std::move(bvh);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 42340-42369),
@@ -241,8 +244,9 @@ ProjectileWorld ProjectileWorld::load_map(const std::filesystem::path& path, con
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3579-3634) @f74986c
-void ProjectileWorld::build(std::uint32_t first, std::uint32_t last)
+void ProjectileWorld::build(Bvh& bvh, std::uint32_t first, std::uint32_t last)
 {
+    auto& [triangles_, order_, nodes_] = bvh;
     Node node{triangles_[order_[first]].vertices[0], triangles_[order_[first]].vertices[0],
               first, last, 0};
     for (auto i = first; i < last; ++i) {
@@ -271,9 +275,9 @@ void ProjectileWorld::build(std::uint32_t first, std::uint32_t last)
     if (split == first || split == last) {
         split = first + (last - first) / 2;
     }
-    build(first, split);
+    build(bvh, first, split);
     nodes_[index].right = static_cast<std::uint32_t>(nodes_.size());
-    build(split, last);
+    build(bvh, split, last);
 }
 
 void ProjectileWorld::set_dynamic_triangles(std::span<const ProjectileTriangle> triangles)
@@ -285,6 +289,7 @@ void ProjectileWorld::set_dynamic_triangles(std::span<const ProjectileTriangle> 
 std::vector<SurfaceCrossing> ProjectileWorld::crossings(Vec3 origin, Vec3 direction,
                                                        double limit) const
 {
+    const auto& [triangles_, order_, nodes_] = *bvh_;
     auto result = dynamic_ ? dynamic_->crossings(origin, direction, limit)
                            : std::vector<SurfaceCrossing>{};
     for (auto& crossing : result) {
@@ -327,6 +332,7 @@ std::vector<SurfaceCrossing> ProjectileWorld::crossings(Vec3 origin, Vec3 direct
 std::optional<ProjectileHit> ProjectileWorld::raycast_solid(
     Vec3 origin, Vec3 direction, double limit) const
 {
+    const auto& [triangles_, order_, nodes_] = *bvh_;
     auto best = dynamic_ ? dynamic_->raycast_solid(origin, direction, limit) : std::nullopt;
     if (nodes_.empty() || limit <= 0.0) return best;
     std::array<std::uint32_t, 128> pending{};
@@ -382,6 +388,7 @@ StepSurface ProjectileWorld::material_at(Vec3 point, Vec3 normal) const
 
 bool ProjectileWorld::opaque_crossing(Vec3 origin, Vec3 direction, double limit) const
 {
+    const auto& [triangles_, order_, nodes_] = *bvh_;
     if (dynamic_ && dynamic_->opaque_crossing(origin, direction, limit)) return true;
     if (nodes_.empty()) return false;
     std::array<std::uint32_t, 128> pending;
@@ -413,6 +420,7 @@ bool ProjectileWorld::opaque_crossing(Vec3 origin, Vec3 direction, double limit)
 // port: app/site/next/js/OkAdunfX.js:39 (Fs, offset 7732) at 91eb5be
 bool ProjectileWorld::sight_clear(Vec3 from, Vec3 to, double margin) const
 {
+    const auto& [triangles_, order_, nodes_] = *bvh_;
     const Vec3 delta = to - from;
     const double length = std::sqrt(collision_math::square_length(delta));
     const double limit = length - margin;
