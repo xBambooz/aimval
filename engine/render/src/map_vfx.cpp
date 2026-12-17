@@ -68,7 +68,8 @@ void MapVfxSystem::update(float seconds, float density, const std::array<float, 
     for (unsigned i = 0; i < emitters.size(); ++i) {
         const auto& data = emitters[i].data;
         vfx_cpu::append_map_emitter(
-            {data.position, data.velocity, data.rate, data.lifetime, data.mesh.empty()},
+            {data.position, data.velocity, data.rate, data.lifetime,
+             data.mesh.empty() && !data.sprite, data.spread},
             i, seconds, density, eye, forward, draws);
     }
     vfx_cpu::sort_map_draws(draws);

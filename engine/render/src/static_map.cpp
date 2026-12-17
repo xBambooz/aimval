@@ -1861,9 +1861,16 @@ void StaticMap::Impl::draw_vfx(ID3D11DeviceContext* context, ID3D11RenderTargetV
     for (const auto& draw : vfx->draws) {
         const auto& emitter = vfx->emitters[draw.emitter];
         const auto& data = emitter.data;
-        const bool card = data.mesh.empty();
-        VfxConstants constants{extend(draw.position, card ? 0.0f : draw.age / data.lifetime),
-                               extend(data.size, card ? 1.0f : 0.0f), data.color,
+        const bool card = data.mesh.empty() && !data.sprite;
+        const float life = card ? 0.0f : draw.age / data.lifetime;
+        auto size = data.size;
+        if (data.sprite) {
+            for (auto& axis : size) {
+                axis *= 1 + (data.grow - 1) * life;
+            }
+        }
+        VfxConstants constants{extend(draw.position, life),
+                               extend(size, card ? 1.0f : data.sprite ? 2.0f : 0.0f), data.color,
                                {data.displacement, data.frequency, data.depth_fade,
                                 vfx_views[draw.emitter][1] ? 1.0f : 0.0f},
                                {}, projection};
