@@ -3,13 +3,27 @@
 #include "av/net/duels.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/net/rooms.hpp"
+#include "../../engine/net/src/arena_kits.hpp"
 #include "../client/observer_crosshair.hpp"
 
 #include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <memory>
+#include <numeric>
 #include <set>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -680,4 +694,1467 @@ TEST_CASE("Arena does not count toward the private room limit")
     const auto pods = net.rooms->arena_pods();
     CHECK(pods.size() == 1);
     CHECK_FALSE(pods[0].duel);
+}
+
+TEST_CASE("Arena kit rejects early or stale packets and recovers after lost transition update")
+{
+    using av::sim::AgentId;
+    ArenaNet net(8, 0, 7, 1, 20 * tickRate, false, {"iso", "jett"});
+    net.rules->abilities.jett.unlimited = false;
+    net.add();
+    net.add();
+    net.run(20);
+
+    auto& player = *net.clients[0];
+    const auto request = player.select_agent(AgentId::jett);
+    REQUIRE_FALSE(request.empty());
+    net.rooms->receive(net.endpoints[0], request, net.now, 1000, net.send);
+    net.run(settle);
+    REQUIRE(net.duel_pods() == 1);
+
+    const auto seat = player.seat();
+    REQUIRE(player.kits().seats[seat].agent == AgentId::jett);
+    REQUIRE_FALSE(player.kits().seats[seat].updraftActive);
+    const int initialCharges = player.kits().seats[seat].updraftCharges;
+    REQUIRE(initialCharges > 0);
+
+    struct OutboundPacket {
+        UdpEndpoint to{};
+        std::string bytes;
+    };
+    std::vector<OutboundPacket> captured;
+    const SendPacket captureSend = [&](UdpEndpoint to, std::string_view bytes) {
+        captured.push_back({to, std::string(bytes)});
+    };
+
+    const auto stepCapture = [&](std::uint32_t buttons0) {
+        captured.clear();
+        for (std::size_t i = 0; i < net.clients.size(); ++i) {
+            if (!net.active[i]) continue;
+            av::sim::PlayerInput input;
+            if (i == 0) input.buttons = buttons0;
+            const auto msg = net.clients[i]->step(net.now, input, {});
+            if (!msg.empty()) net.rooms->receive(net.endpoints[i], msg, net.now, 1000, net.send);
+        }
+        (void)net.rooms->step(net.now, captureSend);
+    };
+
+    // Deliver arenaKit before its matching snapshot for 24 ticks: early kit updates must be rejected.
+    for (Tick t = 0; t < 24; ++t, ++net.now) {
+        stepCapture(2u << 16);
+        std::vector<std::string> playerKits;
+        std::vector<std::string> playerSnapshots;
+        for (const auto& pkt : captured) {
+            if (pkt.to != net.endpoints[0]) {
+                net.send(pkt.to, pkt.bytes);
+                continue;
+            }
+            Reader reader(pkt.bytes);
+            const auto kind = read_kind(reader);
+            if (kind == Kind::arenaKit) {
+                playerKits.push_back(pkt.bytes);
+            } else {
+                playerSnapshots.push_back(pkt.bytes);
+            }
+        }
+        REQUIRE(playerKits.size() == 1);
+        for (const auto& kitPkt : playerKits) net.send(net.endpoints[0], kitPkt);
+        CHECK_FALSE(player.kits().seats[seat].updraftActive);
+        for (const auto& snapPkt : playerSnapshots) net.send(net.endpoints[0], snapPkt);
+        for (std::size_t i = 0; i < net.clients.size(); ++i) {
+            if (net.active[i]) (void)net.clients[i]->take_events(net.now);
+        }
+    }
+
+    // One normal in-order tick applies the pending updraft state.
+    std::string staleKitPacket;
+    stepCapture(2u << 16);
+    for (const auto& pkt : captured) {
+        if (pkt.to == net.endpoints[0]) {
+            Reader reader(pkt.bytes);
+            if (read_kind(reader) == Kind::arenaKit) staleKitPacket = pkt.bytes;
+        }
+        net.send(pkt.to, pkt.bytes);
+    }
+    for (std::size_t i = 0; i < net.clients.size(); ++i) {
+        if (net.active[i]) (void)net.clients[i]->take_events(net.now);
+    }
+    ++net.now;
+    REQUIRE_FALSE(staleKitPacket.empty());
+    REQUIRE(player.kits().seats[seat].updraftActive);
+    REQUIRE(player.kits().seats[seat].updraftCharges == initialCharges - 1);
+
+    // Dissolve the pod (generation transition) and drop player 0's arenaKit on that tick.
+    net.leave(1);
+    stepCapture(0);
+    for (const auto& pkt : captured) {
+        if (pkt.to == net.endpoints[0]) {
+            Reader reader(pkt.bytes);
+            if (read_kind(reader) == Kind::arenaKit) continue;
+        }
+        net.send(pkt.to, pkt.bytes);
+    }
+    for (std::size_t i = 0; i < net.clients.size(); ++i) {
+        if (net.active[i]) (void)net.clients[i]->take_events(net.now);
+    }
+    ++net.now;
+    CHECK(player.kits().mask != 0);
+    CHECK(player.kits().selected == AgentId::jett);
+    CHECK_FALSE(player.kits().seats[seat].enabled);
+    CHECK(player.kits().seats[seat].agent == AgentId::none);
+    CHECK(player.kits().buttons[seat] == 0);
+
+    // Stale arenaKit from before the transition must be rejected while cleared.
+    player.receive(staleKitPacket, net.now);
+    CHECK_FALSE(player.kits().seats[seat].enabled);
+    CHECK(player.kits().seats[seat].agent == AgentId::none);
+
+    // Next in-order tick recovers the solo pod kit state at the new solo seat (seat 0).
+    net.run(1);
+    const auto soloSeat = player.seat();
+    CHECK(player.kits().seats[soloSeat].enabled);
+    CHECK(player.kits().seats[soloSeat].agent == AgentId::jett);
+    CHECK_FALSE(player.kits().seats[soloSeat].updraftActive);
+    CHECK(player.kits().seats[soloSeat].updraftCharges == initialCharges);
+
+    // Stale arenaKit must still be rejected after recovery.
+    player.receive(staleKitPacket, net.now);
+    CHECK_FALSE(player.kits().seats[soloSeat].updraftActive);
+    CHECK(player.kits().seats[soloSeat].updraftCharges == initialCharges);
+}
+
+namespace {
+
+constexpr std::string_view kitTraceMagic = "AVKTRACE";
+constexpr std::string_view kitTraceEndMagic = "AVKTEND1";
+constexpr std::uint32_t kitTraceVersion = 1;
+constexpr std::size_t maxKitTraceBytes = 256u * 1024u * 1024u;
+constexpr std::uint32_t maxKitPayloadBytes = 4096u;
+
+struct KitTraceWorkload {
+    std::string scenario;
+    bool abilitiesEnabled = false;
+    std::vector<std::string> allowedAgents;
+    std::size_t peers = 0;
+    Tick warmupTicks = 0;
+    Tick measureTicks = 0;
+};
+
+struct KitTraceFooter {
+    std::uint64_t recordCount = 0;
+    std::uint64_t clientInputPacketsTotal = 0;
+    std::uint64_t abilityPulseTicks = 0;
+    std::uint64_t kitTransitions = 0;
+};
+
+struct KitTraceData {
+    KitTraceWorkload workload;
+    std::vector<std::string> payloads;
+    KitTraceFooter footer;
+};
+
+void write_len_prefixed_string(Writer& writer, std::string_view text)
+{
+    writer.put(static_cast<std::uint32_t>(text.size()));
+    writer.data.append(text);
+}
+
+bool read_len_prefixed_string(Reader& reader, std::string& out, std::size_t maxLen)
+{
+    std::uint32_t len = 0;
+    if (!reader.get(len) || len > maxLen || reader.rest.size() < len) return false;
+    out.assign(reader.rest.substr(0, len));
+    reader.rest.remove_prefix(len);
+    return true;
+}
+
+ArenaKits normalize_client_kits_for_trace(const ArenaKits& source)
+{
+    ArenaKits copy = source;
+    // Client::kits() timers come from decode_kits (ms / 1000.0). encode_kits truncates
+    // (*value * 1000) to uint32_t, so nudge by 1 us on the copy to avoid IEEE-754
+    // double truncation aliasing (e.g. 29/1000.0 * 1000 -> 28.999999999999996).
+    for (auto& seat : copy.seats) {
+        for (auto* timer : kit_timers(seat)) {
+            *timer += 1e-6;
+        }
+    }
+    return copy;
+}
+
+bool serialize_client_kits_payload(const ArenaKits& source, std::string& outBytes, std::string& error)
+{
+    ArenaKits copy = normalize_client_kits_for_trace(source);
+    if (copy.mask == 0) {
+        for (std::size_t s = 0; s < roomCapacity; ++s) {
+            if (copy.seats[s].enabled || copy.seats[s].agent != av::sim::AgentId::none || copy.buttons[s] != 0) {
+                error = "Non-zero seat state or buttons with mask == 0 at seat " + std::to_string(s);
+                return false;
+            }
+        }
+    }
+    outBytes = encode_kits(copy);
+    if (outBytes.empty() || outBytes.size() > maxKitPayloadBytes) {
+        error = "Serialized arenaKit payload size out of bounds";
+        return false;
+    }
+    ArenaKits roundTrip;
+    Reader verifyReader(outBytes);
+    if (!decode_kits(verifyReader, roundTrip)) {
+        error = "Serialized arenaKit payload failed decode_kits round-trip";
+        return false;
+    }
+    return true;
+}
+
+bool compare_client_kits_payload(const ArenaKits& candidate, std::string_view baselineBytes, std::string& reason)
+{
+    ArenaKits baseDecoded;
+    Reader baseReader(baselineBytes);
+    if (!decode_kits(baseReader, baseDecoded)) {
+        reason = "Baseline trace payload failed decode_kits";
+        return false;
+    }
+
+    std::string candBytes;
+    if (!serialize_client_kits_payload(candidate, candBytes, reason)) {
+        return false;
+    }
+    if (candBytes != baselineBytes) {
+        const std::size_t common = std::min(candBytes.size(), baselineBytes.size());
+        std::size_t offset = 0;
+        while (offset < common && candBytes[offset] == baselineBytes[offset]) ++offset;
+        reason = "Canonical serialized arenaKit bytes differ at byte " + std::to_string(offset)
+            + " (candidate " + std::to_string(candBytes.size()) + " bytes vs baseline "
+            + std::to_string(baselineBytes.size()) + " bytes)";
+        return false;
+    }
+    return true;
+}
+
+std::string encode_kit_trace_bytes(const KitTraceWorkload& workload,
+                                   const std::vector<std::string>& payloads,
+                                   const KitTraceFooter& footer)
+{
+    Writer out;
+    out.data.append(kitTraceMagic);
+    out.put(kitTraceVersion);
+    write_len_prefixed_string(out, workload.scenario);
+    out.put<std::uint8_t>(workload.abilitiesEnabled ? 1 : 0);
+    out.put(static_cast<std::uint32_t>(workload.allowedAgents.size()));
+    for (const auto& agent : workload.allowedAgents) {
+        write_len_prefixed_string(out, agent);
+    }
+    out.put(static_cast<std::uint64_t>(workload.peers));
+    out.put(static_cast<std::uint64_t>(workload.warmupTicks));
+    out.put(static_cast<std::uint64_t>(workload.measureTicks));
+    out.put(static_cast<std::uint64_t>(roomCapacity));
+    out.put(static_cast<std::uint64_t>(tickRate));
+
+    for (Tick tick = 0; tick < workload.measureTicks; ++tick) {
+        for (std::size_t peer = 0; peer < workload.peers; ++peer) {
+            const std::size_t idx = static_cast<std::size_t>(tick) * workload.peers + peer;
+            const auto& payload = payloads.at(idx);
+            out.put(static_cast<std::uint64_t>(tick));
+            out.put(static_cast<std::uint64_t>(peer));
+            out.put(static_cast<std::uint32_t>(payload.size()));
+            out.data.append(payload);
+        }
+    }
+
+    out.data.append(kitTraceEndMagic);
+    out.put(footer.recordCount);
+    out.put(footer.clientInputPacketsTotal);
+    out.put(footer.abilityPulseTicks);
+    out.put(footer.kitTransitions);
+    return out.data;
+}
+
+bool write_kit_trace_file(const std::filesystem::path& path,
+                          const KitTraceWorkload& workload,
+                          const std::vector<std::string>& payloads,
+                          const KitTraceFooter& footer,
+                          std::string& error)
+{
+    if (payloads.size() != workload.peers * static_cast<std::size_t>(workload.measureTicks)) {
+        error = "Kit trace payload count does not match peers * measureTicks";
+        return false;
+    }
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec) {
+            error = "Failed to create kit trace parent directory: " + ec.message();
+            return false;
+        }
+    }
+    const std::string encoded = encode_kit_trace_bytes(workload, payloads, footer);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) {
+        error = "Failed to open kit trace output file: " + path.string();
+        return false;
+    }
+    file.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+    file.flush();
+    if (!file.good()) {
+        error = "Failed while writing kit trace output file: " + path.string();
+        return false;
+    }
+    return true;
+}
+
+bool parse_kit_trace_bytes(std::string_view raw,
+                           const KitTraceWorkload& expected,
+                           KitTraceData& out,
+                           std::string& error)
+{
+    Reader reader(raw);
+    if (reader.rest.size() < kitTraceMagic.size()
+        || reader.rest.substr(0, kitTraceMagic.size()) != kitTraceMagic) {
+        error = "Invalid or missing kit trace header magic";
+        return false;
+    }
+    reader.rest.remove_prefix(kitTraceMagic.size());
+
+    std::uint32_t version = 0;
+    if (!reader.get(version) || version != kitTraceVersion) {
+        error = "Unsupported kit trace version";
+        return false;
+    }
+
+    KitTraceWorkload actual;
+    std::uint8_t abilitiesByte = 0;
+    std::uint32_t agentCount = 0;
+    std::uint64_t filePeers = 0;
+    std::uint64_t fileWarmup = 0;
+    std::uint64_t fileMeasure = 0;
+    std::uint64_t fileRoomCapacity = 0;
+    std::uint64_t fileTickRate = 0;
+    if (!read_len_prefixed_string(reader, actual.scenario, 128)
+        || !reader.get(abilitiesByte) || abilitiesByte > 1
+        || !reader.get(agentCount) || agentCount > 32) {
+        error = "Truncated or malformed kit trace header";
+        return false;
+    }
+    actual.abilitiesEnabled = abilitiesByte != 0;
+    actual.allowedAgents.resize(agentCount);
+    for (std::uint32_t i = 0; i < agentCount; ++i) {
+        if (!read_len_prefixed_string(reader, actual.allowedAgents[i], 64)) {
+            error = "Truncated agent name in kit trace header";
+            return false;
+        }
+    }
+    if (!reader.get(filePeers) || !reader.get(fileWarmup) || !reader.get(fileMeasure)
+        || !reader.get(fileRoomCapacity) || !reader.get(fileTickRate)) {
+        error = "Truncated workload metadata in kit trace header";
+        return false;
+    }
+    actual.peers = static_cast<std::size_t>(filePeers);
+    actual.warmupTicks = static_cast<Tick>(fileWarmup);
+    actual.measureTicks = static_cast<Tick>(fileMeasure);
+
+    if (actual.scenario != expected.scenario
+        || actual.abilitiesEnabled != expected.abilitiesEnabled
+        || actual.allowedAgents != expected.allowedAgents
+        || filePeers != expected.peers
+        || fileWarmup != expected.warmupTicks
+        || fileMeasure != expected.measureTicks
+        || fileRoomCapacity != roomCapacity
+        || fileTickRate != tickRate) {
+        error = "Kit trace workload mismatch (scenario=" + actual.scenario
+            + ", peers=" + std::to_string(filePeers)
+            + ", warmup=" + std::to_string(fileWarmup)
+            + ", measureTicks=" + std::to_string(fileMeasure) + ")";
+        return false;
+    }
+
+    const std::size_t totalRecords = expected.peers * static_cast<std::size_t>(expected.measureTicks);
+    out.workload = std::move(actual);
+    out.payloads.clear();
+    out.payloads.resize(totalRecords);
+
+    for (Tick tick = 0; tick < expected.measureTicks; ++tick) {
+        for (std::size_t peer = 0; peer < expected.peers; ++peer) {
+            std::uint64_t recTick = 0;
+            std::uint64_t recPeer = 0;
+            std::uint32_t payloadSize = 0;
+            if (!reader.get(recTick) || !reader.get(recPeer) || !reader.get(payloadSize)) {
+                error = "Truncated kit trace record at tick=" + std::to_string(tick)
+                    + " peer=" + std::to_string(peer);
+                return false;
+            }
+            if (recTick != tick || recPeer != peer) {
+                error = "Out-of-order or mismatched kit trace index (expected tick="
+                    + std::to_string(tick) + " peer=" + std::to_string(peer)
+                    + ", got tick=" + std::to_string(recTick)
+                    + " peer=" + std::to_string(recPeer) + ")";
+                return false;
+            }
+            if (payloadSize == 0 || payloadSize > maxKitPayloadBytes || reader.rest.size() < payloadSize) {
+                error = "Invalid or truncated kit trace payload at tick=" + std::to_string(tick)
+                    + " peer=" + std::to_string(peer);
+                return false;
+            }
+            const std::size_t idx = static_cast<std::size_t>(tick) * expected.peers + peer;
+            out.payloads[idx].assign(reader.rest.substr(0, payloadSize));
+            reader.rest.remove_prefix(payloadSize);
+        }
+    }
+
+    if (reader.rest.size() < kitTraceEndMagic.size()
+        || reader.rest.substr(0, kitTraceEndMagic.size()) != kitTraceEndMagic) {
+        error = "Missing kit trace footer magic (truncated or unclosed trace)";
+        return false;
+    }
+    reader.rest.remove_prefix(kitTraceEndMagic.size());
+
+    if (!reader.get(out.footer.recordCount)
+        || !reader.get(out.footer.clientInputPacketsTotal)
+        || !reader.get(out.footer.abilityPulseTicks)
+        || !reader.get(out.footer.kitTransitions)) {
+        error = "Truncated kit trace footer";
+        return false;
+    }
+    if (out.footer.recordCount != totalRecords) {
+        error = "Kit trace footer recordCount mismatch";
+        return false;
+    }
+    if (!reader.rest.empty()) {
+        error = "Unexpected trailing bytes after kit trace footer ("
+            + std::to_string(reader.rest.size()) + " bytes)";
+        return false;
+    }
+    return true;
+}
+
+bool load_kit_trace_file(const std::filesystem::path& path,
+                         const KitTraceWorkload& expected,
+                         KitTraceData& out,
+                         std::string& error)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) {
+        error = "Missing kit trace file: " + path.string();
+        return false;
+    }
+    const auto fileSize = std::filesystem::file_size(path, ec);
+    if (ec || fileSize == 0 || fileSize > maxKitTraceBytes) {
+        error = "Invalid kit trace file size: " + path.string();
+        return false;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) {
+        error = "Failed to open kit trace file: " + path.string();
+        return false;
+    }
+    std::string buffer(static_cast<std::size_t>(fileSize), '\0');
+    file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    if (!file || static_cast<std::size_t>(file.gcount()) != buffer.size()) {
+        error = "Failed reading kit trace file: " + path.string();
+        return false;
+    }
+    return parse_kit_trace_bytes(buffer, expected, out, error);
+}
+
+void run_arena_benchmark(std::string_view scenario, std::vector<std::string> agents)
+{
+    const auto readEnvInt = [](const char* name, std::size_t fallback,
+                               std::size_t minimum, std::size_t maximum) {
+        const char* raw = std::getenv(name);
+        if (!raw || !*raw) return fallback;
+        std::size_t parsed = 0;
+        const std::string_view text(raw);
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
+        CAPTURE(name);
+        CAPTURE(text);
+        REQUIRE(result.ec == std::errc{});
+        REQUIRE(result.ptr == text.data() + text.size());
+        REQUIRE(parsed >= minimum);
+        REQUIRE(parsed <= maximum);
+        return parsed;
+    };
+
+    enum class ArenaKitMode { baseline, suppressUnchanged };
+    const auto readKitMode = []() -> ArenaKitMode {
+        const char* raw = std::getenv("AIMVAL_ARENA_BENCH_KIT_MODE");
+        if (!raw || !*raw) return ArenaKitMode::baseline;
+        const std::string_view text(raw);
+        if (text == "baseline") return ArenaKitMode::baseline;
+        if (text == "suppress_unchanged") return ArenaKitMode::suppressUnchanged;
+        CAPTURE(text);
+        FAIL("Unknown AIMVAL_ARENA_BENCH_KIT_MODE (expected baseline or suppress_unchanged)");
+        return ArenaKitMode::baseline;
+    };
+
+    const ArenaKitMode kitMode = readKitMode();
+    const char* kitModeName = kitMode == ArenaKitMode::baseline ? "baseline" : "suppress_unchanged";
+    const bool abilitiesEnabled = !agents.empty();
+    const std::size_t peers = readEnvInt("AIMVAL_ARENA_BENCH_PEERS", maxArenaCapacity, 2, maxArenaCapacity);
+    if (abilitiesEnabled) REQUIRE_MESSAGE(peers % 2 == 0, "Ability benchmark requires an even AIMVAL_ARENA_BENCH_PEERS count");
+    REQUIRE(peers + 18 < arenaPairDelay);
+    const Tick warmupTicks = readEnvInt("AIMVAL_ARENA_BENCH_WARMUP", 256, 1, 20 * tickRate);
+    const Tick minMeasureTicks = abilitiesEnabled ? 32 : 1;
+    const Tick measureTicks = readEnvInt("AIMVAL_ARENA_BENCH_TICKS", 1024, minMeasureTicks, 60 * tickRate);
+    REQUIRE(measureTicks >= minMeasureTicks);
+    const Tick roomLimit = std::max<Tick>(60 * tickRate, peers + 20 + warmupTicks + measureTicks + settle + 128);
+
+    const char* traceOutEnv = std::getenv("AIMVAL_ARENA_BENCH_KIT_TRACE_OUT");
+    const char* traceInEnv = std::getenv("AIMVAL_ARENA_BENCH_KIT_TRACE_IN");
+    const std::string traceOutPath = (traceOutEnv && *traceOutEnv) ? traceOutEnv : "";
+    const std::string traceInPath = (traceInEnv && *traceInEnv) ? traceInEnv : "";
+    if (kitMode == ArenaKitMode::suppressUnchanged) {
+        REQUIRE_MESSAGE(traceOutPath.empty(),
+                        "AIMVAL_ARENA_BENCH_KIT_TRACE_OUT is only valid in baseline mode");
+        REQUIRE_MESSAGE(!traceInPath.empty(),
+                        "AIMVAL_ARENA_BENCH_KIT_TRACE_IN is required in suppress_unchanged mode");
+    }
+    if (!traceOutPath.empty() && !traceInPath.empty()) {
+        std::error_code ecOut, ecIn;
+        const auto canonOut = std::filesystem::weakly_canonical(traceOutPath, ecOut);
+        const auto canonIn = std::filesystem::weakly_canonical(traceInPath, ecIn);
+        REQUIRE_MESSAGE(!(!ecOut && !ecIn && canonOut == canonIn),
+                        "AIMVAL_ARENA_BENCH_KIT_TRACE_OUT and AIMVAL_ARENA_BENCH_KIT_TRACE_IN must differ");
+    }
+
+    const KitTraceWorkload expectedWorkload{
+        std::string(scenario), abilitiesEnabled, agents, peers, warmupTicks, measureTicks};
+    KitTraceData expectedTrace;
+    if (!traceInPath.empty()) {
+        std::string loadError;
+        const bool loaded = load_kit_trace_file(traceInPath, expectedWorkload, expectedTrace, loadError);
+        CAPTURE(traceInPath);
+        CAPTURE(loadError);
+        REQUIRE_MESSAGE(loaded, loadError);
+    }
+    std::vector<std::string> recordedPayloads;
+    if (!traceOutPath.empty()) {
+        recordedPayloads.reserve(peers * static_cast<std::size_t>(measureTicks));
+    }
+    std::size_t traceComparedPeerTicks = 0;
+
+    ArenaNet net(peers, 0, 7, 1, roomLimit, false, agents);
+    // Stagger joins by 1 tick each so seat.since strictly increases before arenaPairDelay,
+    // making arena_pair's stable_sort deterministic regardless of random_tag() pod map order.
+    for (std::size_t i = 0; i < peers; ++i) {
+        net.add();
+        net.run(1);
+    }
+    net.run(20);
+    REQUIRE(net.rooms->arena_players() == peers);
+    REQUIRE(net.duel_pods() == 0);
+
+    // Use stable join index i (0..peers-1) directly; Client::id() is server-assigned session_.
+    if (abilitiesEnabled) {
+        for (std::size_t i = 1; i < peers; i += 2) {
+            REQUIRE(net.clients[i]->status() == Client::Status::connected);
+            const auto request = net.clients[i]->select_agent(av::sim::AgentId::jett);
+            REQUIRE_FALSE(request.empty());
+            net.rooms->receive(net.endpoints[i], request, net.now, 1000, net.send);
+        }
+    }
+    net.run(settle);
+    REQUIRE(net.rooms->arena_players() == peers);
+    REQUIRE(net.duel_pods() == peers / 2);
+
+    const auto initialOpponents = net.opponents();
+    for (std::size_t i = 0; i < peers; ++i) {
+        const std::size_t opp = initialOpponents[i];
+        CAPTURE(i);
+        CAPTURE(opp);
+        REQUIRE(opp < peers);
+        REQUIRE(opp != i);
+        REQUIRE(initialOpponents[opp] == i);
+        REQUIRE(net.clients[i]->seat() != net.clients[opp]->seat());
+    }
+
+    const auto activeInput = [&](Tick tick, std::size_t peer, std::uint32_t abilityButtons) {
+        av::sim::PlayerInput input;
+        input.moveAxes = {0, ((tick / 32 + peer) & 1u) ? std::int8_t{127} : std::int8_t{-127}};
+        input.yaw = static_cast<std::uint16_t>(16384u + ((tick + peer * 7u) & 63u) * 64u);
+        input.shotCount = ((tick + peer) % 32 == 0) ? 1 : 0;
+        input.buttons = abilityButtons;
+        return input;
+    };
+
+    net.run(warmupTicks, [&](std::size_t i) { return activeInput(net.now, i, 0); });
+    REQUIRE(net.rooms->arena_players() == peers);
+    REQUIRE(net.duel_pods() == peers / 2);
+
+    std::size_t totalPackets = 0;
+    std::size_t totalBytes = 0;
+    std::size_t arenaKitPackets = 0;
+    std::size_t arenaKitBytes = 0;
+    std::size_t arenaKitFirstPackets = 0;
+    std::size_t arenaKitFirstBytes = 0;
+    std::size_t arenaKitDuplicatePackets = 0;
+    std::size_t arenaKitDuplicateBytes = 0;
+    std::size_t arenaKitNonTransitionDuplicatePackets = 0;
+    std::size_t arenaKitNonTransitionDuplicateBytes = 0;
+    std::size_t arenaKitTransitionResendPackets = 0;
+    std::size_t arenaKitTransitionResendBytes = 0;
+    std::size_t arenaKitChangedPackets = 0;
+    std::size_t arenaKitChangedBytes = 0;
+    std::size_t kitTransitions = 0;
+    std::size_t abilityPulseTicks = 0;
+    std::size_t snapshotPackets = 0;
+    std::size_t snapshotBytes = 0;
+    std::size_t rosterPackets = 0;
+    std::size_t rosterBytes = 0;
+    std::size_t otherPackets = 0;
+    std::size_t otherBytes = 0;
+
+    std::vector<std::string> lastKitBody(peers);
+    std::vector<bool> hasLastKitBody(peers, false);
+    std::vector<std::size_t> peerKitPackets(peers, 0);
+    std::vector<std::size_t> peerKitPacketsThisTick(peers, 0);
+    std::vector<std::string> kitBodyThisTick(peers);
+    std::vector<std::size_t> kitBytesThisTick(peers, 0);
+
+    struct PeerSnapshotState {
+        std::uint32_t generation = 0;
+        bool hasDuel = false;
+        std::uint32_t round = 0;
+        std::uint64_t watching = 0;
+    };
+    std::vector<PeerSnapshotState> prevSnap(peers);
+    for (std::size_t i = 0; i < peers; ++i) {
+        const auto& snap = net.clients[i]->latest();
+        prevSnap[i] = {snap.generation, snap.duel.has_value(),
+                       snap.duel ? snap.duel->round : 0, net.clients[i]->watching()};
+    }
+
+    struct AbilityTransitionTracker {
+        bool sawUpdraftOrChargeChange = false;
+        bool sawIsoStateOrChargeChange = false;
+        bool baseUpdraftActive = false;
+        int baseUpdraftCharges = 0;
+        bool baseIsoFocused = false;
+        bool baseIsoShield = false;
+        int baseIsoCharges = 0;
+    };
+    std::vector<AbilityTransitionTracker> abilityTrackers(peers);
+    if (abilitiesEnabled) {
+        for (std::size_t i = 0; i < peers; ++i) {
+            const auto seat = net.clients[i]->seat();
+            const auto& view = net.clients[i]->kits().seats[seat];
+            abilityTrackers[i].baseUpdraftActive = view.updraftActive;
+            abilityTrackers[i].baseUpdraftCharges = view.updraftCharges;
+            abilityTrackers[i].baseIsoFocused = view.isoFocused;
+            abilityTrackers[i].baseIsoShield = view.isoShield;
+            abilityTrackers[i].baseIsoCharges = view.isoCharges;
+        }
+    }
+
+    struct CapturedPacket {
+        UdpEndpoint to{};
+        std::size_t offset = 0;
+        std::size_t size = 0;
+    };
+    std::vector<CapturedPacket> queuedPackets;
+    std::string queuedBytes;
+    queuedPackets.reserve(peers * 4);
+    queuedBytes.reserve(peers * 1024);
+
+    // Capture owned packet bytes into reusable storage during the timed Rooms::step call.
+    // This leaves only a contiguous memcpy + metadata push inside the timer, while packet
+    // classification, payload body comparison, endpoint lookup, per-peer reconciliation,
+    // ability state transition tracking, and Client::receive run after the timer stops.
+    const auto originalSend = net.send;
+    const SendPacket captureSend = [&](UdpEndpoint to, std::string_view bytes) {
+        const std::size_t offset = queuedBytes.size();
+        queuedBytes.append(bytes);
+        queuedPackets.push_back({to, offset, bytes.size()});
+    };
+
+    std::vector<double> stepUs;
+    stepUs.reserve(measureTicks);
+    std::vector<std::size_t> clientInputPackets(peers, 0);
+    std::size_t missesOverBudget = 0;
+    constexpr std::int64_t budgetNs = 7'812'500; // 1000 ms / 128 Hz
+    constexpr std::size_t emptyKitBodySize = 3;
+
+    for (Tick done = 0; done < measureTicks; ++done, ++net.now) {
+        bool pulsedThisTick = false;
+        for (std::size_t i = 0; i < peers; ++i) {
+            REQUIRE(net.active[i]);
+            REQUIRE(net.clients[i]->status() == Client::Status::connected);
+            std::uint32_t abilityButtons = 0;
+            if (abilitiesEnabled && (done % 64) == 1) {
+                abilityButtons = ((i % 2 == 1) ? 2u : 4u) << 16;
+                pulsedThisTick = true;
+            }
+            const auto message = net.clients[i]->step(
+                net.now, activeInput(net.now, i, abilityButtons), {});
+            if (!message.empty()) {
+                ++clientInputPackets[i];
+                net.rooms->receive(net.endpoints[i], message, net.now, 1000, originalSend);
+            }
+        }
+        if (pulsedThisTick) ++abilityPulseTicks;
+
+        queuedPackets.clear();
+        queuedBytes.clear();
+
+        const auto started = std::chrono::steady_clock::now();
+        (void)net.rooms->step(net.now, captureSend);
+        const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - started).count();
+
+        if (elapsedNs > budgetNs) ++missesOverBudget;
+        stepUs.push_back(static_cast<double>(elapsedNs) / 1000.0);
+
+        std::fill(peerKitPacketsThisTick.begin(), peerKitPacketsThisTick.end(), 0);
+        for (const auto& packet : queuedPackets) {
+            const std::string_view bytes(queuedBytes.data() + packet.offset, packet.size);
+            ++totalPackets;
+            totalBytes += bytes.size();
+            Reader reader(bytes);
+            const auto kind = read_kind(reader);
+            std::size_t kitRecipient = peers;
+            if (kind == Kind::arenaKit) {
+                ++arenaKitPackets;
+                arenaKitBytes += bytes.size();
+
+                Header header{};
+                REQUIRE(bytes.size() >= sealedOverhead);
+                REQUIRE(reader.get(header.session));
+                REQUIRE(reader.get(header.sequence));
+                REQUIRE(reader.get(header.ack));
+                REQUIRE(reader.rest.size() >= sizeof(Tag));
+                const std::string_view body = reader.rest.substr(
+                    0, reader.rest.size() - sizeof(Tag));
+                REQUIRE(body.size() == bytes.size() - sealedOverhead);
+                if (abilitiesEnabled) {
+                    REQUIRE(body.size() > emptyKitBodySize);
+                } else {
+                    REQUIRE(body.size() == emptyKitBodySize);
+                }
+
+                for (std::size_t i = 0; i < peers; ++i) {
+                    if (net.endpoints[i] == packet.to) {
+                        kitRecipient = i;
+                        break;
+                    }
+                }
+                REQUIRE(kitRecipient < peers);
+                REQUIRE(peerKitPacketsThisTick[kitRecipient] == 0);
+                ++peerKitPackets[kitRecipient];
+                ++peerKitPacketsThisTick[kitRecipient];
+                kitBodyThisTick[kitRecipient].assign(body);
+                kitBytesThisTick[kitRecipient] = bytes.size();
+            } else if (kind == Kind::snapshot || kind == Kind::arenaView) {
+                ++snapshotPackets;
+                snapshotBytes += bytes.size();
+            } else if (kind == Kind::arenaRoster) {
+                ++rosterPackets;
+                rosterBytes += bytes.size();
+            } else {
+                ++otherPackets;
+                otherBytes += bytes.size();
+            }
+            originalSend(packet.to, bytes);
+        }
+        const auto currentOpponents = net.opponents();
+        for (std::size_t i = 0; i < peers; ++i) {
+            CAPTURE(done);
+            CAPTURE(i);
+            if (kitMode == ArenaKitMode::baseline) {
+                REQUIRE(peerKitPacketsThisTick[i] == 1);
+            } else {
+                REQUIRE(peerKitPacketsThisTick[i] <= 1);
+            }
+
+            const auto& snap = net.clients[i]->latest();
+            const std::uint64_t nowWatching = net.clients[i]->watching();
+            const bool transitionThisTick =
+                nowWatching != prevSnap[i].watching
+                || snap.generation != prevSnap[i].generation
+                || (snap.duel.has_value()
+                    && (!prevSnap[i].hasDuel || snap.duel->round != prevSnap[i].round));
+            prevSnap[i] = {snap.generation, snap.duel.has_value(),
+                           snap.duel ? snap.duel->round : 0, nowWatching};
+            if (transitionThisTick) ++kitTransitions;
+
+            if (peerKitPacketsThisTick[i] == 1) {
+                const std::string_view body = kitBodyThisTick[i];
+                const std::size_t pktBytes = kitBytesThisTick[i];
+                if (!hasLastKitBody[i]) {
+                    ++arenaKitFirstPackets;
+                    arenaKitFirstBytes += pktBytes;
+                    hasLastKitBody[i] = true;
+                    lastKitBody[i] = kitBodyThisTick[i];
+                } else if (body == lastKitBody[i]) {
+                    ++arenaKitDuplicatePackets;
+                    arenaKitDuplicateBytes += pktBytes;
+                    if (transitionThisTick) {
+                        ++arenaKitTransitionResendPackets;
+                        arenaKitTransitionResendBytes += pktBytes;
+                    } else {
+                        ++arenaKitNonTransitionDuplicatePackets;
+                        arenaKitNonTransitionDuplicateBytes += pktBytes;
+                        if (kitMode == ArenaKitMode::suppressUnchanged) {
+                            REQUIRE(arenaKitNonTransitionDuplicatePackets == 0);
+                        }
+                    }
+                } else {
+                    ++arenaKitChangedPackets;
+                    arenaKitChangedBytes += pktBytes;
+                    lastKitBody[i] = kitBodyThisTick[i];
+                }
+            }
+
+            const auto& kits = net.clients[i]->kits();
+            const auto seat = net.clients[i]->seat();
+            REQUIRE(seat < roomCapacity);
+            if (abilitiesEnabled) {
+                const auto expectedAgent = (i % 2 == 1) ? av::sim::AgentId::jett : av::sim::AgentId::iso;
+                REQUIRE(kits.mask != 0);
+                REQUIRE(kits.selected == expectedAgent);
+                REQUIRE(kits.seats[seat].enabled);
+                REQUIRE(kits.seats[seat].agent == expectedAgent);
+                if (snap.duel.has_value()) {
+                    const std::size_t oppSeat = 1 - seat;
+                    const std::uint64_t oppSession = snap.players[oppSeat].id;
+                    REQUIRE(oppSession != 0);
+                    const std::size_t opp = net.index_of(oppSession);
+                    REQUIRE(opp < peers);
+                    REQUIRE(opp != i);
+                    REQUIRE(currentOpponents[i] == opp);
+                    const auto expectedOpponent = (opp % 2 == 1) ? av::sim::AgentId::jett : av::sim::AgentId::iso;
+                    REQUIRE(kits.seats[oppSeat].enabled);
+                    REQUIRE(kits.seats[oppSeat].agent == expectedOpponent);
+                }
+                const auto& view = kits.seats[seat];
+                auto& tracker = abilityTrackers[i];
+                if (view.updraftActive != tracker.baseUpdraftActive
+                    || view.updraftCharges != tracker.baseUpdraftCharges) {
+                    tracker.sawUpdraftOrChargeChange = true;
+                }
+                if (view.isoFocused != tracker.baseIsoFocused
+                    || view.isoShield != tracker.baseIsoShield
+                    || view.isoCharges != tracker.baseIsoCharges) {
+                    tracker.sawIsoStateOrChargeChange = true;
+                }
+            } else {
+                REQUIRE(kits.mask == 0);
+                REQUIRE(kits.selected == av::sim::AgentId::none);
+                REQUIRE_FALSE(kits.seats[seat].enabled);
+                REQUIRE(kits.seats[seat].agent == av::sim::AgentId::none);
+                REQUIRE(kits.buttons[seat] == 0);
+            }
+
+            if (!traceOutPath.empty()) {
+                std::string payload;
+                std::string serError;
+                const bool serialized = serialize_client_kits_payload(kits, payload, serError);
+                CAPTURE(serError);
+                REQUIRE_MESSAGE(serialized, serError);
+                recordedPayloads.push_back(std::move(payload));
+            }
+            if (!traceInPath.empty()) {
+                const std::size_t traceIdx = static_cast<std::size_t>(done) * peers + i;
+                REQUIRE(traceIdx < expectedTrace.payloads.size());
+                std::string mismatchReason;
+                const bool matched = compare_client_kits_payload(
+                    kits, expectedTrace.payloads[traceIdx], mismatchReason);
+                CAPTURE(mismatchReason);
+                REQUIRE_MESSAGE(matched, mismatchReason);
+                ++traceComparedPeerTicks;
+            }
+        }
+
+        for (std::size_t i = 0; i < net.clients.size(); ++i) {
+            if (!net.active[i]) continue;
+            for (auto& event : net.clients[i]->take_events(net.now)) {
+                net.events[i].push_back(std::move(event));
+            }
+        }
+
+        REQUIRE(net.rooms->arena_players() == peers);
+        REQUIRE(net.duel_pods() == peers / 2);
+    }
+
+    REQUIRE(stepUs.size() == measureTicks);
+    REQUIRE(totalPackets > 0);
+    REQUIRE(totalBytes > 0);
+    REQUIRE(totalPackets == arenaKitPackets + snapshotPackets + rosterPackets + otherPackets);
+    REQUIRE(totalBytes == arenaKitBytes + snapshotBytes + rosterBytes + otherBytes);
+    REQUIRE(arenaKitPackets == arenaKitFirstPackets + arenaKitDuplicatePackets + arenaKitChangedPackets);
+    REQUIRE(arenaKitBytes == arenaKitFirstBytes + arenaKitDuplicateBytes + arenaKitChangedBytes);
+    REQUIRE(arenaKitDuplicatePackets == arenaKitNonTransitionDuplicatePackets + arenaKitTransitionResendPackets);
+    REQUIRE(arenaKitDuplicateBytes == arenaKitNonTransitionDuplicateBytes + arenaKitTransitionResendBytes);
+    if (kitMode == ArenaKitMode::baseline) {
+        REQUIRE(arenaKitFirstPackets == peers);
+        REQUIRE(arenaKitPackets == peers * measureTicks);
+        for (std::size_t i = 0; i < peers; ++i) {
+            CAPTURE(i);
+            REQUIRE(peerKitPackets[i] == measureTicks);
+        }
+    } else {
+        REQUIRE(arenaKitFirstPackets <= peers);
+        REQUIRE(arenaKitPackets <= peers * measureTicks);
+        REQUIRE(arenaKitNonTransitionDuplicatePackets == 0);
+        for (std::size_t i = 0; i < peers; ++i) {
+            CAPTURE(i);
+            REQUIRE(peerKitPackets[i] <= measureTicks);
+        }
+    }
+    if (abilitiesEnabled) {
+        REQUIRE(arenaKitChangedPackets > 0);
+        for (std::size_t i = 0; i < peers; ++i) {
+            CAPTURE(i);
+            if (i % 2 == 1) {
+                REQUIRE(abilityTrackers[i].sawUpdraftOrChargeChange);
+            } else {
+                REQUIRE(abilityTrackers[i].sawIsoStateOrChargeChange);
+            }
+        }
+    } else {
+        REQUIRE(arenaKitChangedPackets == 0);
+        if (kitMode == ArenaKitMode::baseline) {
+            REQUIRE(arenaKitDuplicatePackets == arenaKitPackets - arenaKitFirstPackets);
+        }
+    }
+
+    std::size_t duelPeers = 0;
+    for (std::size_t i = 0; i < peers; ++i) {
+        REQUIRE(net.clients[i]->status() == Client::Status::connected);
+        REQUIRE(clientInputPackets[i] > 0);
+        if (net.clients[i]->latest().duel.has_value()) ++duelPeers;
+        if (abilitiesEnabled) {
+            const auto& kits = net.clients[i]->kits();
+            const auto seat = net.clients[i]->seat();
+            REQUIRE(kits.mask != 0);
+            REQUIRE(kits.seats[seat].enabled);
+            REQUIRE(kits.seats[seat].agent != av::sim::AgentId::none);
+        } else {
+            REQUIRE(net.clients[i]->kits().mask == 0);
+        }
+    }
+    REQUIRE(duelPeers == 2 * (peers / 2));
+
+    std::sort(stepUs.begin(), stepUs.end());
+    const auto percentile = [&](double p) {
+        if (stepUs.empty()) return 0.0;
+        const auto idx = static_cast<std::size_t>(
+            std::clamp(p * static_cast<double>(stepUs.size() - 1), 0.0,
+                       static_cast<double>(stepUs.size() - 1)));
+        return stepUs[idx];
+    };
+    const double meanUs = std::accumulate(stepUs.begin(), stepUs.end(), 0.0)
+        / static_cast<double>(stepUs.size());
+    const double tickCount = static_cast<double>(measureTicks);
+    const double peerCount = static_cast<double>(peers);
+    const double denomPeerTicks = tickCount * peerCount;
+    const std::size_t arenaKitConsecutivePayloadRuns = arenaKitFirstPackets + arenaKitChangedPackets;
+    const std::size_t clientInputPacketsTotal = std::accumulate(
+        clientInputPackets.begin(), clientInputPackets.end(), std::size_t{0});
+
+    if (!traceInPath.empty()) {
+        REQUIRE(traceComparedPeerTicks == peers * static_cast<std::size_t>(measureTicks));
+        REQUIRE(expectedTrace.footer.recordCount == traceComparedPeerTicks);
+        REQUIRE(expectedTrace.footer.clientInputPacketsTotal == clientInputPacketsTotal);
+        REQUIRE(expectedTrace.footer.abilityPulseTicks == abilityPulseTicks);
+        REQUIRE(expectedTrace.footer.kitTransitions == kitTransitions);
+    }
+    if (!traceOutPath.empty()) {
+        const KitTraceFooter footer{
+            static_cast<std::uint64_t>(recordedPayloads.size()),
+            static_cast<std::uint64_t>(clientInputPacketsTotal),
+            static_cast<std::uint64_t>(abilityPulseTicks),
+            static_cast<std::uint64_t>(kitTransitions),
+        };
+        std::string writeError;
+        const bool written = write_kit_trace_file(
+            traceOutPath, expectedWorkload, recordedPayloads, footer, writeError);
+        CAPTURE(traceOutPath);
+        CAPTURE(writeError);
+        REQUIRE_MESSAGE(written, writeError);
+    }
+    const std::size_t expectedBaselineKitPackets = peers * measureTicks;
+    const std::size_t arenaKitSuppressedPeerTicks =
+        expectedBaselineKitPackets >= arenaKitPackets
+        ? expectedBaselineKitPackets - arenaKitPackets
+        : 0;
+    const double arenaKitDupPacketSharePct = arenaKitPackets > 0
+        ? 100.0 * static_cast<double>(arenaKitDuplicatePackets) / static_cast<double>(arenaKitPackets)
+        : 0.0;
+    const double arenaKitDupByteSharePct = arenaKitBytes > 0
+        ? 100.0 * static_cast<double>(arenaKitDuplicateBytes) / static_cast<double>(arenaKitBytes)
+        : 0.0;
+
+    const nlohmann::json report{
+        {"scenario", scenario},
+        {"kitMode", kitModeName},
+        {"abilitiesEnabled", abilitiesEnabled},
+        {"allowedAgents", agents},
+        {"scope", "synthetic_room_step_only"},
+        {"note", "Measures in-memory Rooms::step and packet sealing plus reusable buffer capture copy only; excludes packet classification, payload body comparison, endpoint lookup, per-peer reconciliation, ability state transition tracking, Client::receive, UDP socket I/O, TickScheduler sleep/spin, console, admin, mapPoll, and OS network stack."},
+        {"residualOverhead", "Timed region includes copying sealed outbound packet bytes into a pre-reserved reusable std::string and metadata std::vector<CapturedPacket>."},
+        {"trafficScope", "Server-to-client outbound packets emitted by Rooms::step during measuredTicks only; excludes client-to-server inputs, rooms->receive replies, and warmupTicks."},
+#ifdef NDEBUG
+        {"configuration", "Release"},
+#else
+        {"configuration", "Debug"},
+#endif
+        {"peers", peers},
+        {"participatingPeers", peers},
+        {"activePods", net.duel_pods()},
+        {"warmupTicks", warmupTicks},
+        {"measuredTicks", measureTicks},
+        {"workload", {
+            {"peers", peers},
+            {"participatingPeers", peers},
+            {"activePods", net.duel_pods()},
+            {"warmupTicks", warmupTicks},
+            {"measuredTicks", measureTicks},
+            {"clientInputPacketsTotal", clientInputPacketsTotal},
+            {"abilityPulseTicks", abilityPulseTicks},
+            {"kitTransitions", kitTransitions},
+        }},
+        {"kitTrace", {
+            {"recorded", !traceOutPath.empty()},
+            {"verified", !traceInPath.empty()},
+            {"comparedPeerTicks", traceComparedPeerTicks},
+        }},
+        {"tickBudgetMs", 7.8125},
+        {"stepWallUs", {
+            {"mean", meanUs},
+            {"p50", percentile(0.50)},
+            {"p95", percentile(0.95)},
+            {"p99", percentile(0.99)},
+            {"max", stepUs.back()},
+        }},
+        {"missesOver7_8125ms", missesOverBudget},
+        {"missRatePct", 100.0 * static_cast<double>(missesOverBudget) / tickCount},
+        {"traffic", {
+            {"totalPackets", totalPackets},
+            {"totalBytes", totalBytes},
+            {"arenaKitPackets", arenaKitPackets},
+            {"arenaKitBytes", arenaKitBytes},
+            {"arenaKitFirstPackets", arenaKitFirstPackets},
+            {"arenaKitFirstBytes", arenaKitFirstBytes},
+            {"arenaKitDuplicatePackets", arenaKitDuplicatePackets},
+            {"arenaKitDuplicateBytes", arenaKitDuplicateBytes},
+            {"arenaKitNonTransitionDuplicatePackets", arenaKitNonTransitionDuplicatePackets},
+            {"arenaKitNonTransitionDuplicateBytes", arenaKitNonTransitionDuplicateBytes},
+            {"arenaKitTransitionResendPackets", arenaKitTransitionResendPackets},
+            {"arenaKitTransitionResendBytes", arenaKitTransitionResendBytes},
+            {"arenaKitChangedPackets", arenaKitChangedPackets},
+            {"arenaKitChangedBytes", arenaKitChangedBytes},
+            {"arenaKitConsecutivePayloadRuns", arenaKitConsecutivePayloadRuns},
+            {"arenaKitSuppressedPeerTicks", arenaKitSuppressedPeerTicks},
+            {"arenaKitSuppressionRatePct", 100.0 * static_cast<double>(arenaKitSuppressedPeerTicks) / denomPeerTicks},
+            {"snapshotPackets", snapshotPackets},
+            {"snapshotBytes", snapshotBytes},
+            {"arenaRosterPackets", rosterPackets},
+            {"arenaRosterBytes", rosterBytes},
+            {"otherPackets", otherPackets},
+            {"otherBytes", otherBytes},
+            {"arenaKitPacketSharePct", 100.0 * static_cast<double>(arenaKitPackets) / static_cast<double>(totalPackets)},
+            {"arenaKitByteSharePct", 100.0 * static_cast<double>(arenaKitBytes) / static_cast<double>(totalBytes)},
+            {"arenaKitDuplicatePacketSharePct", arenaKitDupPacketSharePct},
+            {"arenaKitDuplicateByteSharePct", arenaKitDupByteSharePct},
+            {"arenaKitDuplicateOfTotalPacketSharePct", 100.0 * static_cast<double>(arenaKitDuplicatePackets) / static_cast<double>(totalPackets)},
+            {"arenaKitDuplicateOfTotalByteSharePct", 100.0 * static_cast<double>(arenaKitDuplicateBytes) / static_cast<double>(totalBytes)},
+            {"arenaKitPacketsPerPeerPerTick", static_cast<double>(arenaKitPackets) / denomPeerTicks},
+            {"arenaKitBytesPerPeerPerTick", static_cast<double>(arenaKitBytes) / denomPeerTicks},
+            {"totalBytesPerPeerPerTick", static_cast<double>(totalBytes) / denomPeerTicks},
+            {"arenaKitBytesPerSecAt128Hz", static_cast<double>(arenaKitBytes) * static_cast<double>(tickRate) / tickCount},
+            {"totalBytesPerSecAt128Hz", static_cast<double>(totalBytes) * static_cast<double>(tickRate) / tickCount},
+        }},
+    };
+
+    std::cout << report.dump(2) << std::endl;
+    if (const char* outPath = std::getenv("AIMVAL_ARENA_BENCH_OUT"); outPath && *outPath) {
+        const std::filesystem::path target(outPath);
+        if (target.has_parent_path()) std::filesystem::create_directories(target.parent_path());
+        std::ofstream file(target, std::ios::binary);
+        file << report.dump(2) << '\n';
+        file.flush();
+        REQUIRE(file.good());
+    }
+}
+
+} // namespace
+
+TEST_CASE("Arena populated room benchmark" * doctest::skip())
+{
+    run_arena_benchmark("static_empty", {});
+}
+
+TEST_CASE("Arena populated room ability benchmark" * doctest::skip())
+{
+    run_arena_benchmark("active_abilities", {"iso", "jett"});
+}
+
+TEST_CASE("Arena kit trace comparison detects stale changed update and invalid traces")
+{
+    const std::size_t peers = 2;
+    const Tick warmupTicks = 16;
+    const Tick measureTicks = 16;
+    const std::vector<std::string> agents{"iso", "jett"};
+
+    ArenaNet net(peers, 0, 7, 1, 20 * tickRate, false, agents);
+    for (std::size_t i = 0; i < peers; ++i) net.add();
+    net.run(20);
+    for (std::size_t i = 1; i < peers; i += 2) {
+        const auto request = net.clients[i]->select_agent(av::sim::AgentId::jett);
+        REQUIRE_FALSE(request.empty());
+        net.rooms->receive(net.endpoints[i], request, net.now, 1000, net.send);
+    }
+    net.run(settle);
+    REQUIRE(net.duel_pods() == 1);
+
+    const auto inputFor = [&](Tick tick, std::size_t peer, std::uint32_t abilityButtons) {
+        av::sim::PlayerInput input;
+        input.moveAxes = {0, ((tick / 32 + peer) & 1u) ? std::int8_t{127} : std::int8_t{-127}};
+        input.yaw = static_cast<std::uint16_t>(16384u + ((tick + peer * 7u) & 63u) * 64u);
+        input.buttons = abilityButtons;
+        return input;
+    };
+    net.run(warmupTicks, [&](std::size_t i) { return inputFor(net.now, i, 0); });
+
+    const KitTraceWorkload workload{"active_abilities", true, agents, peers, warmupTicks, measureTicks};
+    std::vector<std::string> payloads;
+    payloads.reserve(peers * static_cast<std::size_t>(measureTicks));
+    std::vector<ArenaKits> prevKits(peers);
+    std::size_t abilityChangeTick = measureTicks;
+    std::size_t abilityChangePeer = peers;
+
+    for (Tick done = 0; done < measureTicks; ++done, ++net.now) {
+        for (std::size_t i = 0; i < peers; ++i) {
+            const std::uint32_t abilityButtons = (done == 1) ? (((i % 2 == 1) ? 2u : 4u) << 16) : 0u;
+            const auto msg = net.clients[i]->step(net.now, inputFor(net.now, i, abilityButtons), {});
+            if (!msg.empty()) net.rooms->receive(net.endpoints[i], msg, net.now, 1000, net.send);
+        }
+        (void)net.rooms->step(net.now, net.send);
+        for (std::size_t i = 0; i < peers; ++i) {
+            (void)net.clients[i]->take_events(net.now);
+            std::string payload;
+            std::string err;
+            REQUIRE_MESSAGE(serialize_client_kits_payload(net.clients[i]->kits(), payload, err), err);
+            if (done > 0 && abilityChangeTick == measureTicks) {
+                std::string changeReason;
+                if (!compare_client_kits_payload(prevKits[i], payload, changeReason)) {
+                    abilityChangeTick = static_cast<std::size_t>(done);
+                    abilityChangePeer = i;
+                }
+            }
+            prevKits[i] = net.clients[i]->kits();
+            payloads.push_back(std::move(payload));
+        }
+    }
+
+    REQUIRE(abilityChangeTick < measureTicks);
+    REQUIRE(abilityChangePeer < peers);
+
+    // Positive control: trace round-trip and exact comparison against live kits.
+    const KitTraceFooter footer{payloads.size(), peers * measureTicks, 1, 0};
+    const std::string traceBytes = encode_kit_trace_bytes(workload, payloads, footer);
+    KitTraceData parsed;
+    std::string parseError;
+    REQUIRE_MESSAGE(parse_kit_trace_bytes(traceBytes, workload, parsed, parseError), parseError);
+    REQUIRE(parsed.payloads.size() == payloads.size());
+
+    // Negative control 1: stale kits from the tick before a changed ability update must fail.
+    {
+        const std::size_t prevIdx = (abilityChangeTick - 1) * peers + abilityChangePeer;
+        const std::size_t changedIdx = abilityChangeTick * peers + abilityChangePeer;
+        ArenaKits staleKits;
+        Reader prevReader(parsed.payloads[prevIdx]);
+        REQUIRE(decode_kits(prevReader, staleKits));
+        std::string mismatchReason;
+        CHECK_FALSE(compare_client_kits_payload(staleKits, parsed.payloads[changedIdx], mismatchReason));
+        CHECK_FALSE(mismatchReason.empty());
+    }
+
+    // Negative control 2: timer quantization preserves 29ms vs 28ms without aliasing.
+    {
+        ArenaKits baseKits = net.clients[0]->kits();
+        const auto seat = net.clients[0]->seat();
+        baseKits.seats[seat].isoFocusSeconds = 29.0 / 1000.0;
+        std::string basePayload;
+        std::string err;
+        REQUIRE_MESSAGE(serialize_client_kits_payload(baseKits, basePayload, err), err);
+
+        ArenaKits sameTimer = baseKits;
+        sameTimer.seats[seat].isoFocusSeconds = 29.0 / 1000.0;
+        std::string okReason;
+        CHECK_MESSAGE(compare_client_kits_payload(sameTimer, basePayload, okReason), okReason);
+
+        ArenaKits offByOneMs = baseKits;
+        offByOneMs.seats[seat].isoFocusSeconds = 28.0 / 1000.0;
+        std::string diffReason;
+        CHECK_FALSE(compare_client_kits_payload(offByOneMs, basePayload, diffReason));
+        CHECK(diffReason.find("bytes differ") != std::string::npos);
+    }
+
+    // Negative control 3: missing, truncated, trailing-byte, and workload-mismatched traces fail.
+    {
+        KitTraceData bad;
+        std::string err;
+        CHECK_FALSE(load_kit_trace_file(
+            std::filesystem::temp_directory_path() / "aimval_missing_kit_trace.bin",
+            workload, bad, err));
+        CHECK_FALSE(parse_kit_trace_bytes(
+            std::string_view(traceBytes).substr(0, traceBytes.size() / 2), workload, bad, err));
+        std::string withTrailing = traceBytes + "X";
+        CHECK_FALSE(parse_kit_trace_bytes(withTrailing, workload, bad, err));
+
+        KitTraceWorkload wrongPeers = workload;
+        wrongPeers.peers = 4;
+        CHECK_FALSE(parse_kit_trace_bytes(traceBytes, wrongPeers, bad, err));
+
+        KitTraceWorkload wrongTicks = workload;
+        wrongTicks.measureTicks = measureTicks + 1;
+        CHECK_FALSE(parse_kit_trace_bytes(traceBytes, wrongTicks, bad, err));
+
+        KitTraceWorkload wrongScenario = workload;
+        wrongScenario.scenario = "static_empty";
+        CHECK_FALSE(parse_kit_trace_bytes(traceBytes, wrongScenario, bad, err));
+    }
+}
+
+namespace {
+
+enum class KitDeliveryMode {
+    inOrder,
+    kitBeforeSnapshot,
+    dropKit,
+};
+
+struct CapturedArenaPacket {
+    UdpEndpoint to{};
+    std::string bytes;
+};
+
+struct ArenaPacketCapture {
+    ArenaNet& net;
+    std::vector<CapturedArenaPacket> captured;
+
+    void step()
+    {
+        captured.clear();
+        for (std::size_t i = 0; i < net.clients.size(); ++i) {
+            if (!net.active[i]) continue;
+            const auto msg = net.clients[i]->step(net.now, av::sim::PlayerInput{}, {});
+            if (!msg.empty()) net.rooms->receive(net.endpoints[i], msg, net.now, 1000, net.send);
+        }
+        const SendPacket captureSend = [this](UdpEndpoint to, std::string_view bytes) {
+            captured.push_back({to, std::string(bytes)});
+        };
+        (void)net.rooms->step(net.now, captureSend);
+    }
+
+    bool deliver(std::size_t targetIdx, KitDeliveryMode mode, std::string* capturedKitOut = nullptr)
+    {
+        std::vector<std::string> targetKits;
+        std::vector<std::string> targetOthers;
+        bool hasSnapshot = false;
+        for (const auto& pkt : captured) {
+            if (pkt.to != net.endpoints[targetIdx]) {
+                net.send(pkt.to, pkt.bytes);
+                continue;
+            }
+            Reader reader(pkt.bytes);
+            const auto kind = read_kind(reader);
+            if (kind == Kind::arenaKit) {
+                targetKits.push_back(pkt.bytes);
+            } else {
+                if (kind == Kind::snapshot || kind == Kind::arenaView) {
+                    hasSnapshot = true;
+                }
+                targetOthers.push_back(pkt.bytes);
+            }
+        }
+        if (capturedKitOut && !targetKits.empty()) *capturedKitOut = targetKits.front();
+        if (mode == KitDeliveryMode::kitBeforeSnapshot) {
+            for (const auto& kit : targetKits) net.send(net.endpoints[targetIdx], kit);
+            for (const auto& other : targetOthers) net.send(net.endpoints[targetIdx], other);
+        } else {
+            for (const auto& other : targetOthers) net.send(net.endpoints[targetIdx], other);
+            if (mode == KitDeliveryMode::inOrder) {
+                for (const auto& kit : targetKits) net.send(net.endpoints[targetIdx], kit);
+            }
+        }
+        for (std::size_t i = 0; i < net.clients.size(); ++i) {
+            if (net.active[i]) (void)net.clients[i]->take_events(net.now);
+        }
+        ++net.now;
+        if (mode == KitDeliveryMode::kitBeforeSnapshot) {
+            return !targetKits.empty() && hasSnapshot;
+        }
+        return !targetKits.empty();
+    }
+};
+
+std::string_view extract_kit_body(std::string_view packet)
+{
+    Reader reader(packet);
+    REQUIRE(packet.size() >= sealedOverhead);
+    REQUIRE(read_kind(reader) == Kind::arenaKit);
+    Header header{};
+    REQUIRE(reader.get(header.session));
+    REQUIRE(reader.get(header.sequence));
+    REQUIRE(reader.get(header.ack));
+    REQUIRE(reader.rest.size() >= sizeof(Tag));
+    const std::string_view body = reader.rest.substr(0, reader.rest.size() - sizeof(Tag));
+    REQUIRE(body.size() == packet.size() - sealedOverhead);
+    return body;
+}
+
+void check_kits_cleared(const ArenaKits& kits)
+{
+    for (std::size_t s = 0; s < roomCapacity; ++s) {
+        CHECK_FALSE(kits.seats[s].enabled);
+        CHECK(kits.seats[s].agent == av::sim::AgentId::none);
+        CHECK(kits.buttons[s] == 0);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Arena kit recovers for late joiner after reordered and lost initial updates")
+{
+    using av::sim::AgentId;
+    ArenaNet net(8, 0, 7, 1, 20 * tickRate, false, {"iso", "jett"});
+    net.add();
+    net.add();
+    net.run(20);
+    const auto request = net.clients[0]->select_agent(AgentId::jett);
+    REQUIRE_FALSE(request.empty());
+    net.rooms->receive(net.endpoints[0], request, net.now, 1000, net.send);
+    net.run(settle);
+    REQUIRE(net.duel_pods() == 1);
+
+    const auto lateIdx = net.add();
+    auto& late = *net.clients[lateIdx];
+    ArenaPacketCapture capture{net};
+    std::string staleLateKit;
+    for (Tick t = 0; t < 20 && late.status() != Client::Status::connected; ++t) {
+        capture.step();
+        // Intercept the first kit packet even if it is emitted on the welcome tick.
+        std::string tickKit;
+        const bool reordered = capture.deliver(lateIdx, KitDeliveryMode::kitBeforeSnapshot, &tickKit);
+        if (reordered && staleLateKit.empty()) {
+            staleLateKit = std::move(tickKit);
+        }
+    }
+    REQUIRE(late.status() == Client::Status::connected);
+    if (staleLateKit.empty()) {
+        capture.step();
+        REQUIRE(capture.deliver(lateIdx, KitDeliveryMode::kitBeforeSnapshot, &staleLateKit));
+    }
+    REQUIRE_FALSE(staleLateKit.empty());
+    // Before any kit packet is accepted, mask/selected/seats are all zero; no prior kit state exists.
+    CHECK(late.kits().mask == 0);
+    CHECK(late.kits().selected == AgentId::none);
+    REQUIRE(late.seat() < roomCapacity);
+    check_kits_cleared(late.kits());
+
+    capture.step();
+    REQUIRE(capture.deliver(lateIdx, KitDeliveryMode::dropKit));
+    CHECK(late.kits().mask == 0);
+    REQUIRE(late.seat() < roomCapacity);
+    check_kits_cleared(late.kits());
+
+    late.receive(staleLateKit, net.now);
+    CHECK(late.kits().mask == 0);
+    check_kits_cleared(late.kits());
+
+    capture.step();
+    REQUIRE(capture.deliver(lateIdx, KitDeliveryMode::inOrder));
+    const auto soloSeat = late.seat();
+    REQUIRE(soloSeat < roomCapacity);
+    CHECK(late.kits().mask == 34);
+    CHECK(late.kits().selected == AgentId::iso);
+    CHECK(late.kits().seats[soloSeat].enabled);
+    CHECK(late.kits().seats[soloSeat].agent == AgentId::iso);
+
+    late.receive(staleLateKit, net.now);
+    CHECK(late.kits().mask == 34);
+    CHECK(late.kits().seats[soloSeat].agent == AgentId::iso);
+}
+
+TEST_CASE("Arena kit clears on watch switch and recovers after lost or reordered updates")
+{
+    using av::sim::AgentId;
+    ArenaNet net(8, 0, 7, 1, 20 * tickRate, false, {"iso", "jett"});
+    for (int i = 0; i < 4; ++i) net.add();
+    net.run(settle);
+    REQUIRE(net.duel_pods() == 2);
+
+    const auto opp = net.opponents();
+    const std::size_t targetA = 0;
+    std::size_t targetB = 4;
+    for (std::size_t i = 1; i < 4; ++i) {
+        if (i != opp[targetA]) {
+            targetB = i;
+            break;
+        }
+    }
+    REQUIRE(targetB < 4);
+
+    const auto viewer = net.add();
+    net.run(20);
+    auto& viewerClient = *net.clients[viewer];
+    net.choose(viewer, ArenaChoice::watch, net.clients[targetA]->id());
+    net.run(10);
+    REQUIRE(viewerClient.watching() == net.clients[targetA]->id());
+    const auto seatA = net.clients[targetA]->seat();
+    REQUIRE(seatA < roomCapacity);
+    REQUIRE(viewerClient.kits().seats[seatA].enabled);
+    REQUIRE(viewerClient.kits().seats[seatA].agent == AgentId::iso);
+
+    ArenaPacketCapture capture{net};
+    std::string staleTargetAKit;
+    capture.step();
+    REQUIRE(capture.deliver(viewer, KitDeliveryMode::inOrder, &staleTargetAKit));
+    REQUIRE_FALSE(staleTargetAKit.empty());
+
+    // Prove identical kit payloads before and on watch switch (excluding header and tag).
+    net.choose(viewer, ArenaChoice::watch, net.clients[targetB]->id());
+    std::string transitionTargetBKit;
+    capture.step();
+    REQUIRE(capture.deliver(viewer, KitDeliveryMode::dropKit, &transitionTargetBKit));
+    REQUIRE_FALSE(transitionTargetBKit.empty());
+    CHECK(extract_kit_body(transitionTargetBKit) == extract_kit_body(staleTargetAKit));
+    REQUIRE(viewerClient.watching() == net.clients[targetB]->id());
+    check_kits_cleared(viewerClient.kits());
+
+    const auto seatB = net.clients[targetB]->seat();
+    REQUIRE(seatB < roomCapacity);
+    viewerClient.receive(staleTargetAKit, net.now);
+    CHECK_FALSE(viewerClient.kits().seats[seatB].enabled);
+
+    capture.step();
+    REQUIRE(capture.deliver(viewer, KitDeliveryMode::kitBeforeSnapshot));
+    CHECK_FALSE(viewerClient.kits().seats[seatB].enabled);
+
+    std::string recoveredTargetBKit;
+    capture.step();
+    REQUIRE(capture.deliver(viewer, KitDeliveryMode::inOrder, &recoveredTargetBKit));
+    REQUIRE_FALSE(recoveredTargetBKit.empty());
+    CHECK(extract_kit_body(recoveredTargetBKit) == extract_kit_body(staleTargetAKit));
+    CHECK(viewerClient.watching() == net.clients[targetB]->id());
+    CHECK(viewerClient.kits().seats[seatB].enabled);
+    CHECK(viewerClient.kits().seats[seatB].agent == AgentId::iso);
+    CHECK(viewerClient.kits().seats[1 - seatB].enabled);
+    CHECK(viewerClient.kits().seats[1 - seatB].agent == AgentId::iso);
+
+    // Switching from a 2-player duel pod back to solo queue drops from 2 enabled seats to 1,
+    // so identical kit payload across that transition is impossible.
+    net.choose(viewer, ArenaChoice::roam);
+    capture.step();
+    REQUIRE(capture.deliver(viewer, KitDeliveryMode::dropKit));
+    CHECK(viewerClient.watching() == 0);
+    check_kits_cleared(viewerClient.kits());
+
+    capture.step();
+    REQUIRE(capture.deliver(viewer, KitDeliveryMode::inOrder));
+    const auto soloSeat = viewerClient.seat();
+    REQUIRE(soloSeat < roomCapacity);
+    CHECK(viewerClient.kits().seats[soloSeat].enabled);
+    CHECK(viewerClient.kits().seats[soloSeat].agent == AgentId::iso);
 }
