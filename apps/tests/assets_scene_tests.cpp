@@ -1,5 +1,6 @@
 #include "av/assets/scene.hpp"
 #include "av/assets/map_visual.hpp"
+#include "../import/map_ao.hpp"
 #include "../import/sources.hpp"
 
 #include <doctest/doctest.h>
@@ -81,6 +82,49 @@ TEST_CASE("GLB keeps source indices, quantized meshopt geometry and instance tra
     CHECK(scene.nodes[2].world[13] == 2.0f);
     CHECK(scene.nodes[2].extras == R"({"batch":"a"})");
     CHECK(scene.materials[0].extras == R"({"custom":true})");
+}
+
+TEST_CASE("baked map occlusion preserves a flat surface and darkens a nearby join")
+{
+    assets::Pack pack;
+    pack.scene.materials.emplace_back();
+    const auto quad = [&](std::string name, const std::array<std::array<float, 3>, 4>& positions,
+                          const std::array<float, 3>& normal) {
+        constexpr std::array<std::array<float, 2>, 4> uv{{{0, 0}, {0, 1}, {1, 1}, {1, 0}}};
+        auto& node = pack.scene.nodes.emplace_back();
+        node.name = std::move(name);
+        node.mesh = static_cast<unsigned>(pack.scene.meshes.size());
+        node.local = node.world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        pack.scene.roots.push_back(static_cast<unsigned>(pack.scene.nodes.size() - 1));
+        auto& primitive = pack.scene.meshes.emplace_back().primitives.emplace_back();
+        primitive.material = 0;
+        primitive.indices = {0, 1, 2, 0, 2, 3};
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            auto& vertex = primitive.vertices.emplace_back();
+            vertex.position = positions[i];
+            vertex.normal = normal;
+            vertex.uv1 = uv[i];
+        }
+    };
+    quad("Floor#1", {{{0, 0, 0}, {0, 0, 2}, {2, 0, 2}, {2, 0, 0}}}, {0, 1, 0});
+    quad("Wall", {{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}}, {0, 0, 1});
+    quad("FloorOverlay", {{{0, .03f, 0}, {0, .03f, 2}, {2, .03f, 2}, {2, .03f, 0}}},
+         {0, 1, 0});
+    const std::string_view metadata = R"({
+        "inst":{"1":{"a":0,"cs":[1,1],"cb":[0,0]}},
+        "atlases":{"0":{"irr":"test.irr.png","w":32,"h":32}}
+    })";
+    const auto* begin = reinterpret_cast<const std::byte*>(metadata.data());
+    pack.blobs.push_back({"aim-maps/fixture.lightmaps.json", {begin, begin + metadata.size()}});
+
+    av::import::bake_map_ao(pack);
+    REQUIRE(pack.images.size() == 1);
+    CHECK(pack.images.front().name == "aim-maps/test.irr.ao.png");
+    const auto& image = pack.images.front().texture.mips.front();
+    const auto sample = [&](unsigned x, unsigned y) { return image.bytes[(y * image.width + x) * 4]; };
+    CHECK(sample(16, 0) < 225);
+    CHECK(sample(16, 3) > sample(16, 0));
+    CHECK(sample(16, 16) == 255);
 }
 
 TEST_CASE("Map visual sidecar material panner survives a pack round trip")

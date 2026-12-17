@@ -1,4 +1,5 @@
 #include "sources.hpp"
+#include "map_ao.hpp"
 
 #include "av/assets/map_visual.hpp"
 #include "av/core/json.hpp"
@@ -421,7 +422,11 @@ std::uint64_t Inputs::key() const
         sources.push_back(file.source);
     }
     sources.insert(sources.end(), dependencies.begin(), dependencies.end());
-    return assets::hash_sources(sources);
+    auto hash = assets::hash_sources(sources);
+    if (map_ao) {
+        hash ^= 0x9e3779b97f4a7c15ULL * static_cast<std::uint64_t>(map_ao_version);
+    }
+    return hash;
 }
 
 assets::SceneCounts Inputs::expected_scene_counts() const
@@ -665,6 +670,9 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
         }
         pack.images.push_back({file.name, std::move(texture)});
     }
+    if (map_ao) {
+        bake_map_ao(pack);
+    }
     return pack;
 }
 
@@ -821,6 +829,7 @@ Inputs Sources::map(const std::string& id) const
             append(inputs, require(dir + name), {}, usage_for(name));
         }
     }
+    inputs.map_ao = true;
     return inputs;
 }
 

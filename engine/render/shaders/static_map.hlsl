@@ -1,6 +1,5 @@
 #include "color_pipeline.hlsli"
 #include "ground_shadow.hlsli"
-#include "ssao.hlsli"
 #include "sun_shadow.hlsli"
 
 struct LocalLight {
@@ -25,7 +24,6 @@ cbuffer Frame : register(b0) {
     float4 lightingParams;
     float4 skyParams;
     float4 skyTint;
-    SsaoParams ssaoParams;
     AgentShadowParams agentShadows;
     float4 arenaSuns[4];
     float4 arenaFootprints[22];
@@ -57,6 +55,7 @@ Texture2D bakedSH : register(t6);
 Texture2D layerColor : register(t7);
 Texture2D layerNormal : register(t8);
 Texture2D screenTexture : register(t9);
+Texture2D bakedAo : register(t17);
 SamplerState colorSampler : register(s0);
 SamplerState normalSampler : register(s1);
 SamplerState propertySampler : register(s2);
@@ -254,7 +253,8 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float ndv = saturate(dot(normal, view));
     float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) :
         skyLight.rgb * (.5 + .5 * normal.y);
-    float3 rgb = diffuseColor * (light * ao / pi);
+    float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
+    float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
            sunColor.rgb * sun_shadow(input.world, input.depth, geometric);
     [loop] for (uint i = 0; i < (uint)eye.w; ++i) {
@@ -456,7 +456,8 @@ float4 shade(Pixel input, bool front, bool masked) {
         }
         float3 ambient = skyLight.rgb * (.5 + .5 * normal.y);
         float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
-        float3 lit = (light * ao + illuminate(input, normal, geometric)) / 3.14159265;
+        float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
+        float3 lit = (light * ao * bakedOcclusion + illuminate(input, normal, geometric)) / 3.14159265;
         rgb = diffuse * lit;
         if (lightmap.x > 0 && !texturedGlow) {
             glow = diffuse * emissive.rgb;
@@ -469,8 +470,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         glow = emissive.rgb * ((flags.x & 1) ?
             albedo.Sample(colorSampler, uv_for(input, 0)).rgb : float3(1, 1, 1));
     }
-    float visibility = sample_ssao(input.position.xy, input.depth, ssaoParams) *
-                       agent_ground_visibility(input.world, geometric, agentShadows);
+    float visibility = agent_ground_visibility(input.world, geometric, agentShadows);
     rgb = aces(highlight_response(rgb * visibility) + glow);
     if (valorant) {
         float gray = dot(rgb, luminance);
@@ -504,8 +504,16 @@ float4 cutout_coverage_ps(Pixel input) : SV_Target {
     return float4(1, 1, 1, 1);
 }
 
-float ssao_ps(ScreenVertex input) : SV_Target {
-    return horizon_ssao(input.position.xy, ssaoParams);
+struct ScreenVertex {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+ScreenVertex screen_vs(uint vertex : SV_VertexID) {
+    ScreenVertex output;
+    output.uv = float2((vertex << 1) & 2, vertex & 2);
+    output.position = float4(output.uv * float2(2, -2) + float2(-1, 1), 1, 1);
+    return output;
 }
 
 float4 copy_ps(ScreenVertex input) : SV_Target {
