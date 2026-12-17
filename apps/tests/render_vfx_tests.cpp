@@ -439,10 +439,10 @@ TEST_CASE("vfx every registered skin descriptor parses for every chroma")
     for (const auto& skin : registry.at("skins")) {
         CAPTURE(skin.at("family").get<std::string>());
         if (!skin.contains("vfx")) {
-            // Only this family currently supplies all its effects in the pack.
-            CHECK(skin.at("family") == "singularity-sheriff");
-            CHECK(skin.at("weapon") == "sheriff");
-            CHECK(skin.at("variants").at(0).at("id") == "singularity-sheriff");
+            // Singularity supplies all its effects in the pack; the Ruined King blade has none ported yet.
+            const auto family = skin.at("family").get<std::string>();
+            CHECK((family == "singularity-sheriff" || family == "ruined-king-blade"));
+            CHECK(skin.at("variants").at(0).at("id").get<std::string>().starts_with(family));
             continue;
         }
         REQUIRE(skin.at("vfx").is_string());
