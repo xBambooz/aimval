@@ -846,7 +846,7 @@ TEST_CASE("combat_report_layout_matches_export")
     CHECK(css.find("cr-doll-hit") == std::string::npos);
     CHECK(prop_in(rule_for(".cr-doll-off"), "image-color") == C.at("cream50").get<std::string>());
     CHECK(prop_in(rule_for(".cr-hit-off"), "color") == C.at("cream50").get<std::string>());
-    CHECK(prop_in(rule_for(".cr-side-kill"), "border-color") == C.at("enemyRed").get<std::string>());
+    CHECK(prop_in(rule_for(".cr-side-kill .cr-arrow-outline"), "image-color") == C.at("enemyRed").get<std::string>());
     const auto& paddings = L.at("paperDollRawPaddings");
     CHECK(prop_in(d_body, "margin-top") == px2(paddings.at(0).get<double>() * scale));
     CHECK(prop_in(d_body, "margin-bottom") == px2(paddings.at(1).get<double>() * scale));
