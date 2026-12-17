@@ -448,12 +448,16 @@ TEST_CASE("Agent nextBotXray draws highlight silhouette behind occluder and keep
     REQUIRE(SUCCEEDED(device->CreatePixelShader(
         wall_ps_blob->GetBufferPointer(), wall_ps_blob->GetBufferSize(), nullptr, &wall_ps)));
 
+    const auto* hdr = std::getenv("render.yellow_outline_hdr");
+    const std::string previous_hdr = hdr ? hdr : "";
+    _putenv_s("render.yellow_outline_hdr", "1");
     Renderer renderer(device.Get(), root);
+    _putenv_s("render.yellow_outline_hdr", previous_hdr.c_str());
     REQUIRE(renderer.available());
     const av::MapCamera camera{{0.f, 1.0f, 3.0f}, 0.f, 0.f};
     const av::MapEnvironment env{};
 
-    const auto render_frame = [&](bool xray, unsigned outline_color) {
+    const auto render_frame = [&](bool xray, unsigned outline_color, bool duel = false) {
         const float bg[]{0.f, 0.f, 0.f, 1.f};
         context->ClearRenderTargetView(rtv.Get(), bg);
         context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
@@ -474,9 +478,9 @@ TEST_CASE("Agent nextBotXray draws highlight silhouette behind occluder and keep
         bot.id = 1;
         bot.born = 1;
         bot.position = {0.f, 0.f, -1.5f};
-        bot.look = "default";
+        bot.look = duel ? "kayo" : "default";
         bot.motion = "stand";
-        bot.weapon = "vandal";
+        bot.weapon = duel ? "" : "vandal";
         bot.outline = true;
         bot.outline_color = outline_color;
         bot.xray = xray;
@@ -499,6 +503,20 @@ TEST_CASE("Agent nextBotXray draws highlight silhouette behind occluder and keep
     const auto baseline = render_frame(false, 0);
     const auto red_xray = render_frame(true, 0);
     const auto purple_xray = render_frame(true, 1);
+    // With no gun, every lit pixel on the open side belongs to the agent.
+    const auto body_pixels = [&](unsigned color) {
+        const auto pixels = render_frame(false, color, true);
+        unsigned count = 0;
+        for (unsigned y = 0; y < size; ++y)
+            for (unsigned x = size / 2 + 1; x < size; ++x) {
+                const auto i = (y * size + x) * 4;
+                if (pixels[i] || pixels[i + 1] || pixels[i + 2]) ++count;
+            }
+        return count;
+    };
+    const auto red_body = body_pixels(0);
+    REQUIRE(red_body > 100);
+    CHECK(body_pixels(2) >= red_body * 0.95);
 
     // Wall color on the occluded left half should remain untouched when xray is off.
     const unsigned char wall_r = baseline[0];

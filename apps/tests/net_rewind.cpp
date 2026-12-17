@@ -396,6 +396,17 @@ TEST_CASE("Client remote smoothing damps extrapolation and eases snapshot bursts
     const double dampedTravel = remoteExtrapolationDampingSeconds
         * (1.0 - std::exp(-maxExtrapolationSeconds / remoteExtrapolationDampingSeconds));
     CHECK(lastX == doctest::Approx(45.0 + 128.0 * dampedTravel));
+    const std::array<av::sim::Triangle, 2> wall{{
+        {{{46, 0, -2}, {46, 2, -2}, {46, 0, 2}}},
+        {{{46, 2, -2}, {46, 2, 2}, {46, 0, 2}}}
+    }};
+    const av::sim::Capsule capsule{0.3, 0.9, 0.3, 0.7};
+    const auto blocked = damped.remote_view(0, av::sim::CollisionWorld(wall), capsule);
+    REQUIRE(blocked);
+    CHECK(blocked->player.x == doctest::Approx(45.0));
+    const auto clear = damped.remote_view(0, av::sim::CollisionWorld{}, capsule);
+    REQUIRE(clear);
+    CHECK(clear->player.x == doctest::Approx(lastX));
     CHECK(lastX < 45.0 + 128.0 * maxExtrapolationSeconds);
 
     // A large positional teleport snaps the smoothed pose instead of sliding across the map.

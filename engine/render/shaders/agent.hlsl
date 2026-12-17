@@ -95,7 +95,8 @@ float4 agent_body(Pixel input, bool candidate) {
     float4 albedoSample = albedo.Sample(atlas, input.uv);
     float3 base = albedoSample.rgb;
     float3 packed = orm.Sample(atlas, input.uv).rgb;
-    if (actorOptions.z > 0 && albedoSample.a < actorOptions.w) discard;
+    // Only weapons use zw for alpha testing. Bodies store highlight color and gain there.
+    if (actorOptions.y > 0 && actorOptions.z > 0 && albedoSample.a < actorOptions.w) discard;
     float emissiveMask = 0;
     float armorMask = 0;
     float accentMask = 0;
