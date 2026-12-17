@@ -286,6 +286,64 @@
       ]
     },
     {
+      "family": "forsaken-vandal",
+      "weapon": "vandal",
+      "name": "Forsaken Vandal",
+      "media": "forsaken-vandal",
+      "audio": {
+        "fire": "fire",
+        "fireVariants": 5,
+        "fireGain": 0.8,
+        "killExtension": ".mp3",
+        "killGain": 0.65,
+        "actions": {
+          "equip": {
+            "gain": 0.5,
+            "clips": ["equip1.wav", "equip2.wav", "equip3.wav"]
+          },
+          "inspect": [
+            {"at": 31, "gain": 0.5, "clips": ["inspect-mvt-a-element1.wav", "inspect-mvt-a-element2.wav", "inspect-mvt-a-element3.wav"]},
+            {"at": 39, "gain": 0.5, "clips": ["inspect-mvt-a1.wav", "inspect-mvt-a2.wav", "inspect-mvt-a3.wav"]},
+            {"at": 473, "gain": 0.5, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]},
+            {"at": 1511, "gain": 0.5, "clips": ["inspect-mvt-b-element1.wav", "inspect-mvt-b-element2.wav", "inspect-mvt-b-element3.wav"]},
+            {"at": 1636, "gain": 0.5, "clips": ["inspect-mvt-b1.wav", "inspect-mvt-b2.wav", "inspect-mvt-b3.wav"]},
+            {"at": 3117, "gain": 0.5, "clips": ["inspect-mvt-c-element1.wav", "inspect-mvt-c-element2.wav", "inspect-mvt-c-element3.wav"]},
+            {"at": 3199, "gain": 0.5, "clips": ["inspect-mvt-c1.wav", "inspect-mvt-c2.wav", "inspect-mvt-c3.wav"]},
+            {"at": 3488, "gain": 0.5, "clips": ["inspect-mvt-d1.wav", "inspect-mvt-d2.wav", "inspect-mvt-d3.wav"]}
+          ],
+          "reload": [
+            {"at": 0, "gain": 0.35, "clips": ["reload-mvt-a-element1.wav", "reload-mvt-a-element2.wav", "reload-mvt-a-element3.wav"]},
+            {"at": 33, "gain": 0.35, "clips": ["reload-mvt-a1.wav", "reload-mvt-a2.wav", "reload-mvt-a3.wav"]},
+            {"at": 353, "gain": 0.35, "clips": ["magout1.wav", "magout2.wav", "magout3.wav"]},
+            {"at": 458, "gain": 0.35, "clips": ["magout-element1.wav", "magout-element2.wav", "magout-element3.wav"]},
+            {"at": 1178, "gain": 0.35, "clips": ["magin-start1.wav", "magin-start2.wav", "magin-start3.wav"]},
+            {"at": 1252, "gain": 0.35, "clips": ["magin-end-element1.wav", "magin-end-element2.wav", "magin-end-element3.wav"]},
+            {"at": 1335, "gain": 0.35, "clips": ["magin-end1.wav", "magin-end2.wav", "magin-end3.wav"]},
+            {"at": 1672, "gain": 0.35, "clips": ["chg-hndl-grab1.wav", "chg-hndl-grab2.wav", "chg-hndl-grab3.wav"]},
+            {"at": 1711, "gain": 0.35, "clips": ["chg-hndl-back-element1.wav", "chg-hndl-back-element2.wav", "chg-hndl-back-element3.wav"]},
+            {"at": 1755, "gain": 0.35, "clips": ["chg-hndl-back1.wav", "chg-hndl-back2.wav", "chg-hndl-back3.wav"]},
+            {"at": 1854, "gain": 0.35, "clips": ["chg-hndl-fwd-element1.wav", "chg-hndl-fwd-element2.wav", "chg-hndl-fwd-element3.wav"]},
+            {"at": 2023, "gain": 0.35, "clips": ["chg-hndl-fwd1.wav", "chg-hndl-fwd2.wav", "chg-hndl-fwd3.wav"]},
+            {"at": 2487, "gain": 0.35, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]}
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "forsaken-vandal-standard",
+          "label": "Standard",
+          "swatch": "#1f6b45",
+          "chroma": "standard"
+        },
+        {
+          "id": "forsaken-vandal-gold",
+          "label": "Variant 1 Gold",
+          "swatch": "#c9a14a",
+          "chroma": "gold"
+        }
+      ]
+    },
+    {
       "family": "singularity-sheriff",
       "weapon": "sheriff",
       "name": "Singularity Sheriff",
