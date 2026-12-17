@@ -174,7 +174,8 @@ export function directory({ now, nextCode, secret, arena, accounts, approvedHash
         const roomCode = op === 'register' ? nextCode() : current.code;
         if (current) listings.delete(current.code);
         const info = { ...config, address: peer, code: roomCode, arena: true, count,
-            secondsLeft: body.secondsLeft, gameUdpVersion, weapon: 'vandal' };
+            secondsLeft: body.secondsLeft, gameUdpVersion, weapon: 'vandal',
+            previousGameUdpVersion: status.previousGameUdpVersion === 'AV20' ? 'AV20' : undefined };
         host.room = { info, code: roomCode, owner, secret: credential, until: now() + leaseSeconds * 1000 };
         host.running = true;
         host.settings = { ...config, visibility: 'public' };

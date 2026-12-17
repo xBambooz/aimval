@@ -82,27 +82,28 @@ bool same_tag(const Tag& a, const Tag& b)
     return av_net_same_tag(to_av_tag(a), to_av_tag(b));
 }
 
-Writer message(Kind kind)
+Writer message(Kind kind, GameProtocol protocol)
 {
     Writer writer;
-    writer.data = take_bytes(av_net_message(static_cast<std::uint8_t>(kind)));
+    writer.data = take_bytes(av_net_message(static_cast<std::uint8_t>(kind), protocol == GameProtocol::previous));
     return writer;
 }
 
-std::optional<Kind> read_kind(Reader& reader)
+std::optional<Kind> read_kind(Reader& reader, GameProtocol protocol)
 {
     std::uint8_t kind = 0;
     std::size_t consumed = 0;
-    if (!av_net_read_kind(to_slice(reader.rest), &kind, &consumed)) {
+    if (!av_net_read_kind(to_slice(reader.rest), protocol == GameProtocol::previous, &kind, &consumed)) {
         return std::nullopt;
     }
     reader.rest.remove_prefix(consumed);
     return static_cast<Kind>(kind);
 }
 
-std::string hello(Kind kind, const Tag& nonce)
+std::string hello(Kind kind, const Tag& nonce, GameProtocol protocol)
 {
-    return take_bytes(av_net_hello(static_cast<std::uint8_t>(kind), to_av_tag(nonce)));
+    return take_bytes(av_net_hello(static_cast<std::uint8_t>(kind), to_av_tag(nonce),
+                                   protocol == GameProtocol::previous));
 }
 
 std::optional<Challenge> read_challenge(Reader& body)
@@ -115,38 +116,39 @@ std::optional<Challenge> read_challenge(Reader& body)
     return Challenge{from_av_tag(c.nonce), from_av_tag(c.cookie)};
 }
 
-Tag Cookies::issue(UdpEndpoint peer, const Tag& nonce, Tick now, Kind kind) const
+Tag Cookies::issue(UdpEndpoint peer, const Tag& nonce, Tick now, Kind kind, GameProtocol protocol) const
 {
     return from_av_tag(av_net_cookies_issue(
         to_slice(key_), peer.ipv4, peer.port, to_av_tag(nonce), now,
-        static_cast<std::uint8_t>(kind)));
+        static_cast<std::uint8_t>(kind), protocol == GameProtocol::previous));
 }
 
-bool Cookies::verify(UdpEndpoint peer, const Challenge& proof, Tick now, Kind kind) const
+bool Cookies::verify(UdpEndpoint peer, const Challenge& proof, Tick now, Kind kind, GameProtocol protocol) const
 {
     return av_net_cookies_verify(
         to_slice(key_), peer.ipv4, peer.port, to_av_tag(proof.nonce),
-        to_av_tag(proof.cookie), now, static_cast<std::uint8_t>(kind));
+        to_av_tag(proof.cookie), now, static_cast<std::uint8_t>(kind), protocol == GameProtocol::previous);
 }
 
-std::string seal(Kind kind, Header header, std::string_view body, const Tag& key)
+std::string seal(Kind kind, Header header, std::string_view body, const Tag& key, GameProtocol protocol)
 {
     AvBytes packet{};
     const AvHeader avHeader{header.session, header.sequence, header.ack};
     if (!av_net_seal(static_cast<std::uint8_t>(kind), avHeader, to_slice(body),
-                     to_av_tag(key), &packet)) {
+                     to_av_tag(key), protocol == GameProtocol::previous, &packet)) {
         throw std::length_error("AimVal datagram exceeds the wire limit");
     }
     return take_bytes(packet);
 }
 
-bool open(Kind kind, std::string_view packet, const Tag& key, Header& header, Reader& body)
+bool open(Kind kind, std::string_view packet, const Tag& key, Header& header, Reader& body,
+          GameProtocol protocol)
 {
     AvHeader avHeader{};
     std::size_t bodyOffset = 0;
     std::size_t bodyLen = 0;
     if (!av_net_open(static_cast<std::uint8_t>(kind), to_slice(packet), to_av_tag(key),
-                     &avHeader, &bodyOffset, &bodyLen)) {
+                     protocol == GameProtocol::previous, &avHeader, &bodyOffset, &bodyLen)) {
         return false;
     }
     header = {avHeader.session, avHeader.sequence, avHeader.ack};

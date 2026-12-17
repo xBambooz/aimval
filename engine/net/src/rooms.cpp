@@ -71,6 +71,7 @@ struct Peer {
     Tag joinNonce{};
     Tag handshakeNonce{};
     Tag key{};
+    GameProtocol protocol = GameProtocol::current;
     Tick lastPacket = 0;
     Tick joined = 0;
     // The player model is cosmetic. Only a player the server allows may use a custom one; the
@@ -287,15 +288,15 @@ bool read_timing(Reader& reader, DuelTiming& timing)
 }
 
 void send_challenge(const Cookies& cookies, UdpEndpoint from, Kind kind, Reader& body,
-                    Tick now, const SendPacket& send)
+                    Tick now, const SendPacket& send, GameProtocol protocol = GameProtocol::current)
 {
     const auto hello = read_challenge(body);
     if (!hello || hello->cookie != Tag{}) {
         return;
     }
-    auto reply = message(kind == Kind::hello ? Kind::challenge : Kind::adminChallenge);
+    auto reply = message(kind == Kind::hello ? Kind::challenge : Kind::adminChallenge, protocol);
     reply.put(hello->nonce);
-    reply.put(cookies.issue(from, hello->nonce, now, kind));
+    reply.put(cookies.issue(from, hello->nonce, now, kind, protocol));
     send(from, reply.data);
 }
 
@@ -303,7 +304,7 @@ void welcome(const Room& room, const Peer& peer, std::size_t seat, const SendPac
 {
     Writer payload;
     write_welcome(payload, peer.joined, static_cast<std::uint8_t>(seat), room.skins);
-    send(peer.endpoint, seal(Kind::welcome, {peer.session, 1, 0}, payload.data, peer.key));
+    send(peer.endpoint, seal(Kind::welcome, {peer.session, 1, 0}, payload.data, peer.key, peer.protocol));
 }
 
 } // namespace
@@ -704,7 +705,8 @@ struct Rooms::State {
             if (index % arenaPageSize && index != arena->seats.size()) continue;
             for (const auto& [id, info] : arena->seats) {
                 const auto* recipient = sessions.at(id).second;
-                send(recipient->endpoint, seal(Kind::arenaRoster, {id, now, 0}, page.data, recipient->key));
+                send(recipient->endpoint, seal(Kind::arenaRoster, {id, now, 0}, page.data,
+                                                recipient->key, recipient->protocol));
             }
         }
     }
@@ -741,12 +743,12 @@ struct Rooms::State {
     }
 
     void connect_arena(UdpEndpoint from, const Challenge& proof, const RoomToken& token,
-                       const SlotSkins& skins, Tick now, const SendPacket& send)
+                       const SlotSkins& skins, Tick now, const SendPacket& send, GameProtocol protocol)
     {
         if (!arena) return;
         for (const auto& [session, where] : sessions) {
             const auto& [room, peer] = where;
-            if (room->arenaPod && peer->endpoint == from && peer->joinNonce == token.nonce
+            if (room->arenaPod && peer->protocol == protocol && peer->endpoint == from && peer->joinNonce == token.nonce
                 && peer->handshakeNonce == proof.nonce
                 && same_tag(peer->key, session_key(proof, token))) {
                 welcome(*room, *peer, static_cast<std::size_t>(peer - room->players.data()), send);
@@ -767,6 +769,7 @@ struct Rooms::State {
         slot.joinNonce = token.nonce;
         slot.handshakeNonce = proof.nonce;
         slot.key = session_key(proof, token);
+        slot.protocol = protocol;
         slot.lastPacket = slot.joined = now;
         slot.eventAck = slot.lastEventSent = pod->lastEvent;
         auto applied = skins;
@@ -783,7 +786,7 @@ struct Rooms::State {
 
     std::vector<Tag> leavers;
 
-    void connect(UdpEndpoint from, Reader& body, Tick now, const SendPacket& send)
+    void connect(UdpEndpoint from, Reader& body, Tick now, const SendPacket& send, GameProtocol protocol)
     {
         Challenge proof;
         if (!body.get(proof.nonce) || !body.get(proof.cookie)) {
@@ -792,13 +795,13 @@ struct Rooms::State {
         const auto token = read_token(body);
         SlotSkins joinSkins{};
         if (!token || !read_slot_skins(body, joinSkins) || !body.rest.empty()
-            || !cookies.verify(from, proof, now, Kind::hello)
+            || !cookies.verify(from, proof, now, Kind::hello, protocol)
             || token->expires <= unixSeconds || token->expires - unixSeconds > maxTokenLifetime
             || !same_tag(token->signature, token_signature(secret, *token))) {
             return;
         }
         if (token->room == arenaRoomId) {
-            connect_arena(from, proof, *token, joinSkins, now, send);
+            connect_arena(from, proof, *token, joinSkins, now, send, protocol);
             return;
         }
         const auto found = rooms.find(token->room);
@@ -810,7 +813,7 @@ struct Rooms::State {
         if (room.endedAt || (deadline && now >= *deadline)) return;
         for (std::size_t i = 0; i < room.players.size(); ++i) {
             const auto& peer = room.players[i];
-            if (peer.session != 0 && peer.endpoint == from && peer.joinNonce == token->nonce
+            if (peer.session != 0 && peer.protocol == protocol && peer.endpoint == from && peer.joinNonce == token->nonce
                 && peer.handshakeNonce == proof.nonce
                 && same_tag(peer.key, session_key(proof, *token))) {
                 welcome(room, peer, i, send);
@@ -818,6 +821,7 @@ struct Rooms::State {
             }
         }
         if (room.simulation->finished() && !room.reconnectUntil) return;
+        if (protocol == GameProtocol::previous && !room.simulation->can_join_previous_protocol()) return;
         if (redeemed.size() >= maxRedemptions || redeemed.contains(token->nonce)) {
             return;
         }
@@ -858,6 +862,7 @@ struct Rooms::State {
         slot->joinNonce = token->nonce;
         slot->handshakeNonce = proof.nonce;
         slot->key = session_key(proof, *token);
+        slot->protocol = protocol;
         slot->lastPacket = slot->joined = now;
         slot->eventAck = slot->lastEventSent = room.lastEvent;
         sessions.emplace(slot->session, std::pair(&room, &*slot));
@@ -977,11 +982,12 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         });
     }
     Reader body(packet);
-    const auto kind = read_kind(body);
+    const auto protocol = packet.starts_with(previousGameUdpVersion) ? GameProtocol::previous : GameProtocol::current;
+    const auto kind = read_kind(body, protocol);
     if (kind == Kind::hello) {
-        send_challenge(state.cookies, from, *kind, body, now, send);
+        send_challenge(state.cookies, from, *kind, body, now, send, protocol);
     } else if (kind == Kind::connect) {
-        state.connect(from, body, now, send);
+        state.connect(from, body, now, send, protocol);
     } else if (kind == Kind::leave || kind == Kind::input || kind == Kind::arenaChoice
                || kind == Kind::arenaName || kind == Kind::arenaAgent || kind == Kind::arenaCrosshair
                || kind == Kind::movementReport) {
@@ -995,7 +1001,8 @@ void Rooms::receive(UdpEndpoint from, std::string_view packet, Tick now,
         }
         auto [room, peer] = found->second;
         Header header;
-        if (peer->endpoint != from || !open(*kind, packet, peer->key, header, body)) {
+        if (peer->protocol != protocol || peer->endpoint != from
+            || !open(*kind, packet, peer->key, header, body, protocol)) {
             return;
         }
         auto& m = peer->motion;
@@ -1199,6 +1206,7 @@ void Rooms::admin(UdpEndpoint from, std::string_view packet, Tick now, const Sen
                 {"map", state.arena->config.map},
                 {"mode", "arena"},
                 {"gameUdpVersion", gameUdpVersion},
+                {"previousGameUdpVersion", previousGameUdpVersion},
                 {"weapon", state.arena->config.weapon},
                 {"humans", state.arena->seats.size()},
                 {"capacity", state.arena->config.capacity},
@@ -1450,6 +1458,11 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         const auto previousRound = room.simulation->round();
         const auto* beforeDuel = room.simulation->duel_state();
         const auto previousMapGeneration = beforeDuel ? beforeDuel->mapGeneration : 0;
+        // AV20 predicts against static doors, so the room keeps its doors closed while an AV20 seat is active.
+        const auto hasPreviousPeer = std::ranges::any_of(room.players, [](const Peer& peer) {
+            return peer.session != 0 && peer.protocol == GameProtocol::previous;
+        });
+        room.simulation->set_map_door_interaction(!hasPreviousPeer);
         const auto players = room.simulation->step(now, moves);
         room.record_controls(now);
         const auto round = room.simulation->round();
@@ -1547,6 +1560,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             view.generation = room.generation;
             view.arenaWaiting = room.arenaSolo;
             room.simulation->personalize(view, i);
+            if (peer.protocol == GameProtocol::previous) view.mapDoors = 0;
             const auto* source = room.simulation.get();
             if (room.watching) {
                 const auto found = state.sessions.find(room.watching);
@@ -1571,18 +1585,19 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
             peer.lastEventSent = std::max(peer.lastEventSent, through + written);
             peer.snapshots.save(sequence, view);
             const Header header{peer.session, sequence, room.watching ? room.watching : peer.received.newest()};
-            sendPeer(peer.endpoint, seal(room.watching ? Kind::arenaView : Kind::snapshot, header, body, peer.key));
+            sendPeer(peer.endpoint, seal(room.watching ? Kind::arenaView : Kind::snapshot,
+                                         header, body, peer.key, peer.protocol));
             if (room.arenaPod && peer.endpoint != soloEndpoint) {
                 ArenaKits kits{state.arena->mask, state.arena->config.forceDefaultModel, peer.agent};
                 for (std::size_t s = 0; s < roomCapacity; ++s) {
                     kits.seats[s] = source->kit(s);
                     kits.buttons[s] = source->kit_buttons(s);
                 }
-                sendPeer(peer.endpoint, seal(Kind::arenaKit, header, encode_kits(kits), peer.key));
+                sendPeer(peer.endpoint, seal(Kind::arenaKit, header, encode_kits(kits), peer.key, peer.protocol));
                 if (room.watching && sequence % 12 == 0) {
                     const auto& profile = state.sessions.at(room.watching).second->crosshair;
                     if (!profile.empty())
-                        sendPeer(peer.endpoint, seal(Kind::arenaCrosshair, header, profile, peer.key));
+                        sendPeer(peer.endpoint, seal(Kind::arenaCrosshair, header, profile, peer.key, peer.protocol));
                 }
             }
         }
