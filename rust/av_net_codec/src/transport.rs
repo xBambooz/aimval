@@ -7,6 +7,7 @@ pub const MAX_DATAGRAM: usize = 1024;
 pub const TICK_RATE: u64 = 128;
 pub const COOKIE_PERIOD: u64 = TICK_RATE * 4;
 pub const GAME_UDP_VERSION: &[u8] = b"AV21";
+pub const PREVIOUS_GAME_UDP_VERSION: &[u8] = b"AV20";
 pub const ADMIN_PROTOCOL_VERSION: &[u8] = b"AV3";
 pub const SEALED_OVERHEAD: usize = 4 + 1 + 3 * 8 + 16;
 pub const MAX_SEALED_BODY: usize = MAX_DATAGRAM - SEALED_OVERHEAD;
@@ -149,9 +150,11 @@ pub fn same_tag(a: &Tag, b: &Tag) -> bool {
     bool::from(a.ct_eq(b))
 }
 
-pub fn write_message_header(buf: &mut BytesMut, kind: Kind) {
+fn write_message_header(buf: &mut BytesMut, kind: Kind, previous: bool) {
     let prefix = if kind.is_admin() {
         ADMIN_PROTOCOL_VERSION
+    } else if previous {
+        PREVIOUS_GAME_UDP_VERSION
     } else {
         GAME_UDP_VERSION
     };
@@ -159,13 +162,13 @@ pub fn write_message_header(buf: &mut BytesMut, kind: Kind) {
     buf.put_u8(kind as u8);
 }
 
-pub fn message(kind: Kind) -> Vec<u8> {
+pub fn message(kind: Kind, previous: bool) -> Vec<u8> {
     let mut buf = BytesMut::with_capacity(8);
-    write_message_header(&mut buf, kind);
+    write_message_header(&mut buf, kind, previous);
     buf.to_vec()
 }
 
-pub fn read_kind(data: &[u8]) -> Option<(Kind, &[u8])> {
+pub fn read_kind(data: &[u8], previous: bool) -> Option<(Kind, &[u8])> {
     if data.len() > MAX_DATAGRAM {
         return None;
     }
@@ -180,12 +183,16 @@ pub fn read_kind(data: &[u8]) -> Option<(Kind, &[u8])> {
         }
         Some((kind, &data[version.len() + 1..]))
     };
-    parse(GAME_UDP_VERSION, false).or_else(|| parse(ADMIN_PROTOCOL_VERSION, true))
+    if previous {
+        parse(PREVIOUS_GAME_UDP_VERSION, false)
+    } else {
+        parse(GAME_UDP_VERSION, false).or_else(|| parse(ADMIN_PROTOCOL_VERSION, true))
+    }
 }
 
-pub fn hello(kind: Kind, nonce: &Tag) -> Vec<u8> {
+pub fn hello(kind: Kind, nonce: &Tag, previous: bool) -> Vec<u8> {
     let mut buf = BytesMut::with_capacity(5 + 32);
-    write_message_header(&mut buf, kind);
+    write_message_header(&mut buf, kind, previous);
     buf.put_slice(nonce);
     buf.put_slice(&[0u8; 16]);
     buf.to_vec()
@@ -209,9 +216,10 @@ pub fn issue_cookie(
     nonce: &Tag,
     now: Tick,
     kind: Kind,
+    previous: bool,
 ) -> Tag {
     let mut buf = BytesMut::with_capacity(5 + 4 + 2 + 16 + 8);
-    write_message_header(&mut buf, kind);
+    write_message_header(&mut buf, kind, previous);
     buf.put_u32_le(ipv4);
     buf.put_u16_le(port);
     buf.put_slice(nonce);
@@ -227,21 +235,22 @@ pub fn verify_cookie(
     cookie: &Tag,
     now: Tick,
     kind: Kind,
+    previous: bool,
 ) -> bool {
-    same_tag(cookie, &issue_cookie(key, ipv4, port, nonce, now, kind))
+    same_tag(cookie, &issue_cookie(key, ipv4, port, nonce, now, kind, previous))
         || (now >= COOKIE_PERIOD
             && same_tag(
                 cookie,
-                &issue_cookie(key, ipv4, port, nonce, now - COOKIE_PERIOD, kind),
+                &issue_cookie(key, ipv4, port, nonce, now - COOKIE_PERIOD, kind, previous),
             ))
 }
 
-pub fn seal(kind: Kind, header: Header, body: &[u8], key: &Tag) -> Option<Vec<u8>> {
+pub fn seal(kind: Kind, header: Header, body: &[u8], key: &Tag, previous: bool) -> Option<Vec<u8>> {
     if body.len() > MAX_SEALED_BODY {
         return None;
     }
     let mut buf = BytesMut::with_capacity(SEALED_OVERHEAD + body.len());
-    write_message_header(&mut buf, kind);
+    write_message_header(&mut buf, kind, previous);
     buf.put_u64_le(header.session);
     buf.put_u64_le(header.sequence);
     buf.put_u64_le(header.ack);
@@ -251,7 +260,7 @@ pub fn seal(kind: Kind, header: Header, body: &[u8], key: &Tag) -> Option<Vec<u8
     Some(buf.to_vec())
 }
 
-pub fn open<'a>(kind: Kind, packet: &'a [u8], key: &Tag) -> Option<(Header, &'a [u8])> {
+pub fn open<'a>(kind: Kind, packet: &'a [u8], key: &Tag, previous: bool) -> Option<(Header, &'a [u8])> {
     if packet.len() < 16 || packet.len() > MAX_DATAGRAM {
         return None;
     }
@@ -260,7 +269,7 @@ pub fn open<'a>(kind: Kind, packet: &'a [u8], key: &Tag) -> Option<(Header, &'a 
     let mut expected = [0u8; 16];
     expected.copy_from_slice(tag_slice);
 
-    let (parsed_kind, mut rest) = read_kind(signed_data)?;
+    let (parsed_kind, mut rest) = read_kind(signed_data, previous)?;
     if parsed_kind != kind || rest.len() < 24 {
         return None;
     }

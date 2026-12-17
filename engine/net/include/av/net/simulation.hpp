@@ -54,6 +54,8 @@ public:
     virtual void finish_tick() {}
     virtual std::span<const EventPayload> events() const { return {}; }
     virtual void personalize(Snapshot&, std::size_t) const {}
+    [[nodiscard]] virtual bool can_join_previous_protocol() const { return true; }
+    virtual void set_map_door_interaction(bool) {}
     [[nodiscard]] virtual std::uint32_t round() const { return 0; }
     [[nodiscard]] virtual bool finished() const { return false; }
     [[nodiscard]] virtual const DuelState* duel_state() const { return nullptr; }

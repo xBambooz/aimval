@@ -282,14 +282,14 @@ void av_net_bytes_free(AvBytes bytes);
 
 AvTag av_net_mac(AvSlice key, AvSlice data);
 bool av_net_same_tag(AvTag a, AvTag b);
-AvBytes av_net_message(uint8_t kind);
-bool av_net_read_kind(AvSlice packet, uint8_t* out_kind, size_t* out_consumed);
-AvBytes av_net_hello(uint8_t kind, AvTag nonce);
+AvBytes av_net_message(uint8_t kind, bool previous);
+bool av_net_read_kind(AvSlice packet, bool previous, uint8_t* out_kind, size_t* out_consumed);
+AvBytes av_net_hello(uint8_t kind, AvTag nonce, bool previous);
 bool av_net_read_challenge(AvSlice body, AvChallenge* out_challenge);
-AvTag av_net_cookies_issue(AvSlice key, uint32_t ipv4, uint16_t port, AvTag nonce, uint64_t now, uint8_t kind);
-bool av_net_cookies_verify(AvSlice key, uint32_t ipv4, uint16_t port, AvTag nonce, AvTag cookie, uint64_t now, uint8_t kind);
-bool av_net_seal(uint8_t kind, AvHeader header, AvSlice body, AvTag key, AvBytes* out_packet);
-bool av_net_open(uint8_t kind, AvSlice packet, AvTag key, AvHeader* out_header, size_t* out_body_offset, size_t* out_body_len);
+AvTag av_net_cookies_issue(AvSlice key, uint32_t ipv4, uint16_t port, AvTag nonce, uint64_t now, uint8_t kind, bool previous);
+bool av_net_cookies_verify(AvSlice key, uint32_t ipv4, uint16_t port, AvTag nonce, AvTag cookie, uint64_t now, uint8_t kind, bool previous);
+bool av_net_seal(uint8_t kind, AvHeader header, AvSlice body, AvTag key, bool previous, AvBytes* out_packet);
+bool av_net_open(uint8_t kind, AvSlice packet, AvTag key, bool previous, AvHeader* out_header, size_t* out_body_offset, size_t* out_body_len);
 bool av_net_receive_window_accept(AvReceiveWindow* window, uint64_t sequence);
 
 AvBytes av_net_write_slot_skins(AvSlice s0, AvSlice s1, AvSlice s2, AvSlice s3);
