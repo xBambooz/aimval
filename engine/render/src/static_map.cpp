@@ -1049,6 +1049,8 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         texture_formats.push_back(texture.format);
     }
     const auto atlases = read_atlases(pack, lightmap);
+    // A wider box filter washes out the sun bands in static lightmap previews.
+    const int chart_filter_radius = lighting.sun_static ? 1 : 3;
     for (std::size_t atlas_index = 0; atlas_index < atlases.size(); ++atlas_index) {
         const auto& atlas = atlases[atlas_index];
         ProbeAtlas probe;
@@ -1060,9 +1062,9 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             continue;
         }
         const auto irradiance = prefilter_lightmap_charts(*atlas.irradiance, lightmap,
-                                                          static_cast<int>(atlas_index), true);
+            static_cast<int>(atlas_index), true, chart_filter_radius);
         const auto sh = prefilter_lightmap_charts(*atlas.sh, lightmap,
-                                                  static_cast<int>(atlas_index), false);
+            static_cast<int>(atlas_index), false, chart_filter_radius);
         baked_textures.push_back({upload(dev, irradiance, true), upload(dev, sh, false),
                                   atlas.ao ? upload(dev, *atlas.ao, false) : ao_white});
         probe.k = atlas.k;
@@ -2138,7 +2140,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     FrameConstants constants{};
     XMStoreFloat4x4(&constants.view_projection, view * projection);
     constants.eye = extend(camera.eye);
-    constants.sun_direction = extend(m.lighting.sun.direction);
+    constants.sun_direction = extend(m.lighting.sun.direction, m.lighting.sun_static ? 1.0f : 0.0f);
     constants.sun_color = scaled(m.lighting.sun.color, m.lighting.sun.intensity * environment.key);
     constants.sky_light = scaled(m.lighting.sky.color, m.lighting.sky.intensity *
                                  environment.ambient);

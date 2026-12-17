@@ -125,6 +125,36 @@ TEST_CASE("baked map occlusion preserves a flat surface and darkens a nearby joi
     CHECK(sample(16, 0) < 225);
     CHECK(sample(16, 3) > sample(16, 0));
     CHECK(sample(16, 16) == 255);
+
+    const auto original = image.bytes;
+    pack.images.clear();
+    quad("Foliage", {{{0, 1, 0}, {0, 1, 2}, {2, 1, 2}, {2, 1, 0}}}, {0, 1, 0});
+    auto& foliage = pack.scene.meshes.back().primitives.front();
+    foliage.material = 1;
+    for (auto& vertex : foliage.vertices) vertex.uv0 = vertex.uv1;
+    auto& material = pack.scene.materials.emplace_back();
+    material.alpha_mode = assets::AlphaMode::mask;
+    material.double_sided = true;
+    material.base_color_texture.texture = 0;
+    material.base_color_texture.wrap_s = 33071;
+    auto& alpha = pack.scene.textures.emplace_back();
+    alpha.mips.push_back({2, 1, {255, 255, 255, 0, 255, 255, 255, 255}});
+
+    const std::string_view lights = R"({"lights":[{"kind":"directional",
+        "visible":true,"affectsWorld":true,"intensity":7,"loc":[0,0,0],
+        "rot":[-90,0,0],"color":[255,255,255],
+        "mobility":"EComponentMobility::Movable"}],"fogs":[]})";
+    const auto* light_begin = reinterpret_cast<const std::byte*>(lights.data());
+    pack.blobs.push_back({"aim-maps/fixture.lights.json", {light_begin, light_begin + lights.size()}});
+    av::import::bake_map_ao(pack);
+    REQUIRE(pack.images.size() == 1);
+    const auto& baked = pack.images.front().texture.mips.front().bytes;
+    const auto left = (16 * 32 + 8) * 4;
+    const auto right = (16 * 32 + 24) * 4;
+    CHECK(baked[left] == original[left]);
+    CHECK(baked[right] == original[right]);
+    CHECK(baked[left + 3] == 255);
+    CHECK(baked[right + 3] == 0);
 }
 
 TEST_CASE("Map visual sidecar material panner survives a pack round trip")

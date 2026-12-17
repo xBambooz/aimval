@@ -792,6 +792,19 @@ TEST_CASE("Lightmap chart prefilter smooths inside each chart and keeps alpha an
         CHECK(prefilter_lightmap_charts(source, meta, 1, false).mips.front().bytes ==
               source.mips.front().bytes);
     }
+    // The narrow static-sun filter softens the edge without spreading it two texels.
+    {
+        auto source = make_texture(32, 32);
+        auto& bytes = source.mips.front().bytes;
+        for (unsigned y = 0; y < 16; ++y) {
+            for (unsigned x = 8; x < 16; ++x) bytes[(y * 32 + x) * 4] = 180;
+        }
+        const auto narrow = prefilter_lightmap_charts(source, metadata, 0, false, 1);
+        const auto wide = prefilter_lightmap_charts(source, metadata, 0, false);
+        CHECK(narrow.mips.front().bytes[7 * 4] == 60);
+        CHECK(narrow.mips.front().bytes[6 * 4] == 0);
+        CHECK(wide.mips.front().bytes[6 * 4] > 0);
+    }
 }
 
 TEST_CASE("Shadow cascade projections cover the camera slices and blend overlap")
@@ -1438,6 +1451,31 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     const auto base = source.find(scale);
     REQUIRE(base != std::string::npos);
     CHECK(source.find(scale, base + scale.size()) != std::string::npos);
+}
+
+TEST_CASE("Map sun bake uses the active directional light and skips static sunlight")
+{
+    using av::map_detail::read_lighting;
+    auto metadata = nlohmann::json::parse(R"({"fogs":[],"lights":[
+        {"kind":"directional","visible":false,"affectsWorld":true},
+        {"kind":"directional","visible":true,"affectsWorld":true,"intensity":7,
+         "loc":[0,0,0],"rot":[-30,90,0],"color":[255,255,255]}
+    ]})");
+    const auto sun = read_lighting(metadata);
+    CHECK(sun.sun_static);
+    CHECK_FALSE(sun.bake_sun_shadows);
+    CHECK(sun.sun.direction[0] == doctest::Approx(-std::sqrt(.75f)));
+    CHECK(sun.sun.direction[1] == doctest::Approx(.5f));
+    CHECK(sun.sun.direction[2] == doctest::Approx(0.f));
+
+    auto& directional = metadata["lights"][1];
+    directional["mobility"] = "EComponentMobility::Static";
+    CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
+    directional["mobility"] = "EComponentMobility::Movable";
+    CHECK_FALSE(read_lighting(metadata).sun_static);
+    CHECK(read_lighting(metadata).bake_sun_shadows);
+    directional["castShadows"] = false;
+    CHECK_FALSE(read_lighting(metadata).bake_sun_shadows);
 }
 
 TEST_CASE("Phase 02 invalid lightmap atlas falls back explicitly without crashing")

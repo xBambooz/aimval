@@ -2,6 +2,8 @@
 
 #include "src/map_data.hpp"
 
+#include <basisu/encoder/basisu_gpu_texture.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -48,9 +50,91 @@ bool finite(Vec3 a)
     return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
 }
 
+struct AlphaImage {
+    unsigned width{}, height{};
+    std::vector<std::uint8_t> pixels;
+
+    explicit AlphaImage(const assets::Texture& texture)
+    {
+        if (texture.mips.empty()) return;
+        const auto& mip = texture.mips.front();
+        width = mip.width;
+        height = mip.height;
+        const auto format = texture.format;
+        if (format != assets::TextureFormat::rgba8 && format != assets::TextureFormat::bc1 &&
+            format != assets::TextureFormat::bc3 && format != assets::TextureFormat::bc7) {
+            return;
+        }
+        pixels.resize(static_cast<std::size_t>(width) * height);
+        if (format == assets::TextureFormat::rgba8) {
+            for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = mip.bytes[i * 4 + 3];
+            return;
+        }
+        const unsigned block_bytes = format == assets::TextureFormat::bc1 ? 8 : 16;
+        for (unsigned y = 0; y < height; y += 4) {
+            for (unsigned x = 0; x < width; x += 4) {
+                const auto index = static_cast<std::size_t>(y / 4) * ((width + 3) / 4) + x / 4;
+                const auto* block = mip.bytes.data() + index * block_bytes;
+                basisu::color_rgba rgba[16];
+                std::fill_n(rgba, 16, basisu::color_rgba(255, 255, 255, 255));
+                if (format == assets::TextureFormat::bc1) basisu::unpack_bc1(block, rgba, true);
+                else if (format == assets::TextureFormat::bc3) basisu::unpack_bc3(block, rgba);
+                else basisu::unpack_bc7(block, rgba);
+                for (unsigned dy = 0; dy < 4 && y + dy < height; ++dy) {
+                    for (unsigned dx = 0; dx < 4 && x + dx < width; ++dx) {
+                        pixels[static_cast<std::size_t>(y + dy) * width + x + dx] = rgba[dy * 4 + dx].a;
+                    }
+                }
+            }
+        }
+    }
+
+    float sample(float u, float v, const assets::TextureSlot& slot) const
+    {
+        if (pixels.empty() || !std::isfinite(u) || !std::isfinite(v)) return 1;
+        const auto coordinate = [](float value, unsigned size, unsigned wrap) {
+            if (wrap == 33071) value = std::clamp(value, 0.f, 1.f);
+            else if (wrap == 33648) value = 1.f - std::abs(std::fmod(std::abs(value), 2.f) - 1.f);
+            else value -= std::floor(value);
+            return value * size - .5f;
+        };
+        const auto address = [](int value, int size, unsigned wrap) {
+            return wrap == 33071 || wrap == 33648 ? std::clamp(value, 0, size - 1)
+                                                  : (value + size) % size;
+        };
+        const float x = coordinate(u, width, slot.wrap_s);
+        const float y = coordinate(v, height, slot.wrap_t);
+        const auto at = [&](int px, int py) {
+            return pixels[static_cast<std::size_t>(address(py, height, slot.wrap_t)) * width +
+                          address(px, width, slot.wrap_s)] / 255.f;
+        };
+        if (slot.mag_filter == 9728) {
+            return at(static_cast<int>(std::floor(x + .5f)), static_cast<int>(std::floor(y + .5f)));
+        }
+        const auto ix = static_cast<int>(std::floor(x));
+        const auto iy = static_cast<int>(std::floor(y));
+        return std::lerp(std::lerp(at(ix, iy), at(ix + 1, iy), x - ix),
+                         std::lerp(at(ix, iy + 1), at(ix + 1, iy + 1), x - ix), y - iy);
+    }
+};
+
+struct Cutout {
+    const assets::Material* material;
+    const AlphaImage* image;
+    std::array<Vec3, 3> uv_alpha;
+
+    bool covers(float u, float v) const
+    {
+        const auto value = uv_alpha[0] * (1.f - u - v) + uv_alpha[1] * u + uv_alpha[2] * v;
+        const float alpha = image ? image->sample(value.x, value.y, material->base_color_texture) : 1.f;
+        return alpha * value.z * material->base_color[3] >= material->alpha_cutoff;
+    }
+};
+
 struct RawTri {
     Vec3 v0, v1, v2;
     Vec3 centroid;
+    std::uint32_t cutout = assets::no_index;
 };
 
 struct BvhNode {
@@ -63,9 +147,10 @@ struct BvhNode {
 
 class Bvh {
 public:
-    void build(std::vector<RawTri> tris)
+    void build(std::vector<RawTri> tris, std::vector<Cutout> cutouts)
     {
         triangles_ = std::move(tris);
+        cutouts_ = std::move(cutouts);
         if (triangles_.empty()) {
             return;
         }
@@ -77,7 +162,8 @@ public:
         build_node(0, static_cast<std::uint32_t>(triangles_.size()));
     }
 
-    [[nodiscard]] float hit_distance(Vec3 origin, Vec3 direction, float reach) const
+    [[nodiscard]] float hit_distance(Vec3 origin, Vec3 direction, float reach,
+                                     bool sun = false) const
     {
         if (nodes_.empty()) {
             return reach;
@@ -122,13 +208,15 @@ public:
             if (node.count > 0) {
                 for (std::uint32_t i = 0; i < node.count; ++i) {
                     const auto& tri = triangles_[order_[node.begin + i]];
+                    const auto* cutout = tri.cutout == assets::no_index ? nullptr : &cutouts_[tri.cutout];
+                    if (cutout && !sun) continue;
                     const Vec3 e1 = tri.v1 - tri.v0;
                     const Vec3 e2 = tri.v2 - tri.v0;
                     const Vec3 pvec = cross(direction, e2);
                     const float det = dot(e1, pvec);
                     // Backfaces of overlapping render layers can sit just above a wall
                     // and otherwise darken its entire face.
-                    if (det < 1e-9f) {
+                    if ((cutout && cutout->material->double_sided ? std::abs(det) : det) < 1e-9f) {
                         continue;
                     }
                     const float inv_det = 1.0f / det;
@@ -143,7 +231,8 @@ public:
                         continue;
                     }
                     const float t = dot(e2, qvec) * inv_det;
-                    if (t > 0.001f && t < reach) {
+                    if (t > 0.001f && t < reach && (!cutout || cutout->covers(u, v))) {
+                        if (sun) return t;
                         reach = t;
                     }
                 }
@@ -207,6 +296,7 @@ private:
     }
 
     std::vector<RawTri> triangles_;
+    std::vector<Cutout> cutouts_;
     std::vector<BvhNode> nodes_;
     std::vector<std::uint32_t> order_;
 };
@@ -277,6 +367,16 @@ void bake_map_ao(assets::Pack& pack)
         return;
     }
 
+    auto light_name = lightmaps->name.substr(9);
+    light_name.replace(light_name.rfind(".lightmaps.json"), std::string::npos, ".lights.json");
+    map_detail::Lighting lighting;
+    if (std::ranges::find(pack.blobs, "aim-maps/" + light_name, &assets::PackedBlob::name) !=
+        pack.blobs.end()) {
+        lighting = map_detail::read_lighting(map_detail::map_json(pack, light_name));
+    }
+    const auto& sun_direction = lighting.sun.direction;
+    const Vec3 sun{sun_direction[0], sun_direction[1], sun_direction[2]};
+
     std::map<int, AoTarget> targets_by_atlas;
     for (const auto& [key, atlas] : metadata.at("atlases").items()) {
         if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) {
@@ -344,12 +444,22 @@ void bake_map_ao(assets::Pack& pack)
     tasks.reserve(1 << 20);
     std::vector<RawTri> raw_tris;
     raw_tris.reserve(1 << 20);
+    std::vector<Cutout> cutouts;
+    std::map<unsigned, AlphaImage> alpha_images;
 
     const auto geometry = map_detail::build_geometry(pack.scene, metadata, {});
     for (const auto& batch : geometry.batches) {
-        if (batch.material < pack.scene.materials.size() &&
-            pack.scene.materials[batch.material].alpha_mode != assets::AlphaMode::opaque) {
+        const auto* material = batch.material < pack.scene.materials.size()
+            ? &pack.scene.materials[batch.material] : nullptr;
+        if (material && material->alpha_mode == assets::AlphaMode::blend) {
             continue;
+        }
+        const bool masked = material && material->alpha_mode == assets::AlphaMode::mask;
+        if (masked && !lighting.bake_sun_shadows) continue;
+        const AlphaImage* alpha = nullptr;
+        if (masked && material->base_color_texture.texture < pack.scene.textures.size()) {
+            const auto id = material->base_color_texture.texture;
+            alpha = &alpha_images.try_emplace(id, pack.scene.textures[id]).first->second;
         }
         auto* target = batch.atlas >= 0 && batch.atlas < atlas_count
             ? targets[static_cast<std::size_t>(batch.atlas)] : nullptr;
@@ -366,6 +476,20 @@ void bake_map_ao(assets::Pack& pack)
                 continue;
             }
             raw_tris.push_back({a, b, c, (a + b + c) * (1.0f / 3.0f)});
+            if (masked) {
+                const auto& slot = material->base_color_texture;
+                const float cs = std::cos(slot.rotation), sn = std::sin(slot.rotation);
+                const auto uv_alpha = [&](const assets::Vertex& vertex) {
+                    const auto& uv = slot.uv_set ? vertex.uv1 : vertex.uv0;
+                    const float u = uv[0] * slot.scale[0], v = uv[1] * slot.scale[1];
+                    return Vec3{cs * u - sn * v + slot.offset[0],
+                                sn * u + cs * v + slot.offset[1], vertex.color[3]};
+                };
+                raw_tris.back().cutout = static_cast<std::uint32_t>(cutouts.size());
+                cutouts.push_back({material, alpha,
+                    {uv_alpha(va.surface), uv_alpha(vb.surface), uv_alpha(vc.surface)}});
+                continue;
+            }
             if (!target) {
                 continue;
             }
@@ -430,7 +554,7 @@ void bake_map_ao(assets::Pack& pack)
     }
 
     Bvh bvh;
-    bvh.build(std::move(raw_tris));
+    bvh.build(std::move(raw_tris), std::move(cutouts));
 
     // Cosine weighted hemisphere directions, rotated per texel to break up banding.
     // Bind atlas texels average 0.29 m and reach 0.5 m on floors, so the texel nearest a
@@ -498,7 +622,11 @@ void bake_map_ao(assets::Pack& pack)
                     target.pixels[offset + 0] = value;
                     target.pixels[offset + 1] = value;
                     target.pixels[offset + 2] = value;
-                    target.pixels[offset + 3] = 255;
+                    constexpr float sun_reach = std::numeric_limits<float>::max();
+                    if (lighting.bake_sun_shadows &&
+                        bvh.hit_distance(origin, sun, sun_reach, true) < sun_reach) {
+                        target.pixels[offset + 3] = 0;
+                    }
                 }
             }
         });
@@ -520,6 +648,7 @@ void bake_map_ao(assets::Pack& pack)
                             continue;
                         }
                         unsigned sum = 0;
+                        unsigned sun_sum = 0;
                         unsigned n = 0;
                         for (int dy = -1; dy <= 1; ++dy) {
                             for (int dx = -1; dx <= 1; ++dx) {
@@ -530,12 +659,18 @@ void bake_map_ao(assets::Pack& pack)
                                 const auto coverage = target.coverage[neighbor];
                                 if (!coverage || coverage > pass) continue;
                                 sum += target.pixels[neighbor * 4];
+                                if (lighting.bake_sun_shadows) {
+                                    sun_sum += target.pixels[neighbor * 4 + 3];
+                                }
                                 ++n;
                             }
                         }
                         if (n > 0) {
                             const auto value = static_cast<std::uint8_t>(sum / n);
                             std::fill_n(target.pixels.begin() + at * 4, 3, value);
+                            if (lighting.bake_sun_shadows) {
+                                target.pixels[at * 4 + 3] = static_cast<std::uint8_t>(sun_sum / n);
+                            }
                             target.coverage[at] = pass + 1;
                         }
                     }

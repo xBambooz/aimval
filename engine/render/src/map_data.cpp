@@ -329,7 +329,7 @@ std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata)
 }
 
 assets::Texture prefilter_lightmap_charts(const assets::Texture& source, const json& metadata,
-                                          int atlas, bool srgb)
+                                          int atlas, bool srgb, int max_radius)
 {
     assets::Texture result = source;
     if (result.format != assets::TextureFormat::rgba8 || result.mips.empty()) {
@@ -365,7 +365,7 @@ assets::Texture prefilter_lightmap_charts(const assets::Texture& source, const j
             !seen.emplace(x, y, w, h).second) {
             continue;
         }
-        const int radius = std::clamp(std::min(w, h) / 4, 1, 3);
+        const int radius = std::clamp(std::min(w, h) / 4, 1, max_radius);
         const auto to_linear = [&](std::uint8_t value) {
             if (!srgb) {
                 return static_cast<float>(value);
@@ -902,6 +902,9 @@ Lighting read_lighting(const json& metadata)
         if (kind == "directional" && !found_sun && light.intensity > 0) {
             light.intensity *= .45f;
             result.sun = light;
+            result.sun_static = src.value("mobility", std::string{"EComponentMobility::Static"}) ==
+                "EComponentMobility::Static";
+            result.bake_sun_shadows = !result.sun_static && src.value("castShadows", true);
             found_sun = true;
         } else if (kind == "sky" && !found_sky) {
             light.intensity *= .5f * .45f;
