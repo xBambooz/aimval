@@ -232,6 +232,100 @@ TEST_CASE("map culling keeps a batch within one PVS cell of the eye")
     CHECK(far_view.drawn == 0);
 }
 
+TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
+{
+    constexpr auto id = "material-blend-fixture";
+    auto pack = map_fixture(id);
+    auto& source = pack.scene.materials.front();
+    source.name = "Stone_GrassBlend";
+    source.base_color = {.5f, .5f, .5f, 1};
+    source.base_color_texture.texture = 0;
+    source.double_sided = true;
+    auto& base = pack.scene.textures.emplace_back();
+    base.srgb = true;
+    base.mips.push_back({1, 1, {128, 128, 128, 255}});
+    auto& layer = pack.scene.textures.emplace_back();
+    layer.srgb = true;
+    layer.mips.push_back({2, 2, {255, 0, 0, 255, 0, 255, 0, 255,
+                                 0, 0, 255, 255, 255, 255, 255, 255}});
+    auto& grass = pack.images.emplace_back();
+    grass.name = std::string("aim-maps/") + id + ".layer-grass.png";
+    grass.texture.srgb = true;
+    grass.texture.mips.push_back({1, 1, {0, 255, 0, 255}});
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color = {.5f, .25f, 0, .25f};
+        vertex.uv0 = {.125f, .375f};
+    }
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture, staging;
+    ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
+
+    const auto path = std::filesystem::path(AV_TEST_SCRATCH) / (std::string(id) + ".pack");
+    std::filesystem::create_directories(path.parent_path());
+    const auto render = [&](const char* mode, const char* extras, bool enhanced = false) {
+        source.extras = extras;
+        assets::write_pack(path, pack);
+        REQUIRE(_putenv_s("AIMVAL_MAP_DEBUG_VIEW", mode) == 0);
+        av::StaticMap map(device.Get(), path);
+        REQUIRE(_putenv_s("AIMVAL_MAP_DEBUG_VIEW", "") == 0);
+        av::MapVideo video;
+        video.shadows = video.ssao = false;
+        video.valorant_lighting = enhanced;
+        av::MapCamera camera;
+        camera.eye = {0, 0, -2};
+        CHECK(map.draw(context.Get(), target.Get(), size, size, camera, {}, video, false).drawn == 1);
+        context->CopyResource(staging.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* center = static_cast<const unsigned char*>(mapped.pData)
+            + size / 2 * mapped.RowPitch + size / 2 * 4;
+        const std::array<int, 3> rgb{center[0], center[1], center[2]};
+        context->Unmap(staging.Get(), 0);
+        return rgb;
+    };
+    constexpr auto blend = R"({"aimvalBlend":{"layerColor":1,"layerTint":[0.25,0.5,1],
+                                               "layerScale":2,"channel":1,"invert":true}})";
+    const auto mask = render("layer_mask", blend);
+    CHECK(mask == std::array<int, 3>{191, 191, 191});
+    // sRGB 128 decodes to .21586. The linear base tint applies once, and scaled UV
+    // hits the blue texel center. The shader uses green vertex data only as a mask.
+    const auto albedo = render("albedo", blend);
+    CHECK(albedo[0] == 7);
+    CHECK(albedo[1] == 7);
+    CHECK(std::abs(albedo[2] - 198) <= 1);
+    for (bool enhanced : {false, true}) {
+        CAPTURE(enhanced);
+        const auto inside = render("albedo", blend, enhanced);
+        for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+            vertex.uv0[1] -= .5f;
+        }
+        CHECK(render("albedo", blend, enhanced) == inside);
+        for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+            vertex.uv0[1] += .5f;
+        }
+    }
+    const auto legacy = render("albedo", "{}");
+    CHECK(legacy[0] == 14);
+    CHECK(std::abs(legacy[1] - 141) <= 1);
+    CHECK(legacy[2] == 14);
+    CHECK(render("albedo", R"({"aimvalBlend":{"layerColor":8}})") == legacy);
+    source.name = "Stone_M1_RoughStoneTilesGrassBlend_MI";
+    CHECK(render("layer_mask", "{}") == mask);
+}
+
 TEST_CASE("map batch dump records bounds and submitted triangles")
 {
     auto pack = map_fixture("dump-fixture");
@@ -1528,7 +1622,17 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     REQUIRE(input.is_open());
     const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     CHECK(source.find("cross(normal, dy) * tx.x + cross(dx, normal) * ty.x") != std::string::npos);
-    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") != std::string::npos);
+    CHECK(source.find("authoredNormal * (hasAuthoredNormal && !front ? -1 : 1)") != std::string::npos);
+    CHECK(source.find("bakeNormal = (flags.x & 1024) ? authoredNormal : geometric") != std::string::npos);
+    CHECK(source.find("valorant_light(input, normal, geometric, bakeNormal, color.rgb, ao)") !=
+          std::string::npos);
+    constexpr std::string_view baked = "baked_diffuse(input.lightUV, bakeNormal)";
+    const auto firstBake = source.find(baked);
+    REQUIRE(firstBake != std::string::npos);
+    const auto secondBake = source.find(baked, firstBake + baked.size());
+    REQUIRE(secondBake != std::string::npos);
+    CHECK(source.find(baked, secondBake + baked.size()) != std::string::npos);
+    CHECK(source.find("baked_diffuse(input.lightUV, geometric)") == std::string::npos);
     CHECK(source.find("baked_diffuse(input.lightUV, normal)") == std::string::npos);
     constexpr std::string_view scale = "bump.xy *= surface.z * .25;";
     const auto base = source.find(scale);
@@ -1670,4 +1774,191 @@ TEST_CASE("Phase 04 and 06 shader library compiles production and candidate entr
     CHECK(static_cast<bool>(viewmodel_lib.get("ps_main", "ps_5_0")));
     CHECK(static_cast<bool>(viewmodel_lib.get("ps_low_candidate", "ps_5_0")));
     CHECK(static_cast<bool>(map_lib.get("map_ps", "ps_5_0")));
+}
+
+TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance vertex colors")
+{
+    using namespace av::map_detail;
+    av::assets::Scene scene;
+    scene.materials.push_back({"Stone_M1_RoughStoneTilesGrassBlend_MI"});
+
+    auto add_quad = [&](const std::string& name, float x0) {
+        av::assets::Primitive prim;
+        prim.material = 0;
+        prim.indices = {0, 1, 2};
+        prim.vertices = {
+            {{x0, 0.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 0.f, 0.f, 1.f}, {0.f, 0.f}},
+            {{x0 + 1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 0.f, 0.f, 1.f}, {1.f, 0.f}},
+            {{x0, 0.f, 1.f}, {0.f, 1.f, 0.f}, {1.f, 0.f, 0.f, 1.f}, {0.f, 1.f}},
+        };
+        const auto mesh_idx = static_cast<std::uint32_t>(scene.meshes.size());
+        const auto node_idx = static_cast<std::uint32_t>(scene.nodes.size());
+        scene.meshes.push_back({name, {std::move(prim)}});
+        constexpr std::array<float, 16> id{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        scene.nodes.push_back({name, mesh_idx, av::assets::no_index, id, id, {}});
+        scene.roots.push_back(node_idx);
+    };
+
+    add_quad("Papers_1_Ground#1", 0.f);
+    add_quad("Plant_0_GroundLeavesA#2", 5.f);
+    add_quad("Floor_Garden#3", 10.f);
+
+    // Without detail manifest, both small disposable props are stripped (only Floor_Garden remains).
+    const auto default_geom = build_geometry(scene, nullptr, nullptr, true);
+    CHECK(default_geom.vertices.size() == 3);
+
+    // With DM_Low manifest keeping Papers_1_Ground and dropping Plant_0_GroundLeavesA,
+    // Papers_1_Ground + Floor_Garden survive (6 vertices).
+    const json detail = {
+        {"version", 1},
+        {"mode", "dm_low"},
+        {"keep", {"Papers_1_Ground"}},
+        {"drop", {"Plant_0_GroundLeavesA"}},
+    };
+    const json vcolors = {
+        {"version", 1},
+        {"space", "studio-m"},
+        {"tolerance", 0.05f},
+        {"instances", {
+            {"Floor_Garden#3", {
+                {"mode", "world_points"},
+                {"points", {
+                    {10.01f, 0.f, 0.f, 0.1f, 0.2f, 0.3f, 1.f},
+                    {11.0f, 0.f, 0.f, 0.4f, 0.5f, 0.6f, 1.f},
+                }},
+            }},
+        }},
+    };
+    const auto filtered = build_geometry(scene, nullptr, nullptr, true, detail, vcolors);
+    CHECK(filtered.vertices.size() == 6);
+    bool found_painted = false;
+    for (const auto& v : filtered.vertices) {
+        if (std::abs(v.surface.position[0] - 10.f) < 0.01f &&
+            std::abs(v.surface.position[2]) < 0.01f) {
+            CHECK(v.surface.color[0] == doctest::Approx(0.1f));
+            CHECK(v.surface.color[1] == doctest::Approx(0.2f));
+            CHECK(v.surface.color[2] == doctest::Approx(0.3f));
+            found_painted = true;
+        }
+    }
+    CHECK(found_painted);
+
+    // optional_map_json returns null when absent and parses cleanly when present.
+    av::assets::Pack pack;
+    CHECK(optional_map_json(pack, "triad.detail.json").is_null());
+    const std::string payload = R"({"version":1,"mode":"dm_low","keep":["Papers_1_Ground"]})";
+    pack.blobs.push_back({"aim-maps/triad.detail.json",
+                          std::vector<std::byte>(
+                              reinterpret_cast<const std::byte*>(payload.data()),
+                              reinterpret_cast<const std::byte*>(payload.data()) + payload.size())});
+    const auto parsed = optional_map_json(pack, "triad.detail.json");
+    REQUIRE(parsed.is_object());
+    CHECK(parsed.at("mode") == "dm_low");
+
+    // vertex_array mode passes linear values through once without sRGB conversion.
+    const json array_vcolors = {
+        {"version", 1},
+        {"instances", {
+            {"Floor_Garden#3", {
+                {"mode", "vertex_array"},
+                {"colors", {
+                    {0.25f, 0.5f, 0.75f, 1.0f},
+                    {0.25f, 0.5f, 0.75f, 1.0f},
+                    {0.25f, 0.5f, 0.75f, 1.0f},
+                }},
+            }},
+        }},
+    };
+    const auto linear_geom = build_geometry(scene, nullptr, nullptr, true, detail, array_vcolors);
+    bool found_linear = false;
+    for (const auto& v : linear_geom.vertices) {
+        if (std::abs(v.surface.position[0] - 10.f) < 0.01f &&
+            std::abs(v.surface.position[2]) < 0.01f) {
+            CHECK(v.surface.color[0] == doctest::Approx(0.25f));
+            CHECK(v.surface.color[1] == doctest::Approx(0.5f));
+            CHECK(v.surface.color[2] == doctest::Approx(0.75f));
+            CHECK(v.surface.color[3] == doctest::Approx(1.0f));
+            found_linear = true;
+        }
+    }
+    CHECK(found_linear);
+
+    auto shifted = scene.nodes[1];
+    shifted.name = "Plant_0_GroundLeavesA__c4#4";
+    shifted.world[12] = 12.f;
+    scene.nodes.push_back(shifted);
+    scene.roots.push_back(3);
+    json instance_detail = detail;
+    instance_detail["version"] = 2;
+    instance_detail["keep"].push_back("Plant_0_GroundLeavesA");
+    instance_detail.erase("drop");
+    instance_detail["instances"] = {{scene.nodes[1].name, "keep"}, {shifted.name, "drop"}};
+    auto instance_geom = build_geometry(scene, nullptr, nullptr, true, instance_detail);
+    CHECK(instance_geom.vertices.size() == 9);
+    CHECK(std::ranges::any_of(instance_geom.vertices, [](const auto& v) {
+        return v.surface.position[0] == 5.f;
+    }));
+    CHECK(std::ranges::none_of(instance_geom.vertices, [](const auto& v) {
+        return v.surface.position[0] >= 12.f;
+    }));
+    CHECK(build_geometry(scene, nullptr, nullptr, false, instance_detail).vertices.size() == 12);
+    instance_detail["drop"] = {"Plant_0_GroundLeavesA"};
+    CHECK(build_geometry(scene, nullptr, nullptr, true, instance_detail).vertices.size() == 9);
+    scene.nodes[3].name = scene.nodes[1].name;
+    CHECK(build_geometry(scene, nullptr, nullptr, true, instance_detail).vertices.size() == 6);
+}
+
+TEST_CASE("Map vertex paint resolves transformed points and preserves ambiguous colors")
+{
+    using namespace av::map_detail;
+    av::assets::Scene scene;
+    av::assets::Primitive prim;
+    prim.indices = {0, 1, 2};
+    prim.vertices.resize(3);
+    for (auto& vertex : prim.vertices) {
+        vertex.color = {0.75f, 0.75f, 0.75f, 1.f};
+    }
+    prim.vertices[1].position[0] = 1.f;
+    prim.vertices[2].position[2] = 1.f;
+    scene.meshes.push_back({"Floor", {prim}});
+    std::array<float, 16> matrix{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 20, 2, -10, 1};
+    scene.nodes.push_back({"Floor#1", 0, av::assets::no_index, matrix, matrix, {}});
+    matrix[12] = 30.f;
+    scene.nodes.push_back({"Floor#2", 0, av::assets::no_index, matrix, matrix, {}});
+    scene.roots = {0, 1};
+    const json points = {
+        {"instances", {{"floor", {{"points", {
+            {20.f, 2.f, -10.f, 0.25f, 0.f, 0.f, 1.f},
+            {20.f, 2.f, -10.f, 0.25f, 0.f, 0.f, 1.f},
+            {20.f, 2.f, -11.f, 0.25f, 0.f, 0.f, 1.f},
+            {20.f, 2.f, -11.f, 0.5f, 0.f, 0.f, 1.f},
+            {21.02f, 2.f, -10.f, 0.5f, 0.f, 0.f, 1.f},
+            {21.f, 2.f, -10.f, 0.125f, 0.f, 0.f, 1.f},
+        }}}}}},
+    };
+    auto geom = build_geometry(scene, nullptr, nullptr, true, {}, points);
+    REQUIRE(geom.vertices.size() == 6);
+    for (const auto& v : geom.vertices) {
+        const auto& pos = v.surface.position;
+        const float expected = pos[0] == 20.f && pos[2] == -10.f ? 0.25f
+            : pos[0] == 21.f ? 0.125f : 0.75f;
+        CHECK(v.surface.color[0] == doctest::Approx(expected));
+    }
+    const json array = {{"mode", "vertex_array"}, {"colors", {
+        {0.25f, 0.f, 0.f, 1.f}, {0.5f, 0.f, 0.f, 1.f}, {0.125f, 0.f, 0.f, 1.f},
+    }}};
+    const json arrays = {{"instances", {{"Floor#1", array}, {"floor", array}}}};
+    geom = build_geometry(scene, nullptr, nullptr, true, {}, arrays);
+    REQUIRE(geom.vertices.size() == 6);
+    for (const auto& v : geom.vertices) {
+        const auto& pos = v.surface.position;
+        const float expected = pos[0] == 20.f ? (pos[2] == -10.f ? 0.25f : 0.5f)
+            : pos[0] == 21.f ? 0.125f : 0.75f;
+        CHECK(v.surface.color[0] == doctest::Approx(expected));
+    }
+    scene.nodes[1].name = scene.nodes[0].name;
+    geom = build_geometry(scene, nullptr, nullptr, true, {}, arrays);
+    CHECK(std::ranges::all_of(geom.vertices, [](const auto& v) {
+        return v.surface.color[0] == 0.75f;
+    }));
 }

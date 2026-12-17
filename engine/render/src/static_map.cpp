@@ -350,6 +350,8 @@ struct MaterialConstants {
     std::array<Slot, 5> slots{};
     std::array<Float4, 4> scroll{};
     Float4 emission_params{1};
+    Float4 layer_tint{1, 1, 1, 4};
+    Float4 layer_params{0, 1, 0, 0};
 };
 
 struct MaterialDraw {
@@ -828,6 +830,7 @@ struct StaticMap::Impl {
     ~Impl();
     MaterialDraw material(const assets::Material& source, const Atlas* atlas,
                           const std::array<ID3D11ShaderResourceView*, 3>& baked, bool terrain,
+                          bool foliage, std::optional<bool> two_sided_override,
                           bool authored_visual = false);
     void create_pipeline();
     void create_shadow();
@@ -929,8 +932,9 @@ struct StaticMap::Impl {
     bool valorant_lighting{};
     ID3D11SamplerState* linear_clamp{};
     ID3D11SamplerState* linear_wrap{};
+    ID3D11SamplerState* layer_wrap{};
     ComPtr<ID3D11SamplerState> lightmap_sampler;
-    ID3D11SamplerState* valorant_wrap{};
+    ID3D11SamplerState* valorant_layer_wrap{};
     std::map<std::pair<D3D11_TEXTURE_ADDRESS_MODE, D3D11_TEXTURE_ADDRESS_MODE>,
              ComPtr<ID3D11SamplerState>> valorant_samplers;
     std::vector<Batch> batches;
@@ -978,7 +982,10 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     const auto pack = assets::read_pack(path);
     const auto lightmap = map_json(pack, id + ".lightmaps.json");
     const auto pvs_data = map_json(pack, id + ".pvs.json");
-    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data);
+    const auto detail_data = optional_map_json(pack, id + ".detail.json");
+    const auto vcolors_data = optional_map_json(pack, id + ".vcolors.json");
+    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
+                                         detail_data, vcolors_data);
     if (geometry.indices.empty()) {
         throw std::runtime_error("Map has no triangle geometry");
     }
@@ -1119,10 +1126,11 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
 #if !AV_COMPETITIVE_LOW_LEGACY_LIGHTING
     build_spatial_probe(geometry, pack.scene);
 #endif
-    const auto grass = find_image(pack, id + ".layer-grass.png");
-    const auto grass_normal = find_image(pack, id + ".layer-cnormal.png");
-    if (grass && grass_normal) {
-        layers = {upload_material(dev, *grass, true), upload_material(dev, *grass_normal, false)};
+    if (const auto grass = find_image(pack, id + ".layer-grass.png")) {
+        layers[0] = upload_material(dev, *grass, true);
+    }
+    if (const auto grass_normal = find_image(pack, id + ".layer-cnormal.png")) {
+        layers[1] = upload_material(dev, *grass_normal, false);
     }
     if (!sky.path.empty()) {
         std::optional<assets::Texture> texture;
@@ -1135,10 +1143,10 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         }
         if (texture) sky_texture = upload(dev, *texture, true);
     }
-    std::map<std::pair<unsigned, int>, unsigned> lookup;
-    std::map<std::pair<unsigned, int>, unsigned> visual_lookup;
+    std::map<std::tuple<unsigned, int, bool>, unsigned> lookup;
+    std::map<std::tuple<unsigned, int, bool>, unsigned> visual_lookup;
     for (const auto& batch : batches) {
-        const std::pair key{batch.material, batch.atlas};
+        const std::tuple key{batch.material, batch.atlas, batch.foliage};
         const auto [entry, is_new] = lookup.try_emplace(key,
                                                        static_cast<unsigned>(materials.size()));
         if (is_new) {
@@ -1156,18 +1164,16 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
                 baked[2] = ao_white.Get();
             }
             const auto salt = static_cast<unsigned>(batch.atlas + 1);
-            auto variant = material(source, atlas, baked, bool(layers[0].legacy));
+            auto variant = material(source, atlas, baked, bool(layers[0].legacy),
+                                    batch.foliage, id != "rook" ? std::optional{true} : std::nullopt);
             variant.bias = depth_state(source.name, source.alpha_mode, salt);
-            if (id != "rook") {
-                variant.two_sided = true;
-            }
             materials.push_back(std::move(variant));
             const auto extras = json::parse(source.extras, nullptr, false);
             if (extras.contains("aimvalVisual")) {
                 auto visual = material(assets::visual_material(source, extras.at("aimvalVisual")),
-                                       atlas, baked, bool(layers[0].legacy), true);
-                visual.two_sided = materials[entry->second].two_sided;
-                visual.bias = variant.bias;
+                                       atlas, baked, bool(layers[0].legacy),
+                                       batch.foliage, materials[entry->second].two_sided, true);
+                visual.bias = materials[entry->second].bias;
                 visual_lookup.emplace(key, static_cast<unsigned>(materials.size()));
                 materials.push_back(std::move(visual));
             }
@@ -1412,7 +1418,8 @@ bool StaticMap::Impl::sample_probe(const Float3& eye, ViewmodelLighting& out) co
 
 MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas* atlas,
                                        const std::array<ID3D11ShaderResourceView*, 3>& baked,
-                                       bool terrain, bool authored_visual)
+                                       bool terrain, bool foliage, std::optional<bool> two_sided_override,
+                                       bool authored_visual)
 {
     MaterialDraw draw;
     MaterialConstants data;
@@ -1476,13 +1483,75 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
             }
         }
     }
-    if (terrain && (src.name.find("GrassBlend") != std::string::npos ||
-                    src.name.find("DirtGrass") != std::string::npos)) {
+    if (extras.is_object() && extras.contains("aimvalBlend") &&
+        extras.at("aimvalBlend").is_object()) {
+        const auto& blend = extras.at("aimvalBlend");
+        const auto color_idx = blend.value("layerColor", assets::no_index);
+        if (color_idx < textures.size()) {
+            data.flags[0] |= 64;
+            const auto& layer_tex = textures.at(color_idx);
+            draw.views[7] = layer_tex.legacy.Get();
+            draw.valorant_views[7] = layer_tex.enhanced();
+            Float4 tint{1, 1, 1, blend.value("layerScale", 1.0f)};
+            if (blend.contains("layerTint") && blend.at("layerTint").is_array() &&
+                blend.at("layerTint").size() >= 3) {
+                tint[0] = blend.at("layerTint")[0].get<float>();
+                tint[1] = blend.at("layerTint")[1].get<float>();
+                tint[2] = blend.at("layerTint")[2].get<float>();
+            }
+            data.layer_tint = tint;
+            float has_normal = 0.0f;
+            const auto normal_idx = blend.value("layerNormal", assets::no_index);
+            if (normal_idx < textures.size()) {
+                const auto& norm_tex = textures.at(normal_idx);
+                draw.views[8] = norm_tex.legacy.Get();
+                draw.valorant_views[8] = norm_tex.enhanced();
+                has_normal = 1.0f;
+                if (texture_formats.at(normal_idx) == assets::TextureFormat::bc5) {
+                    data.flags[0] |= 128;
+                }
+            }
+            data.layer_params = {
+                static_cast<float>(blend.value("channel", 0)),
+                blend.value("invert", true) ? 1.0f : 0.0f,
+                has_normal,
+                0.0f,
+            };
+        }
+    }
+    if (!draw.views[7] && terrain && (src.name.find("GrassBlend") != std::string::npos ||
+                                     src.name.find("DirtGrass") != std::string::npos)) {
         data.flags[0] |= 64;
+        data.layer_tint = {1, 1, 1, 4.0f};
+        // The Haven garden material instances and their parent use vertex alpha for Layer B.
+        const bool garden_alpha = src.name == "Stone_M1_RoughStoneTilesGrassBlend_MI" ||
+                                  src.name == "Stone_M1_RoughStoneTilesGrassBlendST_MI";
+        data.layer_params = {garden_alpha ? 3.0f : 0.0f, 1.0f,
+                             layers[1].legacy ? 1.0f : 0.0f, 0.0f};
         draw.views[7] = layers[0].legacy.Get();
         draw.views[8] = layers[1].legacy.Get();
         draw.valorant_views[7] = layers[0].enhanced();
         draw.valorant_views[8] = layers[1].enhanced();
+    }
+    if (extras.is_object() && extras.value("aimvalVista", false)) {
+        draw.cast_shadow = false;
+    }
+    if (extras.is_object() && extras.value("aimvalIgnoreVertexColor", false)) {
+        data.flags[0] |= 512;
+    }
+    if (const char* dbg = std::getenv("AIMVAL_MAP_DEBUG_VIEW"); dbg && *dbg) {
+        const std::string_view mode(dbg);
+        if (mode == "albedo") {
+            data.layer_params[3] = 1.0f;
+        } else if (mode == "layer_mask") {
+            data.layer_params[3] = 2.0f;
+        } else if (mode == "baked_diffuse") {
+            data.layer_params[3] = 3.0f;
+        }
+    }
+    if (const char* spec_floor = std::getenv("AIMVAL_METALLIC_SPEC_FLOOR");
+        spec_floor && std::string_view(spec_floor) == "1") {
+        data.flags[0] |= 256;
     }
 
     // openVaim app/site/next/js/BiMsX6Xn.js:4213,4221 (f74986c), aimTransmit, eU, nU.
@@ -1500,6 +1569,10 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     draw.two_sided = src.double_sided || draw.mask || draw.blend != 0;
     for (const auto part : {"plant", "tree", "leaf", "leav", "folia", "cloth", "palette"}) {
         draw.two_sided |= name.find(part) != std::string::npos;
+    }
+    draw.two_sided = two_sided_override.value_or(draw.two_sided);
+    if (foliage && draw.two_sided) {
+        data.flags[0] |= 1024;
     }
     draw.constants = make_buffer(device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(data), &data);
     return draw;
@@ -1591,6 +1664,8 @@ void StaticMap::Impl::create_pipeline()
     lightmap_sampler = linear_clamp;
     slot.wrap_s = 10497;
     linear_wrap = sampler(device.Get(), samplers, slot);
+    slot.wrap_t = 10497;
+    layer_wrap = sampler(device.Get(), samplers, slot);
 }
 
 // openVaim app/site/next/js/BiMsX6Xn.js:4164,4221 (f74986c), o0, is, rs and UL: one 4096
@@ -1636,9 +1711,24 @@ void StaticMap::Impl::create_shadow()
     shadow_frame = make_buffer(device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(FrameConstants));
     shadow_constants = make_buffer(device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(ShadowConstants));
 
-    BoundingBox bounds = batches.front().box;
+    BoundingBox bounds{};
+    bool has_bounds = false;
     for (const auto& batch : batches) {
-        BoundingBox::CreateMerged(bounds, bounds, batch.box);
+        if (batch.label.starts_with("AimValVista_")) {
+            continue;
+        }
+        if (!has_bounds) {
+            bounds = batch.box;
+            has_bounds = true;
+        } else {
+            BoundingBox::CreateMerged(bounds, bounds, batch.box);
+        }
+    }
+    if (!has_bounds) {
+        bounds = batches.front().box;
+        for (const auto& batch : batches) {
+            BoundingBox::CreateMerged(bounds, bounds, batch.box);
+        }
     }
     map_bounds = bounds;
     if (fastreflex) {
@@ -2134,10 +2224,11 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             }
             if (m.linear_clamp == previous) m.linear_clamp = state.Get();
             if (m.linear_wrap == previous) m.linear_wrap = state.Get();
+            if (m.layer_wrap == previous) m.layer_wrap = state.Get();
         }
         m.anisotropy = video.anisotropy;
     }
-    if (video.valorant_lighting && !m.valorant_wrap) {
+    if (video.valorant_lighting && !m.valorant_layer_wrap) {
         const auto enhanced = [&](ID3D11SamplerState* legacy) {
             D3D11_SAMPLER_DESC desc{};
             legacy->GetDesc(&desc);
@@ -2154,7 +2245,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         for (auto& material : m.materials) {
             std::ranges::transform(material.samplers, material.valorant_samplers.begin(), enhanced);
         }
-        m.valorant_wrap = enhanced(m.linear_wrap);
+        m.valorant_layer_wrap = enhanced(m.layer_wrap);
     }
     m.valorant_lighting = video.valorant_lighting;
     const auto w = std::max(1u, static_cast<unsigned>(std::lround(width * video.scale)));
@@ -2174,7 +2265,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto view = camera_view_matrix(camera);
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
-    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, 200);
+    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, 2500);
     BoundingFrustum local_frustum;
     BoundingFrustum frustum;
     BoundingFrustum::CreateFromMatrix(local_frustum, projection, true);
@@ -2352,14 +2443,14 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->VSSetConstantBuffers(4, 1, &door_buffer);
     ID3D11Buffer* sun_shadow = m.shadow_constants.Get();
     context->PSSetConstantBuffers(3, 1, &sun_shadow);
-    ID3D11SamplerState* samplers[]{m.linear_clamp, m.linear_wrap, m.shadow_sampler.Get()};
-    context->PSSetSamplers(5, 3, samplers);
+    ID3D11SamplerState* samplers[]{
+        m.valorant_lighting ? m.lightmap_sampler.Get() : m.linear_clamp,
+        m.linear_wrap, m.shadow_sampler.Get(),
+        m.valorant_lighting ? m.valorant_layer_wrap : m.layer_wrap,
+    };
+    context->PSSetSamplers(5, static_cast<UINT>(std::size(samplers)), samplers);
     context->PSSetShaderResources(10, 2, shadow_views);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    if (m.valorant_lighting) {
-        ID3D11SamplerState* detail_samplers[]{m.lightmap_sampler.Get(), m.valorant_wrap};
-        context->PSSetSamplers(5, 2, detail_samplers);
-    }
     const auto bind_geometry = [&] {
         context->IASetInputLayout(m.layout.Get());
         ID3D11Buffer* vertices = m.vb.Get();
@@ -2556,14 +2647,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->ClearDepthStencilView(m.target.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     if (profiler) profiler->begin_pass(context, MapPass::map_sky);
     if (video.skybox && m.sky_texture) {
-        if (m.valorant_lighting) {
-            context->PSSetSamplers(5, 2, samplers);
-        }
         m.fullscreen(context, m.sky_ps.Get(), m.sky_texture.Get());
-        if (m.valorant_lighting) {
-            ID3D11SamplerState* detail_samplers[]{m.lightmap_sampler.Get(), m.valorant_wrap};
-            context->PSSetSamplers(5, 2, detail_samplers);
-        }
     }
     if (profiler) profiler->end_pass(context);
     bind_geometry();
@@ -2644,7 +2728,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         }
         viewport(context, width, height);
         if (m.valorant_lighting) {
-            context->PSSetSamplers(5, 1, samplers);
+            context->PSSetSamplers(5, 1, &m.linear_clamp);
         }
         m.fullscreen(context, m.copy_ps.Get(), m.target.color_view.Get());
     } else {

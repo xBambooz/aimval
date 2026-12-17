@@ -45,6 +45,8 @@ cbuffer Material : register(b1) {
     Mapping maps[5];
     float4 scroll[4];
     float4 emissionParams;
+    float4 layerTint;
+    float4 layerParams;
 };
 
 Texture2D albedo : register(t0);
@@ -65,6 +67,7 @@ SamplerState occlusionSampler : register(s3);
 SamplerState emissionSampler : register(s4);
 SamplerState linearClamp : register(s5);
 SamplerState linearWrap : register(s6);
+SamplerState layerSampler : register(s8);
 
 struct Vertex {
     float3 world : POSITION;
@@ -258,7 +261,8 @@ float3 env_brdf_approx(float3 f0, float roughness, float ndv) {
     return max(0, f0 * ab.x + ab.y);
 }
 
-float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color, float ao) {
+float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 bakeNormal,
+                      float3 color, float ao) {
     float roughness = surface.x > .01 ? clamp(surface.x, .25, .96) : .82;
     float metallic = 0;
     if (flags.x & 4) {
@@ -273,7 +277,7 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float ndv = saturate(dot(normal, view));
     float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
         skyLight.rgb * (.5 + .5 * normal.y);
-    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
+    float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal) : ambient;
     float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
     float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
@@ -302,9 +306,10 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 color
     float3 environment = skyLight.rgb * (reflection.y >= 0 ? sky : ground) +
                          sunColor.rgb * (.10 * sun);
     float bounce = clamp(dot(light / pi, luminance), .18, 1);
+    float specBounce = (flags.x & 256) ? lerp(bounce, max(bounce, .42), metallic) : bounce;
     // Use the local baked probe for indirect specular on moving panels.
     float3 indirectSpecular = any(input.doorIrradiance > 0)
-        ? light / pi : environment * bounce;
+        ? light / pi : environment * specBounce;
     return rgb + indirectSpecular * ao * env_brdf_approx(f0, roughness, ndv);
 }
 
@@ -405,7 +410,9 @@ float4 shade(Pixel input, bool front, bool masked) {
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
     // Cutout and blended surfaces keep their textures, as upstream does.
     bool flat = lightingParams.z > 0 && !masked && flags.y == 0;
-    float4 color = baseColor * input.color;
+    float4 color = (flags.x & 576)
+        ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
+        : baseColor * input.color;
     if (flags.x & 1) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
@@ -420,9 +427,11 @@ float4 shade(Pixel input, bool front, bool masked) {
     }
 
     float3 face = cross(ddy(input.world), ddx(input.world));
-    float3 geometric = dot(input.normal, input.normal) > .01
-        ? normalize(input.normal) * (front ? 1 : -1)
-        : normalize(face);
+    bool hasAuthoredNormal = dot(input.normal, input.normal) > .01;
+    float3 authoredNormal = normalize(hasAuthoredNormal ? input.normal : face);
+    float3 geometric = authoredNormal * (hasAuthoredNormal && !front ? -1 : 1);
+    // Directional foliage bakes reference the authored normal on both faces.
+    float3 bakeNormal = (flags.x & 1024) ? authoredNormal : geometric;
     if (flags.w != 0) {
         float3 rgb = arena_light(input, geometric, color.rgb);
         rgb *= agent_ground_visibility(input.world, geometric, agentShadows);
@@ -441,18 +450,37 @@ float4 shade(Pixel input, bool front, bool masked) {
             ? surface_normal(input, geometric, uv, bump, maps[1].scaleOffset.xy, maps[1].rotationUv.xyz)
             : mapped_normal(input, geometric, uv, bump);
     }
+    float debugBlend = 0;
     if (flags.x & 64) {
-        float2 uv = input.uv * 4;
-        float blend = saturate(1 - input.color.r);
-        color.rgb = lerp(color.rgb, flat
-            ? layerColor.SampleLevel(linearWrap, uv, 16).rgb
-            : layerColor.Sample(linearWrap, uv).rgb, blend);
-        float3 bump = layerNormal.Sample(linearWrap, uv).xyz * 2 - 1;
-        bump.xy *= surface.z * .25;
-        float3 layer = valorant
-            ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))
-            : mapped_normal(input, geometric, uv, bump);
+        float2 uv = input.uv * layerTint.w;
+        float ch = layerParams.x < 0.5 ? input.color.r :
+                   layerParams.x < 1.5 ? input.color.g :
+                   layerParams.x < 2.5 ? input.color.b : input.color.a;
+        float blend = saturate(layerParams.y > 0.5 ? (1 - ch) : ch);
+        debugBlend = blend;
+        float3 layerRgb = (flat
+            ? layerColor.SampleLevel(layerSampler, uv, 16).rgb
+            : layerColor.Sample(layerSampler, uv).rgb) * layerTint.rgb;
+        color.rgb = lerp(color.rgb, layerRgb, blend);
+        float3 layer = geometric;
+        if (layerParams.z > 0.5) {
+            float3 bump = layerNormal.Sample(layerSampler, uv).xyz * 2 - 1;
+            if (flags.x & 128) {
+                bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));
+            }
+            bump.xy *= surface.z * .25;
+            layer = valorant
+                ? surface_normal(input, geometric, uv, bump, float2(1, 1), float3(1, 0, 0))
+                : mapped_normal(input, geometric, uv, bump);
+        }
         normal = normalize(lerp(normal, layer, blend));
+    }
+    if (layerParams.w > 0.5) {
+        if (layerParams.w < 1.5) return float4(color.rgb, color.a);
+        if (layerParams.w < 2.5) return float4(debugBlend.xxx, 1);
+        float3 dbgLight = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal)
+                                         : skyLight.rgb * (.5 + .5 * normal.y);
+        return float4(dbgLight / pi, 1);
     }
     float ao = (flags.x & 8)
         ? lerp(1, occlusion.Sample(occlusionSampler, uv_for(input, 3)).r, surface.w) : 1;
@@ -460,7 +488,7 @@ float4 shade(Pixel input, bool front, bool masked) {
     float3 glow = 0;
     bool texturedGlow = (flags.x & 16) && (lightmap.x <= 0 || emissionParams.y > 0);
     [branch] if (valorant) {
-        rgb = valorant_light(input, normal, geometric, color.rgb, ao);
+        rgb = valorant_light(input, normal, geometric, bakeNormal, color.rgb, ao);
         if (lightmap.x > 0 && !texturedGlow) {
             glow = color.rgb * emissive.rgb;
         }
@@ -480,7 +508,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         }
         float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
             skyLight.rgb * (.5 + .5 * normal.y);
-        float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, geometric) : ambient;
+        float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal) : ambient;
         float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
         float3 lit = (light * ao * bakedOcclusion + illuminate(input, normal, geometric)) / 3.14159265;
         rgb = diffuse * lit;
@@ -532,7 +560,9 @@ float4 coverage_ps(Pixel input) : SV_Target {
 // Alpha-tested coverage keeps the colour pass clip and writes the same constant, so cutout
 // texels that the frame discards do not count as covered geometry.
 float4 cutout_coverage_ps(Pixel input) : SV_Target {
-    float4 color = baseColor * input.color;
+    float4 color = (flags.x & 576)
+        ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
+        : baseColor * input.color;
     if (flags.x & 1) {
         color *= albedo.Sample(colorSampler, uv_for(input, 0));
     }
@@ -558,7 +588,9 @@ float4 copy_ps(ScreenVertex input) : SV_Target {
 
 // Depth pass for the sun shadow map: alpha cutouts clip like the colour pass.
 void shadow_ps(Pixel input) {
-    float4 color = baseColor * input.color;
+    float4 color = (flags.x & 576)
+        ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
+        : baseColor * input.color;
     if (flags.x & 1) {
         color *= albedo.Sample(colorSampler, uv_for(input, 0));
     }
