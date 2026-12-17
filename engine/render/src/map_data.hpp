@@ -29,6 +29,7 @@ struct Batch {
     BoundingBox box;
     unsigned material{};
     int atlas{-1};
+    bool foliage{};
     unsigned start{};
     unsigned count{};
     std::vector<unsigned> pvs_bits;
@@ -78,6 +79,7 @@ struct Lighting {
 };
 
 [[nodiscard]] json map_json(const assets::Pack& pack, const std::string& name);
+[[nodiscard]] json optional_map_json(const assets::Pack& pack, const std::string& name);
 [[nodiscard]] const assets::Texture* find_image(const assets::Pack& pack, const std::string& name);
 [[nodiscard]] std::vector<Atlas> read_atlases(const assets::Pack& pack, const json& metadata);
 // The packed lightmap previews keep each instance chart at one eighth of the authored
@@ -86,8 +88,11 @@ struct Lighting {
 [[nodiscard]] assets::Texture prefilter_lightmap_charts(const assets::Texture& source,
                                                         const json& metadata, int atlas,
                                                         bool srgb, int max_radius = 3);
+// DM_Low v2 resolves exact, unique node names before the legacy mesh lists and size filter.
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
-                                      const json& pvs, bool remove_details = true);
+                                      const json& pvs, bool remove_details = true,
+                                      const json& detail_manifest = {},
+                                      const json& instance_vcolors = {});
 [[nodiscard]] Lighting read_lighting(const json& metadata);
 [[nodiscard]] float srgb_to_linear(float value);
 
