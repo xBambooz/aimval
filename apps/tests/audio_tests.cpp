@@ -1244,7 +1244,7 @@ TEST_CASE("Remaining melee sound sets resolve every action and wrap the attack c
         unsigned attacks;
         bool inspect;
     };
-    const std::array<Set, 11> sets{{
+    const std::array<Set, 12> sets{{
         {"melee-tactical", "default", 4, false},
         {"melee-prime-axe", "prime-axe", 4, false},
         {"melee-soulstrife", "soulstrife", 4, true},
@@ -1256,6 +1256,7 @@ TEST_CASE("Remaining melee sound sets resolve every action and wrap the attack c
         {"melee-champions-2021", "champions-2021-karambit-mvp", 4, true},
         {"melee-vct-2025", "vct-2025-karambit-blue", 4, true},
         {"melee-vct-2026", "vct-2026-sigil-green", 5, true},
+        {"melee-ruined-king-blade", "ruined-king-blade-purple", 3, true},
     }};
 
     const Bank bank(test::root);
@@ -1300,16 +1301,19 @@ TEST_CASE("Remaining melee sound sets resolve every action and wrap the attack c
     }
 }
 
-TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heavy and inspect")
+// Drives DrillAudio through equip, two light swings, heavy and inspect for one melee skin.
+static void check_melee_playback(const char* skin, const char* pack)
 {
     using av::audio::Bank;
-    CHECK(Bank::melee_pack("champions-2024-jade-sword") == "melee-champions-2024");
+    CAPTURE(skin);
+    CHECK(Bank::melee_pack(skin) == pack);
+    const std::string media = std::string("media/") + pack + "/";
 
     const Bank bank(test::root);
-    const bool have_champions_audio = bank.resolve("media/melee-champions-2024/equip.wav").has_value();
+    const bool have_audio = bank.resolve(media + "equip.wav").has_value();
 
     aimval::DrillAudio audio(test::root, false);
-    audio.preload("melee", "champions-2024-jade-sword");
+    audio.preload("melee", skin);
     audio.mixer.volume(1);
 
     WeaponDefinition melee_def;
@@ -1325,7 +1329,7 @@ TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heav
     state.tick = 1;
     audio.step(player, pose, melee_def, state, 0, false, 1);
     CHECK(audio.requested[static_cast<unsigned>(av::audio::Cue::equip)] == 1);
-    if (have_champions_audio) {
+    if (have_audio) {
         CHECK(audio.played[static_cast<unsigned>(av::audio::Cue::equip)] == 1);
     }
 
@@ -1345,21 +1349,17 @@ TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heav
     step_melee(30, false, true, 0);
     step_melee(40, true, false, 0);
 
-    const std::array expected_clips{
-        "media/melee-champions-2024/attack1.wav",
-        "media/melee-champions-2024/attack2.wav",
-        "media/melee-champions-2024/heavy.wav",
-        "media/melee-champions-2024/inspect.wav",
-    };
-    for (const char* clip : expected_clips) {
+    const std::array expected_clips{media + "attack1.wav", media + "attack2.wav", media + "heavy.wav",
+                                    media + "inspect.wav"};
+    for (const auto& clip : expected_clips) {
         CAPTURE(clip);
         CHECK(audio.melee_requested[clip] == 1);
     }
     CHECK(audio.melee_requested.size() == expected_clips.size());
 
-    if (have_champions_audio) {
+    if (have_audio) {
         CHECK(audio.melee_played == audio.melee_requested);
-        for (const char* clip : expected_clips) {
+        for (const auto& clip : expected_clips) {
             const auto path = bank.resolve(clip);
             REQUIRE(path);
             CHECK(av::audio::decodes(*path));
@@ -1368,6 +1368,16 @@ TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heav
         REQUIRE(audio.mixer.render(samples));
         CHECK(std::ranges::any_of(samples, [](float sample) { return std::abs(sample) > .005f; }));
     }
+}
+
+TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heavy and inspect")
+{
+    check_melee_playback("champions-2024-jade-sword", "melee-champions-2024");
+}
+
+TEST_CASE("Ruined King melee audio plays equip, light swings, heavy and inspect")
+{
+    check_melee_playback("ruined-king-blade-standard", "melee-ruined-king-blade");
 }
 
 TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the effects channel")
