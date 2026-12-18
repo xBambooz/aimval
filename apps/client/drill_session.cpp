@@ -273,9 +273,21 @@ bool DrillSession::buy_weapon(const std::string& weapon)
 
 void DrillSession::begin_recording()
 {
-    if (recording_started_ || round_.tick() != 0) return;
+    if (playback_ || recording_started_ || round_.tick() != 0) return;
     recording_started_ = true;
     recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
+}
+
+bool DrillSession::begin_playback(const av::client::DrillRecording& recording)
+{
+    if (round_.tick() != 0 || playback_ || recording_started_ ||
+        recording.seed() != static_cast<std::uint32_t>(drill_.doc.meta.seed)) return false;
+    const auto data = recording.to_json();
+    if (!data) return false;
+    playback_ = av::client::DrillRecording::from_json(*data);
+    pending_slot_.reset();
+    click_ = alternate_ = false;
+    return playback_.has_value();
 }
 
 bool DrillSession::buy_armor(const std::string& kind)
@@ -813,6 +825,7 @@ void DrillSession::resume()
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
+    if (playback_) return;
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
@@ -1041,6 +1054,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
     // Borrow at most one fixed tick so a fresh click can use this frame's eye and aim.
     const bool urgent = (click_ || alternate_) && tick_budget_ >= 0;
     while (!result().complete && (tick_budget_ >= tick_seconds || urgent)) {
+        if (playback_ && round_.tick() >= playback_->inputs().size()) break;
         // port: app/site/local/weapon-loadout.mjs (select) @f74986c
         // port: app/site/next/js/CnrSARj_.js (switch request at the tick boundary) @f74986c
         if (const auto requested = std::exchange(pending_slot_, std::nullopt)) {
@@ -1054,6 +1068,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             }
         }
         auto input = intent_;
+        if (playback_) input = playback_->inputs()[round_.tick()];
         if (input.movement.use && !door_use_ && round_.player().ropeIndex < 0) {
             (void)map_doors_.use(round_.player().position, input.movement.view);
         }
@@ -1061,6 +1076,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         if (map_doors_.update(tick_seconds)) map_doors_.write_collision(collision_, &projectiles_);
         if (audio) audio->map_doors(map_doors_);
         const auto& melee_skin = tracer_skins_[static_cast<std::size_t>(DrillWeaponSlot::melee)];
+        if (!playback_) {
         input.naruKami = av::melee::is_naru_kami(melee_skin);
         input.kuronamiMelee = melee_skin == "kuronami";
         input.meleeSwingCount = av::melee::swing_count(
@@ -1087,6 +1103,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             release_fire_ = std::exchange(click_, false) && !intent_.fire;
         }
         if (!click_) click_view_.reset();
+        }
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
