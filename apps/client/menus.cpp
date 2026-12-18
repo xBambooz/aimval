@@ -1107,7 +1107,7 @@ void Menus::keybinds()
         {"moveRight", "Right"}, {"jump", "Jump"}, {"walk", "Walk"}, {"crouch", "Crouch"},
         {"fire", "Fire"}, {"ads", "Aim down sights"}, {"adsZoom2", "Scope 2x zoom"}, {"reload", "Reload"}, {"use", "Use"},
         {"equipPrimary", "Primary weapon"}, {"equipSecondary", "Secondary weapon"},
-        {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"inspect", "Inspect"},
+        {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"equipLast", "Last equipped weapon"}, {"inspect", "Inspect"},
         {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
         {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
         {"agentPicker", "Change agent"}, {"allChat", "All chat (with Shift)"},
