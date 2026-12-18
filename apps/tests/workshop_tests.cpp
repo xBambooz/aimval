@@ -70,6 +70,29 @@ TEST_CASE("Workshop score payload validates completed results")
     CHECK_FALSE(av::workshop::score_payload(result));
 }
 
+TEST_CASE("Workshop held scores respect expiry and improvements")
+{
+    using namespace std::chrono;
+    using nlohmann::json;
+    json row = {{"name", "player"}, {"createdUtc", "2026-12-01T00:00:00.000Z"}, {"score", 100}, {"seconds", 10}, {"accuracy", 1}, {"killed", 1}, {"total", 1}};
+    json response = {{"best", row}, {"rollingBest", row}, {"serverUtc", "2026-12-14T00:00:00.000Z"}};
+    json payload = {{"score", 100}, {"seconds", 10}};
+    auto held = [&](auto elapsed) { return av::workshop::score_already_held(response, payload, elapsed); };
+    CHECK(held(seconds{0}));
+    CHECK(held(hours{24} - milliseconds{1}));
+    CHECK_FALSE(held(hours{24}));
+    payload["score"] = 101; CHECK_FALSE(held(seconds{0}));
+    payload["score"] = 100; payload["seconds"] = 9.999; CHECK_FALSE(held(seconds{0}));
+    response["best"]["score"] = 200;
+    payload["score"] = 100.5; payload["seconds"] = 10; CHECK_FALSE(held(seconds{0}));
+    payload["score"] = 100; payload["seconds"] = 9.994; CHECK_FALSE(held(seconds{0}));
+    payload["seconds"] = 9.996; CHECK(held(seconds{0}));
+    response["serverUtc"] = "bad"; CHECK_FALSE(held(seconds{0}));
+    response["serverUtc"] = "2026-12-14T00:00:00.000Z";
+    response["rollingBest"]["createdUtc"] = "bad"; CHECK_FALSE(held(seconds{0}));
+    response["rollingBest"] = nullptr; CHECK_FALSE(held(seconds{0}));
+}
+
 TEST_CASE("Workshop score eligibility checks identity and published drill")
 {
     const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
