@@ -333,6 +333,7 @@ public:
     // Progress bar fill from 0 to 1; negative derives it from the step.
     float loading_fill{-1};
     bool using_rml() const { return use_rml_ && bool(player_screens_); }
+    [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
     void error(std::string value) { error_ = std::move(value); }
     UpdateWatcher update_watcher;
     std::string dismissed_update;
