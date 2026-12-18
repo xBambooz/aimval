@@ -44,10 +44,10 @@ public:
     // Loads the authored projectile volumes and, when present, the sibling map art.
     [[nodiscard]] static ProjectileWorld load_map(const std::filesystem::path& collision,
                                                   std::span<const Triangle> blocks = {});
-    [[nodiscard]] std::size_t triangle_count() const { return triangles_.size(); }
+    [[nodiscard]] std::size_t triangle_count() const { return bvh_->triangles.size(); }
     void set_dynamic_triangles(std::span<const ProjectileTriangle> triangles);
     // Art and volume triangles in load order (art first, then the projectile volumes).
-    [[nodiscard]] std::span<const ProjectileTriangle> triangles() const { return triangles_; }
+    [[nodiscard]] std::span<const ProjectileTriangle> triangles() const { return bvh_->triangles; }
     [[nodiscard]] std::vector<SurfaceCrossing> crossings(Vec3 origin, Vec3 direction,
                                                         double limit) const;
     // Closest non-volume triangle hit within `limit` (port: app/site/next/js/BiMsX6Xn.js:48 Al
@@ -62,6 +62,8 @@ public:
     // Fast sight-line check matching upstream Fs(...) (OkAdunfX.js:39 at 91eb5be),
     // skipping projectile volume triangles (sightSkip).
     [[nodiscard]] bool sight_clear(Vec3 from, Vec3 to, double margin = 0.03) const;
+    // True when crossings() would contain a surface past glass; stops at the first one.
+    [[nodiscard]] bool opaque_crossing(Vec3 origin, Vec3 direction, double limit) const;
 
 private:
     friend DrillMapWorlds load_drill_map_worlds(
@@ -73,11 +75,15 @@ private:
         Vec3 low, high;
         std::uint32_t first, last, right;
     };
-    void build(std::uint32_t first, std::uint32_t last);
+    struct Bvh {
+        std::vector<ProjectileTriangle> triangles;
+        std::vector<std::uint32_t> order;
+        std::vector<Node> nodes;
+    };
+    static void build(Bvh& bvh, std::uint32_t first, std::uint32_t last);
 
-    std::vector<ProjectileTriangle> triangles_;
-    std::vector<std::uint32_t> order_;
-    std::vector<Node> nodes_;
+    // Copies share the static tree; a room's door world only owns its dynamic part.
+    std::shared_ptr<const Bvh> bvh_;
     std::shared_ptr<const ProjectileWorld> dynamic_;
 };
 
