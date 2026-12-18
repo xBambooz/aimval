@@ -26,6 +26,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <ostream>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -1863,6 +1864,44 @@ TEST_CASE("map pieces that meet at a border overlap instead of leaving a crack")
     }
     CHECK(left > right);
     CHECK(left == doctest::Approx(6.001f).epsilon(1e-5));
+}
+
+TEST_CASE("map pieces on one plane stay joined and draw in layer order")
+{
+    using namespace av::map_detail;
+    av::assets::Scene scene;
+    const auto add = [&](const char* material, float x0, float x1, float z0, float z1) {
+        const auto id = static_cast<std::uint32_t>(scene.meshes.size());
+        const auto known = std::ranges::find(scene.materials, material, &av::assets::Material::name);
+        av::assets::Primitive primitive;
+        primitive.material = static_cast<std::uint32_t>(known - scene.materials.begin());
+        if (known == scene.materials.end()) scene.materials.push_back({material});
+        primitive.indices = {0, 2, 1, 0, 3, 2};
+        for (const auto& [x, z] : {std::pair{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}}) {
+            auto& vertex = primitive.vertices.emplace_back();
+            vertex.position = {x, 5, z};
+            vertex.normal = {0, 1, 0};
+        }
+        const auto name = "Floor_" + std::to_string(id);
+        scene.meshes.push_back({name, {std::move(primitive)}});
+        constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        scene.nodes.push_back({name, id, av::assets::no_index, identity, identity, {}});
+        scene.roots.push_back(id);
+    };
+    // A stair tread, the trim that shares its edge, and a small plate inside the tread.
+    add("Tread_Paint_MI", 1, 5, 1, 5);
+    add("Trim_MI", 5, 6, 1, 5);
+    add("Plate_MI", 2, 3, 2, 3);
+    // A second plate of the same material over part of the first one.
+    add("Plate_MI", 2.2f, 3.1f, 2.2f, 3.1f);
+    const auto map = build_geometry(scene, nullptr, nullptr, false);
+    for (const auto& vertex : map.vertices) CHECK(vertex.surface.position[1] == 5.f);
+    REQUIRE(depth_state("Tread_Paint_MI", av::assets::AlphaMode::opaque) >
+            depth_state("Plate_MI", av::assets::AlphaMode::opaque));
+    CHECK(square_depth(map, 2) > square_depth(map, 0));
+    std::set<unsigned> plates;
+    for (const auto& batch : map.batches) if (batch.material == 2) plates.insert(batch.depth);
+    CHECK(plates.size() == 2);
 }
 
 TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance vertex colors")

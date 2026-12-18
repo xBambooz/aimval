@@ -47,6 +47,8 @@ struct Geometry {
         std::array<float, 2> light_uv;
     };
     std::vector<Vertex> vertices;
+    // Layer of every vertex among coplanar map pieces. The depth order reads it.
+    std::vector<std::uint8_t> layers;
     std::vector<unsigned> indices;
     std::vector<Batch> batches;
     // Baked PVS batch names that match no merged draw group. Upstream turns PVS off when any
