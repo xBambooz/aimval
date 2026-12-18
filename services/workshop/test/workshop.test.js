@@ -310,6 +310,15 @@ test('catalog filters and popularity apply before paging, including the oldest d
     assert.deepEqual(codes(await page('map=bonsai')), [code(1)]);
     assert.equal((await page('map=ascent&q=focus')).total, 0);
     assert.equal((await page('map=ascent&page=3')).items.length, 0);
+    workshop.database.prepare('UPDATE drills SET ranked = 1 WHERE id <= 51 OR share_code = ?')
+        .run(code(102));
+    const ranked = await page('ranked=1');
+    assert.equal(ranked.total, 51);
+    assert.deepEqual([...codes(ranked), ...codes(await page('ranked=1&page=2'))],
+        Array.from({ length: 51 }, (_, i) => code(51-i)));
+    assert.deepEqual(codes(await page('ranked=1&map=bonsai&q=focus&sort=popular')), [code(1)]);
+    assert.equal((await page('ranked=1&page=2')).total, 51);
+    assert.equal((await page('ranked=0')).total, 101);
     await request(base, '/v1/workshop/' + code(1) + '/like', { method: 'PUT', token });
     const popular = await page('sort=popular');
     assert.equal(popular.items[0].shareCode, code(1));

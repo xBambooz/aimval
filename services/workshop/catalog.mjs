@@ -56,6 +56,7 @@ export function createCatalog(database) {
     const filters = `
         FROM drills d JOIN users u ON u.discord_id = d.owner_id
         WHERE d.status = 'approved'
+          AND ($ranked = 0 OR d.ranked = 1)
           AND ($map = '' OR d.map_id = $map)
           AND ($q = '' OR instr(lower(d.title), lower($q))
                        OR instr(lower(u.name), lower($q))
@@ -69,8 +70,8 @@ export function createCatalog(database) {
     const recent = database.prepare(select + ' ORDER BY ' + newest);
     const popular = database.prepare(select + ' ORDER BY likes DESC, ' + newest);
 
-    return ({ q, map, sort, page, pageSize }) => {
-        const params = { $q: q, $map: map };
+    return ({ q, map, sort, page, pageSize, ranked }) => {
+        const params = { $q: q, $map: map, $ranked: Number(ranked) };
         const { total } = count.get(params);
         const offset = (page - 1) * pageSize;
         const query = sort === 'popular' ? popular : recent;

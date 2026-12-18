@@ -434,7 +434,7 @@ export function createWorkshop({
             if (q === null || map === null || (sort !== 'newest' && sort !== 'popular')) {
                 throw new RequestError(400, 'Invalid workshop filters');
             }
-            const filters = { q, map, sort, page };
+            const filters = { q, map, sort, page, ranked: url.searchParams.get('ranked') === '1' };
             if (url.pathname === '/browse' && url.searchParams.has('drill')) {
                 const row = visible(url.searchParams.get('drill'));
                 const file = row && creatorDownload(row, { doc: JSON.parse(row.doc_json) });
