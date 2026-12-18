@@ -289,6 +289,8 @@ void PlayerScreens::update_settings()
             menus_.settings_.movement_ruleset == "valorant" ? "es-red-wash" : "",
             menus_.settings_.movement_ruleset == "upstream" ? "es-red-wash" : "");
         body += toggle_row("discord-presence", "", "Discord activity", menus_.settings_.discord_presence);
+        body += toggle_row("restart-death", "", "Restart when a bot kills you", menus_.ui_prefs_.auto_restart_on_death);
+        body += toggle_row("restart-win", "", "Restart on clear or timeout", menus_.ui_prefs_.auto_restart_on_win);
     } else if (active_tab == 1) {
         auto& root = menus_.settings_.crosshair;
         auto& cfg = active_crosshair_node(root, xh_scope_);
@@ -1548,6 +1550,13 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     if (action == "vid-buffering" && index >= 0 && index <= 2) {
         s.network_buffering = index;
         menus_.save();
+        return true;
+    }
+    if (action == "restart-death" || action == "restart-win") {
+        auto& enabled = action == "restart-death" ? menus_.ui_prefs_.auto_restart_on_death
+                                                   : menus_.ui_prefs_.auto_restart_on_win;
+        enabled = !enabled;
+        menus_.save_ui_prefs();
         return true;
     }
     if (action == "discord-presence") {
