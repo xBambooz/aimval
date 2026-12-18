@@ -312,6 +312,41 @@ TEST_CASE("Drill rounds honor seeded spawner picks, limits and duration")
     CHECK(round.bots().size() == 4);
 }
 
+TEST_CASE("Drill preaim analysis is opt in and observes advancing ticks")
+{
+    const test::DrillResources resources;
+    DrillFile file;
+    file.doc.rules.duration = 0.0625;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.fireMode = "single";
+    file.doc.rules.scoring = "clicking";
+    SceneActor actor;
+    actor.id = "sphere";
+    actor.body.shape = BodyShape::sphere;
+    file.doc.actors.push_back(actor);
+    SceneSpawner spawner;
+    spawner.id = "target";
+    spawner.actorTemplateId = actor.id;
+    spawner.kind = SpawnerKind::fixed;
+    spawner.position = {0, 1.75, -8};
+    file.doc.spawners.push_back(spawner);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound off(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                   world.collision, world.projectiles, {.seed = 42});
+    DrillRound on(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                  world.collision, world.projectiles, {.seed = 42});
+    CHECK(off.preaim_analysis().is_null());
+    on.enable_preaim_analysis();
+    while (!on.result().complete) { on.step({}); off.step({}); }
+    CHECK(off.preaim_analysis().is_null());
+    CHECK_THROWS(off.enable_preaim_analysis());
+    const auto analysis = on.preaim_analysis();
+    CHECK(analysis.is_object());
+    CHECK(analysis.at("seconds").get<double>() == doctest::Approx(0.06));
+    on.step({});
+    CHECK(on.preaim_analysis() == analysis);
+}
+
 namespace {
 
 SceneActor sphere_actor(std::string id)
