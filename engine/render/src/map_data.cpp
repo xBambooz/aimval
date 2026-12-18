@@ -1,5 +1,7 @@
 #include "map_data.hpp"
 
+#include "map_overlap.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -158,7 +160,9 @@ struct Instance {
     float determinant;
     // Depth first scene order of the node and primitive, like Three.js traversal.
     std::uint64_t order;
-    float layer_offset{};
+    std::uint8_t layer{};
+    // Keeps overlapping copies of one material in separate draws, which can have their own depth.
+    std::uint8_t split{};
     bool exact_vertex_order{};
 };
 
@@ -383,7 +387,8 @@ InstanceVColors parse_instance_vcolors(const json& data)
 }
 
 void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
-                     const InstanceVColors& vcolors, bool apply_vcolors = true)
+                     const InstanceVColors& vcolors, bool apply_vcolors,
+                     const OpenEdges* open_edges)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
@@ -412,9 +417,7 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                 vertex.color = color_override->array[vi];
             } else if (color_override->by_points) {
                 Float4 matched{};
-                auto paint_position = vertex.position;
-                paint_position[1] -= instance.layer_offset;
-                if (color_override->lookup_point(paint_position, matched)) {
+                if (color_override->lookup_point(vertex.position, matched)) {
                     vertex.color = matched;
                 }
             }
@@ -422,6 +425,10 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
         const auto& lm = instance.lightmap;
         output.vertices.push_back({vertex, {vertex.uv1[0] * lm.scale[0] + lm.offset[0],
                                             vertex.uv1[1] * lm.scale[1] + lm.offset[1]}});
+    }
+    output.layers.resize(output.vertices.size(), instance.layer);
+    if (open_edges) {
+        extend_open_edges(std::span(output.vertices).subspan(base), *open_edges);
     }
     const auto old_end = output.indices.size();
     for (const auto index : primitive.indices) {
@@ -861,9 +868,9 @@ void drop_legacy_duplicates(const assets::Scene& scene,
 
 // openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), bF: meshes whose tops sit at the same
 // height (rounded to 1 mm) and whose footprints overlap are coplanar layers, such as paint,
-// trim and blend overlays on a floor. Biggest footprint first, each overlapping layer is lifted
-// 2 mm per layer index so the depth test has a gap to resolve instead of a tie.
-constexpr float layer_lift = .002f;
+// trim and blend overlays on a floor. Biggest footprint first, each overlapping layer draws above
+// the ones before it. Upstream lifts them 2 mm apart instead, which tears pieces that share an
+// edge and shows the sky through the slit.
 constexpr float layer_key_step = .001f;
 
 void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned, int, bool>,
@@ -896,7 +903,9 @@ void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned,
         });
         std::vector<unsigned> layer(family.size(), 0);
         for (std::size_t a = 1; a < family.size(); ++a) {
+            auto& instance = instances[family[a].index].second;
             std::set<unsigned> taken;
+            std::set<unsigned> taken_splits;
             for (std::size_t l = 0; l < a; ++l) {
                 const auto& u = family[a].box;
                 const auto& v = family[l].box;
@@ -905,18 +914,29 @@ void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned,
                     u.Center.z - u.Extents.z <= v.Center.z + v.Extents.z &&
                     u.Center.z + u.Extents.z >= v.Center.z - v.Extents.z) {
                     taken.insert(layer[l]);
+                    const auto& below = instances[family[l].index].second;
+                    const auto shared = [](float ac, float ae, float bc, float be) {
+                        return std::min(ac + ae, bc + be) - std::max(ac - ae, bc - be);
+                    };
+                    // Neighbors that only touch can stay in one draw.
+                    if (below.primitive->material == instance.primitive->material &&
+                        below.lightmap.atlas == instance.lightmap.atlas &&
+                        shared(u.Center.x, u.Extents.x, v.Center.x, v.Extents.x) > .005f &&
+                        shared(u.Center.z, u.Extents.z, v.Center.z, v.Extents.z) > .005f) {
+                        taken_splits.insert(below.split);
+                    }
                 }
             }
-            unsigned next = 0;
-            while (taken.contains(next)) {
-                ++next;
-            }
-            layer[a] = next;
-            if (next != 0) {
-                auto& instance = instances[family[a].index].second;
-                instance.layer_offset = static_cast<float>(next) * layer_lift;
-                instance.world._42 += instance.layer_offset;
-            }
+            const auto first_free = [](const std::set<unsigned>& used) {
+                unsigned next = 0;
+                while (used.contains(next)) {
+                    ++next;
+                }
+                return next;
+            };
+            layer[a] = first_free(taken);
+            instance.layer = static_cast<std::uint8_t>(std::min(layer[a], 255u));
+            instance.split = static_cast<std::uint8_t>(std::min(first_free(taken_splits), 255u));
         }
     }
 }
@@ -989,7 +1009,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                                    Instance{&primitive, matrix, lm, name,
                                             determinant,
                                             static_cast<std::uint64_t>(dfs[id]) * 4096 + i,
-                                            0.f, exact_vertex_order});
+                                            0, 0, exact_vertex_order});
         }
     }
     drop_legacy_duplicates(scene, instances, metadata);
@@ -1039,7 +1059,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     constexpr float batch_cell = 18;
     // Object-backed groups can share a local draw if it carries the union of their bits.
     // Keep fallback and untracked groups separate so they cannot widen that union.
-    using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned, bool>;
+    using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned, bool, unsigned>;
     struct Draw {
         std::vector<const Instance*> instances;
         std::vector<unsigned> object_bits;
@@ -1157,7 +1177,8 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                 name.starts_with("plant_") || name.starts_with("plants_") ||
                 name.starts_with("vegetation_");
             const DrawKey draw{material, instance.lightmap.atlas, cell(world._41),
-                               cell(world._42), cell(world._43), bit, foliage};
+                               cell(world._42), cell(world._43), bit, foliage,
+                               instance.split};
             auto& entry = draws[draw];
             entry.instances.push_back(&instance);
             if (object_complete) {
@@ -1182,8 +1203,15 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     }
 
     Geometry result;
+    std::unordered_map<const assets::Primitive*, OpenEdges> open_edges;
+    for (const auto& mesh : scene.meshes) {
+        auto found = find_open_edges(mesh);
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            open_edges.emplace(&mesh.primitives[i], std::move(found[i]));
+        }
+    }
     for (auto& [key, draw] : draws) {
-        const auto [material, atlas, x, y, z, bits, foliage] = key;
+        const auto [material, atlas, x, y, z, bits, foliage, split] = key;
         const auto& instances = draw.instances;
         Batch batch;
         batch.material = material;
@@ -1207,11 +1235,15 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         const bool apply_vcolors = material >= scene.materials.size() ||
             scene.materials[material].name.find("__vc") == std::string::npos;
+        const bool opaque = material >= scene.materials.size() ||
+            scene.materials[material].alpha_mode == assets::AlphaMode::opaque;
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance, vcolors, apply_vcolors);
+            append_geometry(result, batch, *instance, vcolors, apply_vcolors,
+                            opaque ? &open_edges.at(instance->primitive) : nullptr);
         }
         result.batches.push_back(std::move(batch));
     }
+    order_overlaps(result, scene);
     result.pvs_total = pvs_batch_count;
     std::set<std::string> baked_only;
     std::set<std::string> group_only;

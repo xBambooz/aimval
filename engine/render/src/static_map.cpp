@@ -363,6 +363,7 @@ struct MaterialDraw {
     std::array<ID3D11SamplerState*, 5> valorant_samplers{};
     unsigned blend{};
     unsigned bias{};
+    unsigned raster{};
     bool overlay{};
     bool two_sided{};
     bool mask{};
@@ -901,7 +902,7 @@ struct StaticMap::Impl {
     unsigned pvs_missing{};
     std::pair<std::vector<std::string>, std::vector<std::string>> pvs_dump;
     ComPtr<ID3D11InputLayout> layout;
-    std::array<std::array<ComPtr<ID3D11RasterizerState>, 2>, depth_state_count> raster;
+    std::array<std::array<ComPtr<ID3D11RasterizerState>, 2>, depth_raster_count> raster;
     std::array<ComPtr<ID3D11BlendState>, 3> blend;
     std::array<ComPtr<ID3D11DepthStencilState>, 3> depth;
     ComPtr<ID3D11Buffer> vb;
@@ -1143,10 +1144,11 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         }
         if (texture) sky_texture = upload(dev, *texture, true);
     }
-    std::map<std::tuple<unsigned, int, bool>, unsigned> lookup;
-    std::map<std::tuple<unsigned, int, bool>, unsigned> visual_lookup;
+    std::map<std::tuple<unsigned, int, bool, unsigned, unsigned>, unsigned> lookup;
+    std::map<std::tuple<unsigned, int, bool, unsigned, unsigned>, unsigned> visual_lookup;
     for (const auto& batch : batches) {
-        const std::tuple key{batch.material, batch.atlas, batch.foliage};
+        const std::tuple key{batch.material, batch.atlas, batch.foliage, batch.depth,
+                             batch.slope};
         const auto [entry, is_new] = lookup.try_emplace(key,
                                                        static_cast<unsigned>(materials.size()));
         if (is_new) {
@@ -1163,10 +1165,10 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             } else {
                 baked[2] = ao_white.Get();
             }
-            const auto salt = static_cast<unsigned>(batch.atlas + 1);
             auto variant = material(source, atlas, baked, bool(layers[0].legacy),
                                     batch.foliage, id != "rook" ? std::optional{true} : std::nullopt);
-            variant.bias = depth_state(source.name, source.alpha_mode, salt);
+            variant.bias = batch.depth;
+            variant.raster = batch.slope * depth_state_count + batch.depth;
             materials.push_back(std::move(variant));
             const auto extras = json::parse(source.extras, nullptr, false);
             if (extras.contains("aimvalVisual")) {
@@ -1174,6 +1176,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
                                        atlas, baked, bool(layers[0].legacy),
                                        batch.foliage, materials[entry->second].two_sided, true);
                 visual.bias = materials[entry->second].bias;
+                visual.raster = materials[entry->second].raster;
                 visual_lookup.emplace(key, static_cast<unsigned>(materials.size()));
                 materials.push_back(std::move(visual));
             }
@@ -1189,7 +1192,11 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         const auto& state = materials[draw_materials[i]];
         const auto& box = batches[i].box;
         const float radius = XMVectorGetX(XMVector3Length(XMLoadFloat3(&box.Extents)));
-        if (state.blend || state.mask || state.bias >= depth_sub_count || radius < pvs_min_radius) {
+        // An overlap can lower a decal's bias, and the bake still tied it with its wall.
+        const auto source = batches[i].material;
+        const bool layered = state.bias >= depth_sub_count || (source < pack.scene.materials.size() &&
+            depth_layer(pack.scene.materials[source].name, pack.scene.materials[source].alpha_mode) > 0);
+        if (state.blend || state.mask || layered || radius < pvs_min_radius) {
             batches[i].pvs_bits.clear();
         }
     }
@@ -1632,10 +1639,12 @@ void StaticMap::Impl::create_pipeline()
             desc.DepthClipEnable = true;
             desc.MultisampleEnable = true;
             // See map_depth_layer.hpp: the state index is layer * depth_sub_count + sub step.
-            const int layer = static_cast<int>(i / depth_sub_count);
-            const int step = static_cast<int>(i % depth_sub_count);
+            const int state = static_cast<int>(i % depth_state_count);
+            const int layer = state / static_cast<int>(depth_sub_count);
+            const int step = state % static_cast<int>(depth_sub_count);
             desc.DepthBias = -(layer * depth_bias_per_layer + step * depth_bias_per_sub);
-            desc.SlopeScaledDepthBias = -depth_slope_per_layer * static_cast<float>(layer);
+            desc.SlopeScaledDepthBias = -depth_slope_per_layer *
+                static_cast<float>(i / depth_state_count);
             require(device->CreateRasterizerState(&desc, &raster[i][side]),
                     "CreateRasterizerState");
         }
@@ -2152,7 +2161,7 @@ AttributionResult StaticMap::Impl::attribute_opaque_depth(ID3D11DeviceContext* c
         const auto& filters = valorant_lighting ? state.valorant_samplers : state.samplers;
         context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
         context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
-        context->RSSetState(raster[state.bias][state.two_sided].Get());
+        context->RSSetState(raster[state.raster][state.two_sided].Get());
         // Cutouts keep their real alpha clip in both passes. Solid batches use the constant
         // coverage shader, or no shader at all for the depth-only reference.
         context->PSSetShader(state.mask ? cutout_coverage_ps.Get() : solid_shader, nullptr, 0);
@@ -2299,10 +2308,11 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto right = XMVector3Normalize(XMVector3Cross(forward, up));
     const auto camera_up = XMVector3Cross(right, forward);
     XMFLOAT4 v;
+    // The last components turn a clip space w into a depth, see clip_position in the shader.
     XMStoreFloat4(&v, right * (tan_y * aspect));
-    constants.camera_right = {v.x, v.y, v.z, v.w};
+    constants.camera_right = {v.x, v.y, v.z, -XMVectorGetZ(projection.r[2])};
     XMStoreFloat4(&v, camera_up * tan_y);
-    constants.camera_up = {v.x, v.y, v.z, v.w};
+    constants.camera_up = {v.x, v.y, v.z, XMVectorGetZ(projection.r[3])};
     constants.camera_forward = extend(direction);
     select_local_lights(constants, m.lighting, camera.eye, video.point_lamps,
                         video.spot_lamps);
@@ -2535,7 +2545,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             ID3D11ShaderResourceView* ao_view = state.ao ? state.ao : m.ao_white.Get();
             context->PSSetShaderResources(17, 1, &ao_view);
             context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
-            context->RSSetState(m.raster[state.bias][state.two_sided].Get());
+            context->RSSetState(m.raster[state.raster][state.two_sided].Get());
             auto* shader = depth_only ? (state.mask ? m.shadow_ps.Get() : nullptr)
                                       : (state.mask ? m.cutout_ps.Get() : m.ps.Get());
             context->PSSetShader(shader, nullptr, 0);
@@ -2567,7 +2577,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             if (state.mask) {
                 continue;
             }
-            auto* raster = m.raster[state.bias][state.two_sided].Get();
+            auto* raster = m.raster[state.raster][state.two_sided].Get();
             if (raster != active) {
                 context->RSSetState(raster);
                 active = raster;
