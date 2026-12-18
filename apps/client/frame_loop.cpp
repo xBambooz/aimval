@@ -1638,6 +1638,7 @@ nlohmann::json run(Options options, const Settings& settings,
             } else if (!online && overlay_action == MatchOverlayAction::change_map) {
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
+                    !(drill && (drill->playback_active() || drill->playback_finished())) &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
                     stop_render_thread();
                     menus->connecting_map = request.map;
@@ -2428,7 +2429,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             drill.emplace(root, chosen, rank, replay ? *replay->agent() : menus->ui_prefs().agent,
                                           replay ? *replay->movement_ruleset() : menus->movement_ruleset(), std::move(session_launch));
                             if (replay && (av::sim::agent_name(drill->round().ability_state().agent) != *replay->agent() ||
-                                           !drill->begin_playback(*replay))) {
+                                           !drill->begin_playback(std::move(*replay)))) {
                                 drill.reset();
                                 throw std::runtime_error("Invalid Workshop replay");
                             }
