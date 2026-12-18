@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -207,6 +208,7 @@ public:
     void escape();
     void open_agent_picker();
     void set_screen(Screen next);
+    void set_practice_held_key(const std::string& key) { practice_held_key_ = key; }
 
     void open_match_overlay();
     void close_match_overlay();
@@ -271,6 +273,7 @@ public:
         return movement_ruleset_for_session(settings_, session_movement_ruleset_);
     }
     const UiPreferences& ui_prefs() const { return ui_prefs_; }
+    std::function<bool(const std::string&, const std::string&)> try_practice_skin;
     const CombatReport& combat_report() const { return combat_report_; }
     void set_combat_report(CombatReport value) { combat_report_ = std::move(value); }
     void duel_summary(av::sim::DuelSessionSummary value) { duel_summary_ = std::move(value); }
@@ -374,6 +377,7 @@ private:
     UiPreferences ui_prefs_;
     Screen screen_;
     Screen return_to_{Screen::drills};
+    std::string practice_held_key_;
     std::vector<Drill> drills_;
     std::vector<std::string> maps_;
     std::vector<std::string> map_names_;
