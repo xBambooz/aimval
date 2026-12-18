@@ -549,6 +549,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         }
         normal = normalize(lerp(normal, layer, blend));
     }
+    if (valorant && has_baked_sun() && !(flags.x & 1024)) bakeNormal = normal;
     if (layerParams.w > 0.5) {
         if (layerParams.w < 1.5) return float4(color.rgb, color.a);
         if (layerParams.w < 2.5) return float4(debugBlend.xxx, 1);
@@ -605,10 +606,17 @@ float4 shade(Pixel input, bool front, bool masked) {
     }
     float visibility = agent_ground_visibility(input.world, geometric, agentShadows);
     rgb *= visibility;
-    // Protect dark rooms while leaving the baked sun contrast to the ACES shoulder.
-    float3 exposed = has_baked_sun()
-        ? rgb * lerp(1, .65, smoothstep(.08, .30, dot(rgb, luminance)))
-        : highlight_response(rgb);
+    float3 exposed;
+    if (has_baked_sun()) {
+        // Calibrated against sunlit pavement, shaded timber and plaster in Corrode.
+        float y = dot(rgb, luminance);
+        float up = saturate(geometric.y);
+        float toe = .055 * y / (y + .035) * (1 - smoothstep(.055, .16, y));
+        float3 walls = rgb * lerp(1, .65, smoothstep(.085, .32, y)) + toe;
+        exposed = lerp(walls, rgb * 1.5, up);
+    } else {
+        exposed = highlight_response(rgb);
+    }
     rgb = aces(exposed + glow);
     if (valorant) {
         float gray = dot(rgb, luminance);
