@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -229,6 +230,7 @@ public:
         return movement_ruleset_for_session(settings_, session_movement_ruleset_);
     }
     const UiPreferences& ui_prefs() const { return ui_prefs_; }
+    std::function<bool(const std::string&, const std::string&)> try_practice_skin;
     const CombatReport& combat_report() const { return combat_report_; }
     void set_combat_report(CombatReport value) { combat_report_ = std::move(value); }
     void duel_summary(av::sim::DuelSessionSummary value) { duel_summary_ = std::move(value); }
