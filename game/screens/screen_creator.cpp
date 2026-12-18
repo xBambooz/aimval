@@ -402,6 +402,46 @@ void PlayerScreens::creator_import()
     }
 }
 
+void PlayerScreens::finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<json> take)
+{
+    if (!take) return;
+    try {
+        const av::sim::ScenePoint start{launch.start.value("x", 0.0),
+            launch.start.value("y", 0.0), launch.start.value("z", 0.0)};
+        const auto track = av::sim::track_from_take(*take, launch.bot, start);
+        if (track.is_null()) {
+            creator_status_ = "The recording has no valid movement take.";
+            return;
+        }
+        const auto folder = creator_folder() / "runs";
+        std::filesystem::create_directories(folder);
+        for (unsigned i = 1;; ++i) {
+            const auto name = std::string("Run ") + std::to_string(i);
+            const auto path = folder / (name + ".json");
+            const auto contents = json{{"name", name}, {"track", track}}.dump(2);
+            HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file == INVALID_HANDLE_VALUE) {
+                if (GetLastError() == ERROR_FILE_EXISTS) continue;
+                throw std::runtime_error("Could not create run file.");
+            }
+            DWORD written = 0;
+            const bool ok = contents.size() <= MAXDWORD &&
+                WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()), &written, nullptr) &&
+                written == contents.size();
+            const bool closed = CloseHandle(file) != 0;
+            if (!ok || !closed) {
+                DeleteFileW(path.c_str());
+                throw std::runtime_error("Could not write run file.");
+            }
+            creator_status_.clear();
+            break;
+        }
+    } catch (const std::exception& error) {
+        creator_status_ = std::string("Run recording failed: ") + error.what();
+    }
+}
+
 void PlayerScreens::creator_import_run()
 {
     const auto file = pick_import_file();
