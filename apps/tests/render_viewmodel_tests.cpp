@@ -2820,11 +2820,21 @@ TEST_CASE("viewmodel indoor lighting uses the map probe instead of collapsing to
     input.map_lighting.sun_direction = {0, 0, 1};
     input.map_lighting.shadow_params = {0, 0, 0};
 
-    // Occluded from sun and sky with no room probe: the old path renders black.
+    // Occluded from sun and sky with no room probe: only the 1P weapon reflection capture
+    // remains, which barely lifts a rough dielectric.
     const auto black = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
-    CHECK(black[0] == 0);
-    CHECK(black[1] == 0);
-    CHECK(black[2] == 0);
+    for (int c = 0; c < 3; ++c) CHECK(black[c] < 40);
+
+    // Near-mirror metal reflects the map independent Ares_HDRI_FirstPerson capture even with no
+    // map light. Rougher metal follows the local indirect light like UE reflection mixing.
+    const nlohmann::json chrome_materials = nlohmann::json::array({
+        {{"name", "chrome"}, {"baseColorFactor", {1, 1, 1, 1}},
+         {"roughness", .05f}, {"metalness", 1.f}}
+    });
+    const auto chrome_path = write_viewmodel_test_pack(dir, "unlit-chrome", chrome_materials);
+    av::Viewmodel chrome(gpu.Get(), chrome_path, source, "unlit-chrome");
+    const auto chrome_px = draw_viewmodel_center(gpu.Get(), context.Get(), chrome, input);
+    for (int c = 0; c < 3; ++c) CHECK(chrome_px[c] > 20);
 
     // With a baked room probe, the same occluded case stays lit with the room color.
     input.map_lighting.ambient_valid = true;

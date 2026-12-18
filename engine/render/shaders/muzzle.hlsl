@@ -1,3 +1,4 @@
+#include "color_pipeline.hlsli"
 cbuffer Material : register(b0) {
     float4x4 projection;
     float4 mode;
@@ -121,9 +122,14 @@ float4 particle_ps(Pixel vertex) : SV_TARGET {
         opacity = image.Sample(imageSampler, saturate(uv)).r;
         emission = tint.rgb * opacity * color;
     } else if (mode.x < 3.5) {
-        const float mask = saturate(1 - length(uv - .5) * 2);
-        const float3 k = image.Sample(imageSampler, float2(params.x, .125)).rgb * color * mask;
-        return float4(tonemap(.2 * (1 + k)) / tonemap(.2), 1);
+        // FakeLighting_Test_1 compiled pixel shader (ColoredTransmittanceOnly): clamp(.3 * particle
+        // color * Variant Color (1) * LUT * mask^4, 1, MaxValue 100) multiplies the HDR scene.
+        // shortcut: its two soft depth fades are skipped (they only dim it), port them if the glow
+        // still reads too strong where the card meets the gun.
+        float mask = saturate(1 - length(uv - .5) * 2);
+        mask *= mask;
+        const float3 k = .3 * image.Sample(imageSampler, float2(params.x, .125)).rgb * color * mask * mask;
+        return float4(clamp(k, 1, 100), 1);
     } else {
         float cameraFade = 1 - saturate((1 - abs(vertex.depth) * mode.w) * params.w);
         if (mode.x < 4.5) {
@@ -159,7 +165,30 @@ float4 composite_ps(float4 position : SV_POSITION) : SV_TARGET {
     return float4(color, saturate(value.a));
 }
 
+// Inverse of av_color_aces: display-linear RGB back to scene-linear RGB.
+float3 av_color_aces_inverse(float3 display) {
+    float3 t = min(mul(float3x3(.643038, .311187, .045775, .059269, .931436, .009295,
+                                .005962, .063929, .930118), saturate(display)), .99);
+    float3 a = 1 - .983729 * t, b = .0245786 - .432951 * t, c = -(.000090537 + .238081 * t);
+    float3 u = (-b + sqrt(max(b * b - 4 * a * c, 0))) / (2 * a);
+    return max(.6 * mul(float3x3(1.764741, -.675778, -.088963, -.147028, 1.160252, -.013224,
+                                 -.036337, -.162436, 1.198773), u), 0);
+}
+
+float3 av_color_decode(float3 encoded) {
+    return lerp(encoded / 12.92, pow(max((encoded + .055) / 1.055, 0), 2.4),
+                step(.04045, encoded));
+}
+
+// The gun is already tonemapped and sRGB encoded in the scene target, so undo both, scale the
+// scene-linear color by the stacked light multiplier and tonemap again. Bright metal then rolls
+// off through the ACES shoulder instead of being multiplied past white.
 float4 light_ps(float4 position : SV_POSITION) : SV_TARGET {
-    const float3 ratio = image.Load(int3(position.xy, 0)).rgb;
-    return float4(pow(max(1, ratio), 1 / 2.2) - 1, 1);
+    const int3 texel = int3(position.xy, 0);
+    const float3 multiplier = clamp(image.Load(texel).rgb, 1, 100);
+    const float3 encoded = auxiliary.Load(texel).rgb;
+    const float3 lit = av_color_encode(av_color_aces(
+        av_color_aces_inverse(av_color_decode(encoded)) * multiplier));
+    // The combine blend computes dst * (1 + src); UNORM targets clamp src to [0, 1].
+    return float4(saturate(lit / max(encoded, 1e-4) - 1), 1);
 }
