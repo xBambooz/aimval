@@ -260,6 +260,19 @@ TEST_CASE("Drill recording requires an explicit start and stops on resume")
     CHECK_FALSE(session.recording());
     session.begin_recording();
     CHECK_FALSE(session.recording());
+
+    DrillSession switched(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    Settings settings{};
+    switched.begin_recording();
+    REQUIRE(switched.recording());
+    av::InputSample down;
+    down.edges.push_back({player.binds.at("equipSecondary").at(0).get<unsigned>(), true, 0});
+    switched.apply_input(down, player, settings);
+    switched.advance(av::sim::tick_seconds, nullptr);
+    CHECK(switched.active_slot() == static_cast<int>(DrillWeaponSlot::secondary));
+    CHECK_FALSE(switched.recording());
 }
 
 TEST_CASE("Match overlay pauses a drill round and resume continues the same round")
