@@ -3204,6 +3204,7 @@ nlohmann::json run(Options options, const Settings& settings,
             drill->apply_angle_aids(presentation->hud, frame.map_camera,
                                     float(renderer.width()) / float(renderer.height()));
             frame.weapon = drill->weapon_view(alpha);
+            frame.weapon.gun_buddy = menus ? menus->equipped_buddy(drill->skin_key()) : "none";
 
             frame.script_target = drill->script_seeing_target();
             frame.script_shots = drill->script_shots();
