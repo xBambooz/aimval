@@ -1056,6 +1056,11 @@ void Menus::select_drill(std::string_view file)
     lobby_selection_dirty_ = true;
 }
 
+void Menus::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result)
+{
+    if (player_screens_) player_screens_->submit_workshop_score(origin, result);
+}
+
 bool Menus::select_workshop_drill(WorkshopOrigin origin)
 {
     launch_config_.workshop.reset();
