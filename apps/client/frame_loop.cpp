@@ -57,6 +57,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace aimval {
 namespace {
@@ -1258,7 +1259,9 @@ nlohmann::json run(Options options, const Settings& settings,
         if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
     };
     bool record_saved = false;
+    bool workshop_score_eligible = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
+        workshop_score_eligible = false;
         const auto& result = run.stats;
         const auto fallback_summary = [&] {
             DrillResult summary{result.time, result.score, result.hit_rate()};
@@ -1613,6 +1616,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 input.drain(false);
                 continue;
             } else if (overlay_action == MatchOverlayAction::resume) {
+                workshop_score_eligible = false;
                 menus->close_match_overlay();
                 if (drill) drill->resume();
                 previous_frame_time = av::monotonic_ns();
@@ -1625,6 +1629,7 @@ nlohmann::json run(Options options, const Settings& settings,
             } else if (online && online->host() && overlay_action == MatchOverlayAction::change_map) {
                 online->request_map(request.map);
             } else if (!online && overlay_action == MatchOverlayAction::change_map) {
+                workshop_score_eligible = false;
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
@@ -1746,6 +1751,7 @@ nlohmann::json run(Options options, const Settings& settings,
         const bool minimized = IsIconic(window.handle());
         const bool menu_open = menus && menus->open();
         const bool match_overlay = menus && menus->match_overlay_open();
+        if (menu_open || match_overlay) workshop_score_eligible = false;
         const bool buy_menu = menus && menus->buy_menu_open();
         const bool ui_overlay = match_overlay || buy_menu;
         const bool match_chat = menus && menus->match_chat_open();
@@ -2296,6 +2302,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (audio) audio->stop_ambience();
                 menus->set_screen(Screen::drills);
             } else if (action == MenuAction::start || action == MenuAction::resume) {
+                workshop_score_eligible = false;
                 try {
                     const auto load_started = av::monotonic_ns();
                     if (action == MenuAction::start) {
@@ -2437,6 +2444,12 @@ nlohmann::json run(Options options, const Settings& settings,
                     first_game_frame = true;
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
+                    if (action == MenuAction::start) {
+                        workshop_score_eligible = drill->workshop_origin().has_value() &&
+                            !options.play_test && !options.smoke && !options.menu_flow &&
+                            !options.auto_walk && !options.switch_test && !options.perf_idle &&
+                            buy_script.empty();
+                    }
                 } catch (const std::exception& error) {
                     if (action == MenuAction::start) (void)menus->take_workshop_origin();
                     if (options.menu_flow || options.play_test) {
@@ -2763,6 +2776,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 first_game_frame = true;
             } else {
                 menus->set_match_controls(online ? online_match_controls() : local_match_controls());
+                workshop_score_eligible = false;
                 menus->open_match_overlay();
             }
             awaiting_escape_release = true;
@@ -2777,6 +2791,7 @@ nlohmann::json run(Options options, const Settings& settings,
             if (audio) {
                 audio->mixer.stop();
             }
+            workshop_score_eligible = false;
             menus->open_agent_picker();
             input.drain(false);
             awaiting_agent_release = true;
@@ -3007,6 +3022,8 @@ nlohmann::json run(Options options, const Settings& settings,
             if (!drill->result().complete && !drill->result().playerDied) {
                 drill->advance_angle_aids(player_settings(), true);
             }
+            if (drill->angle_aids().any() || drill->used_unranked_aids())
+                workshop_score_eligible = false;
             drill->apply_angle_aids(presentation->hud, frame.map_camera,
                                     float(renderer.width()) / float(renderer.height()));
             frame.weapon = drill->weapon_view(alpha);
@@ -4053,6 +4070,10 @@ nlohmann::json run(Options options, const Settings& settings,
             (!presentation->death_age || presentation->fade >= 1)) {
             stop_render_thread();
             (void)input.drain(false);
+            if (std::exchange(workshop_score_eligible, false) && menus && drill &&
+                presentation->result->id == drill->id() && drill->workshop_origin()) {
+                menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats);
+            }
             show_results(*presentation->result);
             if (options.smoke) {
                 break;
