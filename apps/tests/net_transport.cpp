@@ -95,6 +95,38 @@ TEST_CASE("authenticated UDP headers carry a sequence and ack with a replay wind
     CHECK_FALSE(window.accept(100));
 }
 
+TEST_CASE("UDP batch send keeps every datagram whole and in order")
+{
+    using namespace std::chrono_literals;
+    const UdpSocket sender;
+    std::array<UdpSocket, 2> receivers;
+    for (auto& receiver : receivers) receiver.bind(0, true);
+    std::vector<Datagram> packets;
+    std::array<std::vector<std::string>, 2> expected;
+    // Runs of one to three packets per player, with the second shorter, equal and longer.
+    const std::array<std::size_t, 6> sizes{900, 200, 200, 64, maxDatagram, 1};
+    for (std::size_t i = 0; i < 90; ++i) {
+        const std::size_t to = i / 3 % 2;
+        std::string bytes(sizes[i % sizes.size()], static_cast<char>('!' + i));
+        expected[to].push_back(bytes);
+        packets.push_back({UdpSocket::resolve("127.0.0.1", receivers[to].port()), std::move(bytes)});
+    }
+    sender.send(std::span<const Datagram>(packets));
+    sender.send(std::span<const Datagram>{});
+
+    std::array<char, maxDatagram> buffer{};
+    UdpEndpoint from{};
+    for (std::size_t to = 0; to < receivers.size(); ++to) {
+        std::vector<std::string> received;
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (received.size() < expected[to].size() && std::chrono::steady_clock::now() < deadline) {
+            if (const auto packet = receivers[to].receive(buffer, from)) received.emplace_back(*packet);
+            else std::this_thread::sleep_for(1ms);
+        }
+        CHECK(received == expected[to]);
+    }
+}
+
 TEST_CASE("short and truncated UDP status requests elicit no reply")
 {
     using namespace std::chrono_literals;
