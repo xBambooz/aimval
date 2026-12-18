@@ -1398,6 +1398,42 @@ void PlayerScreens::update_content()
                  records.empty() ? std::format("<span class='es-muted'>{}</span>",
                                                t("No rank records yet"))
                                  : records);
+        auto movement = result.movement_summary;
+        if (Menus::lobby_capture_view() == "movement-result") {
+            movement.emplace();
+            movement->shots = 20;
+            movement->clean_shots = 15;
+            movement->deadzone_shots = 6;
+            movement->crouch_shots = 4;
+            movement->overlaps = 2;
+            movement->strafes = {4, 0.72};
+            movement->bursts = {3, 0.36};
+        }
+        std::string summary;
+        if (movement && movement->shots >= 3) {
+            const auto& m = *movement;
+            const auto percent = [&](std::size_t count) {
+                return std::format("{:.0f}%", 100.0 * count / m.shots);
+            };
+            const auto average = [](const MovementFeedback::Samples& samples) {
+                return samples.count
+                    ? std::format("{:.0f} ms", 1000.0 * samples.total_seconds / samples.count)
+                    : std::string("-");
+            };
+            const auto row = [&](const char* label, const std::string& value) {
+                return std::format("<span class='record-pill es-raised es-line'>{}: {}</span>",
+                                   t(label), value);
+            };
+            summary = std::format("<div class='records-section'><h2>{}</h2><div class='records-list'>", t("Movement"));
+            summary += row("Clean shots", std::format("{} ({}/{})", percent(m.clean_shots), m.clean_shots, m.shots));
+            summary += row("Deadzone shots", std::format("{} ({})", percent(m.deadzone_shots), m.deadzone_shots));
+            summary += row("Crouch shots", percent(m.crouch_shots));
+            summary += row("Average strafe", average(m.strafes));
+            summary += row("Average burst", average(m.bursts));
+            summary += row("Key overlaps", std::format("{}", m.overlaps));
+            summary += "</div></div>";
+        }
+        set_text(document_, "movement-summary", summary);
     }
 }
 
