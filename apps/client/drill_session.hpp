@@ -83,6 +83,7 @@ public:
     [[nodiscard]] std::string viewmodel_weapon() const;
     [[nodiscard]] std::string viewmodel_weapon(int slot) const;
     [[nodiscard]] double ready_seconds() const;
+    [[nodiscard]] int last_choice(bool strongest, bool skip_melee) const;
     // Store the live state in the active slot. An empty or current slot returns nothing.
     [[nodiscard]] std::optional<Selection> select(int slot, const av::sim::WeaponState& live);
     // Buy menu: a sidearm replaces the secondary slot, anything else the primary.
@@ -98,6 +99,7 @@ private:
     DrillLoadoutRules rules_;
     std::array<Slot, 3> slots_;
     int active_ = 0;
+    int last_ = -1;
 };
 
 // Instance id of the one remote player agent in an online match.

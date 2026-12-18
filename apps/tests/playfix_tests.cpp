@@ -381,6 +381,29 @@ TEST_CASE("Playfix drill loadout keeps both gun magazines across slot switches")
     CHECK(sidearm.active() == static_cast<int>(DrillWeaponSlot::secondary));
 }
 
+TEST_CASE("Playfix equip last chooses available previous weapons")
+{
+    const auto dir = source / "data/rulesets";
+    const auto weapons = WeaponRules::load(dir / "upstream-weapons.json", dir / "upstream.json");
+    const auto rules = DrillLoadoutRules::load(dir / "player-loadout.json");
+    DrillLoadout loadout(weapons, rules, "vandal");
+    CHECK(loadout.last_choice(false, false) == 1);
+    auto state = equip_weapon(weapons.weapon("vandal"));
+    auto selected = loadout.select(2, state);
+    REQUIRE(selected);
+    CHECK(loadout.last_choice(false, false) == 0);
+    selected = loadout.select(0, selected->state);
+    REQUIRE(selected);
+    CHECK(loadout.last_choice(false, false) == 2);
+    CHECK(loadout.last_choice(false, true) == 1);
+    selected = loadout.select(1, selected->state);
+    REQUIRE(selected);
+    CHECK(loadout.last_choice(true, false) == 0);
+    DrillLoadout sidearm(weapons, rules, "sheriff");
+    CHECK(sidearm.last_choice(false, false) == 2);
+    CHECK(sidearm.last_choice(false, true) == 1);
+}
+
 TEST_CASE("Buy menu drill purchases fill the slot and start the next run")
 {
     const Drill drill{"aimval-arena", "", "", "", "vandal", "arena.json"};
