@@ -287,6 +287,8 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
             "Cleanup removed files from a running version");
 
     stand_in.close();
+    fs::remove(active / L"aimval_import.exe");
+    std::ofstream(active / L"aimval_import.exe") << "damaged";
     options.repair = true;
     {
         UpdateControl importing;
