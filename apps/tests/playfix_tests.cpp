@@ -247,6 +247,21 @@ TEST_CASE("An ADS press between two motion reports changes sensitivity from that
     CHECK(ads_between == doctest::Approx((ads_first + ads_last) / 2).epsilon(1e-9));
 }
 
+TEST_CASE("Drill recording requires an explicit start and stops on resume")
+{
+    DrillSession session(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
+    CHECK_FALSE(session.recording());
+    session.begin_recording();
+    REQUIRE(session.recording());
+    session.advance(av::sim::tick_seconds, nullptr);
+    REQUIRE(session.recording());
+    CHECK(session.recording()->inputs().size() == 1);
+    session.resume();
+    CHECK_FALSE(session.recording());
+    session.begin_recording();
+    CHECK_FALSE(session.recording());
+}
+
 TEST_CASE("Match overlay pauses a drill round and resume continues the same round")
 {
     DrillSession session(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
