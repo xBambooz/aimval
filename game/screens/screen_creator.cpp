@@ -1028,6 +1028,18 @@ PlayerScreens::~PlayerScreens()
     if (workshop_sign_in_.valid()) workshop_sign_in_.wait();
 }
 
+void PlayerScreens::request_workshop_identity()
+{
+    if (!workshop_session_ || workshop_session_->token.empty() || workshop_identity_.valid()) return;
+    const auto token = workshop_session_->token;
+    workshop_identity_stale_ = false;
+    try {
+        workshop_identity_ = std::async(std::launch::async, [token] {
+            return std::pair{token, av::workshop::fetch_identity(token)};
+        });
+    } catch (...) {}
+}
+
 void PlayerScreens::update_creator()
 {
     if (workshop_sign_in_.valid() && workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1057,6 +1069,7 @@ void PlayerScreens::update_creator()
                 }
             }
         } catch (...) {}
+        if (workshop_identity_stale_ && workshop_open_) request_workshop_identity();
     }
     if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         workshop_logout_.get();
@@ -1627,15 +1640,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             }
             workshop_session_ = std::move(session);
             workshop_account_status_.clear();
-            if (workshop_session_ && !workshop_session_->token.empty() && !workshop_identity_.valid()) {
-                const auto token = workshop_session_->token;
-                workshop_identity_stale_ = false;
-                try {
-                    workshop_identity_ = std::async(std::launch::async, [token] {
-                        return std::pair{token, av::workshop::fetch_identity(token)};
-                    });
-                } catch (...) {}
-            }
+            request_workshop_identity();
         }
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
