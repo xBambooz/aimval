@@ -12,6 +12,7 @@
 #include "lobby_motion.hpp"
 #include "menus.hpp"
 #include "valorant_preview.hpp"
+#include "../services/workshop.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 
@@ -27,6 +28,17 @@
 namespace Rml { class ElementDocument; }
 
 namespace aimval {
+
+inline bool workshop_play_current(bool stale, bool creator, bool open, bool idle,
+                                  std::string_view request_token, std::string_view current_token) {
+    return !stale && creator && open && idle && request_token == current_token;
+}
+
+inline bool workshop_score_identity_current(const std::optional<av::workshop::WorkshopSession>& session,
+                                            std::string_view account_id) {
+    return session && !session->token.empty() && session->account_id &&
+           !session->account_id->empty() && !account_id.empty() && *session->account_id == account_id;
+}
 
 class CreatorDetailed;
 struct CalibrationRuntime;
@@ -46,6 +58,8 @@ struct LobbyPlaylistsHook {
 class PlayerScreens final : private Rml::EventListener {
 public:
     PlayerScreens(Menus&, const av::D3D11Renderer&);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result);
+    ~PlayerScreens();
     MenuAction draw(const av::D3D11Renderer&, Screen, bool escape, double fov,
                     bool reflex_available, float combat_report_opacity = 1);
     bool message(unsigned, std::uintptr_t, std::intptr_t);
@@ -114,6 +128,8 @@ private:
     void update_calibration();
     void update_agent_picker();
     void update_creator();
+    void request_workshop();
+    void request_workshop_identity();
     void update_duel_setups();
     void update_combat_report();
     void update_duel_summary();
@@ -330,6 +346,46 @@ private:
     av::sim::StudioDrill creator_;
     CreatorMap creator_map_;
     std::string creator_status_;
+    std::future<void> creator_download_;
+    std::future<WorkshopOrigin> workshop_play_;
+    struct WorkshopScoreSubmission {
+        std::future<nlohmann::json> response;
+        std::chrono::steady_clock::time_point started;
+        std::string token, account, code;
+        std::uint64_t generation;
+    };
+    struct WorkshopScoreCache {
+        nlohmann::json response;
+        std::chrono::steady_clock::time_point started;
+        std::string token, account, code;
+    };
+    std::vector<WorkshopScoreSubmission> workshop_submissions_;
+    std::optional<WorkshopScoreCache> workshop_score_cache_;
+    std::uint64_t workshop_score_generation_{};
+    bool workshop_play_stale_{};
+    std::string workshop_play_token_;
+    std::string workshop_play_code_;
+    bool workshop_open_{};
+    bool workshop_stale_{};
+    av::workshop::CatalogSort workshop_sort_ = av::workshop::CatalogSort::newest;
+    bool workshop_ranked_{};
+    int workshop_page_{1};
+    int workshop_total_{};
+    int workshop_page_size_{1};
+    std::future<nlohmann::json> workshop_catalog_;
+    std::stop_source workshop_sign_in_stop_;
+    std::future<std::optional<av::workshop::WorkshopSession>> workshop_sign_in_;
+    std::optional<av::workshop::WorkshopSession> workshop_session_;
+    std::future<std::pair<std::string, nlohmann::json>> workshop_identity_;
+    bool workshop_identity_stale_{};
+    std::future<void> workshop_logout_;
+    std::future<std::pair<std::string, bool>> workshop_like_;
+    bool workshop_like_stale_{};
+    std::string workshop_account_status_;
+    bool workshop_scores_open_{};
+    unsigned workshop_scores_generation_{};
+    std::string workshop_scores_pending_;
+    std::vector<std::pair<unsigned, std::future<nlohmann::json>>> workshop_scores_;
     bool creator_loaded_{};
     bool creator_export_ok_{};
     bool creator_detailed_{};

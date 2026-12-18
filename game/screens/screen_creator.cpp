@@ -2,6 +2,8 @@
 #include "creator_detailed.hpp"
 #include "player_data.hpp"
 #include "player_settings.hpp"
+#include "../services/workshop.hpp"
+#include "../../apps/client/workshop_session.hpp"
 
 #include "av/core/json.hpp"
 #include "av/core/file_layers.hpp"
@@ -12,6 +14,7 @@
 #include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/RenderInterface.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -23,6 +26,7 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1018,14 +1022,162 @@ std::string PlayerScreens::creator_props_markup()
     return markup;
 }
 
+PlayerScreens::~PlayerScreens()
+{
+    workshop_sign_in_stop_.request_stop();
+    if (workshop_sign_in_.valid()) workshop_sign_in_.wait();
+}
+
+void PlayerScreens::request_workshop_identity()
+{
+    if (!workshop_session_ || workshop_session_->token.empty() || workshop_identity_.valid()) return;
+    const auto token = workshop_session_->token;
+    workshop_identity_stale_ = false;
+    try {
+        workshop_identity_ = std::async(std::launch::async, [token] {
+            return std::pair{token, av::workshop::fetch_identity(token)};
+        });
+    } catch (...) {}
+}
+
 void PlayerScreens::update_creator()
 {
+    if (workshop_sign_in_.valid() && workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            auto session = workshop_sign_in_.get();
+            if (session && !workshop_sign_in_stop_.stop_requested() && workshop_open_) {
+                if (save_workshop_session(menus_.account_directory(), *session)) {
+                    workshop_score_cache_.reset();
+                    ++workshop_score_generation_;
+                    workshop_session_ = std::move(session);
+                    workshop_account_status_.clear();
+                    set_text(document_, "workshop-results", "");
+                    request_workshop();
+                } else workshop_account_status_ = "Sign in failed.";
+            }
+        } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
+    }
+    if (workshop_identity_.valid() && workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        bool succeeded = false;
+        try {
+            auto [token, response] = workshop_identity_.get();
+            succeeded = true;
+            if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), true) == av::workshop::IdentityCompletion::apply) {
+                const auto previous_account = workshop_session_->account_id;
+                if (av::workshop::apply_identity(*workshop_session_, token, response) &&
+                    previous_account && previous_account != workshop_session_->account_id) {
+                    workshop_score_cache_.reset();
+                    ++workshop_score_generation_;
+                }
+            }
+        } catch (...) {}
+        if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), succeeded) == av::workshop::IdentityCompletion::refresh) request_workshop_identity();
+    }
+    if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        workshop_logout_.get();
+    if (workshop_like_.valid() && workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto [token, success] = workshop_like_.get();
+        if (!workshop_like_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == token) {
+            if (success) request_workshop();
+            else creator_status_ = "Could not update like.";
+        }
+    }
+    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() ? (workshop_sign_in_stop_.stop_requested() ? "Cancelling" : "Cancel") : (workshop_session_ ? "Sign out" : (workshop_logout_.valid() ? "Signing out" : "Sign in with Discord")));
+    set_text(document_, "workshop-account-status", markup(workshop_account_status_.empty() && workshop_session_ ? workshop_session_->name : workshop_account_status_));
     if (!creator_loaded_) {
         creator_load();
     }
     if (!document_) {
         return;
     }
+    if (workshop_catalog_.valid() && workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            auto catalog = workshop_catalog_.get();
+            if (workshop_open_ && !workshop_stale_) {
+                workshop_page_ = std::max(1, catalog.value("page", 1));
+                workshop_page_size_ = std::max(1, catalog.value("pageSize", 1));
+                workshop_total_ = std::max(0, catalog.value("total", 0));
+                std::string results;
+                for (const auto& item : catalog.at("items")) {
+                    const auto code = item.value("shareCode", std::string{});
+                    try { av::workshop::download_path(code); } catch (const std::exception&) { continue; }
+                    std::string standing;
+                    if (item.value("ranked", false) && catalog.contains("boards")) {
+                        const auto& boards = catalog.at("boards");
+                        if (const auto players = av::workshop::board_player_count(catalog, code))
+                            standing = std::to_string(*players) + (*players == 1 ? " player" : " players");
+                        if (boards.contains(code)) {
+                            const auto& board = boards.at(code);
+                            if (board.contains("leader") && board.at("leader").is_object()) {
+                                const auto& leader = board.at("leader");
+                                if (leader.contains("name") && leader.at("name").is_string() && leader.contains("score") && leader.at("score").is_number())
+                                    standing += " " + markup(leader.at("name").get<std::string>()) + " " + markup(leader.at("score").dump());
+                            }
+                        }
+                    }
+                    const auto likes = item.value("likes", 0);
+                    results += "<div class='workshop-result'><div class='workshop-result-title'>" + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
+                        markup(av::workshop::catalog_map_id(item)) + "</div><div class='workshop-result-likes'>" +
+                        (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
+                            ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
+                            : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
+                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" class=\"es-control\">Play</button> <button action=\"creator-download\" code=\"" +
+                        markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
+                        markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
+                }
+                set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
+                creator_status_.clear();
+            }
+        } catch (const std::exception& error) {
+            if (workshop_open_ && !workshop_stale_) {
+                set_text(document_, "workshop-results", "");
+                workshop_total_ = 0;
+                creator_status_ = std::string("Workshop failed: ") + error.what();
+            }
+        } catch (...) {
+            if (workshop_open_ && !workshop_stale_) {
+                set_text(document_, "workshop-results", "");
+                workshop_total_ = 0;
+                creator_status_ = "Workshop failed.";
+            }
+        }
+        const bool refresh = workshop_open_ && workshop_stale_;
+        workshop_stale_ = false;
+        if (refresh) request_workshop();
+    }
+    for (auto it = workshop_scores_.begin(); it != workshop_scores_.end();) {
+        if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        const bool current = workshop_open_ && workshop_scores_open_ && it->first == workshop_scores_generation_;
+        try {
+            auto scores = it->second.get();
+            if (current) {
+                std::string rows;
+                for (const auto& row : scores.at("top")) {
+                    rows += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span><span>{:.1f}%</span></div>",
+                        row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(),
+                        row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0);
+                }
+                set_text(document_, "workshop-scores", "<p>Last 14 days</p>" + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span></div>" + rows));
+                creator_status_.clear();
+            }
+        } catch (const std::exception& error) {
+            if (current) creator_status_ = std::string("Scores failed: ") + error.what();
+        } catch (...) { if (current) creator_status_ = "Scores failed."; }
+        it = workshop_scores_.erase(it);
+    }
+    if (workshop_scores_.empty() && workshop_open_ && workshop_scores_open_ && !workshop_scores_pending_.empty()) {
+        auto code = std::exchange(workshop_scores_pending_, {});
+        try {
+            workshop_scores_.emplace_back(workshop_scores_generation_, std::async(std::launch::async, [code] { return av::workshop::scores(code); }));
+        } catch (const std::exception& error) { creator_status_ = std::string("Scores failed: ") + error.what(); }
+    }
+    for (const auto* id : {"workshop-catalog-controls", "workshop-results", "workshop-pages", "workshop-share"})
+        if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", workshop_scores_open_);
+    for (const auto* id : {"workshop-scores", "workshop-scores-back"})
+        if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", !workshop_scores_open_);
+    set_text(document_, "workshop-page", std::to_string(workshop_page_));
+    set_text(document_, "workshop-sort", workshop_sort_ == av::workshop::CatalogSort::popular ? "Popular" : workshop_sort_ == av::workshop::CatalogSort::weekly ? "Weekly" : "Latest");
+    set_text(document_, "workshop-ranked", workshop_ranked_ ? "Ranked" : "All");
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
         creator_map_ = load_creator_map(data_, place);
@@ -1368,12 +1520,138 @@ bool PlayerScreens::handle_creator_field(const std::string& field, const std::st
     return true;
 }
 
+void PlayerScreens::request_workshop()
+{
+    if (workshop_catalog_.valid()) {
+        workshop_stale_ = true;
+        creator_status_ = "Loading workshop...";
+        return;
+    }
+    workshop_stale_ = false;
+    auto* query_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-query"));
+    auto* map_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-map"));
+    const std::string query = query_field ? query_field->GetValue() : std::string{};
+    const std::string map = map_field ? map_field->GetValue() : std::string{};
+    const int page = workshop_page_;
+    const auto sort = workshop_sort_;
+    const bool ranked = workshop_ranked_;
+    const std::string token = workshop_session_ ? workshop_session_->token : std::string{};
+    try {
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, sort, ranked, token] {
+            auto result = av::workshop::catalog(query, map, page, sort, ranked, token);
+            if (ranked) {
+                try { result["boards"] = av::workshop::boards().at("boards"); } catch (...) {}
+            }
+            return result;
+        });
+        creator_status_ = "Loading workshop...";
+    } catch (const std::exception& error) {
+        set_text(document_, "workshop-results", "");
+        workshop_total_ = 0;
+        creator_status_ = std::string("Workshop failed: ") + error.what();
+    }
+}
+
 bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Element* element)
 {
-    if (!action.starts_with("creator-")) {
+    if (!action.starts_with("creator-") && !action.starts_with("workshop-")) {
         return false;
     }
-    if (action == "creator-new") {
+    if (action == "creator-play" || action == "creator-download" || action == "creator-back")
+        workshop_play_stale_ = true;
+    if (action == "workshop-close") {
+        workshop_play_stale_ = true;
+        workshop_sign_in_stop_.request_stop();
+        workshop_scores_pending_.clear();
+        workshop_open_ = false;
+        workshop_stale_ = true;
+        workshop_scores_open_ = false;
+        ++workshop_scores_generation_;
+    } else if (action == "workshop-sign-in") {
+        if (workshop_sign_in_.valid()) {
+            workshop_sign_in_stop_.request_stop();
+        } else if (workshop_session_) {
+            if (!remove_workshop_session(menus_.account_directory())) {
+                workshop_account_status_ = "Sign out failed.";
+            } else {
+                auto token = std::move(workshop_session_->token);
+                workshop_play_stale_ = true;
+                workshop_like_stale_ = true;
+                workshop_identity_stale_ = true;
+                workshop_score_cache_.reset();
+                ++workshop_score_generation_;
+                workshop_session_.reset();
+                workshop_account_status_.clear();
+                if (workshop_open_) {
+                    set_text(document_, "workshop-results", "");
+                    request_workshop();
+                }
+                if (!workshop_logout_.valid())
+                    workshop_logout_ = std::async(std::launch::async, [token = std::move(token)] {
+                        try { av::workshop::logout(token); } catch (...) {}
+                    });
+            }
+        } else if (!workshop_logout_.valid()) {
+            workshop_sign_in_stop_ = std::stop_source{};
+            workshop_account_status_.clear();
+            const auto stop = workshop_sign_in_stop_.get_token();
+            workshop_sign_in_ = std::async(std::launch::async, [stop] {
+                return av::workshop::sign_in(stop, [](const std::string& url) {
+                    const std::wstring wide(url.begin(), url.end());
+                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                        throw std::runtime_error("Could not open browser");
+                });
+            });
+        }
+    } else if (action == "workshop-like") {
+        if (workshop_open_ && workshop_session_ && !workshop_like_.valid()) {
+            const auto code = element->GetAttribute<Rml::String>("code", "");
+            const auto liked = element->GetAttribute<Rml::String>("liked", "");
+            try {
+                av::workshop::download_path(code);
+                if (liked != "0" && liked != "1") return true;
+                const auto token = workshop_session_->token;
+                workshop_like_stale_ = false;
+                workshop_like_ = std::async(std::launch::async, [code, token, liked] {
+                    try { av::workshop::set_liked(code, token, liked == "0"); return std::pair{token, true}; }
+                    catch (...) { return std::pair{token, false}; }
+                });
+            } catch (...) { creator_status_ = "Could not update like."; }
+        }
+    } else if (action == "workshop-scores-back") {
+        workshop_scores_pending_.clear();
+        workshop_scores_open_ = false;
+        ++workshop_scores_generation_;
+        creator_status_.clear();
+    } else if (action == "workshop-scores") {
+        const auto code = element->GetAttribute<Rml::String>("code", "");
+        workshop_scores_open_ = true;
+        ++workshop_scores_generation_;
+        set_text(document_, "workshop-scores", "");
+        workshop_scores_pending_ = code;
+        creator_status_ = "Loading scores...";
+    } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-ranked" || action == "workshop-prev" || action == "workshop-next") {
+        if (action == "creator-workshop") {
+            auto session = load_workshop_session(menus_.account_directory());
+            if (session && workshop_session_ && session->token == workshop_session_->token) {
+                session->account_id = workshop_session_->account_id;
+            } else {
+                workshop_score_cache_.reset();
+                ++workshop_score_generation_;
+                workshop_identity_stale_ = true;
+            }
+            workshop_session_ = std::move(session);
+            workshop_account_status_.clear();
+            request_workshop_identity();
+        }
+        workshop_open_ = true;
+        if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
+        if (action == "workshop-sort") { workshop_sort_ = workshop_sort_ == av::workshop::CatalogSort::newest ? av::workshop::CatalogSort::popular : workshop_sort_ == av::workshop::CatalogSort::popular ? av::workshop::CatalogSort::weekly : av::workshop::CatalogSort::newest; workshop_page_ = 1; }
+        if (action == "workshop-ranked") { workshop_ranked_ = !workshop_ranked_; workshop_page_ = 1; }
+        if (action == "workshop-prev") workshop_page_ = std::max(1, workshop_page_ - 1);
+        if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
+        request_workshop();
+    } else if (action == "creator-new") {
         creator_new();
     } else if (action == "creator-save") {
         creator_save_draft();
@@ -1381,6 +1659,44 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_export();
     } else if (action == "creator-import") {
         creator_import();
+    } else if (action == "workshop-play") {
+        if (workshop_open_) {
+            const auto code = element->GetAttribute<Rml::String>("code", "");
+            if (workshop_play_.valid()) {
+                if (code != workshop_play_code_ || workshop_play_stale_) {
+                    workshop_play_stale_ = true;
+                    creator_status_ = "Please wait for the current request, then try again.";
+                }
+            } else {
+                try {
+                    const auto folder = creator_folder();
+                    const auto account_id = workshop_session_ ? workshop_session_->account_id.value_or("") : std::string{};
+                    workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
+                    workshop_play_stale_ = false;
+                    workshop_play_code_ = code;
+                    workshop_play_ = std::async(std::launch::async, [code, folder, account_id] {
+                        return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, av::workshop::download(code)), code, account_id};
+                    });
+                    creator_status_ = "Preparing drill...";
+                } catch (const std::exception& error) {
+                    creator_status_ = std::string("Play failed: ") + error.what();
+                }
+            }
+        }
+    } else if (action == "creator-download") {
+        if (!creator_download_.valid()) {
+            auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("creator-share-code"));
+            const auto code = element->GetAttribute<Rml::String>("code", field ? field->GetValue() : std::string{});
+            try {
+                const auto folder = creator_folder();
+                creator_download_ = std::async(std::launch::async, [code, folder] {
+                    av::workshop::save_drill(code, folder, av::workshop::download(code));
+                });
+                creator_status_ = "Downloading drill...";
+            } catch (const std::exception& error) {
+                creator_status_ = std::string("Download failed: ") + error.what();
+            }
+        }
     } else if (action == "creator-run-import") {
         creator_import_run();
     } else if (action == "creator-back") {
