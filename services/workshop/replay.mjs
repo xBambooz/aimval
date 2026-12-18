@@ -36,7 +36,11 @@ export function decodeReplay(payload) {
     } catch {
         throw new Error('Invalid replay data');
     }
-    if (!exact(recording, ['version', 'seed', 'inputs']) || recording.version !== 1 ||
+    const validVersion = (recording?.version === 1 && exact(recording, ['version', 'seed', 'inputs'])) ||
+        (recording?.version === 2 && exact(recording, ['version', 'seed', 'inputs', 'agent', 'movementRuleset']) &&
+            ['none', 'jett', 'neon', 'chamber', 'reyna', 'iso', 'raze'].includes(recording.agent) &&
+            ['valorant', 'upstream'].includes(recording.movementRuleset));
+    if (!validVersion ||
         !integer(recording.seed, 0, 0xffffffff) || !Array.isArray(recording.inputs) || !recording.inputs.length || recording.inputs.length > MAX_TICKS) throw new Error('Invalid replay recording');
     for (const row of recording.inputs) {
         if (!exact(row, rowKeys) || !integer(row.meleeSwingCount, 0, 0xffffffff) ||
