@@ -1499,7 +1499,7 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         const auto& blend = extras.at("aimvalBlend");
         const auto color_idx = blend.value("layerColor", assets::no_index);
         if (color_idx < textures.size()) {
-            data.flags[0] |= blend.value("detailMask", false) ? 8192 : 64;
+            data.flags[0] |= 64;
             const auto& layer_tex = textures.at(color_idx);
             draw.views[7] = layer_tex.legacy.Get();
             draw.valorant_views[7] = layer_tex.enhanced();
@@ -1509,6 +1509,11 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
                 tint[0] = blend.at("layerTint")[0].get<float>();
                 tint[1] = blend.at("layerTint")[1].get<float>();
                 tint[2] = blend.at("layerTint")[2].get<float>();
+            }
+            const float cm = blend.value("worldTextureScale", 0.f);
+            if (cm > 0 && std::isfinite(cm)) {
+                data.flags[0] |= 8192;
+                tint[3] = 100.f / cm;
             }
             data.layer_tint = tint;
 

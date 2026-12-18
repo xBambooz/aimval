@@ -349,13 +349,19 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(smooth[0] <= 110);
     CHECK(render("albedo", old, false) == render("albedo", "{}", false));
 
-    constexpr auto detail = R"({"aimvalBlend":{"layerColor":1,"detailMask":true,"maskPower":2}})";
-    CHECK(render("albedo", detail) == unfiltered);
-    layer.mips.front().bytes[3] = 128;
-    CHECK(std::abs(render("albedo", detail)[0] - 78) <= 1);
-    layer.mips.front().bytes[3] = 255;
-
     const auto original = tex.mips.front();
+    tex.mips.front() = {1, 1, {100, 100, 100, 255}};
+    constexpr auto projected = R"({"aimvalBlend":{"layerColor":1,"worldTextureScale":256,
+                                                   "channel":3,"invert":false,"maskPower":2}})";
+    for (size_t i = 3; i < layer.mips.front().bytes.size(); i += 4) layer.mips.front().bytes[i] = 128;
+    CHECK(std::abs(render("layer_mask", projected)[0] - 64) <= 1);
+    const auto projected_color = render("albedo", projected);
+    CHECK(projected_color != unfiltered);
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.uv0[0] += .5f;
+    CHECK(render("albedo", projected) == projected_color);
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.uv0[0] -= .5f;
+    for (size_t i = 3; i < layer.mips.front().bytes.size(); i += 4) layer.mips.front().bytes[i] = 255;
+
     source.name = "fixture__VB";
     source.alpha_mode = assets::AlphaMode::mask;
     tex.mips.front() = {1, 1, {128, 128, 128, 128}};

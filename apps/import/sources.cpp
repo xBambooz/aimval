@@ -287,21 +287,6 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 auto extras = json::parse(material.extras, nullptr, false);
                 if (!extras.is_object()) extras = json::object();
                 extras["aimvalOverlayMaskPower"] = power;
-                // Split meshes omit triangles outside the painted area. Reuse their packed mask.
-                const auto index = material.base_color_texture.texture;
-                if (material.alpha_mode == assets::AlphaMode::mask && index < scene.textures.size()) {
-                    const auto parent = name.substr(0, name.size() - 4);
-                    for (auto& base : scene.materials) {
-                        if (base.name != parent || base.alpha_mode != assets::AlphaMode::opaque ||
-                            base.base_color_texture.texture == assets::no_index) continue;
-                        auto data = json::parse(base.extras, nullptr, false);
-                        if (!data.is_object()) data = json::object();
-                        if (data.contains("aimvalBlend")) continue;
-                        data["aimvalBlend"] = {{"layerColor", index}, {"maskPower", power},
-                                               {"detailMask", true}};
-                        base.extras = data.dump();
-                    }
-                }
                 material.extras = extras.dump();
             }
             if (entry.contains("baseColor")) {
@@ -357,6 +342,13 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                                           entry.at("layerTint")[2].get<float>()};
                 }
                 blend["layerScale"] = entry.value("layerScale", 1.0f);
+                if (entry.contains("worldTextureScale")) {
+                    const float cm = entry.at("worldTextureScale").get<float>();
+                    if (!std::isfinite(cm) || cm <= 0) {
+                        throw std::runtime_error("Invalid world texture scale: " + name);
+                    }
+                    blend["worldTextureScale"] = cm;
+                }
                 const auto ch = entry.value("blendChannel", std::string{"r"});
                 blend["channel"] = ch == "g" ? 1 : ch == "b" ? 2 : ch == "a" ? 3 : 0;
                 blend["invert"] = entry.value("blendInvert", true);
