@@ -297,35 +297,7 @@ const av::sim::DrillFile* PlayerScreens::cached_lobby_drill(const av::sim::Lobby
             }
             loaded = av::sim::load_drill(path);
         } else {
-            fs::path found;
-            if (const auto* upstream_env = _wgetenv(L"AIMVAL_UPSTREAM"); upstream_env && *upstream_env) {
-                const auto candidate = fs::path(upstream_env) / "scenarios" / entry.file;
-                if (fs::is_regular_file(candidate)) {
-                    found = candidate;
-                }
-            }
-            if (found.empty()) {
-                for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
-                    const auto candidate = dir / ".upstream" / "open-aim" / "scenarios" / entry.file;
-                    if (fs::is_regular_file(candidate)) {
-                        found = candidate;
-                        break;
-                    }
-                    if (dir == dir.root_path()) break;
-                }
-            }
-            if (found.empty()) {
-                const auto layers = av::FileLayers::upward(data_root);
-                if (auto p = layers.resolve("scenarios/" + entry.file)) {
-                    found = *p;
-                } else if (auto p2 = layers.resolve(entry.file)) {
-                    found = *p2;
-                }
-            }
-            if (found.empty()) {
-                return nullptr;
-            }
-            loaded = av::sim::load_drill(found);
+            loaded = av::sim::load_shipped_drill(data_root, entry.file);
         }
         const auto [it, _] = lobby_scene_cache_.emplace(entry.code, std::move(loaded));
         return &it->second;
@@ -536,6 +508,8 @@ bool PlayerScreens::handle_playlist_action(const std::string& action, Rml::Eleme
         lobby_playlists_.count = static_cast<int>(playlists_.size());
     };
     auto select = [&](const std::string& id) {
+        playlist_pending_scroll_.reset();
+        playlist_restore_scroll_ = false;
         save_player_json(dir / "es-playlist-sel-v1.json", id);
         playlist_selected_ = id;
         playlist_summary_.reset();
@@ -562,6 +536,8 @@ bool PlayerScreens::handle_playlist_action(const std::string& action, Rml::Eleme
     }
     if (current == playlists_.end()) return true;
     if (action == "pl-history") {
+        playlist_pending_scroll_.reset();
+        playlist_list_scroll_ = document_->GetElementById("playlist-stage")->GetScrollTop();
         playlist_history_open_ = true;
         playlist_summary_.reset();
         playlist_editing_ = playlist_picking_ = false;
@@ -571,6 +547,8 @@ bool PlayerScreens::handle_playlist_action(const std::string& action, Rml::Eleme
         const auto history = playlist_runs_.find(current->id);
         const int index = element->GetAttribute<int>("index", -1);
         if (history != playlist_runs_.end() && index >= 0 && static_cast<std::size_t>(index) < history->second.size()) {
+            playlist_pending_scroll_.reset();
+            playlist_history_scroll_ = document_->GetElementById("playlist-stage")->GetScrollTop();
             playlist_summary_ = history->second[index];
             document_->GetElementById("playlist-stage")->SetScrollTop(0);
         }

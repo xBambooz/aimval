@@ -295,6 +295,8 @@ struct DrillWaves {
 
 // Read-only Kill Contract and Counter Raze state for the HUD and tests.
 struct DrillSpecialView {
+    struct Satchel { Vec3 position{}; unsigned index{}; bool armed{}; bool stuck{}; std::int64_t boomTick = -1; };
+    std::vector<Satchel> razeSatchels;
     bool isoDuel = false;
     double isoDropAt = 0, isoTimeout = 0, isoSeconds = 0;
     bool isoDropped = false;
@@ -330,6 +332,8 @@ public:
     ~DrillRound();
 
     void step(const DrillInput& input);
+    void enable_preaim_analysis();
+    [[nodiscard]] nlohmann::json preaim_analysis() const;
     // port: app/site/local/weapon-loadout.mjs (select) @f74986c
     // port: app/site/next/js/CnrSARj_.js (switch request and equipTick) @f74986c
     // Apply a slot switch at a tick boundary. The caller owns the inactive slots.
@@ -339,6 +343,7 @@ public:
     // Buy menu: fill a fresh armor kind from combat.armor.
     void set_armor(std::string_view kind);
     [[nodiscard]] std::uint64_t tick() const;
+    [[nodiscard]] bool is_iso_duel() const;
     [[nodiscard]] const PlayerState& player() const;
     [[nodiscard]] const WeaponState& weapon_state() const;
     [[nodiscard]] const WeaponDefinition& weapon() const;

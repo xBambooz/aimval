@@ -23,6 +23,24 @@ TEST_CASE("Playlist countdown arc progress and plural labels")
 #include <fstream>
 #include <random>
 
+TEST_CASE("Coach playlist preserves existing lists and deduplicates ordered drills")
+{
+    using namespace av::sim;
+    const Playlist existing{"coach_1", "Ada picks", {{"other", 1}}};
+    const auto made = coach_playlist({existing}, "Ada", {"abcd", "efgh", "abcd"});
+    REQUIRE(made.has_value());
+    CHECK(made->name == "Ada picks (2)");
+    CHECK(made->id == "coach_2");
+    CHECK((made->items == std::vector<PlaylistItem>{{"abcd", 1}, {"efgh", 1}}));
+    CHECK(coach_playlist({existing, *made}, "Ada", {"abcd", "efgh", "abcd"}) == made);
+    CHECK_FALSE(coach_playlist({}, "", {"abcd"}));
+    CHECK_FALSE(coach_playlist({}, "Ada", {}));
+    CHECK_FALSE(coach_playlist({}, "Ada", {"bad!"}));
+    const auto unicode = coach_playlist({}, std::string(39, 'a') + "\xc3\xa9", {"abcd"});
+    REQUIRE(unicode.has_value());
+    CHECK(unicode->name == std::string(39, 'a') + "\xc3\xa9");
+}
+
 TEST_CASE("Playlist storage, share codes and queue")
 {
     const auto dir = std::filesystem::path(AV_TEST_SCRATCH) / "playlists";

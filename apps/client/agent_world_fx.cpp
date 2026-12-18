@@ -914,6 +914,9 @@ void AgentWorldFx::reset()
     rocket_trail_.clear();
     rocket_id_ = 0;
     counter_rocket_live_ = false;
+    counter_attempt_ = -1;
+    counter_armed_.clear();
+    counter_booms_.clear();
     if (raze_vfx_) raze_vfx_->clear();
 }
 
@@ -1154,6 +1157,13 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
     if (last_seconds_ >= 0.0 && seconds < last_seconds_ - .05) {
         reyna_orbs_.clear();
         reyna_exits_.clear();
+        if (counter_raze) {
+            counter_attempt_ = -1;
+            counter_armed_.clear();
+            counter_booms_.clear();
+            counter_rocket_live_ = false;
+            if (raze_vfx_) raze_vfx_->clear();
+        }
     }
     const double dt = last_seconds_ < 0 ? 0 : std::clamp(seconds - last_seconds_, 0.0, .1);
     last_seconds_ = seconds;
@@ -1175,9 +1185,12 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
         draw_raze(context, &matrix.m[0][0], camera, seconds, tick, state);
     }
     if (counter_raze) {
-        draw_counter_raze(tick, *special);
+        draw_counter_raze(context, &matrix.m[0][0], seconds, tick, *special);
     } else {
         counter_rocket_live_ = false;
+        counter_attempt_ = -1;
+        counter_armed_.clear();
+        counter_booms_.clear();
     }
     draw_bot_shields(context, &matrix.m[0][0], camera, seconds, bots);
     draw_particles(context, &matrix.m[0][0], camera, width, height);
@@ -1947,11 +1960,44 @@ void AgentWorldFx::draw_raze(ID3D11DeviceContext* context, const float* vp, cons
 
 // The Counter Raze rocket has no id or blast event in the view: it follows the live flag, and the
 // flag dropping is the blast at the last position.
-void AgentWorldFx::draw_counter_raze(std::int64_t tick, const av::sim::DrillSpecialView& special)
+void AgentWorldFx::draw_counter_raze(ID3D11DeviceContext* context, const float* vp, double seconds,
+                                     std::int64_t tick, const av::sim::DrillSpecialView& special)
 {
+    if (counter_attempt_ != special.razeAttempt) {
+        counter_attempt_ = special.razeAttempt;
+        counter_armed_.clear();
+        counter_booms_.clear();
+    }
+    const double now = double(tick) * av::sim::tick_seconds;
+    for (const auto& pack : special.razeSatchels) {
+        const float pos[3] = {float(pack.position.x), float(pack.position.y), float(pack.position.z)};
+        if (pack.boomTick < 0 && satchel_ && satchel_count_) {
+            const auto model = XMMatrixRotationX(.2f) * XMMatrixRotationY(float(seconds) * 2.f)
+                             * XMMatrixRotationZ(.4f) * XMMatrixTranslation(pos[0], pos[1], pos[2]);
+            XMFLOAT4X4 m{};
+            XMStoreFloat4x4(&m, model);
+            bind_mesh(context);
+            context->RSSetState(back_cull_.Get());
+            const float tint[4] = {1, 1, 1, 1};
+            mesh(context, vp, &m.m[0][0], satchel_.Get(), sizeof(float) * 8, satchel_index_.Get(),
+                 satchel_count_, tint, 7, float(seconds), 1.f, 1.f, &satchel_color_, nullptr, false, true);
+            context->RSSetState(no_cull_.Get());
+        }
+        if (!raze_vfx_) continue;
+        const std::uint64_t pack_key = (3ull << 62) | (std::uint64_t(std::uint32_t(special.razeAttempt)) << 32) | pack.index;
+        if (pack.boomTick < 0) {
+            raze_vfx_->set_follow(pack_key, {pos[0], pos[1], pos[2]});
+            if (pack.armed && std::ranges::find(counter_armed_, pack.index) == counter_armed_.end()) {
+                counter_armed_.push_back(pack.index);
+                raze_vfx_->led(pack_key, now, true);
+            }
+        } else if (std::ranges::find(counter_booms_, pack.index) == counter_booms_.end()) {
+            counter_booms_.push_back(pack.index);
+            raze_vfx_->satchel_boom({pos[0], pos[1], pos[2]}, double(pack.boomTick) * av::sim::tick_seconds, true, pack.armed);
+        }
+    }
     if (!raze_vfx_) return;
     constexpr std::uint64_t key = 1ull << 62;
-    const double now = double(tick) * av::sim::tick_seconds;
     if (special.razeRocket) {
         counter_rocket_at_ = {float(special.razeRocketPosition.x), float(special.razeRocketPosition.y),
                               float(special.razeRocketPosition.z)};

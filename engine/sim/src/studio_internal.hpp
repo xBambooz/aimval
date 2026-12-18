@@ -14,6 +14,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Shared helpers for the Creator (Studio) model and compiler. The layout and the
 // rounding follow app/studio/drill.js and app/studio/arena.js @f74986c, where
@@ -21,6 +22,10 @@
 namespace av::sim::studio_detail {
 
 using json = nlohmann::json;
+
+json cut_track(const json& source);
+std::vector<double> copycat_moves(const StudioDrill& bot, const ScenePoint& start);
+std::vector<double> copycat_events(const StudioDrill& bot, const ScenePoint& start);
 
 inline double js_round(double value)
 {

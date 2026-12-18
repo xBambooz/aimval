@@ -20,8 +20,12 @@ namespace av::client {
 class DrillRecording {
 public:
     explicit DrillRecording(std::uint32_t seed) : seed_(seed) {}
+    DrillRecording(std::uint32_t seed, std::string agent, std::string movement_ruleset)
+        : seed_(seed), agent_(std::move(agent)), movement_ruleset_(std::move(movement_ruleset)) {}
 
     [[nodiscard]] std::uint32_t seed() const { return seed_; }
+    [[nodiscard]] const std::optional<std::string>& agent() const { return agent_; }
+    [[nodiscard]] const std::optional<std::string>& movement_ruleset() const { return movement_ruleset_; }
     [[nodiscard]] const std::vector<sim::DrillInput>& inputs() const { return inputs_; }
 
     static constexpr std::size_t maxInputs = 128 * 60 * 60;
@@ -29,6 +33,12 @@ public:
     [[nodiscard]] std::optional<nlohmann::json> to_json() const
     {
         nlohmann::json result = {{"version", 1}, {"seed", seed_}, {"inputs", nlohmann::json::array()}};
+        if (agent_) {
+            if (!valid_metadata(*agent_, *movement_ruleset_)) return std::nullopt;
+            result["version"] = 2;
+            result["agent"] = *agent_;
+            result["movementRuleset"] = *movement_ruleset_;
+        }
         for (const auto& input : inputs_) {
             if (!std::isfinite(input.movement.forward) || !std::isfinite(input.movement.strafe) ||
                 !std::isfinite(input.movement.view.yaw) || !std::isfinite(input.movement.view.pitch) ||
@@ -47,12 +57,21 @@ public:
     [[nodiscard]] static std::optional<DrillRecording> from_json(const nlohmann::json& data)
     {
         try {
-            if (!data.is_object() || !data.at("version").is_number_integer() || data.at("version") != 1 ||
+            if (!data.is_object() || !data.at("version").is_number_integer() ||
+                (data.at("version") != 1 && data.at("version") != 2) ||
                 !data.at("seed").is_number_integer() ||
                 !data.at("inputs").is_array() || data.at("inputs").size() > maxInputs) return std::nullopt;
             std::uint32_t seed;
             if (!read_field(data.at("seed"), seed)) return std::nullopt;
             DrillRecording result(seed);
+            if (data.at("version") == 2) {
+                if (data.size() != 5 || !data.at("agent").is_string() || !data.at("movementRuleset").is_string()) return std::nullopt;
+                auto agent = data.at("agent").get<std::string>();
+                auto ruleset = data.at("movementRuleset").get<std::string>();
+                if (!valid_metadata(agent, ruleset)) return std::nullopt;
+                result.agent_ = std::move(agent);
+                result.movement_ruleset_ = std::move(ruleset);
+            }
             for (const auto& row : data.at("inputs")) {
                 if (!row.is_object()) return std::nullopt;
                 sim::DrillInput input;
@@ -86,6 +105,12 @@ public:
     }
 
 private:
+    static bool valid_metadata(const std::string& agent, const std::string& ruleset)
+    {
+        return (agent == "none" || agent == "jett" || agent == "neon" || agent == "chamber" ||
+                agent == "reyna" || agent == "iso" || agent == "raze") &&
+               (ruleset == "valorant" || ruleset == "upstream");
+    }
     static bool read_field(const nlohmann::json& j, bool& value)
     {
         if (!j.is_boolean()) return false;
@@ -113,6 +138,8 @@ private:
         return true;
     }
     std::uint32_t seed_;
+    std::optional<std::string> agent_;
+    std::optional<std::string> movement_ruleset_;
     std::vector<sim::DrillInput> inputs_;
 };
 

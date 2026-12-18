@@ -114,6 +114,35 @@ void draw_shot_error(ImDrawList& draw, ImFont* font, const IngameHudData& data,
     }
 }
 
+void draw_movement_hud(ImDrawList& draw, ImFont* font, const IngameHudData& data,
+                       float width, float height, float scale)
+{
+    if (data.movement_hud == MovementHudMode::off) return;
+    const auto& feedback = data.movement_feedback;
+    const float x = width - 180 * scale, y = 200 * scale;
+    const auto text = [&](float dx, float dy, ImU32 color, const std::string& value) {
+        draw.AddText(font, 12 * scale, {x + dx * scale, y + dy * scale}, color, value.c_str());
+    };
+    draw.AddRectFilled({x, y}, {x + 164 * scale, y + 72 * scale}, hud_color(theme::background, 190));
+    constexpr const char* labels[]{"W", "A", "S", "D", "Walk", "Crouch", "Jump", "Fire", "ADS"};
+    constexpr float positions[][2]{{24, 4}, {4, 20}, {24, 20}, {44, 20}, {70, 4},
+                                    {110, 4}, {70, 20}, {110, 20}, {140, 20}};
+    for (int i = 0; i < 9; ++i)
+        text(positions[i][0], positions[i][1], hud_color(data.movement_keys[i] ? theme::amber : theme::muted), labels[i]);
+    text(4, 39, hud_color(theme::text), std::format("Clean {} / {}   Deadzone {}",
+         feedback.clean_shots, feedback.shots, feedback.deadzone_shots));
+    text(4, 54, hud_color(theme::muted), feedback.strafes.count
+         ? std::format("Strafe {:.0f} ms", feedback.last_strafe_seconds * 1000) : "Strafe -");
+    if (data.movement_hud == MovementHudMode::pacer) {
+        const float half = 60 * scale, cy = height * .5f + 72 * scale, cx = width * .5f;
+        const float phase = std::fmod(static_cast<float>(ImGui::GetTime()), 1.28f) / .64f;
+        const float offset = (phase <= 1 ? phase : 2 - phase) * 2 - 1;
+        draw.AddLine({cx - half, cy}, {cx + half, cy}, hud_color(theme::muted), scale);
+        draw.AddLine({cx - half * .12f, cy}, {cx + half * .12f, cy}, hud_color(theme::amber), 3 * scale);
+        draw.AddCircleFilled({cx + offset * half, cy}, 3 * scale, hud_color(theme::text));
+    }
+}
+
 void draw_angle_aids(ImDrawList& draw, const IngameHudData& data, ImVec2 center, float scale)
 {
     // app/angle-aids.js:13-28,41-67 at 91eb5be.
@@ -1364,6 +1393,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     auto* f_med = font_med_ ? font_med_ : ImGui::GetFont();
     auto* f_small = font_small_ ? font_small_ : ImGui::GetFont();
     draw_shot_error(*dl, f_small, data, static_cast<float>(width), scale);
+    draw_movement_hud(*dl, f_small, data, static_cast<float>(width), static_cast<float>(height), scale);
     draw_angle_aids(*dl, data, {width * .5f, height * .5f}, scale);
     draw_special(*dl, f_big, f_small, data, {width * .5f, height * .5f}, scale);
     draw_killfeed(dl, f_small, data, width, height, scale);

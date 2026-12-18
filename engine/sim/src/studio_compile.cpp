@@ -1191,7 +1191,10 @@ json bot_template(const json& source, const json& drill, const std::string& id,
             r2(number(bot, "z", 0.0)), 0, 0, 0});
     }
     json run_smokes;
+    std::vector<double> run_moves, run_events;
     if (!run.is_null() && !live) {
+        run_moves = copycat_moves(bot, start);
+        run_events = copycat_events(bot, start);
         const auto smokes = copycat_smokes(bot, start);
         if (!smokes.empty()) {
             run_smokes = smokes;
@@ -1318,6 +1321,11 @@ json bot_template(const json& source, const json& drill, const std::string& id,
         if (!run_smokes.is_null()) {
             replay["smokes"] = run_smokes;
         }
+        if (!run_moves.empty()) {
+            replay["moves"] = run_moves;
+            replay["agent"] = text(cut_track(bot["track"]), "agent");
+        }
+        if (!run_events.empty()) replay["rz"] = run_events;
         behaviors.push_back(replay);
     }
     const auto p = plan(bot, start, once);
