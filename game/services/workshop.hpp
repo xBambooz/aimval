@@ -19,6 +19,8 @@ WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_c
 std::string validate_authorization_url(const nlohmann::json& value, const PendingAuth& pending);
 std::string authorization_url(const PendingAuth& pending);
 WorkshopSession exchange(const CallbackResult& callback);
+nlohmann::json fetch_identity(std::string_view token);
+bool apply_identity(WorkshopSession& current, std::string_view requested_token, const nlohmann::json& response);
 void logout(std::string_view token);
 std::optional<WorkshopSession> sign_in(std::stop_token stop, const std::function<void(const std::string&)>& open_url);
 CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::string_view host, std::string_view target,

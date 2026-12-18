@@ -192,6 +192,30 @@ TEST_CASE("workshop session exchange validates offline inputs")
     CHECK_THROWS(logout("invalid"));
 }
 
+TEST_CASE("Workshop identity applies only valid current responses")
+{
+    using namespace av::workshop;
+    WorkshopSession session{"token", "Old", "expiry", "old-id"};
+    nlohmann::json response = {{"user", {{"id", "new-id"}, {"name", "New"}}}};
+    CHECK_FALSE(apply_identity(session, "stale", response));
+    CHECK_FALSE(apply_identity(session, "", response));
+    for (const auto& invalid : {nlohmann::json(), nlohmann::json::object(), nlohmann::json(""), nlohmann::json(1)}) {
+        auto malformed = response;
+        malformed["user"]["id"] = invalid;
+        CHECK_FALSE(apply_identity(session, "token", malformed));
+        malformed = response;
+        malformed["user"]["name"] = invalid;
+        CHECK_FALSE(apply_identity(session, "token", malformed));
+    }
+    CHECK_FALSE(apply_identity(session, "token", nlohmann::json::object()));
+    CHECK(session.name == "Old");
+    CHECK(session.account_id == "old-id");
+    REQUIRE(apply_identity(session, "token", response));
+    CHECK(session.name == "New");
+    CHECK(session.account_id == "new-id");
+    CHECK_THROWS(fetch_identity(""));
+}
+
 TEST_CASE("workshop authorization URL validates offline")
 {
     using namespace av::workshop;
