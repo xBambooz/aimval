@@ -267,7 +267,7 @@ Options parse(int argc, wchar_t** argv)
                        value == L"audio" || value == L"language" || value == L"import" ||
                        value == L"import-preview") {
                 result.menu_capture = Screen::settings;
-            } else if (value == L"collection" || value == L"buddies-anonymous" || value == L"buddies-locked" || value == L"buddies-earned") {
+            } else if (value == L"collection" || value == L"practice-collection" || value == L"buddies-anonymous" || value == L"buddies-locked" || value == L"buddies-earned") {
                 result.menu_capture = Screen::collection;
             } else if (value == L"calibration" || value == L"calibration-dashboard") {
                 result.menu_capture = Screen::calibration;
@@ -283,7 +283,7 @@ Options parse(int argc, wchar_t** argv)
                 result.rml_ui = true;
             } else if (value == L"agent-picker" || value == L"agent_picker") {
                 result.menu_capture = Screen::agent_picker;
-            } else if (value == L"pause") {
+            } else if (value == L"pause" || value == L"practice-pause") {
                 result.menu_capture = Screen::pause;
             } else if (value == L"match-overlay" || value == L"overlay") {
                 result.menu_capture = Screen::match_overlay;
@@ -638,6 +638,7 @@ Options parse(int argc, wchar_t** argv)
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
          menu_screen_name == L"replay" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
+         menu_screen_name == L"practice-pause" || menu_screen_name == L"practice-collection" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
          menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard" ||
          menu_screen_name == L"workshop" || menu_screen_name == L"workshop-scores" || menu_screen_name == L"workshop-ranked" || menu_screen_name == L"workshop-anonymous" || buddies_capture)
