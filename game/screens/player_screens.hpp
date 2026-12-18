@@ -40,6 +40,18 @@ inline bool workshop_score_identity_current(const std::optional<av::workshop::Wo
            !session->account_id->empty() && !account_id.empty() && *session->account_id == account_id;
 }
 
+inline std::optional<std::string> consume_workshop_ticket(nlohmann::json& response) {
+    if (!response.is_object()) return std::nullopt;
+    auto it = response.find("runTicket");
+    if (it == response.end()) return std::nullopt;
+    std::optional<std::string> ticket;
+    if (it->is_string()) ticket = it->get<std::string>();
+    response.erase(it);
+    if (!ticket || ticket->size() != 64 || ticket->find_first_not_of("0123456789abcdef") != std::string::npos)
+        return std::nullopt;
+    return ticket;
+}
+
 class CreatorDetailed;
 struct CalibrationRuntime;
 void register_creator_detail_element();
@@ -361,6 +373,7 @@ private:
         std::string token, account, code;
     };
     std::vector<WorkshopScoreSubmission> workshop_submissions_;
+    std::vector<std::future<void>> workshop_uploads_;
     std::optional<WorkshopScoreCache> workshop_score_cache_;
     std::uint64_t workshop_score_generation_{};
     bool workshop_play_stale_{};
