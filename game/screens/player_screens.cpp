@@ -1281,7 +1281,7 @@ void PlayerScreens::update_duel_panel()
 void PlayerScreens::close_replay()
 {
     if (!menus_.replay_open_) return;
-    playlist_deadline_ += std::chrono::steady_clock::now() - replay_opened_;
+    av::sim::playlist_resume(playlist_deadline_, replay_opened_, std::chrono::steady_clock::now());
     menus_.replay_open_ = false;
     menus_.practice_playback_.pause();
 }
