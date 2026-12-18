@@ -113,7 +113,50 @@ nlohmann::json get(const std::wstring& path, const std::string* payload = nullpt
 }
 }
 
-WorkshopSession parse_session(const nlohmann::json& value)
+std::string validate_authorization_url(const nlohmann::json& value, const PendingAuth& pending)
+{
+    constexpr std::string_view prefix = "https://discord.com/oauth2/authorize?";
+    if (!value.is_object() || !value.contains("url") || !value["url"].is_string()) throw std::runtime_error("Invalid authorization URL");
+    const auto url = value["url"].get<std::string>();
+    if (!url.starts_with(prefix) || url.find('#') != url.npos) throw std::runtime_error("Invalid authorization URL");
+    auto decode = [](std::string_view input) {
+        std::string out;
+        auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+        for (size_t i = 0; i < input.size(); ++i) {
+            unsigned char c = input[i];
+            if (c == '%') {
+                if (i + 2 >= input.size() || hex(input[i + 1]) < 0 || hex(input[i + 2]) < 0) throw std::runtime_error("Invalid authorization URL");
+                c = static_cast<unsigned char>(hex(input[i + 1]) * 16 + hex(input[i + 2])); i += 2;
+            } else if (c == '+') c = ' ';
+            if (c < 32 || c >= 127) throw std::runtime_error("Invalid authorization URL");
+            out += static_cast<char>(c);
+        }
+        return out;
+    };
+    std::map<std::string, std::string> fields;
+    std::string_view query(url.data() + prefix.size(), url.size() - prefix.size());
+    while (!query.empty()) {
+        auto end = query.find('&'); auto part = query.substr(0, end); auto eq = part.find('=');
+        if (eq == part.npos || !fields.emplace(decode(part.substr(0, eq)), decode(part.substr(eq + 1))).second)
+            throw std::runtime_error("Invalid authorization URL");
+        if (end == query.npos) break;
+        query.remove_prefix(end + 1);
+        if (query.empty()) throw std::runtime_error("Invalid authorization URL");
+    }
+    if (fields.size() != 7 || fields["client_id"].empty() || fields["client_id"].find_first_not_of("0123456789") != std::string::npos ||
+        fields["redirect_uri"] != "http://127.0.0.1:7420/api/local/workshop/oauth/callback" || fields["response_type"] != "code" ||
+        fields["scope"] != "identify" || fields["state"] != pending.state || fields["code_challenge"] != pkce_challenge(pending.verifier) ||
+        fields["code_challenge_method"] != "S256") throw std::runtime_error("Invalid authorization URL");
+    return url;
+}
+
+std::string authorization_url(const PendingAuth& pending)
+{
+    return validate_authorization_url(get(L"/aimval/workshop/v1/auth/discord/url?state=" + encode(pending.state) +
+        L"&challenge=" + encode(pkce_challenge(pending.verifier))), pending);
+}
+
+WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_clock::time_point now)
 {
     if (!value.is_object() || !value.contains("token") || !value["token"].is_string() ||
         !value.contains("user") || !value["user"].is_object() || !value["user"].contains("name") ||
@@ -121,7 +164,19 @@ WorkshopSession parse_session(const nlohmann::json& value)
         throw std::runtime_error("Workshop authentication failed");
     WorkshopSession result{value["token"].get<std::string>(), value["user"]["name"].get<std::string>(), value["expiresUtc"].get<std::string>()};
     if (result.token.size() != 64 || result.token.find_first_not_of("0123456789abcdef") != std::string::npos ||
-        result.name.empty() || result.expiresUtc.empty()) throw std::runtime_error("Workshop authentication failed");
+        result.name.empty()) throw std::runtime_error("Workshop authentication failed");
+    const auto& s = result.expiresUtc;
+    if (s.size() != 24 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != '.' || s[23] != 'Z')
+        throw std::runtime_error("Workshop authentication failed");
+    for (size_t i : {0,1,2,3,5,6,8,9,11,12,14,15,17,18,20,21,22})
+        if (s[i] < '0' || s[i] > '9') throw std::runtime_error("Workshop authentication failed");
+    auto number = [&](size_t pos, size_t count) { return std::stoi(s.substr(pos, count)); };
+    using namespace std::chrono;
+    year_month_day date{year{number(0, 4)}, month{static_cast<unsigned>(number(5, 2))}, day{static_cast<unsigned>(number(8, 2))}};
+    int hour = number(11, 2), minute = number(14, 2), second = number(17, 2);
+    if (!date.ok() || hour > 23 || minute > 59 || second > 59 ||
+        sys_days{date} + hours{hour} + minutes{minute} + seconds{second} + milliseconds{number(20, 3)} <= now)
+        throw std::runtime_error("Workshop authentication failed");
     return result;
 }
 

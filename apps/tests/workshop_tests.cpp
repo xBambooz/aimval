@@ -10,10 +10,17 @@ TEST_CASE("workshop session exchange validates offline inputs")
     CHECK_THROWS(exchange({CallbackStatus::invalid, "", ""}));
     nlohmann::json reply = {{"token", std::string(64, 'a')}, {"user", {{"name", "Player"}}},
         {"expiresUtc", "2026-12-18T12:00:00.000Z"}};
-    auto session = parse_session(reply);
+    const auto now = std::chrono::sys_days{std::chrono::year{2026}/12/18};
+    auto session = parse_session(reply, now);
     CHECK(session.token == std::string(64, 'a'));
     CHECK(session.name == "Player");
     CHECK(session.expiresUtc == "2026-12-18T12:00:00.000Z");
+    CHECK_THROWS(parse_session(reply, now + std::chrono::hours(12)));
+    for (const auto* invalid : {"2026-02-29T12:00:00.000Z", "2026-12-18T24:00:00.000Z", "2026-12-18T12:00:00Z"}) {
+        reply["expiresUtc"] = invalid;
+        CHECK_THROWS(parse_session(reply, now));
+    }
+    reply["expiresUtc"] = "2026-12-18T12:00:00.000Z";
     reply["token"] = std::string(64, 'A');
     CHECK_THROWS(parse_session(reply));
     reply["token"] = std::string(64, 'a');
@@ -23,6 +30,18 @@ TEST_CASE("workshop session exchange validates offline inputs")
     reply["expiresUtc"] = nullptr;
     CHECK_THROWS(parse_session(reply));
     CHECK_THROWS(logout("invalid"));
+}
+
+TEST_CASE("workshop authorization URL validates offline")
+{
+    using namespace av::workshop;
+    PendingAuth pending{"state", std::string(43, 'v')};
+    std::string url = "https://discord.com/oauth2/authorize?client_id=123&redirect_uri=http%3A%2F%2F127.0.0.1%3A7420%2Fapi%2Flocal%2Fworkshop%2Foauth%2Fcallback&response_type=code&scope=identify&state=state&code_challenge=" + pkce_challenge(pending.verifier) + "&code_challenge_method=S256";
+    CHECK(validate_authorization_url({{"url", url}}, pending) == url);
+    for (const auto& invalid : {url + "&scope=identify", url + "&extra=x", url + "#fragment", url + "%zz", std::string("https://discord.com.evil/") + url})
+        CHECK_THROWS(validate_authorization_url({{"url", invalid}}, pending));
+    pending.state = "different";
+    CHECK_THROWS(validate_authorization_url({{"url", url}}, pending));
 }
 
 TEST_CASE("workshop offline authorization callback")
