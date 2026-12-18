@@ -1045,6 +1045,13 @@ void PlayerScreens::update_creator()
     }
     if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         workshop_logout_.get();
+    if (workshop_like_.valid() && workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto [token, success] = workshop_like_.get();
+        if (!workshop_like_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == token) {
+            if (success) request_workshop();
+            else creator_status_ = "Could not update like.";
+        }
+    }
     set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() ? (workshop_sign_in_stop_.stop_requested() ? "Cancelling" : "Cancel") : (workshop_session_ ? "Sign out" : (workshop_logout_.valid() ? "Signing out" : "Sign in with Discord")));
     set_text(document_, "workshop-account-status", markup(workshop_account_status_.empty() && workshop_session_ ? workshop_session_->name : workshop_account_status_));
     if (!creator_loaded_) {
@@ -1081,7 +1088,9 @@ void PlayerScreens::update_creator()
                     const auto likes = item.value("likes", 0);
                     results += "<div class='workshop-result'><div class='workshop-result-title'>" + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
                         markup(av::workshop::catalog_map_id(item)) + "</div><div class='workshop-result-likes'>" +
-                        (workshop_session_ && item.value("liked", false) ? "Liked " : "") + std::to_string(likes) + (likes == 1 ? " like" : " likes") + "</div><div class='workshop-result-standing'>" +
+                        (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
+                            ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
+                            : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
                         (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
@@ -1533,6 +1542,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 workshop_account_status_ = "Sign out failed.";
             } else {
                 auto token = std::move(workshop_session_->token);
+                workshop_like_stale_ = true;
                 workshop_session_.reset();
                 workshop_account_status_.clear();
                 if (workshop_open_) {
@@ -1555,6 +1565,21 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                         throw std::runtime_error("Could not open browser");
                 });
             });
+        }
+    } else if (action == "workshop-like") {
+        if (workshop_open_ && workshop_session_ && !workshop_like_.valid()) {
+            const auto code = element->GetAttribute<Rml::String>("code", "");
+            const auto liked = element->GetAttribute<Rml::String>("liked", "");
+            try {
+                av::workshop::download_path(code);
+                if (liked != "0" && liked != "1") return true;
+                const auto token = workshop_session_->token;
+                workshop_like_stale_ = false;
+                workshop_like_ = std::async(std::launch::async, [code, token, liked] {
+                    try { av::workshop::set_liked(code, token, liked == "0"); return std::pair{token, true}; }
+                    catch (...) { return std::pair{token, false}; }
+                });
+            } catch (...) { creator_status_ = "Could not update like."; }
         }
     } else if (action == "workshop-scores-back") {
         workshop_scores_pending_.clear();
