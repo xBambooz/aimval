@@ -1,5 +1,6 @@
 {
   "skin": "prelude-chaos-vandal",
+  "muzzleFlash": "skin",
   "idleBones": [
     "DS_Orb",
     "DS_Turbine_Inner"
@@ -81,12 +82,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             4,
             4,
@@ -97,6 +93,11 @@
           "gradientOffset": 0,
           "gradientV": 0.8
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -197,12 +198,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             2,
             2,
@@ -214,6 +210,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -240,7 +241,7 @@
         }
       },
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 2.5
         },
         "white": {
@@ -307,12 +308,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -324,6 +320,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -350,7 +351,7 @@
         }
       },
       "chroma": {
-        "green": {
+        "standard": {
           "location": [
             0,
             -10,
@@ -434,12 +435,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -451,6 +447,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -521,12 +522,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             2,
             2,
@@ -538,6 +534,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1,
@@ -564,7 +565,7 @@
         }
       },
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 1.7,
           "layers": [
             {
@@ -625,12 +626,7 @@
         4
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -642,6 +638,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1,
@@ -668,7 +669,7 @@
         }
       },
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 2,
           "gradient": [
             0.75,
@@ -723,9 +724,9 @@
       "color": {
         "standard": {
           "rgb": [
-            3.0,
-            0.335,
-            0.05
+            1,
+            1,
+            1
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -735,9 +736,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            3,
+            0.335,
+            0.05
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -782,8 +783,8 @@
         "power": 3
       },
       "chroma": {
-        "green": {
-          "alpha": 1.0,
+        "standard": {
+          "alpha": 1,
           "radial": {
             "radius": 0.380636,
             "density": 1.065964,
@@ -794,7 +795,7 @@
           }
         },
         "white": {
-          "alpha": 1.0,
+          "alpha": 1,
           "radial": {
             "radius": 0.380636,
             "density": 1.065964,
@@ -829,12 +830,7 @@
       ],
       "fresnelSchlick": true,
       "color": {
-        "standard": [
-          50,
-          5.5,
-          3.5
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -846,6 +842,11 @@
           "gradientV": 0.8,
           "glowIntensity": 3
         },
+        "green": [
+          50,
+          5.5,
+          3.5
+        ],
         "white": {
           "rgb": [
             3,
@@ -871,7 +872,7 @@
         "idle"
       ],
       "chroma": {
-        "green": {
+        "standard": {
           "size": [
             1.02,
             1.02,
@@ -911,9 +912,9 @@
       "color": {
         "standard": {
           "rgb": [
-            3.0,
-            0.335,
-            0.05
+            1,
+            1,
+            1
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -923,9 +924,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            3,
+            0.335,
+            0.05
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -975,7 +976,7 @@
         "square": true
       },
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 1,
           "turbine": {
             "bladePower": 1,
@@ -1060,18 +1061,6 @@
       "color": {
         "standard": {
           "rgb": [
-            7.5,
-            0.984946,
-            0.375
-          ],
-          "lowRgb": [
-            2.5,
-            0.05,
-            0.178419
-          ]
-        },
-        "green": {
-          "rgb": [
             1,
             1,
             1
@@ -1081,6 +1070,18 @@
           "gradientOffset": 0,
           "gradientV": 0.8,
           "glowIntensity": 3
+        },
+        "green": {
+          "rgb": [
+            7.5,
+            0.984946,
+            0.375
+          ],
+          "lowRgb": [
+            2.5,
+            0.05,
+            0.178419
+          ]
         },
         "white": {
           "rgb": [
@@ -1131,12 +1132,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -1148,6 +1144,11 @@
           "gradientV": 0.8,
           "glowIntensity": 3
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -1248,12 +1249,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -1267,6 +1263,11 @@
           "saturation": -0.1,
           "saturationMultiplier": 1.27
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -1341,9 +1342,9 @@
       "color": {
         "standard": {
           "rgb": [
-            16,
-            1.788528,
-            1.151694
+            1,
+            1,
+            1
           ],
           "gradient": "prelude-chaos-vandal-vfx-dstone-vfx-iridescence-grad3.png",
           "gradientScale": 0.65,
@@ -1353,9 +1354,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            16,
+            1.788528,
+            1.151694
           ],
           "gradient": "prelude-chaos-vandal-vfx-dstone-vfx-iridescence-grad3.png",
           "gradientScale": 0.65,
@@ -1438,18 +1439,6 @@
       "color": {
         "standard": {
           "rgb": [
-            128,
-            14.308224,
-            9.213552
-          ],
-          "lut": "prelude-chaos-vandal-vfx-lut-dstonev2-greenyellow-tex2.png",
-          "exponent": 1,
-          "saturation": 0,
-          "saturationMultiplier": 1,
-          "rampFloor": false
-        },
-        "green": {
-          "rgb": [
             0.5,
             0.5,
             0.5
@@ -1459,6 +1448,18 @@
           "gradientOffset": 0,
           "gradientV": 0.4,
           "glowIntensity": 1.5
+        },
+        "green": {
+          "rgb": [
+            128,
+            14.308224,
+            9.213552
+          ],
+          "lut": "prelude-chaos-vandal-vfx-lut-dstonev2-greenyellow-tex2.png",
+          "exponent": 1,
+          "saturation": 0,
+          "saturationMultiplier": 1,
+          "rampFloor": false
         },
         "white": {
           "rgb": [
@@ -1483,7 +1484,7 @@
       ],
       "lifetime": 1.15,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 2,
           "layers": [
             {
@@ -1556,12 +1557,7 @@
         }
       ],
       "color": {
-        "standard": [
-          16,
-          1.788528,
-          1.151694
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             2,
             2,
@@ -1575,6 +1571,11 @@
           "saturation": 1.142457,
           "saturationMultiplier": 3.282594
         },
+        "green": [
+          16,
+          1.788528,
+          1.151694
+        ],
         "white": {
           "rgb": [
             16,
@@ -1605,7 +1606,7 @@
       ],
       "lifetime": 2.4,
       "chroma": {
-        "green": {
+        "standard": {
           "layers": [
             {
               "texture": "prelude-chaos-vandal-vfx-lightning-3-3-orm.png",
@@ -1661,12 +1662,7 @@
         "srgb": true
       },
       "color": {
-        "standard": [
-          40,
-          4.47132,
-          2.879235
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             20,
             20,
@@ -1678,6 +1674,11 @@
           "gradientV": 1.6,
           "glowIntensity": 6
         },
+        "green": [
+          40,
+          4.47132,
+          2.879235
+        ],
         "white": [
           20,
           40,
@@ -1694,7 +1695,7 @@
       ],
       "lifetime": 0.8,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 0.5,
           "layers": [
             {
@@ -1718,14 +1719,14 @@
       "fresnelSchlick": true,
       "color": {
         "standard": [
-          50,
-          5.5,
-          3.5
-        ],
-        "green": [
           1,
           1,
           1
+        ],
+        "green": [
+          50,
+          5.5,
+          3.5
         ],
         "white": {
           "rgb": [
@@ -1757,7 +1758,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "green": {
+        "standard": {
           "bone": "DS_Turbine",
           "fresnel": [
             4,
@@ -1819,14 +1820,14 @@
       ],
       "color": {
         "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": [
           0,
           0,
           0
+        ],
+        "green": [
+          8,
+          0.894264,
+          0.575847
         ],
         "white": [
           0,
@@ -1844,7 +1845,7 @@
       ],
       "lifetime": 0.35,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 0
         },
         "white": {
@@ -1897,14 +1898,14 @@
       },
       "color": {
         "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": [
           0,
           0,
           0
+        ],
+        "green": [
+          8,
+          0.894264,
+          0.575847
         ],
         "white": [
           0,
@@ -1922,7 +1923,7 @@
       ],
       "lifetime": 0.4,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 0
         },
         "white": {
@@ -1970,14 +1971,14 @@
       },
       "color": {
         "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": [
           0,
           0,
           0
+        ],
+        "green": [
+          8,
+          0.894264,
+          0.575847
         ],
         "white": [
           0,
@@ -1995,7 +1996,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 0
         },
         "white": {
@@ -2034,9 +2035,9 @@
       "color": {
         "standard": {
           "rgb": [
-            3.0,
-            0.335,
-            0.05
+            1,
+            1,
+            1
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -2046,9 +2047,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            3,
+            0.335,
+            0.05
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -2086,7 +2087,7 @@
       ],
       "lifetime": 0.7,
       "chroma": {
-        "green": {
+        "standard": {
           "turbine": {
             "bladePower": 1,
             "bladeAdd": 0,
@@ -2193,12 +2194,7 @@
         }
       ],
       "color": {
-        "standard": [
-          136,
-          15.202488,
-          9.789399
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             17,
             17,
@@ -2212,6 +2208,11 @@
           "saturation": 1.15,
           "saturationMultiplier": 2
         },
+        "green": [
+          136,
+          15.202488,
+          9.789399
+        ],
         "white": [
           9,
           9,
@@ -2228,7 +2229,7 @@
       ],
       "lifetime": 3,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 0.5,
           "layers": [
             {
@@ -2328,12 +2329,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -2345,6 +2341,11 @@
           "gradientV": 0.8,
           "glowIntensity": 3
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": [
           2,
           6,
@@ -2408,12 +2409,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -2425,6 +2421,11 @@
           "gradientV": 0.8,
           "glowIntensity": 3
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -2484,12 +2485,7 @@
         }
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -2501,6 +2497,11 @@
           "gradientV": 0.8,
           "glowIntensity": 3
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             8,
@@ -2554,14 +2555,14 @@
       "fresnelSchlick": true,
       "color": {
         "standard": [
-          50,
-          5.5,
-          3.5
-        ],
-        "green": [
           1,
           1,
           1
+        ],
+        "green": [
+          50,
+          5.5,
+          3.5
         ],
         "white": [
           0,
@@ -2586,7 +2587,7 @@
       ],
       "lifetime": 4.2,
       "chroma": {
-        "green": {
+        "standard": {
           "fresnel": [
             4,
             1.5
@@ -2618,12 +2619,7 @@
         }
       ],
       "color": {
-        "standard": [
-          40,
-          4.471323,
-          2.879236
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             8,
             8,
@@ -2635,6 +2631,11 @@
           "gradientV": 0.8,
           "glowIntensity": 3
         },
+        "green": [
+          40,
+          4.471323,
+          2.879236
+        ],
         "white": {
           "rgb": [
             5,
@@ -2665,7 +2666,7 @@
       ],
       "lifetime": 4.2,
       "chroma": {
-        "green": {
+        "standard": {
           "layers": [
             {
               "texture": "prelude-chaos-vandal-vfx-shadowglow-diff-grayscale-orm.png",
@@ -2710,12 +2711,7 @@
         4
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -2727,6 +2723,11 @@
           "gradientV": 1,
           "glowIntensity": 0
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1.5,
@@ -2757,7 +2758,7 @@
       ],
       "lifetime": 0.6,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 2,
           "gradient": [
             0.75,
@@ -2822,12 +2823,7 @@
         "srgb": true
       },
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             2,
             2,
@@ -2839,6 +2835,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1,
@@ -2869,7 +2870,7 @@
       ],
       "lifetime": 0.6,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 1.7,
           "layers": [
             {
@@ -2930,12 +2931,7 @@
         "power": 3
       },
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -2947,6 +2943,11 @@
           "gradientV": 800,
           "glowIntensity": 2000
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1,
@@ -2977,7 +2978,7 @@
       ],
       "lifetime": 0.3,
       "chroma": {
-        "green": {
+        "standard": {
           "radial": {
             "radius": 0.518112,
             "density": -2.167136,
@@ -3044,12 +3045,7 @@
         4
       ],
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -3061,6 +3057,11 @@
           "gradientV": 2000,
           "glowIntensity": 0
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1.5,
@@ -3091,7 +3092,7 @@
       ],
       "lifetime": 0.3,
       "chroma": {
-        "green": {
+        "standard": {
           "gradient": [
             0.75,
             3
@@ -3155,12 +3156,7 @@
         "srgb": true
       },
       "color": {
-        "standard": [
-          8,
-          0.894264,
-          0.575847
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -3175,6 +3171,11 @@
           "saturation": -1,
           "saturationMultiplier": 1
         },
+        "green": [
+          8,
+          0.894264,
+          0.575847
+        ],
         "white": {
           "rgb": [
             1,
@@ -3205,7 +3206,7 @@
       ],
       "lifetime": 0.3,
       "chroma": {
-        "green": {
+        "standard": {
           "layers": [
             {
               "texture": "prelude-chaos-vandal-vfx-z-fireshapetile-tfx-1-orm.png",
@@ -3268,9 +3269,9 @@
       "color": {
         "standard": {
           "rgb": [
-            3.0,
-            0.335,
-            0.05
+            1,
+            1,
+            1
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -3280,9 +3281,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            3,
+            0.335,
+            0.05
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -3320,7 +3321,7 @@
       ],
       "lifetime": 0.6,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 0.3,
           "radial": {
             "radius": 0.518112,
@@ -3382,9 +3383,9 @@
       "color": {
         "standard": {
           "rgb": [
-            3.0,
-            0.335,
-            0.05
+            1,
+            1,
+            1
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -3394,9 +3395,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            3,
+            0.335,
+            0.05
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -3434,7 +3435,7 @@
       ],
       "lifetime": 4.17,
       "chroma": {
-        "green": {
+        "standard": {
           "alpha": 1,
           "turbine": {
             "bladePower": 1,
@@ -3518,14 +3519,14 @@
       "fresnelSchlick": true,
       "color": {
         "standard": [
-          0,
-          0,
-          0
-        ],
-        "green": [
           1,
           1,
           1
+        ],
+        "green": [
+          0,
+          0,
+          0
         ],
         "white": [
           0,
@@ -3550,7 +3551,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {
@@ -3596,12 +3597,7 @@
         3
       ],
       "color": {
-        "standard": [
-          0,
-          0,
-          0
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -3613,6 +3609,11 @@
           "gradientV": 1,
           "glowIntensity": 0
         },
+        "green": [
+          0,
+          0,
+          0
+        ],
         "white": {
           "rgb": [
             1.5,
@@ -3643,7 +3644,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {
@@ -3704,12 +3705,7 @@
         "srgb": true
       },
       "color": {
-        "standard": [
-          0,
-          0,
-          0
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             2,
             2,
@@ -3721,6 +3717,11 @@
           "saturationMultiplier": 1,
           "rampFloor": false
         },
+        "green": [
+          0,
+          0,
+          0
+        ],
         "white": {
           "rgb": [
             1,
@@ -3751,7 +3752,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {
@@ -3813,12 +3814,7 @@
         "power": 2
       },
       "color": {
-        "standard": [
-          0,
-          0,
-          0
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -3830,6 +3826,11 @@
           "gradientV": 800,
           "glowIntensity": 2000
         },
+        "green": [
+          0,
+          0,
+          0
+        ],
         "white": {
           "rgb": [
             1,
@@ -3860,7 +3861,7 @@
       ],
       "lifetime": 1,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {
@@ -3918,12 +3919,7 @@
         3
       ],
       "color": {
-        "standard": [
-          0,
-          0,
-          0
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -3935,6 +3931,11 @@
           "gradientV": 2000,
           "glowIntensity": 0
         },
+        "green": [
+          0,
+          0,
+          0
+        ],
         "white": {
           "rgb": [
             1.5,
@@ -3965,7 +3966,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {
@@ -4023,12 +4024,7 @@
         "srgb": true
       },
       "color": {
-        "standard": [
-          0,
-          0,
-          0
-        ],
-        "green": {
+        "standard": {
           "rgb": [
             1,
             1,
@@ -4043,6 +4039,11 @@
           "saturation": -1,
           "saturationMultiplier": 1
         },
+        "green": [
+          0,
+          0,
+          0
+        ],
         "white": {
           "rgb": [
             1,
@@ -4066,7 +4067,7 @@
       ],
       "lifetime": 0.5,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {
@@ -4121,9 +4122,9 @@
       "color": {
         "standard": {
           "rgb": [
-            3.0,
-            0.335,
-            0.05
+            1,
+            1,
+            1
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -4133,9 +4134,9 @@
         },
         "green": {
           "rgb": [
-            1,
-            1,
-            1
+            3,
+            0.335,
+            0.05
           ],
           "lut": "prelude-chaos-vandal-vfx-lut-v3-main.png",
           "exponent": 1,
@@ -4173,7 +4174,7 @@
       ],
       "lifetime": 1,
       "chroma": {
-        "standard": {
+        "green": {
           "alpha": 0
         },
         "white": {

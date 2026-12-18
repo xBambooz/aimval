@@ -688,9 +688,13 @@ struct MuzzleFlash::Impl {
     ComPtr<ID3D11Texture2D> scratch, resolved;
     ComPtr<ID3D11RenderTargetView> scratch_target;
     ComPtr<ID3D11ShaderResourceView> scratch_view;
+    // Single-sample copy of the scene target, read by the fake light to undo the gun's tonemap.
+    ComPtr<ID3D11Texture2D> scene;
+    ComPtr<ID3D11ShaderResourceView> scene_view;
     UINT width{}, height{}, samples{}, quality{}, capacity{};
 
     void prepare_gpu();
+    void copy_scene(ID3D11DeviceContext*, ID3D11RenderTargetView*);
     void resize(UINT w, UINT h, ID3D11DepthStencilView*);
     void draw(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
               unsigned, unsigned, const ViewmodelInput&, const glm::mat4&, vec3);
@@ -776,6 +780,39 @@ void MuzzleFlash::Impl::resize(UINT w, UINT h, ID3D11DepthStencilView* depth)
     require(device->CreateShaderResourceView(resolved ? resolved.Get() : scratch.Get(), nullptr,
                                               scratch_view.ReleaseAndGetAddressOf()),
             "Create muzzle HDR view");
+}
+
+void MuzzleFlash::Impl::copy_scene(ID3D11DeviceContext* context, ID3D11RenderTargetView* target)
+{
+    ComPtr<ID3D11Resource> resource;
+    target->GetResource(&resource);
+    ComPtr<ID3D11Texture2D> texture;
+    require(resource.As(&texture), "Read muzzle scene texture");
+    D3D11_TEXTURE2D_DESC source{};
+    texture->GetDesc(&source);
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    target->GetDesc(&view);
+    D3D11_TEXTURE2D_DESC copy{};
+    if (scene) scene->GetDesc(&copy);
+    if (!scene || copy.Width != source.Width || copy.Height != source.Height ||
+        copy.Format != source.Format) {
+        copy = {source.Width, source.Height, 1, 1, source.Format, {1, 0},
+                D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
+        require(device->CreateTexture2D(&copy, nullptr, scene.ReleaseAndGetAddressOf()),
+                "Create muzzle scene copy");
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = view.Format;
+        srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srv.Texture2D.MipLevels = 1;
+        require(device->CreateShaderResourceView(scene.Get(), &srv,
+                                                 scene_view.ReleaseAndGetAddressOf()),
+                "Create muzzle scene view");
+    }
+    if (source.SampleDesc.Count > 1) {
+        context->ResolveSubresource(scene.Get(), 0, texture.Get(), 0, view.Format);
+    } else {
+        context->CopySubresourceRegion(scene.Get(), 0, 0, 0, 0, texture.Get(), 0, nullptr);
+    }
 }
 
 void MuzzleFlash::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
@@ -944,7 +981,9 @@ void MuzzleFlash::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         context->IASetInputLayout(nullptr);
         context->VSSetShader(screen_vs.Get(), nullptr, 0);
         context->PSSetShader(light ? light_ps.Get() : composite_ps.Get(), nullptr, 0);
-        context->PSSetShaderResources(0, 1, scratch_view.GetAddressOf());
+        if (light) copy_scene(context, target);
+        ID3D11ShaderResourceView* inputs[]{scratch_view.Get(), light ? scene_view.Get() : nullptr};
+        context->PSSetShaderResources(0, 2, inputs);
         context->Draw(3, 0);
         ID3D11ShaderResourceView* none[2]{};
         context->PSSetShaderResources(0, 2, none);
