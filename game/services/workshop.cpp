@@ -1,5 +1,6 @@
 #include "workshop.hpp"
 #include "av/sim/scene_doc.hpp"
+#include "av/sim/drill_round.hpp"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -16,6 +17,16 @@
 #include <thread>
 
 namespace av::workshop {
+std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result)
+{
+    if (!result.complete || !result.targetsTotal || !std::isfinite(result.score) ||
+        result.score < 0 || result.score > 1e9 || !std::isfinite(result.time) ||
+        result.time < 0 || result.time > 86400 || result.hits > result.shots ||
+        result.kills > *result.targetsTotal || *result.targetsTotal > 1000000)
+        return std::nullopt;
+    return nlohmann::json{{"score", result.score}, {"seconds", result.time},
+        {"accuracy", result.hit_rate()}, {"killed", result.kills}, {"total", *result.targetsTotal}};
+}
 namespace {
 struct Close { void operator()(void* h) const { if (h) WinHttpCloseHandle(h); } };
 using Handle = std::unique_ptr<void, Close>;

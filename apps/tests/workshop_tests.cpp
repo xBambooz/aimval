@@ -14,6 +14,42 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <thread>
+#include <limits>
+
+TEST_CASE("Workshop score payload validates completed results")
+{
+    av::sim::DrillResult result;
+    CHECK_FALSE(av::workshop::score_payload(result));
+    result.complete = true;
+    CHECK_FALSE(av::workshop::score_payload(result));
+    result.targetsTotal = 4;
+    result.kills = 3;
+    result.shots = 4;
+    result.hits = 3;
+    result.score = 42;
+    result.time = 12.5;
+    auto payload = av::workshop::score_payload(result);
+    REQUIRE(payload);
+    CHECK((*payload)["score"] == 42);
+    CHECK((*payload)["seconds"] == 12.5);
+    CHECK((*payload)["accuracy"] == 0.75);
+    CHECK((*payload)["killed"] == 3);
+    CHECK((*payload)["total"] == 4);
+    result.hits = 5;
+    CHECK_FALSE(av::workshop::score_payload(result));
+    result.hits = 0;
+    result.kills = 5;
+    CHECK_FALSE(av::workshop::score_payload(result));
+    result.kills = 0;
+    result.score = std::numeric_limits<double>::quiet_NaN();
+    CHECK_FALSE(av::workshop::score_payload(result));
+    result.score = 1e9;
+    result.time = 86400;
+    result.targetsTotal = 1000000;
+    CHECK(av::workshop::score_payload(result));
+    result.time = 86401;
+    CHECK_FALSE(av::workshop::score_payload(result));
+}
 
 TEST_CASE("Workshop play completion requires a current request")
 {
