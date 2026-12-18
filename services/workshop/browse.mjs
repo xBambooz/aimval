@@ -48,10 +48,12 @@ export function browseCatalog(response, results, filters, maps, names) {
     const next = current < pages ? `<a rel="next" href="${link({ ...filters, page: current + 1 })}">Next</a>` : '';
     page(response, 'Drills', `<h1>Community drills</h1>
         <form method="get">
+        ${filters.ranked ? '<input type="hidden" name="ranked" value="1">' : ''}
         <label>Title, creator or code<input type="search" name="q" maxlength="128" value="${escape(q)}"></label>
         <label>Map<select name="map"><option value="">All maps</option>${options.join('')}</select></label>
         <label>Sort<select name="sort"><option value="newest">Newest</option>
-        <option value="popular"${sort === 'popular' ? ' selected' : ''}>Most liked</option></select></label>
+        <option value="popular"${sort === 'popular' ? ' selected' : ''}>Most liked</option>
+        <option value="weekly"${sort === 'weekly' ? ' selected' : ''}>Most liked this week</option></select></label>
         <button type="submit">Search</button></form>
         <p>${total} ${total === 1 ? 'drill' : 'drills'} · <a href="browse">Clear filters</a></p>
         ${rows.length ? '<ul>' + rows.join('') + '</ul>' : '<p>No drills on this page.</p>'}

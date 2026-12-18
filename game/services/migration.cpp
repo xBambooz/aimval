@@ -4,6 +4,7 @@
 #include "player_settings.hpp"
 
 #include "av/core/json.hpp"
+#include "av/sim/studio.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -18,6 +19,7 @@
 #include <cwchar>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -567,6 +569,33 @@ void preview_playlists(MigrationPreview& preview, const StorageEntry& entry, con
 
 }  // namespace
 
+static json filter_migration_history(const json& incoming, const json& existing,
+                              int& skipped, std::vector<std::string>& warnings)
+{
+    if (!existing.is_array()) throw std::runtime_error("Invalid history destination.");
+    std::map<std::pair<std::string, std::string>, json> records;
+    auto identity = [](const json& item) -> std::pair<std::string, std::string> {
+        if (!item.is_object() || !item.contains("origin") || !item["origin"].is_string() ||
+            !item.contains("record") || !item["record"].is_object() ||
+            !item["record"].contains("id") || !item["record"]["id"].is_string())
+            throw std::runtime_error("Invalid history destination.");
+        return {item["origin"].get<std::string>(), item["record"]["id"].get<std::string>()};
+    };
+    for (const auto& item : existing) records.emplace(identity(item), item["record"]);
+    auto additions = json::array();
+    for (const auto& item : incoming) {
+        const auto key = identity(item);
+        const auto [it, inserted] = records.emplace(key, item["record"]);
+        if (inserted) additions.push_back(item);
+        else {
+            ++skipped;
+            if (it->second != item["record"])
+                warnings.push_back("A history record with the same origin and ID differs. The existing record is kept.");
+        }
+    }
+    return additions;
+}
+
 std::string snappy_decompress(std::string_view input, std::size_t expected_size)
 {
     std::size_t offset = 0;
@@ -703,6 +732,79 @@ std::filesystem::path migration_marker_path(const std::filesystem::path& aimval_
     return aimval_root / L"migration.json";
 }
 
+namespace {
+bool plain_path(const fs::path& path)
+{
+    const auto attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+void preview_runs(MigrationPreview& preview, const fs::path& root, std::string& hash_input)
+{
+    if (!plain_path(preview.source)) return;
+    for (const bool draft : {false, true}) {
+        const auto directory = preview.source / (draft ? L"studio-drills" : L"studio-runs");
+        if (!plain_path(directory)) continue;
+        std::error_code ec;
+        std::vector<fs::path> files;
+        for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto name = it->path().filename().string();
+            if (name.size() == 21 && name.substr(16) == ".json" &&
+                std::all_of(name.begin(), name.begin() + 16, [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                })) files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+        for (const auto& path : files) {
+            try {
+                if (!plain_path(path) || !fs::is_regular_file(path) || fs::file_size(path) > 16 * 1024 * 1024)
+                    throw std::runtime_error("Invalid run file");
+                const auto bytes = read_bytes(path);
+                hash_input += (draft ? std::string("\0draft\0", 7) : std::string("\0run\0", 5)) + path.filename().string() + '\0' + bytes + '\0';
+                const auto run = json::parse(bytes);
+                const auto id = path.stem().string();
+                const auto creator = root / L"creator";
+                const auto destination = creator / (draft ? L"drafts" : L"runs");
+                if ((fs::exists(creator) && !plain_path(creator)) ||
+                    (fs::exists(destination) && !plain_path(destination)) ||
+                    GetFileAttributesW((destination / path.filename()).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    ++(draft ? preview.drafts_skipped : preview.runs_skipped);
+                    continue;
+                }
+                if (draft) {
+                    if (!run.is_object() || !run.contains("item") || !run.at("item").is_object() ||
+                        !run.contains("drill") || !run.at("drill").is_object() ||
+                        !run.at("item").contains("shareCode") || run.at("item").at("shareCode") != id ||
+                        !run.at("drill").contains("code") || run.at("drill").at("code") != id)
+                        throw std::runtime_error("Invalid draft");
+                    (void)av::sim::import_creator_draft(run);
+                    preview.drafts.push_back(json{{"item", run.at("item")}, {"drill", run.at("drill")}});
+                    continue;
+                }
+                if (!run.is_object() || !run.contains("id") || run.at("id") != id ||
+                    !run.contains("name") || !run.at("name").is_string() || run.at("name").get<std::string>().empty() ||
+                    !run.contains("track") || !run.at("track").is_object()) throw std::runtime_error("Invalid run");
+                const auto& track = run.at("track");
+                auto finite = [](const json& n) { return n.is_number() && std::isfinite(n.get<double>()); };
+                if (!track.contains("hz") || !finite(track.at("hz")) || track.at("hz").get<double>() <= 0 ||
+                    !track.contains("secs") || !finite(track.at("secs")) || !track.contains("p") ||
+                    !track.at("p").is_array() || track.at("p").empty() || track.at("p").size() % 6 ||
+                    !std::all_of(track.at("p").begin(), track.at("p").end(), finite)) throw std::runtime_error("Invalid track");
+                if (track.contains("m") && (!track.at("m").is_array() || track.at("m").size() != track.at("p").size() / 6 * 4 ||
+                    !std::all_of(track.at("m").begin(), track.at("m").end(), finite))) throw std::runtime_error("Invalid movement");
+                if (track.contains("agent")) {
+                    if (!track.at("agent").is_string()) throw std::runtime_error("Invalid agent");
+                    const auto agent = track.at("agent").get<std::string>();
+                    if (agent.empty() || agent.size() > 16 || !std::all_of(agent.begin(), agent.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+                        throw std::runtime_error("Invalid agent");
+                }
+                preview.runs.push_back(run);
+            } catch (const std::exception&) { ++(draft ? preview.drafts_skipped : preview.runs_skipped); }
+        }
+    }
+}
+}
+
 MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
                                           const std::filesystem::path& aimval_root)
 {
@@ -714,11 +816,10 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
         return preview;
     }
     const auto storage = profile / L"Local Storage" / L"leveldb";
-    if (!fs::is_directory(storage, error)) {
+    const bool has_storage = fs::is_directory(storage, error);
+    if (!has_storage) {
         preview.warnings.push_back("The openVaim Local Storage folder was not found.");
-        return preview;
     }
-    preview.found = true;
     if (process_running("openVaim.exe") || process_running("AimTrainer.exe")) {
         preview.warnings.push_back(
             "openVaim appears to be running. Close it so recent changes are saved to disk "
@@ -740,7 +841,7 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
         }
     }
 
-    const auto entries = read_chromium_local_storage(storage);
+    const auto entries = has_storage ? read_chromium_local_storage(storage) : std::vector<StorageEntry>{};
     std::string hash_input;
     for (const auto& entry : entries) {
         ++preview.total_keys;
@@ -751,9 +852,12 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
         hash_input += entry.value;
         hash_input += '\0';
     }
-    preview.source_hash = fnv1a(hash_input);
-
     const auto target_root = aimval_root.empty() ? player_data_root() : aimval_root;
+    preview_runs(preview, target_root, hash_input);
+    preview.found = has_storage || !preview.runs.empty() || preview.runs_skipped > 0 ||
+                    !preview.drafts.empty() || preview.drafts_skipped > 0;
+    if (!preview.found) return preview;
+    preview.source_hash = fnv1a(hash_input);
     const auto marker_path = migration_marker_path(target_root);
     try {
         if (fs::exists(marker_path)) {
@@ -831,8 +935,44 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
                 "openVaim keybind action names do not map to AimVal binds, so keybinds were "
                 "not imported.");
         } else if (key == "al-workshop-runs-v1") {
-            preview.warnings.push_back(
-                "openVaim run history uses Workshop drill ids that AimVal does not record.");
+            auto records = json::parse(entry.value, nullptr, false);
+            if (records.is_discarded()) {
+                std::string utf8;
+                for (unsigned char c : entry.value) append_utf8(utf8, c);
+                records = json::parse(utf8, nullptr, false);
+            }
+            if (!records.is_array()) {
+                ++preview.skipped;
+                preview.warnings.push_back("The openVaim history was invalid.");
+                continue;
+            }
+            ++preview.recognized;
+            auto incoming = json::array();
+            for (const auto& record : records) {
+                bool valid = record.is_object();
+                for (const auto* field : {"id", "shareCode", "sceneHash", "name", "end"})
+                    valid = valid && record.contains(field) && record[field].is_string();
+                if (valid) valid = record["end"] == "cleared" || record["end"] == "died" || record["end"] == "time";
+                for (const auto* field : {"createdAt", "seconds", "score", "accuracy", "damage", "killed", "total"}) {
+                    if (!valid) break;
+                    const bool nullable = std::string_view(field) == "damage" || std::string_view(field) == "killed" || std::string_view(field) == "total";
+                    valid = record.contains(field) && ((nullable && record[field].is_null()) ||
+                        (record[field].is_number() && std::isfinite(record[field].get<double>())));
+                }
+                if (valid) incoming.push_back({{"origin", entry.origin}, {"record", record}});
+                else ++preview.history_skipped;
+            }
+            try {
+                const auto path = target_root / L"openvaim-history.json";
+                auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+                for (const auto& item : preview.history) existing.push_back(item);
+                for (auto& item : filter_migration_history(incoming, existing, preview.history_skipped, preview.warnings))
+                    preview.history.push_back(std::move(item));
+            } catch (const std::exception&) {
+                preview.history_skipped += static_cast<int>(incoming.size());
+                preview.warnings.push_back("The AimVal history file is malformed or unreadable. It will be left unchanged.");
+            }
+            continue;
         }
         ++preview.skipped;
     }
@@ -903,8 +1043,14 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     if (playlists_existed) playlists = av::read_json(playlist_path);
     // Recheck IDs in case the user edited the target between preview and apply.
     const auto additions = playlist_additions(preview.playlists, playlists);
-    if (preview.settings.empty() && preview.ui.empty() && additions.empty()) {
-        if (!preview.playlists.empty() || preview.playlists_skipped)
+    const auto history_path = aimval_root / L"openvaim-history.json";
+    const bool history_existed = !preview.history.empty() && fs::exists(history_path);
+    auto history = history_existed ? av::read_json(history_path) : json::array();
+    int history_skipped = 0;
+    std::vector<std::string> history_warnings;
+    const auto history_additions = filter_migration_history(preview.history, history, history_skipped, history_warnings);
+    if (preview.settings.empty() && preview.ui.empty() && additions.empty() && preview.runs.empty() && preview.drafts.empty() && history_additions.empty()) {
+        if (!preview.playlists.empty() || preview.playlists_skipped || !preview.history.empty() || preview.history_skipped)
             return {false, 0, 0, migration_marker_path(aimval_root)};
         throw std::runtime_error("The openVaim profile has no supported values to import.");
     }
@@ -919,6 +1065,8 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     bool wrote_settings = false;
     bool wrote_ui = false;
     bool wrote_playlists = false;
+    bool wrote_history = false;
+    std::vector<fs::path> created_runs;
     auto check_backup = [&](const fs::path& path) {
         if (backup.empty() || !fs::is_regular_file(backup / path.filename())) {
             throw std::runtime_error("Pre-import backup is missing " + utf8_path(path));
@@ -985,6 +1133,56 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
             wrote_playlists = true;
             result.playlists_written = static_cast<int>(additions.size());
         }
+        if (!history_additions.empty()) {
+            if (history_existed) check_backup(history_path);
+            for (const auto& item : history_additions) history.push_back(item);
+            save_player_json(history_path, history);
+            wrote_history = true;
+            result.history_written = static_cast<int>(history_additions.size());
+        }
+
+        if (!preview.runs.empty() || !preview.drafts.empty()) {
+            created_runs.reserve(preview.runs.size() + preview.drafts.size());
+            const auto creator = aimval_root / L"creator";
+            for (const auto& directory : {aimval_root, creator}) {
+                if (!fs::exists(directory)) fs::create_directory(directory);
+                if (!plain_path(directory) || !fs::is_directory(directory))
+                    throw std::runtime_error("Invalid run directory");
+            }
+            auto write_items = [&](const json& items, const fs::path& directory, bool drafts) {
+              if (items.empty()) return;
+              if (!fs::exists(directory)) fs::create_directory(directory);
+              if (!plain_path(directory) || !fs::is_directory(directory))
+                  throw std::runtime_error("Invalid run directory");
+              for (const auto& run : items) {
+                const auto id = drafts ? run.at("drill").at("code").get<std::string>() : run.at("id").get<std::string>();
+                if (id.size() != 16 || !std::all_of(id.begin(), id.end(), [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                }) || (drafts && run.at("item").at("shareCode") != id)) throw std::runtime_error("Invalid run ID");
+                auto path = directory / (id + ".json");
+                const auto bytes = run.dump();
+                HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (file == INVALID_HANDLE_VALUE) {
+                    if (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS) continue;
+                    throw std::runtime_error("Could not create run file");
+                }
+                DWORD written = 0;
+                const bool ok = bytes.size() <= (std::numeric_limits<DWORD>::max)() &&
+                    WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+                const bool closed = CloseHandle(file);
+                if (!ok || !closed) {
+                    std::error_code ignored;
+                    fs::remove(path, ignored);
+                    throw std::runtime_error("Could not write run file");
+                }
+                created_runs.push_back(std::move(path));
+                if (drafts) ++result.drafts_written;
+                else ++result.runs_written;
+              }
+            };
+            write_items(preview.runs, creator / L"runs", false);
+            write_items(preview.drafts, creator / L"drafts", true);
+        }
 
         json marker{
             {"format", "aimval-migration"},
@@ -998,6 +1196,9 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
         if (!preview.settings.empty()) marker["sections"].push_back("settings");
         if (!preview.ui.empty()) marker["sections"].push_back("ui");
         if (wrote_playlists) marker["sections"].push_back("playlists");
+        if (wrote_history) marker["sections"].push_back("history");
+        if (result.runs_written) marker["sections"].push_back("runs");
+        if (result.drafts_written) marker["sections"].push_back("drafts");
         save_player_json(result.marker, marker);
     } catch (const std::exception& problem) {
         std::string rollback_errors;
@@ -1008,6 +1209,8 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                 rollback_errors += std::string("; ") + restore_problem.what();
             }
         };
+        for (const auto& path : created_runs) undo(path, false);
+        if (wrote_history) undo(history_path, history_existed);
         if (wrote_playlists) undo(playlist_path, playlists_existed);
         if (wrote_ui) undo(ui_path, ui_existed);
         if (wrote_settings) undo(settings_path, settings_existed);
@@ -1019,6 +1222,101 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     }
     result.imported = true;
     return result;
+}
+
+bool pending_migration_exists(const fs::path& root)
+{
+    return fs::exists(root / L"pending-migration.json");
+}
+
+void cancel_pending_migration(const fs::path& root)
+{
+    fs::remove(root / L"pending-migration.json");
+}
+
+void queue_pending_migration(const fs::path& root, const MigrationPreview& preview)
+{
+    if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
+    save_player_json(root / L"pending-migration.json", json{{"source_hash", preview.source_hash}, {"history", !preview.history.empty()}});
+}
+
+MigrationResult consume_pending_migration(const fs::path& root, const fs::path& profile)
+{
+    const auto path = root / L"pending-migration.json";
+    if (!fs::exists(path)) return {};
+    json pending;
+    try {
+        pending = av::read_json(path);
+    } catch (...) {
+        fs::remove(path);
+        throw;
+    }
+    fs::remove(path);
+    const auto hash = pending.at("source_hash").get<std::uint64_t>();
+    auto preview = preview_upstream_profile(profile, root);
+    if (!preview.found || preview.source_hash != hash)
+        throw std::runtime_error("The openVaim profile changed since import was confirmed.");
+    if (!pending.value("history", false)) preview.history.clear();
+    return apply_migration_missing(root, preview);
+}
+
+MigrationPreview preview_migration_missing(const fs::path& root, const MigrationPreview& preview)
+{
+    if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
+    auto filtered = preview;
+    if (filtered.applied) {
+        filtered.settings.clear();
+        filtered.ui.clear();
+        filtered.playlists.clear();
+        filtered.runs.clear();
+        filtered.drafts.clear();
+        if (!filtered.history.empty()) filtered.applied = false;
+    }
+    for (auto it = filtered.settings.begin(); it != filtered.settings.end();) {
+        if (it.key() != "sensitivity" && it.key() != "dpi") it = filtered.settings.erase(it);
+        else ++it;
+    }
+    for (auto it = filtered.ui.begin(); it != filtered.ui.end();) {
+        if (it.key() != "language" && it.key() != "agent" && it.key() != "skins") it = filtered.ui.erase(it);
+        else ++it;
+    }
+    auto filter = [&](json& incoming, const fs::path& path, const char* nested) {
+        if (!fs::exists(path)) return;
+        const auto existing = av::read_json(path);
+        if (!existing.is_object()) throw std::runtime_error("The AimVal preferences file is not an object.");
+        for (auto it = incoming.begin(); it != incoming.end();) {
+            if (!existing.contains(it.key())) { ++it; continue; }
+            if (nested && it.key() == nested && it->is_object() && existing.at(it.key()).is_object()) {
+                for (auto child = it->begin(); child != it->end();) {
+                    if (existing.at(it.key()).contains(child.key())) child = it->erase(child);
+                    else ++child;
+                }
+                if (!it->empty()) { ++it; continue; }
+            }
+            it = incoming.erase(it);
+        }
+    };
+    filter(filtered.settings, root / L"settings.json", nullptr);
+    filter(filtered.ui, root / L"settings.ui.json", "skins");
+    if (!filtered.playlists.empty()) {
+        const auto path = root / playlist_filename;
+        const auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+        filtered.playlists = playlist_additions(filtered.playlists, existing);
+    }
+    if (!filtered.history.empty()) {
+        const auto path = root / L"openvaim-history.json";
+        const auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+        filtered.history = filter_migration_history(filtered.history, existing, filtered.history_skipped, filtered.warnings);
+    }
+    return filtered;
+}
+
+MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
+{
+    const auto filtered = preview_migration_missing(root, preview);
+    if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty() && filtered.runs.empty() && filtered.drafts.empty() && filtered.history.empty())
+        return {false, 0, 0, migration_marker_path(root)};
+    return apply_migration(root, filtered);
 }
 
 }  // namespace aimval

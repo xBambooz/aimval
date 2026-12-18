@@ -304,6 +304,53 @@ button:disabled { opacity: 0.45; cursor: default; }
     font-size: 12px;
     font-weight: bold;
 }
+.replay-panel {
+    margin-bottom: 12px;
+}
+.replay-arena {
+    position: relative;
+    overflow: hidden;
+    height: 150px;
+    border-width: 1px;
+}
+.replay-marker {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    margin-left: -4px;
+    margin-top: -4px;
+    border-radius: 4px;
+    background-color: #ffffff;
+}
+.replay-enemy { background-color: #ff5964; }
+.replay-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+.replay-controls button {
+    height: 32px;
+    line-height: 30px;
+}
+.replay-controls input {
+    flex: 1;
+    height: 32px;
+}
+.replay-controls input slidertrack {
+    height: 6px;
+    margin-top: 13px;
+    background-color: #343b4a;
+}
+.replay-controls input sliderbar {
+    width: 16px;
+    height: 16px;
+    margin-top: 8px;
+    background-color: #ff4655;
+}
+.replay-panel.is-hidden, .recap-actions button.is-hidden {
+    display: none;
+}
 .recap-actions {
     display: flex;
     gap: 10px;

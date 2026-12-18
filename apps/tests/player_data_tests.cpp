@@ -4,6 +4,7 @@
 #include "updates.hpp"
 
 #include "av/sim/drill_history.hpp"
+#include "av/sim/studio.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -324,26 +325,35 @@ TEST_CASE("Player backups include playlist choices and keep history separately s
     write_text(source / "es-playlist-sel-v1.json", R"("p")");
     write_text(source / "es-playlist-runs-v1.json", R"([{"pid":"p"}])");
     write_text(source / "hours-played.json", R"({"total":190})");
+    write_text(source / "openvaim-history.json", R"([{"origin":"legacy","record":{"score":42}}])");
     write_text(source / "launcher.json", "{}");
     write_text(source / "migration.json", "{}");
     const auto settings = aimval::categories(PlayerCategory::settings);
     const auto history = aimval::categories(PlayerCategory::history);
     CHECK(aimval::player_inventory(source, settings).size() == 7);
-    CHECK(aimval::player_inventory(source, history).size() == 2);
+    CHECK(aimval::player_inventory(source, history).size() == 3);
     const auto backup = aimval::create_player_backup(source, "manual");
     const auto checked = aimval::validate_player_bundle(backup);
-    REQUIRE(checked.files.size() == 9);
+    REQUIRE(checked.files.size() == 10);
+    const auto export_dir = scratch("lobby-export") / "data";
+    aimval::export_player_bundle(source, export_dir, history, "test");
+    const auto exported = aimval::validate_player_bundle(export_dir);
+    REQUIRE(exported.files.size() == 3);
+    CHECK(read_text(export_dir / "openvaim-history.json") == R"([{"origin":"legacy","record":{"score":42}}])");
     write_text(target / "hours-played.json", R"({"total":12})");
+    write_text(target / "openvaim-history.json", R"([])");
     aimval::restore_player_bundle(target, checked, settings);
     CHECK(read_text(target / "es-playlists-v1.json") == R"([{"id":"p"}])");
     CHECK(read_text(target / "es-playlist-sel-v1.json") == R"("p")");
     CHECK(read_text(target / "hours-played.json") == R"({"total":12})");
+    CHECK(read_text(target / "openvaim-history.json") == R"([])");
     CHECK(!fs::exists(target / "es-playlist-runs-v1.json"));
     write_text(target / "es-playlist-sel-v1.json", R"("other")");
     aimval::restore_player_bundle(target, checked, history);
     CHECK(read_text(target / "es-playlist-sel-v1.json") == R"("other")");
     CHECK(read_text(target / "es-playlist-runs-v1.json") == R"([{"pid":"p"}])");
     CHECK(read_text(target / "hours-played.json") == R"({"total":190})");
+    CHECK(read_text(target / "openvaim-history.json") == R"([{"origin":"legacy","record":{"score":42}}])");
 }
 
 TEST_CASE("Older bundles leave absent lobby files intact and preserve Unicode draft paths")
@@ -626,6 +636,144 @@ TEST_CASE("LevelDB log and table storage decode into entries")
     CHECK(find("__xe_t") == "<missing>");
 }
 
+TEST_CASE("Migration preview finds missing recorded runs")
+{
+    const auto profile = scratch("migration-runs-profile");
+    const auto root = scratch("migration-runs-root");
+    const auto file = profile / "studio-runs" / "0123456789abcdef.json";
+    const std::string run = R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})";
+    write_text(file, run);
+    write_text(profile / "studio-runs" / "1111111111111111.json", R"({"id":"wrong"})");
+    const auto first = aimval::preview_upstream_profile(profile, root);
+    CHECK(first.found);
+    REQUIRE(first.runs.size() == 1);
+    CHECK(first.runs[0] == nlohmann::json::parse(run));
+    CHECK(first.runs_skipped == 1);
+    write_text(root / "creator" / "runs" / file.filename(), "{}");
+    const auto duplicate = aimval::preview_upstream_profile(profile, root);
+    CHECK(duplicate.runs.empty());
+    CHECK(duplicate.source_hash == first.source_hash);
+    write_text(file, run + " ");
+    const auto edited = aimval::preview_upstream_profile(profile, root);
+    CHECK(edited.source_hash != duplicate.source_hash);
+}
+
+TEST_CASE("Migration Creator drafts preserve embedded tracks and reject invalid codes")
+{
+    const auto profile = scratch("migration-drafts-profile");
+    const auto root = scratch("migration-drafts-root");
+    const auto source = profile / "studio-drills" / "0123456789abcdef.json";
+    const std::string draft = R"({"drill":{"code":"0123456789abcdef","name":"Draft","items":[{"id":"bot","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3]}}]},"item":{"shareCode":"0123456789abcdef"}})";
+    write_text(source, draft);
+    write_text(profile / "studio-drills" / "1111111111111111.json", R"({"drill":{"code":"wrong","items":[]},"item":{"shareCode":"1111111111111111"}})");
+    write_text(profile / "studio-drills" / "2222222222222222.json", "{");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    CHECK(preview.found);
+    REQUIRE(preview.drafts.size() == 1);
+    CHECK(preview.drafts_skipped == 2);
+    aimval::queue_pending_migration(root, preview);
+    write_text(source, draft + " ");
+    CHECK_THROWS(aimval::consume_pending_migration(root, profile));
+    const auto updated = aimval::preview_upstream_profile(profile, root);
+    const auto result = aimval::apply_migration(root, updated);
+    CHECK(result.drafts_written == 1);
+    const auto saved = json::parse(read_text(root / "creator" / "drafts" / source.filename()));
+    CHECK(av::sim::import_creator_draft(saved)["items"][0]["track"] == json::parse(draft)["drill"]["items"][0]["track"]);
+}
+
+TEST_CASE("Migration Creator drafts preserve collisions and roll back on marker failure")
+{
+    const auto profile = scratch("migration-drafts-race-profile");
+    const auto root = scratch("migration-drafts-race-root");
+    const auto source = profile / "studio-drills" / "0123456789abcdef.json";
+    write_text(source, R"({"drill":{"code":"0123456789abcdef","name":"Draft","items":[]},"item":{"shareCode":"0123456789abcdef"}})");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.drafts.size() == 1);
+    const auto target = root / "creator" / "drafts" / source.filename();
+    write_text(target, "existing");
+    CHECK(aimval::apply_migration(root, preview, true).drafts_written == 0);
+    CHECK(read_text(target) == "existing");
+
+    const auto rollback = scratch("migration-drafts-rollback-root");
+    write_text(rollback / "creator" / "draft.json", "unfinished");
+    const auto old = rollback / "creator" / "drafts" / "1111111111111111.json";
+    write_text(old, "existing draft");
+    const auto rollback_preview = aimval::preview_upstream_profile(profile, rollback);
+    REQUIRE(rollback_preview.drafts.size() == 1);
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(rollback)));
+    CHECK_THROWS(aimval::apply_migration(rollback, rollback_preview));
+    CHECK(!fs::exists(rollback / "creator" / "drafts" / source.filename()));
+    CHECK(read_text(old) == "existing draft");
+    CHECK(read_text(rollback / "creator" / "draft.json") == "unfinished");
+}
+
+TEST_CASE("Migration recorded runs create a missing destination root")
+{
+    const auto profile = scratch("migration-runs-absent-profile");
+    const auto root = scratch("migration-runs-absent-parent") / "child";
+    const auto source = profile / "studio-runs" / "0123456789abcdef.json";
+    write_text(source, R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.runs.size() == 1);
+    CHECK(aimval::apply_migration(root, preview).runs_written == 1);
+    CHECK(fs::exists(root / "creator" / "runs" / source.filename()));
+}
+
+TEST_CASE("Migration recorded runs pending import preserves track and rejects changed source")
+{
+    const auto profile = scratch("pending-runs-profile");
+    const auto root = scratch("pending-runs-root");
+    const auto source = profile / "studio-runs" / "0123456789abcdef.json";
+    const auto target = root / "creator" / "runs" / source.filename();
+    const std::string run = R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})";
+    write_text(source, run);
+    auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.runs.size() == 1);
+    aimval::queue_pending_migration(root, preview);
+    write_text(source, run + " ");
+    CHECK_THROWS(aimval::consume_pending_migration(root, profile));
+    CHECK(!fs::exists(target));
+    CHECK(!aimval::pending_migration_exists(root));
+    preview = aimval::preview_upstream_profile(profile, root);
+    aimval::queue_pending_migration(root, preview);
+    const auto result = aimval::consume_pending_migration(root, profile);
+    CHECK(result.imported);
+    CHECK(result.runs_written == 1);
+    const auto saved = json::parse(read_text(target));
+    CHECK(saved.at("track").at("m") == json::array({0, 1, 2, 3}));
+    CHECK(saved.at("track").at("agent") == "jett");
+    CHECK(json::parse(read_text(result.marker)).at("sections") == json::array({"runs"}));
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+}
+
+TEST_CASE("Migration recorded runs preserve duplicates and roll back new files")
+{
+    const auto profile = scratch("migration-runs-race-profile");
+    const auto root = scratch("migration-runs-race-root");
+    const auto source = profile / "studio-runs" / "0123456789abcdef.json";
+    const auto target = root / "creator" / "runs" / source.filename();
+    const std::string run = R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})";
+    write_text(source, run);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.runs.size() == 1);
+    write_text(target, "old run");
+    const auto duplicate = aimval::apply_migration(root, preview, true);
+    CHECK(duplicate.runs_written == 0);
+    CHECK(read_text(target) == "old run");
+
+    const auto rollback_root = scratch("migration-runs-rollback-root");
+    const auto old = rollback_root / "creator" / "runs" / "1111111111111111.json";
+    write_text(old, "old run");
+    write_text(rollback_root / "creator" / "unfinished.json", "{");
+    const auto rollback_preview = aimval::preview_upstream_profile(profile, rollback_root);
+    REQUIRE(rollback_preview.runs.size() == 1);
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(rollback_root)));
+    CHECK_THROWS(aimval::apply_migration(rollback_root, rollback_preview));
+    CHECK(!fs::exists(rollback_root / "creator" / "runs" / source.filename()));
+    CHECK(read_text(old) == "old run");
+    CHECK(read_text(rollback_root / "creator" / "unfinished.json") == "{");
+}
+
 TEST_CASE("Migration preview maps recognized openVaim values")
 {
     const auto profile = scratch("migration-profile");
@@ -772,6 +920,79 @@ TEST_CASE("An older settings-only migration marker still requires explicit force
     CHECK(json::parse(read_text(path)).size() == 1);
 }
 
+TEST_CASE("Migration practice history preserves records and skips invalid or conflicting IDs")
+{
+    const auto profile = scratch("migration-history-profile");
+    const auto root = scratch("migration-history-root");
+    const auto record = json::parse(R"({"id":"one","shareCode":"code","sceneHash":"hash","name":"Practice","end":"cleared","createdAt":100,"seconds":30,"score":10,"accuracy":0.5,"damage":null,"killed":null,"total":null,"deletedAt":123,"future":{"x":1}})");
+    auto second = record;
+    second["id"] = "two";
+    auto conflict = record;
+    conflict["score"] = 99;
+    auto invalid = record;
+    invalid.erase("accuracy");
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-workshop-runs-v1"), value(json::array({record, second, record, conflict, invalid}).dump())}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.history.size() == 2);
+    CHECK(preview.history_skipped == 3);
+    CHECK(preview.history.at(0).at("record") == record);
+    CHECK(preview.history.at(1).at("record") == second);
+    CHECK(aimval::apply_migration(root, preview).history_written == 2);
+    CHECK(json::parse(read_text(root / "openvaim-history.json")) == preview.history);
+}
+
+TEST_CASE("Migration practice history rechecks conflicts and rolls back on marker failure")
+{
+    const auto profile = scratch("migration-history-race-profile");
+    const auto root = scratch("migration-history-race-root");
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-workshop-runs-v1"), value(R"([{"id":"one","shareCode":"code","sceneHash":"hash","name":"Practice","end":"time","createdAt":100,"seconds":30,"score":10,"accuracy":0.5,"damage":null,"killed":null,"total":null}])")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.history.size() == 1);
+    auto existing = preview.history;
+    existing[0]["record"]["score"] = 77;
+    const auto path = root / "openvaim-history.json";
+    const auto old = existing.dump(2);
+    write_text(path, old);
+    CHECK(!aimval::apply_migration(root, preview).imported);
+    CHECK(read_text(path) == old);
+    existing[0]["record"]["id"] = "other";
+    const auto rollback_old = existing.dump(2);
+    write_text(path, rollback_old);
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(root)));
+    CHECK_THROWS(aimval::apply_migration(root, preview));
+    CHECK(read_text(path) == rollback_old);
+}
+
+TEST_CASE("Migration practice history requires new confirmation for an old pending request")
+{
+    const auto profile = scratch("migration-history-pending-profile");
+    const auto root = scratch("migration-history-pending-root");
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-workshop-runs-v1"), value(R"([{"id":"one","shareCode":"code","sceneHash":"hash","name":"Practice","end":"died","createdAt":100,"seconds":30,"score":10,"accuracy":0.5,"damage":null,"killed":null,"total":null}])")},
+                          {storage_key("es-mouse-dpi"), value("800")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.history.size() == 1);
+    write_text(root / "pending-migration.json", json{{"source_hash", preview.source_hash}}.dump());
+    CHECK(aimval::consume_pending_migration(root, profile).imported);
+    CHECK(!fs::exists(root / "openvaim-history.json"));
+    write_text(root / "settings.json", R"({"dpi":1200})");
+    preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.applied);
+    const auto missing = aimval::preview_migration_missing(root, preview);
+    REQUIRE(missing.history.size() == 1);
+    CHECK(missing.settings.empty());
+    aimval::queue_pending_migration(root, missing);
+    CHECK(aimval::consume_pending_migration(root, profile).history_written == 1);
+    CHECK(json::parse(read_text(root / "settings.json")).at("dpi") == 1200);
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+    CHECK(aimval::preview_migration_missing(root, aimval::preview_upstream_profile(profile, root)).history.empty());
+}
+
 TEST_CASE("Migration imports supported video preferences without resetting native choices")
 {
     const auto profile = scratch("migration-video-profile");
@@ -859,6 +1080,92 @@ TEST_CASE("Migration apply is one time and keeps the source unchanged")
     CHECK(!aimval::apply_migration(root, rerun).imported);
     CHECK(aimval::apply_migration(root, rerun, true).imported);
     CHECK(aimval::sha256_file(storage / "000001.log") == source_before);
+}
+
+TEST_CASE("Pending migration consumes only the confirmed profile")
+{
+    const auto root = scratch("pending-migration-root");
+    const auto profile = scratch("pending-migration-profile");
+    const auto log_path = profile / "Local Storage" / "leveldb" / "000001.log";
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+    CHECK(!fs::exists(root / "pending-migration.json"));
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-sensitivity-v1"), value("0.3")}});
+    write_text(log_path, log);
+    auto preview = aimval::preview_upstream_profile(profile, root);
+    aimval::queue_pending_migration(root, preview);
+    CHECK(aimval::pending_migration_exists(root));
+    aimval::cancel_pending_migration(root);
+    CHECK(!aimval::pending_migration_exists(root));
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+    CHECK(!fs::exists(root / "settings.json"));
+    aimval::queue_pending_migration(root, preview);
+    append_batch(log, 2, {{storage_key("al-sensitivity-v1"), value("0.4")}});
+    write_text(log_path, log);
+    CHECK_THROWS(aimval::consume_pending_migration(root, profile));
+    CHECK(!fs::exists(root / "settings.json"));
+    CHECK(!fs::exists(root / "pending-migration.json"));
+    preview = aimval::preview_upstream_profile(profile, root);
+    aimval::queue_pending_migration(root, preview);
+    CHECK(aimval::consume_pending_migration(root, profile).imported);
+    CHECK(json::parse(read_text(root / "settings.json")).at("sensitivity").get<double>() ==
+          doctest::Approx(0.4));
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+}
+
+TEST_CASE("Missing-only migration preserves current preferences")
+{
+    const auto root = scratch("migration-missing-only");
+    aimval::MigrationPreview preview;
+    preview.found = true;
+    preview.settings = {{"sensitivity", 0.3}, {"dpi", 1600}, {"video", {{"vsync", true}}},
+                        {"rawInput", true}, {"reflex", 2}, {"aim-sky-background-v1", "autumn"},
+                        {"unexpected", true}};
+    preview.ui = {{"language", "ko"}, {"agent", "test"}, {"unexpected", true},
+                  {"skins", {{"Vandal", "new"}, {"Ghost", "other"}}}};
+    write_text(root / "settings.json", R"({"sensitivity":0.7})");
+    write_text(root / "settings.ui.json", R"({"skins":{"Vandal":"existing"}})");
+    preview.playlists = json::array({{{"id", "same"}, {"name", "Same"}, {"items", json::array()}},
+                                    {{"id", "new"}, {"name", "New"}, {"items", json::array()}},
+                                    {{"id", "new"}, {"name", "Duplicate"}, {"items", json::array()}}});
+    write_text(root / "es-playlists-v1.json", R"([{"id":"same","name":"Existing","items":[]}])");
+    const auto before = aimval::preview_migration_missing(root, preview);
+    CHECK(before.settings.size() == 1);
+    CHECK(before.ui.size() == 3);
+    CHECK(before.ui.at("skins").size() == 1);
+    REQUIRE(before.playlists.size() == 1);
+    CHECK(before.playlists[0].at("id") == "new");
+    const auto result = aimval::apply_migration_missing(root, preview);
+    CHECK(result.imported);
+    CHECK(result.playlists_written == 1);
+    const auto settings = json::parse(read_text(root / "settings.json"));
+    CHECK(settings.at("sensitivity").get<double>() == doctest::Approx(0.7));
+    CHECK(settings.at("dpi") == 1600);
+    CHECK(!settings.contains("video"));
+    CHECK(!settings.contains("rawInput"));
+    CHECK(!settings.contains("reflex"));
+    CHECK(!settings.contains("aim-sky-background-v1"));
+    CHECK(!settings.contains("unexpected"));
+    const auto ui = json::parse(read_text(root / "settings.ui.json"));
+    CHECK(ui.at("skins").at("Vandal") == "existing");
+    CHECK(ui.at("skins").at("Ghost") == "other");
+    CHECK(ui.at("language") == "ko");
+    CHECK(ui.at("agent") == "test");
+    CHECK(!ui.contains("unexpected"));
+    CHECK(!aimval::apply_migration_missing(root, preview).imported);
+
+    const auto protected_root = scratch("migration-protected-only");
+    aimval::MigrationPreview protected_preview;
+    protected_preview.found = true;
+    protected_preview.settings = {{"aim-sky-background-v1", "autumn"}, {"unexpected", true}};
+    protected_preview.ui = {{"unexpected", true}};
+    const auto eligible = aimval::preview_migration_missing(protected_root, protected_preview);
+    CHECK(eligible.settings.empty());
+    CHECK(eligible.ui.empty());
+    CHECK(eligible.playlists.empty());
+    const auto protected_result = aimval::apply_migration_missing(protected_root, protected_preview);
+    CHECK(!protected_result.imported);
+    CHECK(!fs::exists(protected_result.marker));
 }
 
 TEST_CASE("Migration preview reports conflicts and unsupported shell settings")
