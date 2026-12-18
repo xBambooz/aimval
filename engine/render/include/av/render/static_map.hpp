@@ -75,6 +75,20 @@ struct MapSky {
     float yaw_degrees{};
     float v_horizon{1.0f};
     std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
+    // ExponentialHeightFogComponent values in UE units (cm, density x1000) from the
+    // map's _Lighting.umap. density 0 means the map has no height fog.
+    struct HeightFog {
+        float density{};
+        float height_falloff{};
+        float height{};
+        std::array<float, 3> inscattering{};
+        std::array<float, 3> directional{};
+        float directional_exponent{4};
+        float directional_start{10000};
+        float max_opacity{1};
+        float start{};
+        float cutoff{};
+    } fog;
 };
 
 struct MapDrawStats {
