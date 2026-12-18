@@ -200,6 +200,48 @@ void logout(std::string_view token)
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
+CallbackResult handle_auth_request(std::optional<PendingAuth>& pending, std::string_view request)
+{
+    const CallbackResult invalid{CallbackStatus::invalid, {}, {}};
+    if (request.size() > 8192 || !request.ends_with("\r\n\r\n")) return invalid;
+    const auto end = request.find("\r\n");
+    if (end == request.npos) return invalid;
+    const auto line = request.substr(0, end);
+    if (!line.starts_with("GET /") || !line.ends_with(" HTTP/1.1")) return invalid;
+    const auto target = line.substr(4, line.size() - 13);
+    if (target.starts_with("//") || target.find('#') != target.npos) return invalid;
+    for (unsigned char c : target) if (c <= 32 || c >= 127) return invalid;
+    std::string_view host;
+    bool has_host = false;
+    bool has_length = false;
+    size_t pos = end + 2;
+    while (pos < request.size() - 2) {
+        const auto next = request.find("\r\n", pos);
+        if (next == request.npos || next == pos) return invalid;
+        const auto header = request.substr(pos, next - pos);
+        const auto colon = header.find(':');
+        if (colon == header.npos || colon == 0) return invalid;
+        std::string name;
+        for (unsigned char c : header.substr(0, colon)) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || std::string_view("!#$%&'*+-.^_`|~").find(c) != std::string_view::npos)) return invalid;
+            name += c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
+        }
+        auto value = header.substr(colon + 1);
+        for (unsigned char c : value) if (c < 32 || c == 127) return invalid;
+        while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
+        while (!value.empty() && value.back() == ' ') value.remove_suffix(1);
+        if (name == "host") { if (has_host || value.empty()) return invalid; has_host = true; host = value; }
+        if (name == "transfer-encoding") return invalid;
+        if (name == "content-length") {
+            if (has_length || value.empty() || value.find_first_not_of('0') != value.npos) return invalid;
+            has_length = true;
+        }
+        pos = next + 2;
+    }
+    if (!has_host || pos != request.size() - 2) return invalid;
+    return handle_auth_callback(pending, host, target);
+}
+
 PendingAuth make_pending_auth()
 {
     return {random_token(), random_token()};
