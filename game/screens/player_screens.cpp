@@ -2082,6 +2082,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     }
     ui_.render(int(renderer.width()), int(renderer.height()));
+    if (const auto scroll = std::exchange(playlist_pending_scroll_, std::nullopt)) {
+        if (screen == Screen::drills && lobby_picks_.map == "Playlists") {
+            if (auto* stage = document_->GetElementById("playlist-stage")) stage->SetScrollTop(*scroll);
+        }
+    }
     if (std::exchange(lobby_reveal_selection_, false) && screen == Screen::drills) {
         // A newly rebuilt list has valid row offsets only after layout.
         if (auto* row = document_->GetElementById("ml-selected")) {
