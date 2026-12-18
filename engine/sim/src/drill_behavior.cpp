@@ -484,6 +484,24 @@ void place_replay(Bot& bot, const ReplayBehavior& replay)
     const bool back = replay.playback == "pingpong" && length > 0
         && std::fmod(std::max(0.0, bot.replayClock), 2 * length) > length;
     bot.view.position = {value(0), value(1), value(2)};
+    if (replay.recordedMoves && replay.recordedMoves->size() == count * 4 && next > first && replay.hz > 0) {
+        const auto& moves = *replay.recordedMoves;
+        const double code = moves[next * 4];
+        const double ta = static_cast<double>(first) / replay.hz;
+        const double tb = static_cast<double>(next) / replay.hz;
+        const double start = tb - moves[next * 4 + 1] - 1.0 / 128;
+        if ((code == 2 || code == 3 || code == 6) && start >= ta - 1e-4 && start < tb - 1e-4) {
+            const double u = std::max(start, ta);
+            const auto position = [&](std::size_t channel) {
+                const double a = replay.frames[first * 6 + channel];
+                const double velocity = first > 0 ? (a - replay.frames[(first - 1) * 6 + channel]) * replay.hz : 0;
+                const double atStart = a + velocity * (u - ta);
+                return time < u ? a + velocity * (time - ta)
+                                : atStart + (replay.frames[next * 6 + channel] - atStart) * (time - u) / (tb - u);
+            };
+            bot.view.position = {position(0), position(1), position(2)};
+        }
+    }
     bot.view.crouch = std::clamp(value(3), 0.0, 1.0);
     bot.replayFire = replay.fireWhen != "mine" || flag(4);
     bot.replayAir = flag(5);

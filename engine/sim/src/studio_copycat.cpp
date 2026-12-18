@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 // Copycat runs: recording a take and replaying it. Ported from
@@ -33,7 +34,9 @@ json trim_range(const json& track)
         round2(std::max(from + trim_min, std::min(full, track["cut"][1].get<double>()))) });
 }
 
-json cut_track(const json& source)
+} // namespace
+
+json studio_detail::cut_track(const json& source)
 {
     if (!source.is_object() || !source.contains("p") || !source["p"].is_array()
         || !source.contains("cut")) {
@@ -45,12 +48,13 @@ json cut_track(const json& source)
     const double hz = studio_detail::number(source, "hz", track_hz);
     const auto& points = source["p"];
     const std::size_t count = points.size() / static_cast<std::size_t>(track_stride);
+    if (count < 2 || !std::isfinite(hz) || hz <= 0) return source;
     const double seconds = studio_detail::number(source, "secs", 0.0);
     if (from <= 0 && to >= seconds) {
         return source;
     }
     const std::size_t a = static_cast<std::size_t>(std::max(0.0,
-        std::min(static_cast<double>(count >= 2 ? count - 2 : 0), studio_detail::js_round(from * hz))));
+        std::min(static_cast<double>(count - 2), studio_detail::js_round(from * hz))));
     const std::size_t b = static_cast<std::size_t>(std::max(static_cast<double>(a + 1),
         std::min(static_cast<double>(count - 1), studio_detail::js_round(to * hz))));
     json out{{"hz", hz},
@@ -60,11 +64,35 @@ json cut_track(const json& source)
          i < (b + 1) * static_cast<std::size_t>(track_stride) && i < points.size(); ++i) {
         out["p"].push_back(points[i]);
     }
+    if (source.contains("m") && source["m"].is_array()
+        && points.size() % 6 == 0 && source["m"].size() == count * 4
+        && std::all_of(source["m"].begin(), source["m"].end(), [](const json& v) {
+            return v.is_number() && std::isfinite(v.get<double>());
+        })) {
+        out["m"] = json::array();
+        for (std::size_t i = a * 4; i < (b + 1) * 4; ++i) out["m"].push_back(source["m"][i]);
+    }
+    if (source.contains("agent")) out["agent"] = source["agent"];
     if (source.contains("name")) {
         out["name"] = source["name"];
     }
     const double start = static_cast<double>(a) / hz;
     const double end = static_cast<double>(b) / hz;
+    if (source.contains("rz") && source["rz"].is_array()) {
+        json events = json::array();
+        for (auto event : source["rz"]) {
+            if (!event.is_array() || event.size() != 8 ||
+                !std::all_of(event.begin(), event.end(), [](const json& v) {
+                    return v.is_number() && std::isfinite(v.get<double>());
+                })) continue;
+            const double time = event[0].get<double>();
+            if (time >= start && time <= end) {
+                event[0] = round2(time - start);
+                events.push_back(event);
+            }
+        }
+        if (!events.empty()) out["rz"] = events;
+    }
     if (source.contains("smokes") && source["smokes"].is_array()) {
         json smokes = json::array();
         for (const auto& smoke : source["smokes"]) {
@@ -84,6 +112,8 @@ json cut_track(const json& source)
     return out;
 }
 
+namespace {
+using studio_detail::cut_track;
 std::pair<Vec2, Vec2> track_axes(const StudioDrill& bot, const ScenePoint& start)
 {
     const double dx = start.x - studio_detail::number(bot, "x", 0.0);
@@ -224,6 +254,21 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
     const auto [toward, side] = track_axes(bot, start);
     const long window = static_cast<long>(studio_detail::js_round(0.12 / dt));
     json points = json::array();
+    json moves = json::array();
+    bool valid_moves = true;
+    for (std::size_t i = 0; i < used_count; ++i) {
+        const auto& tick = *ticks[static_cast<std::size_t>(first) + i];
+        if (tick.size() < 11) { valid_moves = false; break; }
+        for (std::size_t field = 6; field <= 10; ++field) {
+            if (!tick[field].is_number() || !std::isfinite(tick[field].get<double>())) valid_moves = false;
+        }
+        if (valid_moves && (tick[6].get<double>() < std::numeric_limits<int>::min()
+                || tick[6].get<double>() > std::numeric_limits<int>::max())) valid_moves = false;
+    }
+    const auto relative = [&](double yaw) {
+        const double x = -std::sin(yaw), z = -std::cos(yaw);
+        return round2(std::atan2(x * side.x + z * side.z, x * toward.x + z * toward.z));
+    };
     for (long j = 0; j < n; ++j) {
         const double k = static_cast<double>(j) / track_hz / dt;
         const long a = std::min(last_used, static_cast<long>(std::floor(k)));
@@ -254,9 +299,32 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
                             5)
                 ? 1
                 : 0);
+        if (valid_moves) {
+            const auto& ta = *ticks[static_cast<std::size_t>(first + a)];
+            const auto& tb = *ticks[static_cast<std::size_t>(first + b)];
+            const double yaw = tick_value(ta, 8);
+            const double delta = tick_value(tb, 8) - yaw;
+            const double age = studio_detail::js_round(std::max(0.0, (static_cast<double>(tick_of[static_cast<std::size_t>(first + a)]) + w - tick_value(ta, 7)) * dt) * 1000.0) / 1000.0;
+            const double look = relative(yaw + std::atan2(std::sin(delta), std::cos(delta)) * w);
+            const double direction = relative(tick_value(ta, 9));
+            if (!std::isfinite(age) || !std::isfinite(look) || !std::isfinite(direction)) {
+                valid_moves = false;
+            } else {
+                moves.push_back(static_cast<int>(tick_value(ta, 6)));
+                moves.push_back(age);
+                moves.push_back(look);
+                moves.push_back(direction);
+            }
+        }
     }
     json track{{"hz", track_hz},
         {"secs", round2(static_cast<double>(n - 1) / track_hz)}, {"p", points}};
+    if (valid_moves) {
+        track["m"] = moves;
+        const double code = tick_value(*ticks[static_cast<std::size_t>(first)], 10);
+        static const char* agents[] = {"", "jett", "neon", "raze", "reyna", "iso", "chamber"};
+        if (code >= 1 && code <= 6 && std::floor(code) == code) track["agent"] = agents[static_cast<int>(code)];
+    }
     json run_smokes = json::array();
     for (const auto& smoke : smokes) {
         const long index = smoke[0].get<long>();
@@ -274,7 +342,99 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
     if (!run_smokes.empty()) {
         track["smokes"] = run_smokes;
     }
+    json events = json::array();
+    const auto r3 = [](double value) { return studio_detail::js_round(value * 1000.0) / 1000.0; };
+    for (std::size_t i = 0; i < used_count; ++i) {
+        const auto& tick = *ticks[static_cast<std::size_t>(first) + i];
+        for (std::size_t j = 11; j + 7 <= tick.size(); j += 7) {
+            bool valid = true;
+            for (std::size_t k = j; k < j + 7; ++k)
+                if (!tick[k].is_number() || !std::isfinite(tick[k].get<double>())) valid = false;
+            if (!valid) continue;
+            const double kind = tick[j].get<double>();
+            const double t = r3(static_cast<double>(i) * dt);
+            if (kind < 1 || kind > 12 || t > track["secs"].get<double>()) continue;
+            double v[6];
+            for (std::size_t k = 0; k < 6; ++k) v[k] = tick[j + 1 + k].get<double>();
+            const bool point = kind == 1 || kind == 2 || kind == 3 || kind == 5 || kind == 6;
+            const bool vec = kind == 1 || kind == 2 || kind == 5;
+            if (point || kind == 9) {
+                const double x = v[0] - (point ? tick_value(origin, 0) : 0);
+                const double z = v[2] - (point ? tick_value(origin, 2) : 0);
+                v[0] = r3(x * side.x + z * side.z);
+                v[1] = r3(v[1] - (point ? tick_value(origin, 1) : 0));
+                v[2] = r3(x * toward.x + z * toward.z);
+            }
+            if (vec) {
+                const double x = v[3], z = v[5];
+                v[3] = r3(x * side.x + z * side.z);
+                v[4] = r3(v[4]);
+                v[5] = r3(x * toward.x + z * toward.z);
+            }
+            events.push_back(json::array({t, kind, v[0], v[1], v[2], v[3], v[4], v[5]}));
+        }
+    }
+    if (!events.empty()) track["rz"] = events;
     return track;
+}
+
+std::vector<double> studio_detail::copycat_moves(const StudioDrill& bot, const ScenePoint& start)
+{
+    std::vector<double> out;
+    if (!bot.contains("track")) return out;
+    const auto track = cut_track(bot["track"]);
+    if (!track.is_object() || !track.contains("p") || !track["p"].is_array()
+        || track["p"].size() % 6 != 0 || !track.contains("m") || !track["m"].is_array()
+        || track["m"].size() != track["p"].size() / 6 * 4
+        || !std::all_of(track["m"].begin(), track["m"].end(), [](const json& v) {
+            return v.is_number() && std::isfinite(v.get<double>());
+        })) return out;
+    const auto [toward, side] = track_axes(bot, start);
+    const double flip = flag(bot, "mirror", false) ? -1.0 : 1.0;
+    const auto world = [&](double a) {
+        const double s = std::sin(a) * flip, w = std::cos(a);
+        return round2(std::atan2(-(side.x * s + toward.x * w), -(side.z * s + toward.z * w)));
+    };
+    const auto& moves = track["m"];
+    for (std::size_t i = 0; i < moves.size(); i += 4) {
+        out.insert(out.end(), {moves[i].get<double>(), moves[i + 1].get<double>(),
+            world(moves[i + 2].get<double>()), world(moves[i + 3].get<double>())});
+    }
+    return out;
+}
+
+std::vector<double> studio_detail::copycat_events(const StudioDrill& bot, const ScenePoint& start)
+{
+    std::vector<double> out;
+    if (!bot.contains("track")) return out;
+    const auto track = cut_track(bot["track"]);
+    if (!track.is_object() || !track.contains("rz") || !track["rz"].is_array()) return out;
+    const auto [toward, side] = track_axes(bot, start);
+    const double flip = flag(bot, "mirror", false) ? -1.0 : 1.0;
+    for (const auto& event : track["rz"]) {
+        if (!event.is_array() || event.size() != 8
+            || !std::all_of(event.begin(), event.end(), [](const json& v) {
+                return v.is_number() && std::isfinite(v.get<double>());
+            })) continue;
+        double v[8];
+        for (std::size_t i = 0; i < 8; ++i) v[i] = event[i].get<double>();
+        const double kind = v[1];
+        const auto transform = [&](int i, bool point) {
+            const double s = v[i] * flip, u = v[i + 1], w = v[i + 2];
+            v[i] = r2((point ? number(bot, "x", 0.0) : 0.0) + side.x * s + toward.x * w);
+            v[i + 1] = r2((point ? number(bot, "y", 0.0) : 0.0) + u);
+            v[i + 2] = r2((point ? number(bot, "z", 0.0) : 0.0) + side.z * s + toward.z * w);
+        };
+        if (kind == 9) transform(2, false);
+        else if (kind != 4 && kind != 7 && kind < 8) {
+            transform(2, true);
+            if (kind == 1 || kind == 2 || kind == 5) transform(5, false);
+        }
+        if (!std::all_of(std::begin(v), std::end(v), [](double n) { return std::isfinite(n); }))
+            continue;
+        out.insert(out.end(), std::begin(v), std::end(v));
+    }
+    return out;
 }
 
 std::vector<double> copycat_smokes(const StudioDrill& bot, const ScenePoint& start)

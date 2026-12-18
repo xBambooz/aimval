@@ -1261,6 +1261,7 @@ nlohmann::json run(Options options, const Settings& settings,
         sync_drill_weapons();
         if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
     };
+    std::optional<CreatorRecordingLaunch> active_creator_recording;
     bool record_saved = false;
     bool workshop_score_eligible = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
@@ -1639,6 +1640,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
                     !(drill && (drill->playback_active() || drill->playback_finished())) &&
+                    !active_creator_recording &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
                     stop_render_thread();
                     menus->connecting_map = request.map;
@@ -2312,14 +2314,37 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if (action == MenuAction::finish) {
                 if (drill) {
-                    show_results({drill->id(), drill->result()});
+                    if (active_creator_recording) {
+                        menus->finish_creator_recording(*active_creator_recording, drill->take_creator_recording());
+                        active_creator_recording.reset();
+                        menus->recording_selection(nullptr);
+                        if (audio) audio->stop_ambience();
+                        drill.reset();
+                    } else show_results({drill->id(), drill->result()});
                 }
             } else if (action == MenuAction::leave) {
                 if (audio) audio->stop_ambience();
-                menus->set_screen(Screen::drills);
+                if (active_creator_recording) {
+                    menus->finish_creator_recording(*active_creator_recording, std::nullopt);
+                    active_creator_recording.reset();
+                    menus->recording_selection(nullptr);
+                    drill.reset();
+                } else menus->set_screen(Screen::drills);
             } else if (action == MenuAction::start || action == MenuAction::resume) {
                 workshop_score_eligible = false;
                 bool watching = false;
+                if (action == MenuAction::start) {
+                    if (active_creator_recording) {
+                        menus->finish_creator_recording(*active_creator_recording, std::nullopt);
+                        active_creator_recording.reset();
+                        menus->recording_selection(nullptr);
+                        drill.reset();
+                        continue;
+                    }
+                    active_creator_recording = menus->take_creator_launch();
+                    menus->recording_selection(active_creator_recording ? &active_creator_recording->drill : nullptr);
+                }
+
                 try {
                     const auto load_started = av::monotonic_ns();
                     if (action == MenuAction::start) {
@@ -2423,6 +2448,9 @@ nlohmann::json run(Options options, const Settings& settings,
                                 throw std::runtime_error("Invalid Workshop replay metadata");
                             session_launch.workshop->account_id.clear();
                         }
+                        if (active_creator_recording)
+                            session_launch.creator_scene = std::make_shared<av::sim::DrillFile>(std::move(active_creator_recording->file));
+
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
                         load_off_window_thread([&] {
@@ -2436,7 +2464,8 @@ nlohmann::json run(Options options, const Settings& settings,
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
-                            if (!replay) start_with_carry(true);
+                            if (active_creator_recording) sync_drill_weapons();
+                            else if (!replay) start_with_carry(true);
                             active_skin = drill_skin.id;
                             if (!drill_draw) {
                                 drill_draw.emplace(renderer.device(), root);
@@ -2487,6 +2516,16 @@ nlohmann::json run(Options options, const Settings& settings,
                         if (audio) audio->stop_ambience();
                     }
                     if (action == MenuAction::start) (void)menus->take_workshop_origin();
+                    if (active_creator_recording) {
+                        if (audio) audio->stop_ambience();
+                        menus->finish_creator_recording(*active_creator_recording, std::nullopt);
+                        active_creator_recording.reset();
+                        menus->recording_selection(nullptr);
+                        drill.reset();
+                        menus->error(error.what());
+                        continue;
+                    }
+
                     if (options.menu_flow || options.play_test) {
                         throw;
                     }
@@ -4114,11 +4153,20 @@ nlohmann::json run(Options options, const Settings& settings,
             (!presentation->death_age || presentation->fade >= 1)) {
             stop_render_thread();
             (void)input.drain(false);
+            if (active_creator_recording && drill) {
+                menus->finish_creator_recording(*active_creator_recording, drill->take_creator_recording());
+                active_creator_recording.reset();
+                menus->recording_selection(nullptr);
+                if (audio) audio->stop_ambience();
+                drill.reset();
+            } else {
             if (std::exchange(workshop_score_eligible, false) && menus && drill &&
                 presentation->result->id == drill->id() && drill->workshop_origin()) {
                 menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats, drill->take_shared_recording());
             }
             show_results(*presentation->result);
+            }
+
             if (options.smoke) {
                 break;
             }

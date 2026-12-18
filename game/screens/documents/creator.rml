@@ -46,6 +46,7 @@
         <div class="creator-right es-panel">
             <div id="creator-props" class="creator-props"></div>
             <h2 class="creator-heading">Runs</h2>
+            <button action="creator-run-record" class="es-control">Record run</button>
             <div id="creator-runs" class="creator-runs"></div>
         </div>
     </div>
