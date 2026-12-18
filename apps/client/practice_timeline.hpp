@@ -22,6 +22,7 @@ public:
         double x, z, yaw;
         std::vector<Enemy> enemies;
     };
+    struct Bounds { double min_x, max_x, min_z, max_z; };
 
     void record(std::uint64_t tick, av::sim::Vec3 feet, double yaw,
                 std::span<const av::sim::DrillBot> bots, bool shot)
@@ -30,17 +31,27 @@ public:
         if ((!samples_.empty() && (tick < samples_.back().tick || tick - samples_.back().tick < 13)) ||
             samples_.size() >= 100000) return;
         Sample sample{tick, feet.x, feet.z, yaw, {}};
+        if (samples_.empty()) bounds_ = {feet.x, feet.x, feet.z, feet.z};
+        const auto include = [this](double x, double z) {
+            bounds_.min_x = std::min(bounds_.min_x, x); bounds_.max_x = std::max(bounds_.max_x, x);
+            bounds_.min_z = std::min(bounds_.min_z, z); bounds_.max_z = std::max(bounds_.max_z, z);
+        };
+        include(feet.x, feet.z);
         for (const auto& bot : bots) {
-            if (bot.alive && bot.visible && sample.enemies.size() < 128)
+            if (bot.alive && bot.visible && sample.enemies.size() < 128) {
                 sample.enemies.push_back({bot.id, bot.position.x, bot.position.z});
+                include(bot.position.x, bot.position.z);
+            }
         }
         samples_.push_back(std::move(sample));
     }
 
     [[nodiscard]] const std::vector<Sample>& samples() const { return samples_; }
+    [[nodiscard]] const Bounds& bounds() const { return bounds_; }
     [[nodiscard]] const std::vector<std::uint64_t>& shots() const { return shots_; }
 
 private:
+    Bounds bounds_{};
     std::vector<Sample> samples_;
     std::vector<std::uint64_t> shots_;
 };

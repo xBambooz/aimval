@@ -1574,6 +1574,23 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         menus_.replay_last_ns_ = now;
         const auto& playback = menus_.practice_playback_;
         document_->GetElementById("replay-panel")->SetClass("is-hidden", !menus_.replay_open_);
+        document_->GetElementById("replay-open")->SetClass("is-hidden", menus_.practice_timeline_.samples().empty());
+        if (menus_.replay_open_) {
+            std::string markers;
+            if (const auto* sample = playback.current_sample(menus_.practice_timeline_)) {
+                const auto& bounds = menus_.practice_timeline_.bounds();
+                const auto position = [](double value, double low, double high) {
+                    return high > low ? 5.0 + 90.0 * (value - low) / (high - low) : 50.0;
+                };
+                const auto marker = [&](double x, double z, const char* kind) {
+                    markers += std::format("<div class=\"replay-marker {}\" style=\"left: {:.2f}%; top: {:.2f}%;\"></div>",
+                        kind, position(x, bounds.min_x, bounds.max_x), position(z, bounds.min_z, bounds.max_z));
+                };
+                marker(sample->x, sample->z, "replay-player");
+                for (const auto& enemy : sample->enemies) marker(enemy.x, enemy.z, "replay-enemy");
+            }
+            set_text(document_, "replay-arena", markers);
+        }
         set_text(document_, "replay-play", playback.playing() ? "Pause" : "Play");
         set_text(document_, "replay-speed", std::format("{}x", menus_.replay_speed_));
         const auto seconds = static_cast<int>(playback.elapsed());
