@@ -66,6 +66,8 @@ public:
     [[nodiscard]] virtual std::vector<DuelFlag> take_flags() { return {}; }
     virtual void fail_flag(const DuelFlag&) {}
     virtual void set_solo(bool) {}
+    // A bot plays in this room, so rounds must search its peek waypoints.
+    virtual void enable_bot_peeks() {}
     virtual bool set_duel_timing(DuelTiming timing) { return !timing.freeze && !timing.limit; }
     [[nodiscard]] virtual std::size_t duel_storage_bytes() const { return 0; }
     [[nodiscard]] virtual std::string_view setup_id() const { return {}; }

@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <future>
 
 namespace av::net {
 namespace {
@@ -171,6 +172,7 @@ public:
             conclude(0, DuelEnd::skipped);
             return players_;
         }
+        if (state_.phase == freeze) take_peeks(now >= state_.deadline);
         if (state_.phase == freeze && now >= state_.deadline) {
             transition(fight);
             fightStart_ = now;
@@ -637,6 +639,8 @@ public:
     {
         return &collision();
     }
+    void enable_bot_peeks() override { botPeeks_ = true; }
+
     std::optional<DuelBotHint> bot_hint(std::size_t seat) const override
     {
         if (state_.round == 0 || seat >= roomCapacity) return {};
@@ -852,9 +856,29 @@ private:
             }
             side.alts.clear();
         }
+        peeks_ = {};
         if (!moved) return;
         for (auto& side : scene_.sides) side.peek = (side.low + side.high) * 0.5;
-        find_duel_peeks(std::span(&scene_, 1), *map_.movement, movement_);
+        // Only bots read the peek, so PvP rooms skip the search, which takes up to half a second.
+        // shortcut: a bot round still waits for it in take_peeks, cache peeks per spawn pair if
+        // one server hosts many bot rooms.
+        if (!botPeeks_) return;
+        peeks_ = std::async(std::launch::async,
+            [scene = scene_, map = map_.movement, rules = movement_]() mutable {
+                find_duel_peeks(std::span(&scene, 1), *map, rules);
+                return scene.sides;
+            });
+    }
+
+    void take_peeks(bool wait)
+    {
+        using namespace std::chrono_literals;
+        if (!peeks_.valid() || (!wait && peeks_.wait_for(0s) != std::future_status::ready)) return;
+        const auto sides = peeks_.get();
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            scene_.sides[i].peek = sides[i].peek;
+            scene_.sides[i].peekTurn = sides[i].peekTurn;
+        }
     }
 
     void begin_round()
@@ -1271,6 +1295,8 @@ private:
     std::uint16_t setup_ = 0;
     bool sessionWon_ = false;
     bool solo_ = false;
+    bool botPeeks_ = false;
+    std::future<std::array<DuelSide, roomCapacity>> peeks_; // The search owns copies of its inputs.
     DuelPhase pausedPhase_ = waiting;
     Tick pausedAt_ = 0, pausedRemaining_ = 0;
     std::array<PlayerMove, roomCapacity> moves_;
