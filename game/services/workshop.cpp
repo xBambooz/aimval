@@ -780,10 +780,35 @@ void validate_scores(const nlohmann::json& value)
         value["playerCount"].get<double>() < 0 || !value.contains("best") ||
         (!value["best"].is_null() && !row_valid(value["best"], true))) throw std::runtime_error("Invalid Workshop scores");
     for (const auto& row : value["top"]) if (!row_valid(row, true)) throw std::runtime_error("Invalid Workshop score");
+    if (value.contains("season")) {
+        const auto& s = value["season"];
+        auto integer = [](const nlohmann::json& n, double min, double max) {
+            return n.is_number_integer() && n.get<double>() >= min && n.get<double>() <= max;
+        };
+        auto row = [&](const nlohmann::json& r) {
+            if (!r.is_object() || r.size() != 5 || !r.contains("name") || !r["name"].is_string() ||
+                r["name"].get<std::string>().empty() || r["name"].get<std::string>().size() > 256 ||
+                !r.contains("rank") || !integer(r["rank"], 1, 1000000000) ||
+                !r.contains("createdUtc") || !r["createdUtc"].is_string() || !parse_utc(r["createdUtc"].get<std::string>())) return false;
+            for (const auto* key : {"score", "seconds"}) {
+                if (!r.contains(key) || !r[key].is_number()) return false;
+                const double n = r[key].get<double>();
+                if (!std::isfinite(n) || n < 0 || n > (std::string_view(key) == "score" ? 1e9 : 86400)) return false;
+            }
+            return true;
+        };
+        if (!s.is_object() || !s.contains("index") || !integer(s["index"], 0, 1000000000) ||
+            !s.contains("endsAt") || !s["endsAt"].is_string() || !parse_utc(s["endsAt"].get<std::string>()) ||
+            !s.contains("minPlayers") || s["minPlayers"] != 30 || !s.contains("playerCount") ||
+            !integer(s["playerCount"], 0, 1000000000) || !s.contains("top") || !s["top"].is_array() ||
+            s["top"].size() > 100 || !s.contains("best") || (!s["best"].is_null() && !row(s["best"])))
+            throw std::runtime_error("Invalid Workshop season");
+        for (const auto& r : s["top"]) if (!row(r)) throw std::runtime_error("Invalid Workshop season score");
+    }
 }
 
 nlohmann::json boards() { auto result = get(L"/aimval/workshop/v1/boards"); validate_boards(result); return result; }
-nlohmann::json scores(std::string_view code) { auto result = get(scores_path(code)); validate_scores(result); return result; }
+nlohmann::json scores(std::string_view code, std::string_view token) { auto result = get(scores_path(code), nullptr, token); validate_scores(result); return result; }
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents)
 {
     const auto normalized = normalized_code(code);

@@ -53,7 +53,7 @@ void validate_boards(const nlohmann::json& value);
 std::optional<int> board_player_count(const nlohmann::json& catalog, std::string_view code);
 void validate_scores(const nlohmann::json& value);
 nlohmann::json boards();
-nlohmann::json scores(std::string_view code);
+nlohmann::json scores(std::string_view code, std::string_view token = {});
 std::string catalog_map_id(const nlohmann::json& item);
 nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, CatalogSort sort = CatalogSort::newest, bool ranked = false, std::string_view token = {});
 std::wstring like_path(std::string_view code);
