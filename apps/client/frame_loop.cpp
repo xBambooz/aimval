@@ -1965,7 +1965,11 @@ nlohmann::json run(Options options, const Settings& settings,
                      menus->duel_chat.lines().size() >= test_chat_wait &&
                      ++lobby_capture_settle >= 20);
                 // Let the loopback lobby respond and the opening map picker settle.
+                const char* playlist_scroll = std::getenv("AIMVAL_TEST_PLAYLIST_SCROLL");
                 const unsigned capture_frames = options.menu_capture == Screen::drills &&
+                    Menus::lobby_capture_view() == "playlist-edit" && playlist_scroll &&
+                    std::string_view(playlist_scroll) == "1" ? unsigned(options.frames) :
+                    options.menu_capture == Screen::drills &&
                     !options.online.lobby.empty() ? std::min(60u, unsigned(options.frames)) : 2u;
                 if (options.menu_capture && options.output && menu_frames + 1 >= capture_frames &&
                     lobby_capture_ready && (options.menu_capture != Screen::servers ||
