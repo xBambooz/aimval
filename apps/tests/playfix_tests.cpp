@@ -275,6 +275,49 @@ TEST_CASE("Drill recording requires an explicit start and stops on resume")
     CHECK_FALSE(switched.recording());
 }
 
+TEST_CASE("Drill playback uses recorded inputs and stops at EOF")
+{
+    const Drill drill{"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"};
+    DrillSession original(source, drill, 1);
+    original.set_view_angles(35, 12);
+    original.begin_recording();
+    PlayerSettings source_player;
+    source_player.binds = av::read_json(source / "data/input/default-binds.json");
+    original.apply_input({}, source_player, Settings{});
+    for (int i = 0; i < 10; ++i) original.advance(av::sim::tick_seconds, nullptr);
+    REQUIRE(original.recording());
+    auto recording = *original.recording();
+    DrillSession playback(source, drill, 1);
+    av::client::DrillRecording wrong(recording.seed() + 1);
+    CHECK_FALSE(playback.begin_playback(wrong));
+    av::client::DrillRecording empty(recording.seed());
+    CHECK_FALSE(playback.begin_playback(empty));
+    REQUIRE(playback.begin_playback(recording));
+    CHECK(playback.playback_active());
+    CHECK_FALSE(playback.buy_weapon("sheriff"));
+    CHECK_FALSE(playback.buy_armor("light"));
+    CHECK_FALSE(playback.apply_carry({{"hold", "secondary"}}));
+    playback.begin_recording();
+    CHECK_FALSE(playback.recording());
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    Settings settings{};
+    av::InputSample input;
+    input.edges.push_back({player.binds.at("equipSecondary").at(0).get<unsigned>(), true, 0});
+    playback.apply_input(input, player, settings);
+    for (int i = 0; i < 20; ++i) playback.advance(av::sim::tick_seconds, nullptr);
+    CHECK(playback.round().tick() == original.round().tick());
+    CHECK(playback.round().player().position.x == doctest::Approx(original.round().player().position.x));
+    CHECK(playback.result().shots == original.result().shots);
+    CHECK(playback.active_slot() == original.active_slot());
+    CHECK(playback.playback_finished());
+    CHECK_FALSE(playback.playback_active());
+    CHECK_FALSE(playback.result().complete);
+    CHECK(playback.camera(103).yaw == doctest::Approx(original.camera(103).yaw));
+    CHECK(playback.camera(103).pitch == doctest::Approx(original.camera(103).pitch));
+    CHECK_FALSE(playback.begin_playback(recording));
+}
+
 TEST_CASE("Match overlay pauses a drill round and resume continues the same round")
 {
     DrillSession session(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
