@@ -141,6 +141,12 @@ int run(std::string_view command, const Options& options)
                           {"indexedDatabases", preview.indexed_databases},
                           {"playlistsToAdd", preview.playlists.size()},
                           {"playlistsSkipped", preview.playlists_skipped},
+                          {"runsToAdd", preview.runs.size()},
+                          {"runsSkipped", preview.runs_skipped},
+                          {"draftsToAdd", preview.drafts.size()},
+                          {"draftsSkipped", preview.drafts_skipped},
+                          {"historyToAdd", preview.history.size()},
+                          {"historySkipped", preview.history_skipped},
                           {"settings", preview.settings},
                           {"ui", preview.ui},
                           {"conflicts", preview.conflicts},
@@ -154,6 +160,9 @@ int run(std::string_view command, const Options& options)
                           {"settingsWritten", result.settings_written},
                           {"uiWritten", result.ui_written},
                           {"playlistsWritten", result.playlists_written},
+                          {"runsWritten", result.runs_written},
+                          {"draftsWritten", result.drafts_written},
+                          {"historyWritten", result.history_written},
                           {"marker", aimval::utf8_path(result.marker)}}.dump(2) << '\n';
         return 0;
     }

@@ -432,6 +432,8 @@ void PlayerScreens::lobby_load_state()
         } catch (const std::exception&) {
             lobby_hours_ = av::sim::load_or_seed_hours_played(hours_file, nullptr);
         }
+        lobby_drill_runs_ = playlist_drill_runs_;
+        av::sim::merge_openvaim_history(lobby_drill_runs_, dir / "openvaim-history.json");
     }
 
     lobby_entries_.clear();
@@ -465,7 +467,7 @@ void PlayerScreens::lobby_load_state()
         }
         lobby_entries_.push_back(std::move(e));
     }
-    av::sim::apply_lobby_history(lobby_entries_, playlist_drill_runs_);
+    av::sim::apply_lobby_history(lobby_entries_, lobby_drill_runs_);
     for (auto& e : lobby_entries_) {
         const auto best = e.timeBased ? e.bestTime : e.bestScore;
         if (best) e.bestDisplay = format_score(*best, e.timeBased);
@@ -1752,7 +1754,7 @@ void PlayerScreens::update_lobby()
         lobby_stats_panel_.moving(lobby_motion_now_) || lobby_stats_panel_.value(lobby_motion_now_) > 0.001;
     toggle_hidden(stats_el, !lobby_stats_open_ && !stats_moving);
     if (lobby_stats_open_) {
-        const auto runs = av::sim::recent_lobby_runs(entry, playlist_drill_runs_);
+        const auto runs = av::sim::recent_lobby_runs(entry, lobby_drill_runs_);
         std::string stats_rml;
         const std::string sub = build_runs_summary_sub(runs.size(), played_s, entry);
         stats_rml += std::format(
@@ -1788,12 +1790,12 @@ void PlayerScreens::update_lobby()
                 const std::string date = it->playedAt.size() >= 10 ? it->playedAt.substr(0, 10) : it->playedAt;
                 stats_rml += std::format(
                     "<div class='ml-stats-run-row es-panel es-line'>"
-                    "<span class='es-rank-{}'>{}</span>"
+                    "<span class='{}'>{}</span>"
                     "<span class='es-text'>{}</span>"
                     "<span class='es-muted'>{:.1f} s</span>"
                     "<span class='es-dim'>{}</span></div>",
-                    html_escape(it->rank),
-                    markup(av::sim::lobby_rank_name(it->rank)),
+                    it->rank.empty() ? "es-muted" : "es-rank-" + html_escape(it->rank),
+                    it->rank.empty() ? std::string{} : markup(av::sim::lobby_rank_name(it->rank)),
                     format_score(timed ? it->time : it->score, timed),
                     it->time,
                     markup(date));
