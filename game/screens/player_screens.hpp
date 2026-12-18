@@ -34,6 +34,12 @@ inline bool workshop_play_current(bool stale, bool creator, bool open, bool idle
     return !stale && creator && open && idle && request_token == current_token;
 }
 
+inline bool workshop_score_identity_current(const std::optional<av::workshop::WorkshopSession>& session,
+                                            std::string_view account_id) {
+    return session && !session->token.empty() && session->account_id &&
+           !session->account_id->empty() && !account_id.empty() && *session->account_id == account_id;
+}
+
 class CreatorDetailed;
 struct CalibrationRuntime;
 void register_creator_detail_element();
