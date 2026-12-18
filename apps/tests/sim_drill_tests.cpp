@@ -14,6 +14,66 @@
 
 using namespace av::sim;
 
+TEST_CASE("baiter waits for the configured target and dwell")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->targets = {"bait"};
+    actor.crosshairTrigger->dwell = {2 * tick_seconds, 2 * tick_seconds};
+    actor.crosshairTrigger->requireSight = false;
+    ActorBody body;
+    body.shape = BodyShape::sphere;
+    Bot target;
+    target.view.body = &body;
+    target.view.templateId = "bait";
+    target.view.position = {0, 1, -8};
+    std::array targets{target};
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    frame.bodies = &resources.bodies;
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    frame.playerYaw = 1;
+    update_bot(bot, frame);
+    CHECK_FALSE(bot.crosshairSensor.fired);
+    frame.playerYaw = 0;
+    update_bot(bot, frame);
+    CHECK_FALSE(bot.crosshairSensor.fired);
+    update_bot(bot, frame);
+    CHECK(bot.crosshairSensor.fired);
+}
+
+TEST_CASE("baiter holdShooter controls shooter updates")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    std::array<Bot, 0> targets;
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->targets = {"missing"};
+    actor.behaviors.push_back({BehaviorKind::shooter, ShooterBehavior{}});
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    actor.crosshairTrigger->holdShooter = true;
+    update_bot(bot, frame);
+    CHECK(bot.magazine == -1);
+    actor.crosshairTrigger->holdShooter = false;
+    update_bot(bot, frame);
+    CHECK(bot.magazine >= 0);
+}
+
 TEST_CASE("Bot hit slow recovers during replay and jump but pauses for path and cross air")
 {
     using namespace av::sim::drill_detail;

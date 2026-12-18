@@ -482,6 +482,15 @@ json actor_json(const SceneActor& actor)
             {"interval", range_json(actor.studioCrouch->interval)},
             {"still", actor.studioCrouch->still}};
     }
+    if (actor.crosshairTrigger) {
+        const auto& ct = *actor.crosshairTrigger;
+        const char* zone = ct.zone == CrosshairZone::head ? "head" : ct.zone == CrosshairZone::body ? "body" : "any";
+        object["crosshairTrigger"] = json{{"targets", ct.targets}, {"zone", zone},
+            {"coneDeg", ct.coneDeg}, {"requireSight", ct.requireSight},
+            {"dwell", range_json(ct.dwell)}, {"delay", range_json(ct.delay)},
+            {"resetOnLeave", ct.resetOnLeave}, {"repeatable", ct.repeatable},
+            {"holdShooter", ct.holdShooter}};
+    }
     return merge_extras(std::move(object), actor.extras);
 }
 

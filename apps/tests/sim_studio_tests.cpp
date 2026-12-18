@@ -35,6 +35,27 @@ av::sim::ScenePoint point(double x, double y, double z)
 
 } // namespace
 
+TEST_CASE("baiter Creator hold trigger round trips")
+{
+    auto drill = av::sim::new_drill();
+    auto target = av::sim::new_bot("still", point(0, 0, -4));
+    auto baiter = av::sim::new_bot("still", point(2, 0, -4));
+    baiter["crosshairTrigger"] = {{"target", target["id"]}, {"mode", "hold"},
+        {"zone", "head"}, {"coneDeg", 4.5}, {"requireSight", false},
+        {"dwell", 0.4}, {"delay", 0.3}, {"resetOnLeave", false},
+        {"repeatable", false}, {"holdShooter", true}};
+    drill["items"].push_back(target);
+    drill["items"].push_back(baiter);
+    const auto scene = av::sim::parse_drill(av::sim::export_scenario(drill), "baiter");
+    const auto restored = av::sim::import_drill(scene);
+    const auto& trigger = restored["items"][1]["crosshairTrigger"];
+    CHECK(trigger["target"] == restored["items"][0]["id"]);
+    for (const auto* key : {"mode", "zone", "coneDeg", "requireSight", "dwell", "delay",
+             "resetOnLeave", "repeatable", "holdShooter"}) {
+        CHECK(trigger[key] == baiter["crosshairTrigger"][key]);
+    }
+}
+
 TEST_CASE("Creator new drill matches upstream defaults")
 {
     // app/studio/drill.js newDrill @f74986c
