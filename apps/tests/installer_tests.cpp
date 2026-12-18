@@ -280,12 +280,15 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
             "Deferred repair touched the running game's packs");
 
     options.repair = false;
+    fs::copy_file(executable(), active / L"aimval_import.exe", fs::copy_options::overwrite_existing);
     std::ofstream(content / L"ready.json") << R"({"data/overrides/ui/hud/old.png":"old"})";
     apply();
     require(read(old / L"data.txt") == "running version data",
             "Cleanup removed files from a running version");
 
     stand_in.close();
+    fs::remove(active / L"aimval_import.exe");
+    std::ofstream(active / L"aimval_import.exe") << "damaged";
     options.repair = true;
     {
         UpdateControl importing;
@@ -315,6 +318,18 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
             "Successful repair must retire inactive slots, content and partial downloads");
     require(!fs::exists(old) && read(content / L"packs" / L"fixture.pack") == "repaired",
             "Repair and cleanup must proceed after AimVal exits");
+
+    options.repair = false;
+    auto secondary = versions / installed(options).slot / L"aimval_import.exe";
+    fs::remove(secondary);
+    apply();
+    secondary = versions / installed(options).slot / L"aimval_import.exe";
+    require(read(secondary) == read(executable()), "Missing game file must be restored");
+    fs::remove(secondary);
+    std::ofstream(secondary, std::ios::binary) << "short";
+    apply();
+    secondary = versions / installed(options).slot / L"aimval_import.exe";
+    require(read(secondary) == read(executable()), "Wrong-size game file must be restored");
 
     // Simulate a launcher self-update that left the active game version unchanged.
     options.repair = false;
@@ -759,12 +774,15 @@ int wmain(int argc, wchar_t** argv) {
 
         const auto partial = root / "payload.part";
         DownloadSession session;
-        rejects([&] { session.download(argv[2], L"fixture-access-key", partial); });
-        require(fs::file_size(partial) == 65536, "Interrupted download lost its prefix");
         std::uint64_t chunk_sum = 0;
+        std::uint64_t last_total = 0;
         session.download(argv[2], L"fixture-access-key", partial,
-                         [&](std::uint64_t, std::uint64_t delta) { chunk_sum += delta; });
-        require(chunk_sum == 65536, "DownloadSession resumed chunk delta sum mismatch");
+                         [&](std::uint64_t total, std::uint64_t delta) {
+                             chunk_sum += delta;
+                             require(total == chunk_sum && total > last_total, "Invalid download progress");
+                             last_total = total;
+                         });
+        require(chunk_sum == 131072, "DownloadSession resumed chunk delta sum mismatch");
         verify_file(partial, manifest.files.front());
         const auto& content = manifest.content.front();
         verify_file(partial, content, true);

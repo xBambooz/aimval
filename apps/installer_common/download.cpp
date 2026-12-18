@@ -137,6 +137,7 @@ void DownloadSession::download(std::wstring_view url, std::wstring_view access_k
     if (parts.dwExtraInfoLength) resource.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
     bool retried = false;
     int throttled = 0;
+    int read_retries = 0;
     for (;;) {
         while (pause && pause()) {
             check_cancel();
@@ -217,6 +218,7 @@ void DownloadSession::download(std::wstring_view url, std::wstring_view access_k
         std::array<char, 65536> buffer;
         std::uint64_t received = 0;
         bool paused = false;
+        DWORD read_error = ERROR_SUCCESS;
         for (;;) {
             check_cancel();
             if (pause && pause()) {
@@ -224,7 +226,10 @@ void DownloadSession::download(std::wstring_view url, std::wstring_view access_k
                 break;
             }
             DWORD count = 0;
-            check(WinHttpReadData(request.value, buffer.data(), buffer.size(), &count), "Read download");
+            if (!WinHttpReadData(request.value, buffer.data(), buffer.size(), &count)) {
+                read_error = GetLastError();
+                break;
+            }
             if (!count) break;
             received += count;
             if (expected && received > *expected) throw std::runtime_error("Oversized download");
@@ -238,7 +243,16 @@ void DownloadSession::download(std::wstring_view url, std::wstring_view access_k
             retried = false;
             continue; // Close the HTTP response and resume from the saved byte offset.
         }
-        if (expected && received != *expected) throw std::runtime_error("Incomplete download");
+        if (read_error || (expected && received != *expected)) {
+            const bool transient = !read_error || read_error == ERROR_WINHTTP_TIMEOUT ||
+                read_error == ERROR_WINHTTP_CONNECTION_ERROR || read_error == ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+            if (transient && read_retries++ < 4) {
+                impl_->drop(host, parts.nPort, secure);
+                continue;
+            }
+            if (read_error) throw std::system_error(read_error, std::system_category(), "Read download");
+            throw std::runtime_error("Incomplete download");
+        }
         return;
     }
 }
