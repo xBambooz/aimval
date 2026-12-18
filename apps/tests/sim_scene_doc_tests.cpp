@@ -339,10 +339,20 @@ TEST_CASE("All shipped stock updates load against upstream")
     const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
     const auto patches = av::read_json(data / "drills/stock-updates.json");
     REQUIRE(patches.size() == 42);
+    size_t completed = 0;
     for (auto it = patches.begin(); it != patches.end(); ++it) {
         CAPTURE(it.key());
-        CHECK_NOTHROW(av::sim::load_shipped_drill(data, it.key() + ".json"));
+        const auto filename = it.key() + ".json";
+        const auto loaded = av::sim::load_shipped_drill(data, filename);
+        const auto expected = av::sim::parse_drill(av::read_json(upstream_scenarios() / filename).patch(it.value()), filename);
+        CHECK(av::sim::to_json(loaded.doc) == av::sim::to_json(expected.doc));
+        if (it.key() == "abyss-mid-to-b-pre-aim-easy") {
+            REQUIRE(loaded.doc.spawners.size() > 9);
+            CHECK(loaded.doc.spawners[9].position.x == doctest::Approx(-2.44));
+        }
+        ++completed;
     }
+    std::cout << "completed stock updates: " << completed << std::endl;
 }
 
 TEST_CASE("Workshop downloads use the same file contract as Creator imports")

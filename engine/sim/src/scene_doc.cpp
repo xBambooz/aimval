@@ -1483,14 +1483,18 @@ DrillFile load_shipped_drill(const std::filesystem::path& data_root,
         static std::mutex mutex;
         static std::map<fs::path, json> cache;
         json patch;
+        bool has_patch = false;
         {
             const std::lock_guard lock(mutex);
             auto it = cache.find(patch_path);
             if (it == cache.end()) it = cache.emplace(patch_path, read_json(patch_path)).first;
             const auto found = it->second.find(filename.stem().string());
-            if (found == it->second.end()) return load_drill(candidate);
-            patch = *found;
+            if (found != it->second.end()) {
+                patch = *found;
+                has_patch = true;
+            }
         }
+        if (!has_patch) return load_drill(candidate);
         const auto file = read_json(candidate);
         for (const auto& op : patch) {
             if (op.at("op") == "add" && file.contains(json::json_pointer(op.at("path").get<std::string>()))) {
