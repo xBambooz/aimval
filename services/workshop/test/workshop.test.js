@@ -294,6 +294,32 @@ test('likes toggle once per account and stay public', async t => {
     assert.equal(like.json.likes, 0);
 });
 
+test('catalog reports likes for the requesting account without exposing identities', async t => {
+    const { base } = await start(t, {
+        exchange: async ({ code }) => ({ id: `private-${code}`, name: 'Player' })
+    });
+    const token = await login(base);
+    const second = await request(base, '/v1/auth/discord/exchange', {
+        method: 'POST', body: { code: 'other', verifier: 'v'.repeat(43) }
+    });
+    const other = second.json.token;
+    const code = await published(base, token);
+    await approve(base, code);
+    await request(base, `/v1/workshop/${code}/like`, { method: 'PUT', token });
+    for (const [viewer, expected] of [[token, true], [other, false], [undefined, false]]) {
+        const result = await request(base, '/v1/workshop?sort=weekly', { token: viewer });
+        assert.equal(result.json.items[0].liked, expected);
+        assert.equal(result.json.items[0].likes, 1);
+        assert.equal(result.text.includes('private-'), false);
+    }
+    await request(base, `/v1/workshop/${code}/like`, { method: 'PUT', token: other });
+    await request(base, `/v1/workshop/${code}/like`, { method: 'DELETE', token });
+    assert.equal((await request(base, '/v1/workshop', { token })).json.items[0].liked, false);
+    const remaining = await request(base, '/v1/workshop', { token: other });
+    assert.equal(remaining.json.items[0].liked, true);
+    assert.equal(remaining.json.items[0].likes, 1);
+});
+
 test('catalog filters and popularity apply before paging, including the oldest drill', async t => {
     const { base, workshop } = await start(t, { now: () => new Date('2026-01-10T00:00:00.000Z') });
     const token = await login(base);
