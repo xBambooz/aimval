@@ -1188,15 +1188,15 @@ void PlayerScreens::update_creator()
                     auto append_detail = [&](const std::string& value) { if (!value.empty()) { if (!details.empty()) details += " | "; details += value; } };
                     const bool coach = item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>();
                     if (featured && coach && item.contains("authorName") && item.at("authorName").is_string()) append_detail(markup(item.at("authorName").get<std::string>()));
-                    if (coach) append_detail("Verified coach");
-                    results += std::string("<div class='workshop-result'><div class='workshop-result-title'>") + (featured ? "Drill of the week: " : "") + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
+                    if (coach) append_detail(markup(tr("Verified coach")));
+                    results += std::string("<div class='workshop-result'><div class='workshop-result-title'>") + (featured ? markup(tr("Drill of the week")) + ": " : "") + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
                         details + "</div><div class='workshop-result-likes'>" +
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
                         (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" + (item.value("ranked", false) ? "1" : "0") + "\" class=\"es-control\">Play</button> " +
                         (item.value("ranked", false) && workshop_session_ && !workshop_session_->token.empty() && workshop_session_->account_id && !workshop_session_->account_id->empty()
-                            ? "<button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"1\" share=\"1\" class=\"es-control\">Play &amp; post replay publicly</button> " : "") +
+                            ? "<button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"1\" share=\"1\" class=\"es-control\">" + markup(tr("Play & post replay publicly")) + "</button> " : "") +
                         "<button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
