@@ -340,6 +340,7 @@ public:
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
     void begin_recording();
+    void begin_ranked_recording(bool eligible);
     [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.

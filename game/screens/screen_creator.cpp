@@ -1121,7 +1121,7 @@ void PlayerScreens::update_creator()
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
-                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" class=\"es-control\">Play</button> <button action=\"creator-download\" code=\"" +
+                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" + (item.value("ranked", false) ? "1" : "0") + "\" class=\"es-control\">Play</button> <button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
                 }
@@ -1662,6 +1662,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     } else if (action == "workshop-play") {
         if (workshop_open_) {
             const auto code = element->GetAttribute<Rml::String>("code", "");
+            const bool ranked = element->GetAttribute<Rml::String>("ranked", "0") == "1";
             if (workshop_play_.valid()) {
                 if (code != workshop_play_code_ || workshop_play_stale_) {
                     workshop_play_stale_ = true;
@@ -1674,8 +1675,8 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                     workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
                     workshop_play_stale_ = false;
                     workshop_play_code_ = code;
-                    workshop_play_ = std::async(std::launch::async, [code, folder, account_id] {
-                        return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, av::workshop::download(code)), code, account_id};
+                    workshop_play_ = std::async(std::launch::async, [code, folder, account_id, ranked] {
+                        return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, av::workshop::download(code)), code, account_id, ranked};
                     });
                     creator_status_ = "Preparing drill...";
                 } catch (const std::exception& error) {

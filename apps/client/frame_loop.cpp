@@ -2455,6 +2455,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             !options.play_test && !options.smoke && !options.menu_flow &&
                             !options.auto_walk && !options.switch_test && !options.perf_idle &&
                             buy_script.empty() && !carried_loadout;
+                        drill->begin_ranked_recording(workshop_score_eligible);
                     }
                 } catch (const std::exception& error) {
                     if (action == MenuAction::start) (void)menus->take_workshop_origin();
