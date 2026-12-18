@@ -300,7 +300,7 @@ Options parse(int argc, wchar_t** argv)
             } else if (value == L"loading") {
                 result.menu_capture = Screen::loading;
                 result.rml_ui = true;
-            } else if (value == L"movement-result") {
+            } else if (value == L"movement-result" || value == L"preaim-result") {
                 result.menu_capture = Screen::results;
                 result.rml_ui = true;
             } else if (value == L"connecting") {
@@ -642,7 +642,7 @@ Options parse(int argc, wchar_t** argv)
     if (menu_screen_name == L"workshop-week" && !result.output) throw std::runtime_error("Workshop captures require --out");
     if (buddies_capture && !result.output) throw std::runtime_error("Buddies captures require --out");
     Menus::configure_lobby_capture(
-        (menu_screen_name == L"movement-result" || menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
+        (menu_screen_name == L"movement-result" || menu_screen_name == L"preaim-result" || menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
          menu_screen_name == L"replay" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||

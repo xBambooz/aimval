@@ -1443,7 +1443,7 @@ void PlayerScreens::update_content()
                                                t("No rank records yet"))
                                  : records);
         auto movement = result.movement_summary;
-        if (Menus::lobby_capture_view() == "movement-result") {
+        if (Menus::lobby_capture_view() == "movement-result" || Menus::lobby_capture_view() == "preaim-result") {
             movement.emplace();
             movement->shots = 20;
             movement->clean_shots = 15;
@@ -1475,6 +1475,23 @@ void PlayerScreens::update_content()
             summary += row("Average strafe", average(m.strafes));
             summary += row("Average burst", average(m.bursts));
             summary += row("Key overlaps", std::format("{}", m.overlaps));
+            summary += "</div></div>";
+        }
+        auto preaim = result.preaim_summary;
+        if (Menus::lobby_capture_view() == "preaim-result")
+            preaim = av::client::PreaimSummary{78, 75.0, 85, 12};
+        if (preaim) {
+            const auto row = [&](const char* label, const std::string& value) {
+                return std::format("<span class='record-pill es-raised es-line'>{}: {}</span>", t(label), value);
+            };
+            summary += std::format("<div class='records-section'><h2>{}</h2><div class='records-list'>", t("Pre-aim"));
+            summary += row("Score", std::format("{}/100", preaim->score));
+            if (preaim->placement) {
+                summary += row("First-sight placement", std::format("{:.0f}/100", *preaim->placement));
+                summary += row("Counted encounters", std::format("{}", preaim->counted));
+            }
+            if (preaim->height)
+                summary += row("Head height", std::format("{}%", *preaim->height));
             summary += "</div></div>";
         }
         set_text(document_, "movement-summary", summary);
