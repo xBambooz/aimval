@@ -1306,6 +1306,11 @@ std::string Menus::creator_map() const
     return player_screens_ ? player_screens_->creator_place() : std::string{};
 }
 
+std::string Menus::equipped_buddy(std::string_view weapon) const
+{
+    return player_screens_ ? player_screens_->equipped_buddy(weapon) : "none";
+}
+
 void Menus::duel_lobby_action(std::string_view action, const std::string& value)
 {
     if (connecting || party_busy || !party_command.is_null()) return;
