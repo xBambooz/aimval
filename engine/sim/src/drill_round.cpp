@@ -1354,6 +1354,7 @@ struct DrillRound::State {
                     &mirrorHistory, player.view.yaw, player.view.pitch, &hunterState,
                     isoDuelConfig.present ? &isoDuelConfig : nullptr,
                     razeConfig.present ? &razeConfig : nullptr};
+        frame.bodies = &bodies;
         if (razeConfig.present) {
             for (const auto& bot : actors) {
                 if (bot.view.templateId == razeConfig.templateId) {
