@@ -166,6 +166,8 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     read(doc, "crouch_toggle", value.crouch_toggle);
     read_range(doc, "scroll_jump", value.scroll_jump, 0, 3);
     read(doc, "scroll_cycle", value.scroll_cycle);
+    read(doc, "auto_equip_strongest", value.auto_equip_strongest);
+    read(doc, "auto_equip_skip_melee", value.auto_equip_skip_melee);
     read(doc, "left_handed", value.left_handed);
     read(doc, "vsync", value.vsync);
     read(doc, "invert_mouse_y", value.invert_mouse_y);
@@ -404,6 +406,8 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"scope_zoom_key_only", value.scope_zoom_key_only},
         {"crouch_toggle", value.crouch_toggle},
         {"scroll_jump", value.scroll_jump}, {"scroll_cycle", value.scroll_cycle},
+        {"auto_equip_strongest", value.auto_equip_strongest},
+        {"auto_equip_skip_melee", value.auto_equip_skip_melee},
         {"left_handed", value.left_handed},
         {"vsync", value.vsync}, {"invert_mouse_y", value.invert_mouse_y},
         {"default_to_walk", value.default_to_walk},
