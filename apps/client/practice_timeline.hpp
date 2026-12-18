@@ -51,6 +51,13 @@ public:
     void play() { playing_ = true; }
     void pause() { playing_ = false; }
     [[nodiscard]] bool playing() const { return playing_; }
+    [[nodiscard]] double elapsed() const { return tick_ / av::sim::tick_rate; }
+    [[nodiscard]] double progress(const PracticeTimeline& timeline) const
+    {
+        const auto& samples = timeline.samples();
+        if (samples.size() < 2 || samples.back().tick == samples.front().tick) return 0;
+        return tick_ / (samples.back().tick - samples.front().tick);
+    }
 
     void seek(const PracticeTimeline& timeline, double value)
     {
