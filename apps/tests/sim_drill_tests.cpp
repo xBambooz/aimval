@@ -2084,14 +2084,31 @@ TEST_CASE("Drill recording replays seeded inputs in tick order")
     CHECK_FALSE(recording.append(1, input));
     for (std::uint64_t tick = 0; tick < 300; ++tick) {
         input.fire = tick > 150;
+        input.shotView = tick == 5 ? std::optional<ViewAngles>({0.25, -0.5}) : std::nullopt;
+        input.zoom = tick == 5 ? std::optional<int>(2) : std::nullopt;
         input.movement.forward = tick < 80 ? 1.0 : 0.0;
         REQUIRE(recording.append(tick, input));
         CHECK_FALSE(recording.append(tick, input));
         original.step(input);
     }
+    const auto json = recording.to_json();
+    REQUIRE(json);
+    auto decoded = av::client::DrillRecording::from_json(nlohmann::json::parse(json->dump()));
+    REQUIRE(decoded);
+    REQUIRE(decoded->to_json());
+    CHECK(*decoded->to_json() == *json);
+    auto malformed = *json;
+    malformed["inputs"][0]["fire"] = 1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["inputs"][0]["movement.forward"] = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["version"] = 2;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
     DrillRound replay(file, test::rules, resources.bodies, resources.movement,
-                      resources.weapons, world.collision, world.projectiles, {.seed = recording.seed()});
-    for (const auto& recorded : recording.inputs()) replay.step(recorded);
+                      resources.weapons, world.collision, world.projectiles, {.seed = decoded->seed()});
+    for (const auto& recorded : decoded->inputs()) replay.step(recorded);
     CHECK(replay.player().position.x == original.player().position.x);
     CHECK(replay.player().position.y == original.player().position.y);
     CHECK(replay.player().position.z == original.player().position.z);
