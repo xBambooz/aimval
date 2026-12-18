@@ -343,7 +343,20 @@ private:
     std::string creator_status_;
     std::future<void> creator_download_;
     std::future<WorkshopOrigin> workshop_play_;
-    std::vector<std::future<nlohmann::json>> workshop_submissions_;
+    struct WorkshopScoreSubmission {
+        std::future<nlohmann::json> response;
+        std::chrono::steady_clock::time_point started;
+        std::string token, account, code;
+        std::uint64_t generation;
+    };
+    struct WorkshopScoreCache {
+        nlohmann::json response;
+        std::chrono::steady_clock::time_point started;
+        std::string token, account, code;
+    };
+    std::vector<WorkshopScoreSubmission> workshop_submissions_;
+    std::optional<WorkshopScoreCache> workshop_score_cache_;
+    std::uint64_t workshop_score_generation_{};
     bool workshop_play_stale_{};
     std::string workshop_play_token_;
     std::string workshop_play_code_;
