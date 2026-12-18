@@ -1,4 +1,5 @@
 #include "../client/drill_session.hpp"
+#include "../client/movement_feedback.hpp"
 #include "../client/drill_draw.hpp"
 #include "../client/ingame_hud.hpp"
 #include "../client/map_session.hpp"
@@ -28,6 +29,39 @@ using namespace av::sim;
 
 const fs::path source = AV_TEST_SOURCE_ROOT;
 
+}
+
+TEST_CASE("Movement feedback records edges and shot thresholds")
+{
+    MovementFeedback feedback;
+    using Side = MovementFeedback::Side;
+    feedback.shot(0, .02, false);
+    CHECK(feedback.clean_shots == 1);
+    CHECK(feedback.deadzone_shots == 0);
+    feedback.movement(Side::left, true, 1);
+    feedback.movement(Side::left, true, 1.01);
+    feedback.movement(Side::right, true, 1.1);
+    CHECK(feedback.overlaps == 1);
+    feedback.shot(1.2, .02, true);
+    feedback.shot(1.3, .021, false);
+    CHECK(feedback.deadzone_shots == 1);
+    CHECK(feedback.moving_shots == 1);
+    CHECK(feedback.crouch_shots == 1);
+    feedback.movement(Side::left, false, 1.2);
+    feedback.movement(Side::left, false, 1.21);
+    CHECK(feedback.strafes.count == 1);
+    feedback.movement(Side::right, false, 1.3);
+    feedback.movement(Side::left, true, 1.4);
+    feedback.shot(1.5, 0, false);
+    CHECK(feedback.deadzone_shots == 2);
+    feedback.fire_edge(true, 2);
+    feedback.fire_edge(true, 2.01);
+    feedback.fire_edge(false, 2.1);
+    CHECK(feedback.bursts.count == 1);
+    feedback.reset();
+    CHECK(feedback.shots == 0);
+    feedback.shot(.01, 0, false);
+    CHECK(feedback.deadzone_shots == 0);
 }
 
 TEST_CASE("Blood impact routing follows setting for heads and bleeds on human body hits")
