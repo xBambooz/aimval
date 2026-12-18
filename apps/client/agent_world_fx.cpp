@@ -1157,6 +1157,13 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
     if (last_seconds_ >= 0.0 && seconds < last_seconds_ - .05) {
         reyna_orbs_.clear();
         reyna_exits_.clear();
+        if (counter_raze) {
+            counter_attempt_ = -1;
+            counter_armed_.clear();
+            counter_booms_.clear();
+            counter_rocket_live_ = false;
+            if (raze_vfx_) raze_vfx_->clear();
+        }
     }
     const double dt = last_seconds_ < 0 ? 0 : std::clamp(seconds - last_seconds_, 0.0, .1);
     last_seconds_ = seconds;
