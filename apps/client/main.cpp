@@ -634,9 +634,10 @@ Options parse(int argc, wchar_t** argv)
     Menus::configure_lobby_capture(
         (menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
+         menu_screen_name == L"replay" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
-         menu_screen_name == L"playlist-result" || menu_screen_name == L"replay" || menu_screen_name == L"calibration-dashboard")
+         menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard")
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
     if (menu_screen_name == L"account-modal") Menus::configure_account_capture("modal");

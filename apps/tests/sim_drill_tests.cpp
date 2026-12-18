@@ -15,69 +15,6 @@
 
 using namespace av::sim;
 
-TEST_CASE("practice timeline samples visible enemies and records shots")
-{
-    aimval::PracticeTimeline timeline;
-    std::array<DrillBot, 3> bots{};
-    bots[0].id = 7;
-    bots[0].position = {2, 3, 4};
-    bots[1].visible = false;
-    bots[2].alive = false;
-    timeline.record(10, {1, 2, 3}, 0.5, bots, false);
-    timeline.record(11, {}, 0, bots, true);
-    timeline.record(22, {}, 0, bots, false);
-    timeline.record(23, {}, 0, bots, true);
-    REQUIRE(timeline.samples().size() == 2);
-    CHECK(timeline.samples()[0].tick == 10);
-    CHECK(timeline.samples()[1].tick == 23);
-    CHECK(timeline.samples()[0].x == 1);
-    CHECK(timeline.samples()[0].z == 3);
-    CHECK(timeline.samples()[0].yaw == 0.5);
-    REQUIRE(timeline.samples()[0].enemies.size() == 1);
-    CHECK(timeline.samples()[0].enemies[0].id == 7);
-    CHECK(timeline.samples()[0].enemies[0].x == 2);
-    CHECK(timeline.samples()[0].enemies[0].z == 4);
-    REQUIRE(timeline.shots().size() == 2);
-    CHECK(timeline.shots()[0] == 11);
-    CHECK(timeline.shots()[1] == 23);
-    timeline = {};
-    CHECK(timeline.samples().empty());
-    CHECK(timeline.shots().empty());
-}
-
-TEST_CASE("practice playback seeks and advances across sample ticks")
-{
-    aimval::PracticeTimeline timeline;
-    aimval::PracticePlayback playback;
-    CHECK(playback.current_sample(timeline) == nullptr);
-    playback.play();
-    playback.advance(timeline, 1, 1);
-    CHECK_FALSE(playback.playing());
-    timeline.record(100, {}, 0, {}, false);
-    timeline.record(164, {}, 0, {}, false);
-    timeline.record(228, {}, 0, {}, false);
-    REQUIRE(playback.current_sample(timeline));
-    CHECK(playback.current_sample(timeline)->tick == 100);
-    playback.seek(timeline, 500);
-    CHECK(playback.current_sample(timeline)->tick == 164);
-    playback.seek(timeline, -1);
-    playback.play();
-    playback.advance(timeline, 0.25, 2);
-    CHECK(playback.current_sample(timeline)->tick == 164);
-    playback.pause();
-    playback.advance(timeline, 1, 1);
-    CHECK(playback.current_sample(timeline)->tick == 164);
-    playback.play();
-    playback.advance(timeline, 10, 1);
-    CHECK_FALSE(playback.playing());
-    CHECK(playback.current_sample(timeline)->tick == 228);
-    playback.seek(timeline, 2000);
-    CHECK(playback.current_sample(timeline)->tick == 228);
-    playback.reset();
-    CHECK_FALSE(playback.playing());
-    CHECK(playback.current_sample(timeline)->tick == 100);
-}
-
 TEST_CASE("Bot hit slow recovers during replay and jump but pauses for path and cross air")
 {
     using namespace av::sim::drill_detail;
@@ -2069,4 +2006,67 @@ TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
     CHECK(green);
     CHECK(rocket);
     CHECK(moving);
+}
+
+TEST_CASE("practice timeline samples visible enemies and records shots")
+{
+    aimval::PracticeTimeline timeline;
+    std::array<DrillBot, 3> bots{};
+    bots[0].id = 7;
+    bots[0].position = {2, 3, 4};
+    bots[1].visible = false;
+    bots[2].alive = false;
+    timeline.record(10, {1, 2, 3}, 0.5, bots, false);
+    timeline.record(11, {}, 0, bots, true);
+    timeline.record(22, {}, 0, bots, false);
+    timeline.record(23, {}, 0, bots, true);
+    REQUIRE(timeline.samples().size() == 2);
+    CHECK(timeline.samples()[0].tick == 10);
+    CHECK(timeline.samples()[1].tick == 23);
+    CHECK(timeline.samples()[0].x == 1);
+    CHECK(timeline.samples()[0].z == 3);
+    CHECK(timeline.samples()[0].yaw == 0.5);
+    REQUIRE(timeline.samples()[0].enemies.size() == 1);
+    CHECK(timeline.samples()[0].enemies[0].id == 7);
+    CHECK(timeline.samples()[0].enemies[0].x == 2);
+    CHECK(timeline.samples()[0].enemies[0].z == 4);
+    REQUIRE(timeline.shots().size() == 2);
+    CHECK(timeline.shots()[0] == 11);
+    CHECK(timeline.shots()[1] == 23);
+    timeline = {};
+    CHECK(timeline.samples().empty());
+    CHECK(timeline.shots().empty());
+}
+
+TEST_CASE("practice playback seeks and advances across sample ticks")
+{
+    aimval::PracticeTimeline timeline;
+    aimval::PracticePlayback playback;
+    CHECK(playback.current_sample(timeline) == nullptr);
+    playback.play();
+    playback.advance(timeline, 1, 1);
+    CHECK_FALSE(playback.playing());
+    timeline.record(100, {}, 0, {}, false);
+    timeline.record(164, {}, 0, {}, false);
+    timeline.record(228, {}, 0, {}, false);
+    REQUIRE(playback.current_sample(timeline));
+    CHECK(playback.current_sample(timeline)->tick == 100);
+    playback.seek(timeline, 500);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.seek(timeline, -1);
+    playback.play();
+    playback.advance(timeline, 0.25, 2);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.pause();
+    playback.advance(timeline, 1, 1);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.play();
+    playback.advance(timeline, 10, 1);
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.seek(timeline, 2000);
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.reset();
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 100);
 }
