@@ -17,6 +17,15 @@ struct MovementFeedback {
 
     void reset() { *this = {}; }
 
+    void clear_input()
+    {
+        down_[0] = down_[1] = firing_ = false;
+        started_[0] = started_[1] = burst_start_ = 0;
+        release_side_.reset();
+        release_.reset();
+        flip_.reset();
+    }
+
     void movement(Side side, bool pressed, double now)
     {
         const auto i = side == Side::left ? 0 : 1;

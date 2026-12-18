@@ -64,6 +64,35 @@ TEST_CASE("Movement feedback records edges and shot thresholds")
     CHECK(feedback.deadzone_shots == 0);
 }
 
+TEST_CASE("Movement feedback clears transient input on resume")
+{
+    MovementFeedback feedback;
+    using Side = MovementFeedback::Side;
+    feedback.movement(Side::left, true, 1);
+    feedback.movement(Side::right, true, 1.1);
+    feedback.movement(Side::left, false, 1.15);
+    feedback.fire_edge(true, 1.15);
+    feedback.shot(1.16, 0, false);
+    feedback.clear_input();
+    feedback.shot(1.17, 0, false);
+    CHECK(feedback.shots == 2);
+    CHECK(feedback.clean_shots == 2);
+    CHECK(feedback.deadzone_shots == 1);
+    CHECK(feedback.overlaps == 1);
+    CHECK(feedback.strafes.count == 1);
+    CHECK(feedback.bursts.count == 0);
+    feedback.movement(Side::right, false, 1.2);
+    feedback.fire_edge(false, 1.2);
+    CHECK(feedback.strafes.count == 1);
+    CHECK(feedback.bursts.count == 0);
+    feedback.movement(Side::right, true, 2);
+    feedback.movement(Side::right, false, 2.1);
+    feedback.fire_edge(true, 2);
+    feedback.fire_edge(false, 2.1);
+    CHECK(feedback.strafes.count == 2);
+    CHECK(feedback.bursts.count == 1);
+}
+
 TEST_CASE("Blood impact routing follows setting for heads and bleeds on human body hits")
 {
     for (const bool human : {false, true}) {
