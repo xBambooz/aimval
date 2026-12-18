@@ -1078,13 +1078,19 @@ void PlayerScreens::update_creator()
                         row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(),
                         row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0);
                 }
-                set_text(document_, "workshop-scores", rows.empty() ? "No scores yet." : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span></div>" + rows);
+                set_text(document_, "workshop-scores", "<p>Last 14 days</p>" + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span></div>" + rows));
                 creator_status_.clear();
             }
         } catch (const std::exception& error) {
             if (current) creator_status_ = std::string("Scores failed: ") + error.what();
         } catch (...) { if (current) creator_status_ = "Scores failed."; }
         it = workshop_scores_.erase(it);
+    }
+    if (workshop_scores_.empty() && workshop_open_ && workshop_scores_open_ && !workshop_scores_pending_.empty()) {
+        auto code = std::exchange(workshop_scores_pending_, {});
+        try {
+            workshop_scores_.emplace_back(workshop_scores_generation_, std::async(std::launch::async, [code] { return av::workshop::scores(code); }));
+        } catch (const std::exception& error) { creator_status_ = std::string("Scores failed: ") + error.what(); }
     }
     for (const auto* id : {"workshop-catalog-controls", "workshop-results", "workshop-pages", "workshop-share"})
         if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", workshop_scores_open_);
@@ -1464,11 +1470,13 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         return false;
     }
     if (action == "workshop-close") {
+        workshop_scores_pending_.clear();
         workshop_open_ = false;
         workshop_stale_ = true;
         workshop_scores_open_ = false;
         ++workshop_scores_generation_;
     } else if (action == "workshop-scores-back") {
+        workshop_scores_pending_.clear();
         workshop_scores_open_ = false;
         ++workshop_scores_generation_;
         creator_status_.clear();
@@ -1477,10 +1485,8 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         workshop_scores_open_ = true;
         ++workshop_scores_generation_;
         set_text(document_, "workshop-scores", "");
-        try {
-            workshop_scores_.emplace_back(workshop_scores_generation_, std::async(std::launch::async, [code] { return av::workshop::scores(code); }));
-            creator_status_ = "Loading scores...";
-        } catch (const std::exception& error) { creator_status_ = std::string("Scores failed: ") + error.what(); }
+        workshop_scores_pending_ = code;
+        creator_status_ = "Loading scores...";
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-prev" || action == "workshop-next") {
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;

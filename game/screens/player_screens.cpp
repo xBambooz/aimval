@@ -1487,10 +1487,17 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         document_->AddEventListener("blur", this, true);
         creator_hunter_dragging_ = false;
         if (screen == Screen::creator) {
-            if (Menus::lobby_capture_view() == "workshop") {
+            if (Menus::lobby_capture_view() == "workshop" || Menus::lobby_capture_view() == "workshop-scores") {
                 if (!creator_loaded_) creator_load();
                 workshop_open_ = true;
                 creator_status_ = "Workshop failed: Offline.";
+                if (Menus::lobby_capture_view() == "workshop-scores") {
+                    workshop_scores_open_ = true;
+                    std::promise<nlohmann::json> fixture;
+                    workshop_scores_.emplace_back(++workshop_scores_generation_, fixture.get_future());
+                    fixture.set_value({{"top", {{{"rank", 1}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}, {"accuracy", 0.94}},
+                                                {{"rank", 2}, {"name", "LongerPlayerName"}, {"score", 980}, {"seconds", 53.27}, {"accuracy", 0.86}}}}});
+                }
             }
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("drag", this);
@@ -1579,7 +1586,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     if (screen == Screen::creator && workshop_open_ && workshop_catalog_.valid() &&
         workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
-    for (auto& request : workshop_scores_)
+    if (screen == Screen::creator) for (auto& request : workshop_scores_)
         if (request.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
@@ -1636,7 +1643,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     if (escape) {
         if (screen == Screen::creator && workshop_open_) {
-            if (workshop_scores_open_) { workshop_scores_open_ = false; ++workshop_scores_generation_; creator_status_.clear(); }
+            if (workshop_scores_open_) { workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
             else { workshop_open_ = false; workshop_stale_ = true; }
             update_ = true;
         } else if (screen == Screen::pause || screen == Screen::agent_picker) {

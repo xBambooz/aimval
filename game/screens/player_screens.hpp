@@ -337,6 +337,7 @@ private:
     std::future<nlohmann::json> workshop_catalog_;
     bool workshop_scores_open_{};
     unsigned workshop_scores_generation_{};
+    std::string workshop_scores_pending_;
     std::vector<std::pair<unsigned, std::future<nlohmann::json>>> workshop_scores_;
     bool creator_loaded_{};
     bool creator_export_ok_{};
