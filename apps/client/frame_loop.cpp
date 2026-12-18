@@ -1609,6 +1609,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     audio->mixer.stop();
                 }
                 menus->close_match_overlay();
+                menus->set_practice_held_key(drill && !online ? drill->skin_key() : std::string{});
                 menus->escape();
                 input.drain(false);
                 continue;
@@ -2736,6 +2737,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (audio) {
                     audio->mixer.stop();
                 }
+                menus->set_practice_held_key(drill && !online ? drill->skin_key() : std::string{});
                 menus->escape();
                 input.drain(false);
                 continue;
