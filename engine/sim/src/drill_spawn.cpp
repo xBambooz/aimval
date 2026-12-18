@@ -67,6 +67,16 @@ bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
         gate.crossed = true;
         nextAt = frame.elapsed + rng.range(delay);
     }
+    if (gate.crosshairTrigger) {
+        if (std::ranges::any_of(bots, [&](const Bot& b) {
+                return b.view.spawnerId == id && b.view.alive;
+            })) return false;
+        if (!step_crosshair_sensor(*gate.crosshairTrigger, gate.crosshairSensor, rng, bots, frame, true)) return false;
+        if (gate.afterKill.empty()) {
+            nextAt = frame.elapsed;
+            return true;
+        }
+    }
     if (gate.afterKill.empty()) {
         return true;
     }
@@ -346,6 +356,7 @@ std::vector<Spawner> make_spawners(const SceneDoc& doc, Random random)
             gate.trigger = node.trigger;
             gate.afterKill = node.afterKill;
             gate.firstKillDelay = node.afterKillFirst;
+            gate.crosshairTrigger = node.crosshairTrigger;
             spawners.push_back({&node, &actor(doc, node.actorTemplateId), rng,
                                 std::move(gate), start});
         }
