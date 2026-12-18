@@ -310,6 +310,12 @@ struct SessionPresentation {
     std::uint32_t killer_id{};
 };
 
+struct WorkshopOrigin {
+    av::sim::DrillFile published;
+    std::string code;
+    std::string account_id;
+};
+
 struct DrillLaunchOptions {
     std::string start_weapon;
     std::string secondary_weapon;
@@ -317,6 +323,7 @@ struct DrillLaunchOptions {
     std::optional<std::string> rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::optional<WorkshopOrigin> workshop;
 };
 
 class DrillSession {
@@ -360,6 +367,7 @@ public:
     [[nodiscard]] const av::sim::MovementRules& movement() const { return movement_; }
     [[nodiscard]] const std::string& id() const { return drill_.item.shareCode; }
     [[nodiscard]] const av::sim::DrillFile& drill_file() const { return drill_; }
+    [[nodiscard]] const std::optional<WorkshopOrigin>& workshop_origin() const { return workshop_origin_; }
     [[nodiscard]] const av::sim::DrillRound& round() const { return round_; }
     void advance_angle_aids(const PlayerSettings&, bool running = false);
     void apply_angle_aids(IngameHudData&, const av::MapCamera&, float aspect);
@@ -466,6 +474,7 @@ private:
                  std::string agent, const DrillLaunchOptions& launch);
     std::filesystem::path rules_;
     av::sim::DrillFile drill_;
+    const std::optional<WorkshopOrigin> workshop_origin_;
     av::sim::DrillBodies bodies_;
     av::sim::MovementRules movement_;
     av::sim::WeaponRules weapons_;

@@ -83,6 +83,28 @@ DrillFile apply_client_launch(DrillFile loaded, const DrillLaunchOptions& launch
     return loaded;
 }
 
+std::optional<WorkshopOrigin> checked_workshop_origin(const DrillFile& played,
+                                                       const DrillLaunchOptions& launch)
+{
+    if (!launch.workshop || launch.workshop->account_id.empty() || launch.tweaks ||
+        launch.aim_rush || launch.rank_id || !launch.start_weapon.empty() ||
+        !launch.secondary_weapon.empty() || !launch.primary_weapon.empty()) return std::nullopt;
+    auto origin = *launch.workshop;
+    if (origin.code.size() != 16) return std::nullopt;
+    for (auto& ch : origin.code) {
+        if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return std::nullopt;
+    }
+    auto matches_code = [&](std::string code) {
+        for (auto& ch : code) if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        return code == origin.code;
+    };
+    if (!matches_code(played.item.shareCode) || !matches_code(origin.published.item.shareCode))
+        return std::nullopt;
+    if (av::sim::to_json(played.doc) != av::sim::to_json(origin.published.doc)) return std::nullopt;
+    return origin;
+}
+
 DrillFile prepare_client_drill(const fs::path& root, const Drill& drill,
                                const DrillLaunchOptions& launch)
 {
@@ -725,6 +747,7 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
                            std::string agent, const DrillLaunchOptions& launch)
     : rules_(std::move(init.rules)),
       drill_(std::move(init.drill)),
+      workshop_origin_(checked_workshop_origin(drill_, launch)),
       bodies_(std::move(init.bodies)),
       movement_(std::move(init.movement)),
       weapons_(std::move(init.weapons)),
