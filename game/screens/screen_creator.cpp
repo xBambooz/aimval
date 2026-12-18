@@ -1058,9 +1058,11 @@ void PlayerScreens::update_creator()
         } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
     }
     if (workshop_identity_.valid() && workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        bool succeeded = false;
         try {
             auto [token, response] = workshop_identity_.get();
-            if (!workshop_identity_stale_ && workshop_session_) {
+            succeeded = true;
+            if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), true) == av::workshop::IdentityCompletion::apply) {
                 const auto previous_account = workshop_session_->account_id;
                 if (av::workshop::apply_identity(*workshop_session_, token, response) &&
                     previous_account && previous_account != workshop_session_->account_id) {
@@ -1069,7 +1071,7 @@ void PlayerScreens::update_creator()
                 }
             }
         } catch (...) {}
-        if (workshop_identity_stale_ && workshop_open_) request_workshop_identity();
+        if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), succeeded) == av::workshop::IdentityCompletion::refresh) request_workshop_identity();
     }
     if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         workshop_logout_.get();

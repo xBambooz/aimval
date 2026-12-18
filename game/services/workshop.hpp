@@ -19,6 +19,11 @@ struct PendingAuth { std::string state; std::string verifier; std::chrono::stead
 enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
 struct CallbackResult { CallbackStatus status; std::string code; std::string verifier; };
 struct WorkshopSession { std::string token; std::string name; std::string expiresUtc; std::optional<std::string> account_id; };
+enum class IdentityCompletion { apply, discard, refresh };
+inline IdentityCompletion identity_completion(bool stale, bool open, bool has_token, bool succeeded) {
+    if (stale) return open && has_token ? IdentityCompletion::refresh : IdentityCompletion::discard;
+    return has_token && succeeded ? IdentityCompletion::apply : IdentityCompletion::discard;
+}
 WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_clock::time_point now = std::chrono::system_clock::now());
 std::string validate_authorization_url(const nlohmann::json& value, const PendingAuth& pending);
 std::string authorization_url(const PendingAuth& pending);
