@@ -497,6 +497,11 @@ void Menus::configure_startup_import(StartupImport mode) { startup_import_mode =
 
 StartupImport Menus::startup_import() { return startup_import_mode; }
 
+std::string Menus::equipped_buddy(std::string_view weapon) const
+{
+    return player_screens_ ? player_screens_->equipped_buddy(weapon) : "none";
+}
+
 bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 {
     if (match_chat_open_.load()) {
