@@ -8,6 +8,7 @@
 #include "../client/workshop_session.hpp"
 #include "../client/drill_session.hpp"
 #include "av/core/json.hpp"
+#include "av/sim/buy_menu.hpp"
 #include "av/sim/studio.hpp"
 #include <windows.h>
 #include <fstream>
@@ -15,6 +16,24 @@
 #include <cstdlib>
 #include <thread>
 #include <limits>
+
+TEST_CASE("Workshop carried purchases filter the original loadout")
+{
+    using nlohmann::json;
+    const av::sim::BuyOriginal original{"vandal", "light"};
+    json store = json::object();
+    CHECK(av::sim::carried_buy(store, "drill", original).empty());
+    store["other_drill"] = {{"gun", "phantom"}};
+    CHECK(av::sim::carried_buy(store, "drill", original).empty());
+    store["drill"] = {{"gun", "vandal"}, {"armor", "light"}};
+    CHECK(av::sim::carried_buy(store, "drill", original).empty());
+    store["drill"] = {{"armor", "heavy"}};
+    const json armor = {{"armor", "heavy"}};
+    CHECK(av::sim::carried_buy(store, "drill", original) == armor);
+    store["drill"] = {{"gun", "phantom"}, {"hold", "primary"}, {"at", 123}};
+    const json gun = {{"gun", "phantom"}, {"hold", "primary"}};
+    CHECK(av::sim::carried_buy(store, "drill", original) == gun);
+}
 
 TEST_CASE("Workshop score payload validates completed results")
 {
