@@ -44,6 +44,33 @@ nlohmann::json sample()
 
 }
 
+TEST_CASE("vfx interpolates a chroma color pair using powered vertex V")
+{
+    auto doc = sample();
+    doc["effects"]["rune"]["uEdgeGain"] = 100;
+    doc["effects"]["rune"]["layers"][0]["vOffsetCurve"] = {{0, 0.2}, {1, 0.7}};
+    auto& pair = doc["effects"]["rune"]["color"]["standard"];
+    pair = {{"rgb", {4, 2, 1}}, {"lowRgb", {0, 1, 2}}, {"vertexVPower", 2}};
+    const auto standard = av::vfx::parse_descriptor(doc, "standard");
+    const auto& color = standard.effects.at(0).color;
+    CHECK(standard.effects.at(0).u_edge_gain == 100.f);
+    CHECK(standard.effects.at(0).layers.at(0).v_offset_curve.at(1).y == doctest::Approx(.7));
+    CHECK(color.vertex_v_power == 2.f);
+    CHECK(color.low_rgb.z == 2.f);
+    CHECK(color.rgb.x == 4.f);
+    CHECK(av::vfx::parse_descriptor(doc, "white").effects.at(0).color.vertex_v_power == 0.f);
+    pair["inverseUPower"] = 5;
+    CHECK_THROWS((void)av::vfx::parse_descriptor(doc, "standard"));
+    pair.erase("vertexVPower");
+    CHECK(av::vfx::parse_descriptor(doc, "standard").effects.at(0).color.inverse_u_power == 5.f);
+    pair.erase("inverseUPower");
+    pair["vertexVPower"] = -1;
+    CHECK_THROWS((void)av::vfx::parse_descriptor(doc, "standard"));
+    pair["vertexVPower"] = 2;
+    pair.erase("lowRgb");
+    CHECK_THROWS((void)av::vfx::parse_descriptor(doc, "standard"));
+}
+
 TEST_CASE("vfx descriptor picks colors by chroma")
 {
     const auto standard = av::vfx::parse_descriptor(sample(), "standard");
@@ -212,6 +239,7 @@ TEST_CASE("vfx descriptor accepts independent particle fields and rejects invali
     arc["rotation"] = {0, 0, 45};
     arc["location"] = {2, 3, 4};
     arc["size"] = {2, 3, 4};
+    arc["meshPivotOffset"] = {0, 0, -30};
     arc["meshRotationRate"] = {0, 0, .5};
     const auto parsed = av::vfx::parse_descriptor(document, "standard");
     const auto& sprite = parsed.effects[0];
@@ -224,6 +252,10 @@ TEST_CASE("vfx descriptor accepts independent particle fields and rejects invali
     REQUIRE(sprite.color_curve.size() == 1);
     CHECK((sprite.color_curve[0] == glm::vec4{0, 1, .5f, 0}));
     const auto& mesh = parsed.effects[1];
+    CHECK(mesh.mesh_pivot_offset.z == -30.f);
+    rune["meshPivotOffset"] = {0, 0, -30};
+    CHECK_THROWS((void)av::vfx::parse_descriptor(document, "standard"));
+    rune.erase("meshPivotOffset");
     const auto rotated = av::vfx::local_matrix(mesh, .25f);
     CHECK(glm::all(glm::epsilonEqual(glm::vec3{rotated[0]}, glm::vec3{0, -2, 0}, tolerance)));
     CHECK((glm::vec3{rotated[3]} == glm::vec3{2, -3, 4}));

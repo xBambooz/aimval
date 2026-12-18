@@ -68,7 +68,7 @@ struct Constants {
     glm::vec4 ramp_control;
     glm::vec4 post_mask; // xyz: 1 multiplies that layer into alpha after the LUT; w: vertex RGB
     glm::vec4 layer_channel; // per-layer texture channel selector (0 r, 1 g, 2 b, 3 a)
-    glm::vec4 ramp_range;    // x LUT_Min, y LUT_Max
+    glm::vec4 ramp_range;    // x LUT_Min, y LUT_Max, z +vertex V or -inverse layer U power, w U edge gain
     // Material programs (vfx.hlsl run_program).
     glm::vec4 program;       // x id, y clock seconds, z normalized age, w LUT nearest
     glm::vec4 particle;      // x particle alpha (unclamped), yzw particle rgb
@@ -516,6 +516,9 @@ glm::mat4 effect_world(const Effect& effect, const Frame& frame, const glm::mat4
         if (distance > 1e-5f) {
             world[3] -= glm::vec4(at / distance * (camera_offset * .01f), 0.f);
         }
+    }
+    if (effect.mesh_pivot_offset != glm::vec3{0}) {
+        world = glm::translate(world, effect.mesh_pivot_offset * glm::vec3{1, -1, 1});
     }
     return world;
 }
@@ -1245,7 +1248,8 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                          effect.color.gradient_offset, effect.color.gradient_v};
         cb.color_extra = {effect.color.saturation, effect.color.saturation_multiplier,
                           effect.color.ramp_floor ? 1.f : 0.f, effect.vertex_color ? 1.f : 0.f};
-        cb.ramp_range = {effect.color.ramp_range.x, effect.color.ramp_range.y, 0.f, 0.f};
+        cb.ramp_range = {effect.color.ramp_range.x, effect.color.ramp_range.y,
+                         effect.color.vertex_v_power - effect.color.inverse_u_power, effect.u_edge_gain};
         // The camera sits at the view origin looking down -Z.
         const auto camera_world = effect.kind == Kind::mesh && glm::any(glm::equal(size_multiplier, glm::vec3{0}))
             ? effect_world(effect, frame, mount, bw, resolved.socket, state, glm::vec3{1}, inherited_velocity)
@@ -1260,6 +1264,9 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
             cb.layer_a[i] = {layer.scale, layer.offset + layer.age_scroll * state.age};
             if (!layer.offset_curve.empty()) {
                 cb.layer_a[i].z += curve_at(layer.offset_curve, effect.fade_with_life ? age : state.age);
+            }
+            if (!layer.v_offset_curve.empty()) {
+                cb.layer_a[i].w += curve_at(layer.v_offset_curve, effect.fade_with_life ? age : state.age);
             }
             cb.layer_b[i] = {layer.scroll, layer.rotate, layer.power};
             cb.layer_op[static_cast<int>(i)] = layer.multiply ? 1.f : 0.f;
@@ -1291,7 +1298,7 @@ void System::draw(ID3D11DeviceContext* context, const Frame& frame)
                         effect.turbine.sub_mult, effect.turbine.square ? 1.f : 0.f};
         cb.bounds_min = {mesh.bounds_min, 0};
         cb.bounds_span = {mesh.bounds_span, 0};
-        cb.emission = {effect.color.low_rgb, effect.texture_emission ? 1.f : 0.f};
+        cb.emission = {effect.color.low_rgb * (cb.ramp_range.z != 0.f ? pulse : 1.f), effect.texture_emission ? 1.f : 0.f};
         if (effect.flipbook.x > 0 && effect.flipbook.y > 0 && !effect.layers.empty()) {
             // Flipbook: the first layer shows one cell, picked by how far the effect has aged.
             const int cells = static_cast<int>(effect.flipbook.x * effect.flipbook.y);

@@ -867,14 +867,27 @@ std::vector<Material> materials_from(ID3D11Device* gpu, ViewTextures& textures,
                                    intensity, intensity > 0 ? 1.f : 0.f};
             }
         }
-        const bool linear_glow = has_sigil || aem_mask || !alpha_mask.empty() ||
+        const bool linear_glow = settings.contains("innerGlow") || has_sigil || aem_mask || !alpha_mask.empty() ||
             glow.find("-orm.") != std::string::npos ||
             glow.find("-aem.") != std::string::npos || glow.find("_AEM.") != std::string::npos;
         std::string extra_tex0;
         std::string extra_tex1;
         bool extra_tex0_color{true};
         bool extra_tex1_color{false};
-        if (const auto gaia_blue = optional_string(settings, "gaiaBlueFinish"); !gaia_blue.empty()) {
+        if (settings.contains("innerGlow")) {
+            const auto& inner = settings.at("innerGlow");
+            const auto rgb = inner.at("color").get<std::array<float, 3>>();
+            const auto brightness = inner.at("brightness").get<float>();
+            const auto power = inner.at("power").get<float>();
+            if (glow.empty() || !std::isfinite(brightness) || brightness < 0.f ||
+                !std::isfinite(power) || power <= 0.f ||
+                !std::ranges::all_of(rgb, [](float x) { return std::isfinite(x) && x >= 0.f; })) {
+                throw std::runtime_error("Invalid inner glow material: " + mat.name);
+            }
+            mat.skin_mode.x = 11.f;
+            mat.skin_color = {rgb[0], rgb[1], rgb[2], brightness};
+            mat.skin_params.x = power;
+        } else if (const auto gaia_blue = optional_string(settings, "gaiaBlueFinish"); !gaia_blue.empty()) {
             mat.skin_mode.x = (gaia_blue == "bark") ? 3.f : 4.f;
         } else if (settings.contains("midasEnvironment") &&
                    !settings.at("midasEnvironment").is_null() &&
