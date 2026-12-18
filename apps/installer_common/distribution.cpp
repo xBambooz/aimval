@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <wofapi.h>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -618,6 +619,36 @@ DWORD start(const fs::path& exe, const std::wstring& args, bool wait,
     return result;
 }
 
+// Windows reads LZX packs transparently. Locked files and unsupported volumes stay playable.
+void compress_packs(const fs::path& root, const Progress& progress, const UpdatePause& pause) {
+    if (GetFileAttributesW(root.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return;
+    std::vector<fs::path> packs;
+    std::error_code error;
+    for (fs::recursive_directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+        const auto flags = GetFileAttributesW(it->path().c_str());
+        if (flags & FILE_ATTRIBUTE_REPARSE_POINT) {
+            it.disable_recursion_pending();
+        } else if (!(flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_COMPRESSED)) &&
+                   it->path().extension() == L".pack" && it->file_size(error) >= 4096 && !error) {
+            // WOF files can report only the ordinary Archive attribute.
+            BOOL external = FALSE;
+            if (SUCCEEDED(WofIsExternalFile(it->path().c_str(), &external, nullptr, nullptr, nullptr)) &&
+                !external) packs.push_back(it->path());
+        }
+    }
+    WOF_FILE_COMPRESSION_INFO info{FILE_PROVIDER_COMPRESSION_LZX, 0};
+    for (size_t i = 0; i < packs.size(); ++i) {
+        while (pause()) Sleep(250);
+        progress(L"Compressing game files", static_cast<int>(100 * i / packs.size()));
+        const auto file = CreateFileW(packs[i].c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                                      nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file == INVALID_HANDLE_VALUE) continue;
+        const auto result = WofSetFileDataLocation(file, WOF_PROVIDER_FILE, &info, sizeof(info));
+        CloseHandle(file);
+        if (result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) break;
+    }
+}
+
 void collect_packs(const fs::path& version, const fs::path& shared) {
     // Older importers write content beside the version instead of reading AIMVAL_PACK_ROOT.
     const auto local = version / L"content";
@@ -829,6 +860,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
                 }
                 if (code == 0) {
                     collect_packs(import_dir, content / L"packs");
+                    compress_packs(content / L"packs", progress, pause);
                     write(ready, inputs);
                     update.shared_import = false;
                     break;
@@ -845,6 +877,16 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
             }
         } else {
             write(ready, inputs);
+        }
+    } else {
+        // A self-update can restart into an already current slot with uncompressed packs.
+        InstalledFilesLock guard;
+        guard.acquire();
+        const wchar_t* client = options.client_watch.empty() ? L"aimval.exe" : options.client_watch.c_str();
+        if (!av::running_executable(client)) {
+            update.shared_import = true;
+            compress_packs(content / L"packs", progress, pause);
+            update.shared_import = false;
         }
     }
     cancel_only();
