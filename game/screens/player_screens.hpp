@@ -332,7 +332,7 @@ private:
     std::future<void> creator_download_;
     bool workshop_open_{};
     bool workshop_stale_{};
-    bool workshop_popular_{};
+    av::workshop::CatalogSort workshop_sort_ = av::workshop::CatalogSort::newest;
     bool workshop_ranked_{};
     int workshop_page_{1};
     int workshop_total_{};

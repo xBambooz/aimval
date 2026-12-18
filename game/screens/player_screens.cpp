@@ -1494,6 +1494,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                 creator_status_ = "Workshop failed: Offline.";
                 if (Menus::lobby_capture_view() == "workshop-ranked") {
                     workshop_ranked_ = true;
+                    workshop_sort_ = av::workshop::CatalogSort::weekly;
+                    workshop_session_ = av::workshop::WorkshopSession{"", "Capture player", ""};
                     std::promise<nlohmann::json> fixture;
                     workshop_catalog_ = fixture.get_future();
                     fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
