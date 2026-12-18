@@ -2084,7 +2084,7 @@ TEST_CASE("Drill recording replays seeded inputs in tick order")
     CHECK_FALSE(recording.append(1, input));
     for (std::uint64_t tick = 0; tick < 300; ++tick) {
         input.fire = tick > 150;
-        input.movement.moveAxes[0] = tick < 80 ? 127 : 0;
+        input.movement.forward = tick < 80 ? 1.0 : 0.0;
         REQUIRE(recording.append(tick, input));
         CHECK_FALSE(recording.append(tick, input));
         original.step(input);
@@ -2102,4 +2102,3 @@ TEST_CASE("Drill recording replays seeded inputs in tick order")
     CHECK(replay.result().score == original.result().score);
     CHECK(original.result().shots > 0);
 }
-
