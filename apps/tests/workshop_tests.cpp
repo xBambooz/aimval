@@ -102,6 +102,25 @@ TEST_CASE("workshop offline authorization callback")
     }
 }
 
+TEST_CASE("workshop offline HTTP callback request")
+{
+    using namespace av::workshop;
+    const std::string start = "GET /api/local/workshop/oauth/callback?state=state&code=abcd HTTP/1.1\r\n";
+    const std::string host = "Host: 127.0.0.1:7420\r\n";
+    std::optional<PendingAuth> pending = PendingAuth{"state", std::string(43, 'v')};
+    for (const auto& request : {start + host + host + "\r\n", start + "\r\n", start + host + " Folded: x\r\n\r\n",
+             start + host + "Transfer-Encoding: chunked\r\n\r\n", start + host + "Content-Length: 1\r\n\r\n",
+             start + host + "Content-Length: 0\r\nContent-Length: 0\r\n\r\n", start + host + "\r\nbody",
+             start + host + "Bad Header: x\r\n\r\n", start + host + "\n\n", std::string(8193, 'x')}) {
+        CHECK(handle_auth_request(pending, request).status == CallbackStatus::invalid);
+        CHECK(pending.has_value());
+    }
+    const auto result = handle_auth_request(pending, start + "hOsT: 127.0.0.1:7420\r\nContent-Length: 0\r\n\r\n");
+    CHECK(result.status == CallbackStatus::success);
+    CHECK(result.code == "abcd");
+    CHECK_FALSE(pending.has_value());
+}
+
 TEST_CASE("workshop PKCE generates independent URL-safe tokens")
 {
     using namespace av::workshop;
