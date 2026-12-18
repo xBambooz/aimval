@@ -566,6 +566,8 @@ std::optional<double> ground(const Frame& frame, Vec3 position, double up, doubl
 struct SpawnGate {
     std::optional<CrosshairTrigger> crosshairTrigger;
     Bot::CrosshairSensor crosshairSensor;
+    bool crosshairConsumed = false;
+    bool ready = false;
     std::optional<SpawnerTrigger> trigger;
     std::optional<Vec3> lastEye;
     bool crossed = false;
