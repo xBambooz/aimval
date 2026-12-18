@@ -72,14 +72,21 @@ std::wstring encode(std::string_view value)
     return result;
 }
 
-nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {})
+void validate_token(std::string_view token)
 {
+    if (token.size() != 64 || token.find_first_not_of("0123456789abcdef") != token.npos)
+        throw std::runtime_error("Workshop authentication failed");
+}
+
+nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {}, const wchar_t* method = L"GET")
+{
+    if (!token.empty()) validate_token(token);
     Handle session(WinHttpOpen(L"AimVal", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 30000))
         throw std::runtime_error("Could not initialize Workshop connection");
     Handle connection(WinHttpConnect(session.get(), L"bambooz.dev", INTERNET_DEFAULT_HTTPS_PORT, 0));
-    Handle request(connection ? WinHttpOpenRequest(connection.get(), payload ? L"POST" : L"GET", path.c_str(), nullptr,
+    Handle request(connection ? WinHttpOpenRequest(connection.get(), method, path.c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr);
     DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
     std::wstring headers;
@@ -189,17 +196,16 @@ WorkshopSession exchange(const CallbackResult& callback)
         throw std::runtime_error("Workshop authentication failed");
     try {
         const auto payload = nlohmann::json{{"code", callback.code}, {"verifier", callback.verifier}}.dump();
-        return parse_session(get(L"/aimval/workshop/v1/auth/discord/exchange", &payload));
+        return parse_session(get(L"/aimval/workshop/v1/auth/discord/exchange", &payload, {}, L"POST"));
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
 void logout(std::string_view token)
 {
-    if (token.size() != 64 || token.find_first_not_of("0123456789abcdef") != token.npos)
-        throw std::runtime_error("Workshop authentication failed");
+    validate_token(token);
     try {
         const std::string payload = "{}";
-        (void)get(L"/aimval/workshop/v1/auth/logout", &payload, token);
+        (void)get(L"/aimval/workshop/v1/auth/logout", &payload, token, L"POST");
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
@@ -423,8 +429,27 @@ std::wstring download_path(std::string_view code)
     return L"/aimval/workshop/v1/scenes/" + encode(normalized_code(code)) + L"?format=drill";
 }
 
-nlohmann::json catalog(std::string_view search, std::string_view map, int page, CatalogSort sort, bool ranked)
-{ return get(catalog_path(search, map, page, sort, ranked)); }
+nlohmann::json catalog(std::string_view search, std::string_view map, int page, CatalogSort sort, bool ranked, std::string_view token)
+{ return get(catalog_path(search, map, page, sort, ranked), nullptr, token); }
+
+std::wstring like_path(std::string_view code)
+{ return L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/like"; }
+
+void validate_like(const nlohmann::json& value)
+{
+    if (!value.is_object() || !value.contains("likes") || !value["likes"].is_number_integer() ||
+        (value["likes"].is_number_unsigned() ? false : value["likes"].get<int64_t>() < 0) ||
+        !value.contains("liked") || !value["liked"].is_boolean())
+        throw std::runtime_error("Invalid Workshop like response");
+}
+
+nlohmann::json set_liked(std::string_view code, std::string_view token, bool liked)
+{
+    validate_token(token);
+    auto result = get(like_path(code), nullptr, token, liked ? L"PUT" : L"DELETE");
+    validate_like(result);
+    return result;
+}
 
 std::string catalog_map_id(const nlohmann::json& item)
 { return item.contains("mapId") && item.at("mapId").is_null() ? std::string{} : item.value("mapId", std::string{}); }
