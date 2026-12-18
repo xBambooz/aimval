@@ -59,6 +59,7 @@
             <div class="creator-field"><label>Map</label><input id="workshop-map" class="text" type="text"/></div>
             <button action="workshop-search" class="es-control">Search</button>
             <button id="workshop-sort" action="workshop-sort" class="es-control">Sort</button>
+            <button id="workshop-ranked" action="workshop-ranked" class="es-control">All</button>
         </div>
         <div id="workshop-results" class="workshop-results"></div>
         <div id="workshop-scores" class="workshop-results is-hidden"></div>
