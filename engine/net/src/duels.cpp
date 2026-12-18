@@ -6,12 +6,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <future>
 #include <numbers>
 #include <random>
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <future>
 
 namespace av::net {
 namespace {
@@ -629,7 +629,6 @@ public:
         state_.flagFailures |= bit;
     }
     void set_solo(bool solo) override { solo_ = solo; }
-    void enable_bot_peeks() override { botPeeks_ = true; }
     std::size_t duel_storage_bytes() const override { return sizeof(*this); }
     std::string_view setup_id() const override { return scene_.id; }
     const sim::ProjectileWorld* projectile_world() const override
@@ -640,6 +639,8 @@ public:
     {
         return &collision();
     }
+    void enable_bot_peeks() override { botPeeks_ = true; }
+
     std::optional<DuelBotHint> bot_hint(std::size_t seat) const override
     {
         if (state_.round == 0 || seat >= roomCapacity) return {};
@@ -1295,6 +1296,7 @@ private:
     bool sessionWon_ = false;
     bool solo_ = false;
     bool botPeeks_ = false;
+    std::future<std::array<DuelSide, roomCapacity>> peeks_; // The search owns copies of its inputs.
     DuelPhase pausedPhase_ = waiting;
     Tick pausedAt_ = 0, pausedRemaining_ = 0;
     std::array<PlayerMove, roomCapacity> moves_;
@@ -1318,8 +1320,6 @@ private:
     std::array<std::array<std::int32_t, 2>, roomCapacity> enemyPulse_{};
     std::array<std::optional<Tick>, roomCapacity> firstSight_;
     std::array<std::optional<std::uint32_t>, roomCapacity> reaction_;
-    // Last member so a running peek search finishes before the room is torn down.
-    std::future<std::array<DuelSide, roomCapacity>> peeks_;
 };
 
 } // namespace
