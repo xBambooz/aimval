@@ -1,3 +1,4 @@
+#include "../../apps/client/drill_recording.hpp"
 #include "player_screens.hpp"
 #include "creator_detailed.hpp"
 #include "player_data.hpp"
@@ -1156,11 +1157,14 @@ void PlayerScreens::update_creator()
             if (current) {
                 std::string rows;
                 for (const auto& row : scores.at("top")) {
-                    rows += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span><span>{:.1f}%</span></div>",
+                    const auto rank = row.at("rank").get<int>();
+                    const bool available = rank >= 1 && rank <= 10 && row.contains("run") && row.at("run").is_boolean() && row.at("run").get<bool>();
+                    rows += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span><span>{:.1f}%</span><span>{}</span></div>",
                         row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(),
-                        row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0);
+                        row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0,
+                        available ? std::format("<button action=\"workshop-watch\" place=\"{}\" class=\"es-control\">Watch</button>", rank) : std::string{});
                 }
-                set_text(document_, "workshop-scores", "<p>Last 14 days</p>" + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span></div>" + rows));
+                set_text(document_, "workshop-scores", "<p>Last 14 days</p>" + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span><span></span></div>" + rows));
                 creator_status_.clear();
             }
         } catch (const std::exception& error) {
@@ -1622,12 +1626,16 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             } catch (...) { creator_status_ = "Could not update like."; }
         }
     } else if (action == "workshop-scores-back") {
+        workshop_play_stale_ = true;
+        workshop_scores_code_.clear();
         workshop_scores_pending_.clear();
         workshop_scores_open_ = false;
         ++workshop_scores_generation_;
         creator_status_.clear();
     } else if (action == "workshop-scores") {
         const auto code = element->GetAttribute<Rml::String>("code", "");
+        workshop_play_stale_ = true;
+        workshop_scores_code_ = code;
         workshop_scores_open_ = true;
         ++workshop_scores_generation_;
         set_text(document_, "workshop-scores", "");
@@ -1662,6 +1670,28 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_export();
     } else if (action == "creator-import") {
         creator_import();
+    } else if (action == "workshop-watch") {
+        if (workshop_open_ && workshop_scores_open_ && !workshop_scores_code_.empty() && !workshop_play_.valid()) {
+            try {
+                const auto code = workshop_scores_code_;
+                const auto place = element->GetAttribute<int>("place", 0);
+                if (place < 1 || place > 10) throw std::runtime_error("Invalid replay place");
+                const auto folder = creator_folder();
+                workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
+                workshop_play_stale_ = false;
+                workshop_play_code_ = code;
+                workshop_play_ = std::async(std::launch::async, [code, place, folder] {
+                    auto recording = av::client::DrillRecording::from_json(nlohmann::json::parse(av::workshop::download_run(code, place)));
+                    if (!recording || !recording->agent() || !recording->movement_ruleset() || recording->inputs().empty())
+                        throw std::runtime_error("Invalid replay");
+                    auto published = av::workshop::download(code);
+                    auto drill = av::sim::parse_drill(published, "workshop.json");
+                    if (recording->seed() != static_cast<std::uint32_t>(drill.doc.meta.seed)) throw std::runtime_error("Replay seed does not match drill");
+                    return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, published), code, {}, true, false, std::make_shared<av::client::DrillRecording>(std::move(*recording))};
+                });
+                creator_status_ = "Preparing replay...";
+            } catch (const std::exception& error) { creator_status_ = std::string("Watch failed: ") + error.what(); }
+        }
     } else if (action == "workshop-play") {
         if (workshop_open_) {
             const auto code = element->GetAttribute<Rml::String>("code", "");
