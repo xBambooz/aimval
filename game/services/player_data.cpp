@@ -52,6 +52,7 @@ constexpr ProfileFile profile_files[] = {
     {"es-playlist-sel-v1.json", PlayerCategory::settings},
     {"drills.sqlite3", PlayerCategory::history},
     {"hours-played.json", PlayerCategory::history},
+    {"openvaim-history.json", PlayerCategory::history},
     {"es-playlist-runs-v1.json", PlayerCategory::history},
 };
 

@@ -1,9 +1,11 @@
+import { seasonBuddies } from './season.mjs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { createCatalog, creatorDownload, publicItem } from './catalog.mjs';
 import { browseCatalog, browseDrill } from './browse.mjs';
+import { encodeReplay, readReplay } from './replay.mjs';
 
 const bodyLimit = 128 * 1024;
 const docLimit = 100 * 1024;
@@ -115,6 +117,7 @@ function leaderboardRow(row) {
 
 export function createWorkshop({
     dbPath = ':memory:',
+    seasonStart = '',
     maps = [],
     mapNames = {},
     discord = {},
@@ -126,6 +129,11 @@ export function createWorkshop({
     addressRate = ratePerAddress,
     newShareCode = () => randomBytes(8).toString('hex')
 } = {}) {
+    const seasonEpoch = seasonStart ? Date.parse(seasonStart) : null;
+    if (seasonStart && (!Number.isFinite(seasonEpoch) || !/Z$/i.test(seasonStart))) {
+        throw new Error('WORKSHOP_SEASON_START must be a UTC timestamp');
+    }
+    const seasonIndex = stamp => seasonEpoch === null ? -1 : Math.floor((stamp.getTime() - seasonEpoch) / 604800000);
     const database = new DatabaseSync(dbPath);
     database.exec(`
         PRAGMA journal_mode = WAL;
@@ -153,6 +161,7 @@ export function createWorkshop({
             doc_json TEXT NOT NULL,
             doc_sha256 TEXT NOT NULL,
             status TEXT NOT NULL,
+            ranked INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             moderator_id TEXT,
@@ -180,11 +189,40 @@ export function createWorkshop({
             UNIQUE (drill_id, user_id)
         );
         CREATE INDEX IF NOT EXISTS scores_board ON scores(drill_id, score DESC, seconds ASC);
+        CREATE TABLE IF NOT EXISTS rolling_scores (
+            id INTEGER PRIMARY KEY,
+            drill_id INTEGER NOT NULL REFERENCES drills(id),
+            user_id TEXT NOT NULL REFERENCES users(discord_id),
+            score REAL NOT NULL, seconds REAL NOT NULL, accuracy REAL NOT NULL,
+            killed INTEGER NOT NULL, total INTEGER NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE (drill_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS season_scores (
+            id INTEGER PRIMARY KEY, season INTEGER NOT NULL,
+            drill_id INTEGER NOT NULL REFERENCES drills(id), user_id TEXT NOT NULL REFERENCES users(discord_id),
+            score REAL NOT NULL, seconds REAL NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE(season, drill_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS rolling_scores_board ON rolling_scores(drill_id, score DESC, seconds ASC);
     `);
+    if (!database.prepare('PRAGMA table_info(drills)').all().some(column => column.name === 'ranked')) {
+        database.exec('ALTER TABLE drills ADD COLUMN ranked INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!database.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'coach')) {
+        database.exec('ALTER TABLE users ADD COLUMN coach INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!database.prepare('PRAGMA table_info(scores)').all().some(column => column.name === 'last_played')) {
+        database.exec('ALTER TABLE scores ADD COLUMN last_played TEXT');
+    }
+    for (const column of ['run_ticket', 'run']) {
+        if (!database.prepare('PRAGMA table_info(rolling_scores)').all().some(entry => entry.name === column)) {
+            database.exec(`ALTER TABLE rolling_scores ADD COLUMN ${column} TEXT`);
+        }
+    }
 
     const allowedMaps = new Set(maps);
     const addresses = new Map();
-    const catalog = createCatalog(database);
+    const catalog = createCatalog(database, now);
 
     const statements = {
         user: database.prepare(
@@ -206,7 +244,7 @@ export function createWorkshop({
             'INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, ' +
             'doc_sha256, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
         drillByCode: database.prepare(
-            'SELECT d.*, u.name AS author, u.public_id AS author_public FROM drills d ' +
+            'SELECT d.*, u.name AS author, u.public_id AS author_public, u.coach FROM drills d ' +
             'JOIN users u ON u.discord_id = d.owner_id WHERE d.share_code = ?'),
         pendingCount: database.prepare(
             "SELECT COUNT(*) AS count FROM drills WHERE status = 'pending'"),
@@ -225,6 +263,8 @@ export function createWorkshop({
         moderate: database.prepare(
             'UPDATE drills SET status = ?, moderator_id = ?, moderation_note = ?, updated_at = ? ' +
             'WHERE share_code = ?'),
+        setRanked: database.prepare('UPDATE drills SET ranked = ? WHERE share_code = ?'),
+        setCoach: database.prepare('UPDATE users SET coach = ? WHERE discord_id = (SELECT owner_id FROM drills WHERE share_code = ?)'),
         scoreUpsert: database.prepare(
             'INSERT INTO scores(drill_id, user_id, score, seconds, accuracy, killed, total, created_at) ' +
             'VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(drill_id, user_id) DO UPDATE SET ' +
@@ -232,6 +272,45 @@ export function createWorkshop({
             'killed = excluded.killed, total = excluded.total, created_at = excluded.created_at ' +
             'WHERE excluded.score > scores.score OR (excluded.score = scores.score AND ' +
             'excluded.seconds < scores.seconds)'),
+        rollingUpsert: database.prepare(
+            'INSERT INTO rolling_scores(drill_id, user_id, score, seconds, accuracy, killed, total, created_at) ' +
+            'VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(drill_id, user_id) DO UPDATE SET ' +
+            'score = excluded.score, seconds = excluded.seconds, accuracy = excluded.accuracy, ' +
+            'killed = excluded.killed, total = excluded.total, created_at = excluded.created_at ' +
+            'WHERE rolling_scores.created_at <= ? OR excluded.score > rolling_scores.score OR ' +
+            '(excluded.score = rolling_scores.score AND excluded.seconds < rolling_scores.seconds)'),
+        seasonUpsert: database.prepare(
+            'INSERT INTO season_scores(season, drill_id, user_id, score, seconds, created_at) VALUES(?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(season, drill_id, user_id) DO UPDATE SET score=excluded.score, seconds=excluded.seconds, created_at=excluded.created_at ' +
+            'WHERE excluded.score > season_scores.score OR (excluded.score = season_scores.score AND excluded.seconds < season_scores.seconds)'),
+        seasonBest: database.prepare('SELECT score, seconds FROM season_scores WHERE season = ? AND drill_id = ? AND user_id = ?'),
+        seasonPlaces: database.prepare(
+            'WITH ranked AS (SELECT season, user_id, ROW_NUMBER() OVER (PARTITION BY season, drill_id ' +
+            'ORDER BY score DESC, seconds ASC, created_at ASC, id ASC) AS place, ' +
+            'COUNT(*) OVER (PARTITION BY season, drill_id) AS players FROM season_scores WHERE season <= ?) ' +
+            'SELECT season, place, players FROM ranked WHERE user_id = ? ORDER BY season, place, players DESC'),
+        seasonBoard: database.prepare(
+            'WITH ranked AS (SELECT s.user_id, u.name, s.score, s.seconds, s.created_at, ' +
+            'ROW_NUMBER() OVER (ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
+            'COUNT(*) OVER () AS playerCount FROM season_scores s JOIN users u ON u.discord_id = s.user_id ' +
+            'WHERE s.season = ? AND s.drill_id = ?) ' +
+            'SELECT * FROM ranked WHERE rank <= ? OR user_id = ? ORDER BY rank'),
+        rollingBest: database.prepare(
+            'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
+            'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ?'),
+        rolling: database.prepare(
+            'WITH ranked AS (SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, (s.run IS NOT NULL AND u.banned_at IS NULL) AS has_run, u.name, ' +
+            'ROW_NUMBER() OVER (ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
+            'COUNT(*) OVER () AS playerCount FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id ' +
+            'WHERE s.drill_id = ? AND s.created_at > ?) ' +
+            'SELECT * FROM ranked WHERE rank <= ? OR user_id = ? ORDER BY rank'),
+        rollingRun: database.prepare('SELECT s.run FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ? AND u.banned_at IS NULL'),
+        boards: database.prepare(
+            'WITH ranked AS (SELECT d.share_code, s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name, ' +
+            'ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
+            'COUNT(*) OVER (PARTITION BY d.id) AS playerCount FROM rolling_scores s ' +
+            "JOIN drills d ON d.id = s.drill_id AND d.status = 'approved' JOIN users u ON u.discord_id = s.user_id " +
+            'WHERE s.created_at > ?) SELECT * FROM ranked WHERE rank = 1 OR user_id = ?'),
         top: database.prepare(
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? ' +
@@ -332,6 +411,17 @@ export function createWorkshop({
 
     async function api(request, response, url) {
         const segments = url.pathname.split('/').filter(Boolean);
+        if (request.method === 'GET' && url.pathname === '/v1/boards') {
+            const account = user(request);
+            const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
+            const boards = {};
+            const mine = {};
+            for (const row of statements.boards.all(cutoff, account?.id ?? null)) {
+                if (row.rank === 1) boards[row.share_code] = { players: row.playerCount, leader: leaderboardRow(row) };
+                if (account && row.user_id === account.id) mine[row.share_code] = { ...leaderboardRow(row), rank: row.rank };
+            }
+            return reply(response, 200, { boards, mine, days: 14 });
+        }
         if (request.method === 'GET' && url.pathname === '/v1/health') {
             return reply(response, 200, {
                 ok: true, service: 'aimval-workshop', formatVersion: 1,
@@ -375,6 +465,29 @@ export function createWorkshop({
             if (row?.banned_at) throw new RequestError(403, 'This account is banned');
             return reply(response, 200, issue(account.id, row.name));
         }
+        if (request.method === 'GET' && url.pathname === '/v1/auth/session') {
+            const account = user(request);
+            if (!account) throw new RequestError(401, 'Sign in required');
+            if (account.banned) throw new RequestError(403, 'This account is banned');
+            const result = { user: { id: account.id, name: account.name } };
+            const index = Math.max(-1, seasonIndex(now()));
+            if (seasonEpoch !== null) {
+                const places = statements.seasonPlaces.all(index, account.id);
+                const current = places.find(entry => entry.season === index);
+                result.user.season = { index, startsAt: new Date(seasonEpoch + Math.max(0, index) * 604800000).toISOString(),
+                    endsAt: new Date(seasonEpoch + (index + 1) * 604800000).toISOString(), minPlayers: 30,
+                    best: current ? { place: current.place, players: current.players } : null };
+                result.user.buddies = [];
+                for (const entry of places.filter(entry => entry.season < index)) {
+                    for (const id of seasonBuddies({ ranked: true, playerCount: entry.players, place: entry.place })) {
+                        if (!result.user.buddies.some(buddy => buddy.id === id)) {
+                            result.user.buddies.push({ id, place: entry.place, season: entry.season });
+                        }
+                    }
+                }
+            }
+            return reply(response, 200, result);
+        }
         if (request.method === 'POST' && url.pathname === '/v1/auth/logout') {
             const header = request.headers.authorization;
             if (typeof header === 'string' && header.startsWith('Bearer ')) {
@@ -387,16 +500,17 @@ export function createWorkshop({
             const q = text(url.searchParams.get('q') ?? '', 0, 128);
             const map = text(url.searchParams.get('map') ?? '', 0, 32);
             const sort = url.searchParams.get('sort') ?? 'newest';
-            if (q === null || map === null || (sort !== 'newest' && sort !== 'popular')) {
+            if (q === null || map === null || (sort !== 'newest' && sort !== 'popular' && sort !== 'weekly')) {
                 throw new RequestError(400, 'Invalid workshop filters');
             }
             const filters = { q, map, sort, page };
+            if (url.searchParams.get('ranked') === '1') filters.ranked = '1';
             if (url.pathname === '/browse' && url.searchParams.has('drill')) {
                 const row = visible(url.searchParams.get('drill'));
                 const file = row && creatorDownload(row, { doc: JSON.parse(row.doc_json) });
                 return browseDrill(response, row, file, filters, mapNames);
             }
-            const results = catalog({ ...filters, pageSize });
+            const results = catalog({ ...filters, pageSize, userId: user(request)?.id ?? null });
             if (url.pathname === '/browse') {
                 return browseCatalog(response, results, filters, allowedMaps, mapNames);
             }
@@ -487,11 +601,74 @@ export function createWorkshop({
             });
         }
         if (segments[0] === 'v1' && segments[1] === 'workshop' && segments.length === 4 &&
+            segments[3] === 'run') {
+            const row = visible(segments[2]);
+            if (!row || !row.ranked) throw new RequestError(404, 'Drill not found');
+            const top = () => statements.rolling.all(row.id, new Date(now().getTime() - 14 * 86_400_000).toISOString(), 10, null);
+            if (request.method === 'GET') {
+                const place = url.searchParams.get('place');
+                if (!/^(?:[1-9]|10)$/.test(place ?? '')) throw new RequestError(400, 'Invalid place');
+                const entry = top().find(item => item.rank === Number(place));
+                if (!entry?.has_run) throw new RequestError(404, 'Run not found');
+                const run = statements.rollingRun.get(row.id, entry.user_id)?.run;
+                if (!run) throw new RequestError(404, 'Run not found');
+                return reply(response, 200, { gz: run });
+            }
+            if (request.method !== 'POST') throw new RequestError(405, 'Use GET or POST');
+            const account = user(request);
+            if (!account) throw new RequestError(401, 'Sign in required');
+            if (account.banned) throw new RequestError(403, 'This account is banned');
+            const ticket = request.headers['x-run-ticket'];
+            const eligible = () => top().some(entry => entry.user_id === account.id);
+            const stored = () => database.prepare('SELECT run_ticket FROM rolling_scores WHERE drill_id = ? AND user_id = ?').get(row.id, account.id)?.run_ticket;
+            if (!eligible() || !sameSecret(ticket, stored())) throw new RequestError(403, 'Invalid run ticket');
+            let recording;
+            try { recording = await readReplay(request); } catch (error) {
+                throw new RequestError(error.statusCode === 413 ? 413 : 400, error.message);
+            }
+            const current = user(request);
+            if (!current || current.id !== account.id || current.banned || !visible(segments[2])?.ranked ||
+                !eligible() || !sameSecret(ticket, stored())) throw new RequestError(403, 'Invalid run ticket');
+            let gz;
+            try { gz = encodeReplay(recording); } catch (error) {
+                if (error.statusCode === 413) throw new RequestError(413, error.message);
+                throw error;
+            }
+            database.prepare('UPDATE rolling_scores SET run = ?, run_ticket = NULL WHERE drill_id = ? AND user_id = ?').run(gz, row.id, account.id);
+            return reply(response, 200, { kept: true });
+        }
+        if (segments[0] === 'v1' && segments[1] === 'workshop' && segments.length === 4 &&
             segments[3] === 'scores') {
             const row = visible(segments[2]);
             if (!row) throw new RequestError(404, 'Drill not found');
             if (request.method === 'GET') {
                 const account = user(request);
+                if (url.searchParams.get('period') === 'rolling') {
+                    const rawLimit = url.searchParams.get('limit') ?? '5';
+                    if (!/^(?:[5-9]|[1-9][0-9]|100)$/.test(rawLimit)) {
+                        throw new RequestError(400, 'Invalid limit');
+                    }
+                    const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
+                    const rows = statements.rolling.all(row.id, cutoff, Number(rawLimit), account?.id ?? null);
+                    const best = account && rows.find(entry => entry.user_id === account.id);
+                    const result = {
+                        top: rows.filter(entry => entry.rank <= Number(rawLimit)).map(entry => ({ ...leaderboardRow(entry), rank: entry.rank, ...(row.ranked && entry.rank <= 10 ? { run: Boolean(entry.has_run) } : {}) })),
+                        playerCount: rows[0]?.playerCount ?? 0,
+                        best: best ? { ...leaderboardRow(best), rank: best.rank } : null
+                    };
+                    const index = seasonIndex(now());
+                    if (index >= 0 && row.status === 'approved' && row.ranked) {
+                        const seasonRows = statements.seasonBoard.all(index, row.id, Number(rawLimit), account?.id ?? null);
+                        const seasonRow = entry => ({ name: entry.name, rank: entry.rank, score: entry.score,
+                            seconds: entry.seconds, createdUtc: entry.created_at });
+                        const own = account && seasonRows.find(entry => entry.user_id === account.id);
+                        result.season = { index, endsAt: new Date(seasonEpoch + (index + 1) * 604800000).toISOString(),
+                            minPlayers: 30, playerCount: seasonRows[0]?.playerCount ?? 0,
+                            top: seasonRows.filter(entry => entry.rank <= Number(rawLimit)).map(seasonRow),
+                            best: own ? seasonRow(own) : null };
+                    }
+                    return reply(response, 200, result);
+                }
                 const best = account ? statements.best.get(row.id, account.id) : undefined;
                 return reply(response, 200, {
                     top: statements.top.all(row.id).map(leaderboardRow),
@@ -513,11 +690,46 @@ export function createWorkshop({
                 killed > 1e6 || !Number.isInteger(total) || total < killed || total > 1e6) {
                 throw new RequestError(400, 'Invalid score');
             }
-            statements.scoreUpsert.run(row.id, account.id, score, seconds, accuracy, killed,
-                total, iso(now));
+            const stamp = now();
+            let runTicket;
+            database.exec('BEGIN');
+            try {
+                statements.scoreUpsert.run(row.id, account.id, score, seconds, accuracy, killed,
+                    total, stamp.toISOString());
+                database.prepare('UPDATE scores SET last_played = ? WHERE drill_id = ? AND user_id = ?')
+                    .run(stamp.toISOString(), row.id, account.id);
+                const changed = statements.rollingUpsert.run(row.id, account.id, Math.round(score), Math.round(seconds * 100) / 100,
+                    accuracy, killed, total, stamp.toISOString(),
+                    new Date(stamp.getTime() - 14 * 86_400_000).toISOString());
+                if (changed.changes) {
+                    database.prepare('UPDATE rolling_scores SET run = NULL, run_ticket = NULL WHERE drill_id = ? AND user_id = ?').run(row.id, account.id);
+                    const current = user(request);
+                    if (current?.id === account.id && !current.banned && visible(segments[2])?.ranked && statements.rolling.all(row.id, new Date(stamp.getTime() - 14 * 86_400_000).toISOString(), 10, null).some(entry => entry.user_id === account.id)) {
+                        runTicket = randomBytes(32).toString('hex');
+                        database.prepare('UPDATE rolling_scores SET run_ticket = ? WHERE drill_id = ? AND user_id = ?').run(runTicket, row.id, account.id);
+                    }
+                }
+                const index = seasonIndex(stamp);
+                if (index >= 0 && row.status === 'approved' && row.ranked) {
+                    statements.seasonUpsert.run(index, row.id, account.id, Math.round(score),
+                        Math.round(seconds * 100) / 100, stamp.toISOString());
+                }
+                database.exec('COMMIT');
+            } catch (error) {
+                database.exec('ROLLBACK');
+                throw error;
+            }
             return reply(response, 200, {
                 best: leaderboardRow(statements.best.get(row.id, account.id)),
-                top: statements.top.all(row.id).map(leaderboardRow)
+                top: statements.top.all(row.id).map(leaderboardRow),
+                rollingBest: leaderboardRow(statements.rollingBest.get(row.id, account.id)),
+                serverUtc: stamp.toISOString(),
+                ...(runTicket ? { runTicket } : {}),
+                ...(seasonEpoch === null ? {} : {
+                    seasonBest: seasonIndex(stamp) >= 0 && row.status === 'approved' && row.ranked
+                        ? statements.seasonBest.get(seasonIndex(stamp), row.id, account.id) ?? null : null,
+                    seasonEndsUtc: new Date(seasonEpoch + Math.max(0, seasonIndex(stamp) + 1) * 604800000).toISOString()
+                })
             });
         }
         if (request.method === 'GET' && segments[0] === 'v1' &&
@@ -552,6 +764,18 @@ export function createWorkshop({
             segments.length === 3) {
             if (!admin(request)) throw new RequestError(403, 'Moderator token required');
             const body = await readJson(request);
+            if (body.action === 'coach' || body.action === 'uncoach') {
+                const coach = body.action === 'coach';
+                const result = statements.setCoach.run(Number(coach), segments[2]);
+                if (result.changes === 0) throw new RequestError(404, 'Drill not found');
+                return reply(response, 200, { shareCode: segments[2], coach });
+            }
+            if (body.action === 'rank' || body.action === 'unrank') {
+                const ranked = body.action === 'rank';
+                const result = statements.setRanked.run(Number(ranked), segments[2]);
+                if (result.changes === 0) throw new RequestError(404, 'Drill not found');
+                return reply(response, 200, { shareCode: segments[2], ranked });
+            }
             if (!statuses.has(body.status) || body.status === 'pending') {
                 throw new RequestError(400, 'Invalid moderation status');
             }

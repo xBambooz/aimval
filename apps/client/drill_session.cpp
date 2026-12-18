@@ -259,7 +259,9 @@ bool DrillSession::buy_weapon(const std::string& weapon)
         || result().playerDied) {
         return false;
     }
+    if (playback_) return false;
     round_.cancel_ability_weapon();
+    recording_.reset();
     const auto selection = loadout_.buy(weapon, round_.weapon_state());
     round_.equip(selection.weapon, selection.state, selection.readySeconds);
     previous_weapon_ = round_.weapon_state();
@@ -270,20 +272,43 @@ bool DrillSession::buy_weapon(const std::string& weapon)
     return true;
 }
 
+void DrillSession::begin_recording()
+{
+    if (playback_ || recording_started_ || round_.tick() != 0) return;
+    recording_started_ = true;
+    recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
+}
+
+bool DrillSession::begin_playback(av::client::DrillRecording recording)
+{
+    if (round_.tick() != 0 || playback_ || recording_started_ ||
+        recording.seed() != static_cast<std::uint32_t>(drill_.doc.meta.seed) || recording.inputs().empty()) return false;
+    for (const auto& input : recording.inputs()) {
+        if (!std::isfinite(input.movement.forward) || !std::isfinite(input.movement.strafe) ||
+            !std::isfinite(input.movement.view.yaw) || !std::isfinite(input.movement.view.pitch) ||
+            (input.shotView && (!std::isfinite(input.shotView->yaw) || !std::isfinite(input.shotView->pitch)))) return false;
+    }
+    playback_ = std::move(recording);
+    pending_slot_.reset();
+    click_ = alternate_ = false;
+    return playback_.has_value();
+}
+
 bool DrillSession::buy_armor(const std::string& kind)
 {
-    if (!buy_allowed() || !av::sim::buy_is_armor(kind) || result().complete
+    if (playback_ || !buy_allowed() || !av::sim::buy_is_armor(kind) || result().complete
         || result().playerDied) {
         return false;
     }
     round_.set_armor(kind);
+    recording_.reset();
     armor_kind_ = kind;
     return true;
 }
 
 bool DrillSession::apply_carry(const nlohmann::json& carried)
 {
-    if (!buy_allowed()) return false;
+    if (playback_ || !buy_allowed()) return false;
     if (const auto armor = carried.value("armor", std::string{}); !armor.empty()) {
         (void)buy_armor(armor);
     }
@@ -296,6 +321,7 @@ bool DrillSession::apply_carry(const nlohmann::json& carried)
         const int slot = static_cast<int>(hold == "secondary"
             ? DrillWeaponSlot::secondary : DrillWeaponSlot::primary);
         if (auto selection = loadout_.select(slot, round_.weapon_state())) {
+            recording_.reset();
             round_.equip(selection->weapon, selection->state, selection->readySeconds);
             previous_weapon_ = round_.weapon_state();
             equip_ready_ = equip_start_ + selection->readySeconds;
@@ -738,7 +764,8 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       agent_(std::move(agent)),
       round_(drill_, rules_ / "upstream-drills.json", bodies_, movement_, weapons_,
              collision_, projectiles_,
-             {.rank = (launch.rank_id && !launch.rank_id->empty())
+             {.seed = launch.seed,
+              .rank = (launch.rank_id && !launch.rank_id->empty())
                           ? *launch.rank_id : std::string(rank_ids.at(rank)),
               .botGround = &ground_,
               .agent = av::sim::agent_from_string(agent_)}),
@@ -780,6 +807,7 @@ void DrillSession::set_view_angles(double yaw, double pitch)
 
 void DrillSession::resume()
 {
+    recording_.reset();
     held_.reset();
     click_ = jump_ = reload_ = alternate_ = inspect_ = release_fire_ = false;
     click_view_.reset();
@@ -802,6 +830,7 @@ void DrillSession::resume()
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
+    if (playback_) return;
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
@@ -1030,9 +1059,11 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
     // Borrow at most one fixed tick so a fresh click can use this frame's eye and aim.
     const bool urgent = (click_ || alternate_) && tick_budget_ >= 0;
     while (!result().complete && (tick_budget_ >= tick_seconds || urgent)) {
+        if (playback_ && round_.tick() >= playback_->inputs().size()) break;
         // port: app/site/local/weapon-loadout.mjs (select) @f74986c
         // port: app/site/next/js/CnrSARj_.js (switch request at the tick boundary) @f74986c
         if (const auto requested = std::exchange(pending_slot_, std::nullopt)) {
+            recording_.reset();
             round_.cancel_ability_weapon();
             if (auto selection = loadout_.select(*requested, round_.weapon_state())) {
                 round_.equip(selection->weapon, selection->state, selection->readySeconds);
@@ -1042,6 +1073,11 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             }
         }
         auto input = intent_;
+        if (playback_) {
+            input = playback_->inputs()[round_.tick()];
+            view_.yaw = input.movement.view.yaw / radians;
+            view_.pitch = input.movement.view.pitch / radians;
+        }
         if (input.movement.use && !door_use_ && round_.player().ropeIndex < 0) {
             (void)map_doors_.use(round_.player().position, input.movement.view);
         }
@@ -1067,7 +1103,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         input.alternate = std::exchange(alternate_, false);
         input.inspect = std::exchange(inspect_, false);
         // The gun inspect starts in apply_input; its sound starts with it.
-        if (std::exchange(gun_inspect_audio_, false) && audio) audio->gun_inspect(weapon().id);
+        if (std::exchange(gun_inspect_audio_, false) && audio && !playback_) audio->gun_inspect(weapon().id);
         intent_.zoom.reset();
         if (release_fire_) {
             release_fire_ = false;
@@ -1075,6 +1111,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             release_fire_ = std::exchange(click_, false) && !intent_.fire;
         }
         if (!click_) click_view_.reset();
+        if (playback_) input = playback_->inputs()[round_.tick()];
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
@@ -1083,7 +1120,14 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
         const auto kills = result().kills;
+        const auto tick = round_.tick();
+        const auto shots = result().shots;
         round_.step(input);
+        if (round_.tick() != tick) {
+            if (recording_ && !recording_->append(tick, input)) recording_.reset();
+            timeline_.record(round_.tick(), round_.player().position, round_.player().view.yaw,
+                             round_.bots(), result().shots != shots);
+        }
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;

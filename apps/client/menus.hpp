@@ -13,10 +13,12 @@
 #include "duel_directory.hpp"
 #include "account_profile.hpp"
 #include "match_overlay.hpp"
+#include "practice_timeline.hpp"
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -167,6 +169,7 @@ public:
     static std::string_view lobby_capture_view();
     static void configure_startup_import(StartupImport);
     static StartupImport startup_import();
+    [[nodiscard]] bool should_auto_restart(bool player_died) const;
     Menus(const av::D3D11Renderer&, void* window, std::filesystem::path file,
           PlayerSettings, Screen initial, int initial_tab, bool use_rml,
           std::optional<std::string> movement_ruleset = {});
@@ -178,6 +181,7 @@ public:
     void escape();
     void open_agent_picker();
     void set_screen(Screen next);
+    void set_practice_held_key(const std::string& key) { practice_held_key_ = key; }
 
     void open_match_overlay();
     void close_match_overlay();
@@ -215,6 +219,10 @@ public:
     void draw_buy_menu(const av::D3D11Renderer&, double fov, bool reflex_available);
     void set_language(std::string_view code);
     void results(DrillResult value);
+    void set_practice_timeline(PracticeTimeline value) { practice_timeline_ = std::move(value); practice_playback_.reset(); replay_open_ = false; replay_speed_ = 1; replay_last_ns_ = 0; }
+    [[nodiscard]] const PracticeTimeline& practice_timeline() const { return practice_timeline_; }
+    [[nodiscard]] const PracticePlayback& practice_playback() const { return practice_playback_; }
+    [[nodiscard]] bool replay_open() const { return replay_open_; }
     void select_drill(std::string_view file);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
@@ -228,6 +236,7 @@ public:
         return movement_ruleset_for_session(settings_, session_movement_ruleset_);
     }
     const UiPreferences& ui_prefs() const { return ui_prefs_; }
+    std::function<bool(const std::string&, const std::string&)> try_practice_skin;
     const CombatReport& combat_report() const { return combat_report_; }
     void set_combat_report(CombatReport value) { combat_report_ = std::move(value); }
     void duel_summary(av::sim::DuelSessionSummary value) { duel_summary_ = std::move(value); }
@@ -331,6 +340,7 @@ private:
     UiPreferences ui_prefs_;
     Screen screen_;
     Screen return_to_{Screen::drills};
+    std::string practice_held_key_;
     std::vector<Drill> drills_;
     std::vector<std::string> maps_;
     std::vector<std::string> map_names_;
@@ -383,6 +393,11 @@ private:
     void resolve_room_loadout(RoomRequest& request) const;
     std::string error_;
     DrillResult result_;
+    PracticeTimeline practice_timeline_;
+    PracticePlayback practice_playback_;
+    bool replay_open_ = false;
+    double replay_speed_ = 1;
+    std::uint64_t replay_last_ns_ = 0;
     CombatReport combat_report_;
     MatchOverlayState match_overlay_;
     std::atomic_bool match_overlay_open_{};

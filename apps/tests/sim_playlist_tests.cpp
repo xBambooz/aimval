@@ -336,3 +336,20 @@ TEST_CASE("Playlist capture fixture")
     });
     CHECK(av::sim::load_playlists(root / "es-playlists-v1.json").size() == 2);
 }
+
+TEST_CASE("Playlist countdown pauses during replay")
+{
+    using namespace std::chrono_literals;
+    const std::chrono::steady_clock::time_point start{};
+    auto deadline = start + 5s;
+    auto opened = start + 2s;
+    CHECK(av::sim::playlist_remaining(deadline, start, false, opened) == 5.0);
+    CHECK(av::sim::playlist_remaining(deadline, start + 12s, true, opened) == 3.0);
+    av::sim::playlist_resume(deadline, opened, start + 12s);
+    CHECK(av::sim::playlist_remaining(deadline, start + 12s, false, opened) == 3.0);
+    opened = start + 13s;
+    CHECK(av::sim::playlist_remaining(deadline, start + 20s, true, opened) == 2.0);
+    av::sim::playlist_resume(deadline, opened, start + 20s);
+    CHECK(av::sim::playlist_remaining(deadline, start + 20s, false, opened) == 2.0);
+    CHECK(av::sim::playlist_remaining(deadline, start + 22s, false, opened) == 0.0);
+}

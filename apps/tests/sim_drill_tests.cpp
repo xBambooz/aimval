@@ -2,6 +2,8 @@
 #include "av/sim/drill_history.hpp"
 #include "av/sim/studio.hpp"
 #include "drill_runtime.hpp"
+#include "drill_recording.hpp"
+#include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
 
 #include <algorithm>
@@ -350,6 +352,211 @@ DrillFile base_drill(double duration)
 
 }
 
+TEST_CASE("baiter waits for the configured target and dwell")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->targets = {"bait"};
+    actor.crosshairTrigger->dwell = {2 * tick_seconds, 2 * tick_seconds};
+    actor.crosshairTrigger->requireSight = false;
+    ActorBody body;
+    body.shape = BodyShape::sphere;
+    Bot target;
+    target.view.body = &body;
+    target.view.templateId = "bait";
+    target.view.position = {0, 1, -8};
+    std::array targets{target};
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    frame.bodies = &resources.bodies;
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    frame.playerYaw = 1;
+    update_bot(bot, frame);
+    CHECK_FALSE(bot.crosshairSensor.fired);
+    frame.playerYaw = 0;
+    update_bot(bot, frame);
+    CHECK_FALSE(bot.crosshairSensor.fired);
+    update_bot(bot, frame);
+    CHECK(bot.crosshairSensor.fired);
+}
+
+TEST_CASE("baiter holdShooter controls shooter updates")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    std::array<Bot, 0> targets;
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->targets = {"missing"};
+    actor.behaviors.push_back({BehaviorKind::shooter, ShooterBehavior{}});
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    actor.crosshairTrigger->holdShooter = true;
+    update_bot(bot, frame);
+    CHECK(bot.magazine == -1);
+    actor.crosshairTrigger->holdShooter = false;
+    update_bot(bot, frame);
+    CHECK(bot.magazine >= 0);
+}
+
+TEST_CASE("baiter nonrepeatable actor remains released after initialization")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    std::array<Bot, 0> targets;
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->repeatable = false;
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    bot.crosshairSensor.fired = true;
+    initialize(bot, frame);
+    CHECK(bot.crosshairSensor.fired);
+}
+
+TEST_CASE("baiter spawner trigger survives scene roundtrip")
+{
+    auto file = base_drill(5);
+    const auto actor = sphere_actor("bait");
+    file.doc.actors.push_back(actor);
+    auto node = fixed_spawner("gated", actor, {0, 1, -8});
+    node.crosshairTrigger = CrosshairTrigger{};
+    node.crosshairTrigger->targets = {"bait"};
+    node.crosshairTrigger->dwell = {0.2, 0.3};
+    node.crosshairTrigger->requireSight = false;
+    file.doc.spawners.push_back(node);
+    const auto encoded = to_json(file.doc);
+    const auto decoded = parse_scene_doc(encoded, "baiter");
+    REQUIRE(decoded.spawners.size() == 1);
+    REQUIRE(decoded.spawners[0].crosshairTrigger);
+    CHECK(to_json(decoded).at("spawners")[0].at("crosshairTrigger") ==
+          encoded.at("spawners")[0].at("crosshairTrigger"));
+}
+
+TEST_CASE("baiter spawner waits for target dwell")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(5);
+    const auto bait = sphere_actor("bait");
+    const auto released = sphere_actor("released");
+    file.doc.actors = {bait, released};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+    auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+    gated.crosshairTrigger = CrosshairTrigger{};
+    gated.crosshairTrigger->targets = {"bait"};
+    gated.crosshairTrigger->dwell = {20 * tick_seconds, 20 * tick_seconds};
+    gated.crosshairTrigger->requireSight = false;
+    file.doc.spawners.push_back(gated);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 10; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    CHECK(round.bots()[0].spawnerId == "bait");
+    for (int i = 0; i < 30; ++i) round.step({});
+    REQUIRE(round.bots().size() == 2);
+    CHECK(round.bots()[1].spawnerId == "gated");
+}
+
+TEST_CASE("baiter nonrepeatable spawner retains release while waiting for kill and delay")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(5);
+    const auto bait = sphere_actor("bait");
+    const auto released = sphere_actor("released");
+    file.doc.actors = {bait, released};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+    auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+    gated.spawnDelay = {20 * tick_seconds, 20 * tick_seconds};
+    gated.afterKill = {"bait"};
+    gated.crosshairTrigger = CrosshairTrigger{};
+    gated.crosshairTrigger->targets = {"bait"};
+    gated.crosshairTrigger->dwell = {2 * tick_seconds, 2 * tick_seconds};
+    gated.crosshairTrigger->requireSight = false;
+    gated.crosshairTrigger->repeatable = false;
+    file.doc.spawners.push_back(gated);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 10; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    bool spawned = false;
+    const auto record_spawn = [&] {
+        for (const auto& spawn : round.spawns()) spawned |= spawn.templateId == "released";
+    };
+    for (int i = 0; i < 100 && round.result().kills == 0; ++i) {
+        DrillInput input;
+        input.fire = i % 2 == 0;
+        round.step(input);
+        record_spawn();
+    }
+    REQUIRE(round.result().kills == 1);
+    for (int i = 0; i < 40; ++i) {
+        round.step({});
+        record_spawn();
+    }
+    CHECK(spawned);
+}
+
+TEST_CASE("baiter spawner respects walls during dwell")
+{
+    const test::DrillResources resources;
+    for (const bool blocked : {false, true}) {
+        auto file = base_drill(5);
+        const auto bait = sphere_actor("bait");
+        const auto released = sphere_actor("released");
+        file.doc.actors = {bait, released};
+        if (blocked) {
+            SceneBlock wall;
+            wall.id = "wall";
+            wall.position = {0, 1, -4};
+            wall.size = {10, 10, 0.2};
+            wall.bulletCollidable = true;
+            file.doc.blocks.push_back(wall);
+        }
+        const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+        const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                               resources.weapons, world.collision, world.projectiles);
+        const auto eye = probe.pose().eye;
+        file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+        auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+        gated.crosshairTrigger = CrosshairTrigger{};
+        gated.crosshairTrigger->targets = {"bait"};
+        gated.crosshairTrigger->dwell = {20 * tick_seconds, 20 * tick_seconds};
+        gated.crosshairTrigger->requireSight = true;
+        file.doc.spawners.push_back(gated);
+        DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                         resources.weapons, world.collision, world.projectiles, {.seed = 42});
+        for (int i = 0; i < 40; ++i) round.step({});
+        CHECK(round.bots().size() == (blocked ? 1 : 2));
+    }
+}
+
 TEST_CASE("Drill melee uses the bot damage path")
 {
     const test::DrillResources resources;
@@ -488,6 +695,46 @@ TEST_CASE("Wave groups start advance and clear while non-wave bots spawn")
     CHECK(secondTime >= firstTime + 0.2);
     CHECK(round.result().complete);
     CHECK(round.result().endReason == "cleared");
+}
+
+TEST_CASE("dispatcher afterKill requires a new target death for each trader")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(10);
+    const auto target = sphere_actor("target");
+    file.doc.actors = {target, sphere_actor("trader")};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    using nlohmann::json;
+    file.doc.extras["dispatchers"] = json::array({
+        {{"id", "targets"}, {"interval", {0, 0}}, {"killDelay", {3, 3}}, {"total", 2},
+         {"routes", json::array({{{"templateId", "target"},
+             {"at", {{"x", eye.x}, {"y", eye.y}, {"z", eye.z - 8}}}}})}},
+        {{"id", "trades"}, {"interval", {0, 0}}, {"spawnDelay", {0, 0}},
+         {"afterKill", {"target"}},
+         {"routes", json::array({{{"templateId", "trader"},
+             {"at", {{"x", eye.x}, {"y", eye.y}, {"z", eye.z - 8}}}}})}}
+    });
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 5});
+    int traders = 0, targets = 0;
+    for (int i = 0; i < 600 && traders < 2; ++i) {
+        DrillInput input;
+        input.fire = i % 2 == 0 && (targets > traders || (traders == 1 && round.result().kills == 1));
+        round.step(input);
+        for (const auto& spawn : round.spawns()) {
+            if (spawn.templateId == "target") ++targets;
+            if (spawn.templateId == "trader") {
+                ++traders;
+                CHECK(traders <= targets);
+                CHECK(round.result().kills >= 2 * traders - 1);
+            }
+        }
+    }
+    CHECK(targets == 2);
+    CHECK(traders == 2);
 }
 
 TEST_CASE("Wave trade waits for its group target")
@@ -2005,4 +2252,125 @@ TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
     CHECK(green);
     CHECK(rocket);
     CHECK(moving);
+}
+
+TEST_CASE("practice timeline samples visible enemies and records shots")
+{
+    aimval::PracticeTimeline timeline;
+    std::array<DrillBot, 3> bots{};
+    bots[0].id = 7;
+    bots[0].position = {2, 3, 4};
+    bots[1].visible = false;
+    bots[2].alive = false;
+    timeline.record(10, {1, 2, 3}, 0.5, bots, false);
+    timeline.record(11, {}, 0, bots, true);
+    timeline.record(22, {}, 0, bots, false);
+    timeline.record(23, {}, 0, bots, true);
+    REQUIRE(timeline.samples().size() == 2);
+    CHECK(timeline.samples()[0].tick == 10);
+    CHECK(timeline.samples()[1].tick == 23);
+    CHECK(timeline.samples()[0].x == 1);
+    CHECK(timeline.samples()[0].z == 3);
+    CHECK(timeline.samples()[0].yaw == 0.5);
+    REQUIRE(timeline.samples()[0].enemies.size() == 1);
+    CHECK(timeline.samples()[0].enemies[0].id == 7);
+    CHECK(timeline.samples()[0].enemies[0].x == 2);
+    CHECK(timeline.samples()[0].enemies[0].z == 4);
+    REQUIRE(timeline.shots().size() == 2);
+    CHECK(timeline.shots()[0] == 11);
+    CHECK(timeline.shots()[1] == 23);
+    timeline = {};
+    CHECK(timeline.samples().empty());
+    CHECK(timeline.shots().empty());
+}
+
+TEST_CASE("practice playback seeks and advances across sample ticks")
+{
+    aimval::PracticeTimeline timeline;
+    aimval::PracticePlayback playback;
+    CHECK(playback.current_sample(timeline) == nullptr);
+    playback.play();
+    playback.advance(timeline, 1, 1);
+    CHECK_FALSE(playback.playing());
+    timeline.record(100, {}, 0, {}, false);
+    timeline.record(164, {}, 0, {}, false);
+    timeline.record(228, {}, 0, {}, false);
+    REQUIRE(playback.current_sample(timeline));
+    CHECK(playback.current_sample(timeline)->tick == 100);
+    playback.seek(timeline, 500);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.seek(timeline, -1);
+    playback.play();
+    playback.advance(timeline, 0.25, 2);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.pause();
+    playback.advance(timeline, 1, 1);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.play();
+    playback.advance(timeline, 10, 1);
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.seek(timeline, 2000);
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.reset();
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 100);
+}
+
+TEST_CASE("Drill recording replays seeded inputs in tick order")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(10);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    av::client::DrillRecording recording(42);
+    DrillRound original(file, test::rules, resources.bodies, resources.movement,
+                        resources.weapons, world.collision, world.projectiles, {.seed = recording.seed()});
+    DrillInput input;
+    CHECK_FALSE(recording.append(1, input));
+    for (std::uint64_t tick = 0; tick < 300; ++tick) {
+        input.fire = tick > 150;
+        input.shotView = tick == 5 ? std::optional<ViewAngles>({0.25, -0.5}) : std::nullopt;
+        input.zoom = tick == 5 ? std::optional<int>(2) : std::nullopt;
+        input.movement.forward = tick < 80 ? 1.0 : 0.0;
+        REQUIRE(recording.append(tick, input));
+        CHECK_FALSE(recording.append(tick, input));
+        original.step(input);
+    }
+    const auto json = recording.to_json();
+    REQUIRE(json);
+    auto decoded = av::client::DrillRecording::from_json(nlohmann::json::parse(json->dump()));
+    REQUIRE(decoded);
+    REQUIRE(decoded->to_json());
+    CHECK(*decoded->to_json() == *json);
+    auto malformed = *json;
+    malformed["inputs"][0]["fire"] = 1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["inputs"][0]["movement.forward"] = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["version"] = 2;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["seed"] = -1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed["seed"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["inputs"][0]["zoom"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed["inputs"][0]["zoom"] = static_cast<std::int64_t>(std::numeric_limits<int>::min()) - 1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    DrillRound replay(file, test::rules, resources.bodies, resources.movement,
+                      resources.weapons, world.collision, world.projectiles, {.seed = decoded->seed()});
+    for (const auto& recorded : decoded->inputs()) replay.step(recorded);
+    CHECK(replay.player().position.x == original.player().position.x);
+    CHECK(replay.player().position.y == original.player().position.y);
+    CHECK(replay.player().position.z == original.player().position.z);
+    CHECK(replay.player().velocity.x == original.player().velocity.x);
+    CHECK(replay.player().velocity.y == original.player().velocity.y);
+    CHECK(replay.player().velocity.z == original.player().velocity.z);
+    CHECK(replay.result().shots == original.result().shots);
+    CHECK(replay.result().score == original.result().score);
+    CHECK(original.result().shots > 0);
 }

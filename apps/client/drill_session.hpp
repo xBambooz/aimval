@@ -5,6 +5,7 @@
 #include "client.hpp"
 #include "damage_indicator.hpp"
 #include "drill_audio.hpp"
+#include "drill_recording.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/combat_loadout.hpp"
 #include "av/sim/buy_menu.hpp"
@@ -14,6 +15,7 @@
 #include "combat_report.hpp"
 #include "crosshair.hpp"
 #include "ingame_hud.hpp"
+#include "practice_timeline.hpp"
 #include "tracers.hpp"
 #include "viewmodel/procedural.hpp"
 
@@ -317,6 +319,7 @@ struct DrillLaunchOptions {
     std::optional<std::string> rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::optional<std::uint32_t> seed;
 };
 
 class DrillSession {
@@ -335,6 +338,11 @@ public:
     void set_tracer_skins(std::array<std::string, 3> skins) { tracer_skins_ = std::move(skins); }
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
+    void begin_recording();
+    bool begin_playback(av::client::DrillRecording recording);
+    [[nodiscard]] bool playback_active() const { return playback_.has_value() && !playback_finished(); }
+    [[nodiscard]] bool playback_finished() const { return playback_ && (result().complete || round_.tick() >= playback_->inputs().size()); }
+    [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
@@ -357,6 +365,8 @@ public:
     [[nodiscard]] bool fired() const { return result().shots != previous_shots_; }
     [[nodiscard]] bool hit_feedback() const { return hit_feedback_ > 0; }
     [[nodiscard]] const av::sim::DrillResult& result() const { return round_.result(); }
+    [[nodiscard]] const PracticeTimeline& timeline() const { return timeline_; }
+    [[nodiscard]] PracticeTimeline take_timeline() { return std::exchange(timeline_, {}); }
     [[nodiscard]] const av::sim::MovementRules& movement() const { return movement_; }
     [[nodiscard]] const std::string& id() const { return drill_.item.shareCode; }
     [[nodiscard]] const av::sim::DrillFile& drill_file() const { return drill_; }
@@ -493,6 +503,10 @@ private:
     std::string agent_;
     std::string armor_kind_;
     av::sim::DrillRound round_;
+    std::optional<av::client::DrillRecording> recording_;
+    std::optional<av::client::DrillRecording> playback_;
+    bool recording_started_{};
+    PracticeTimeline timeline_;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;
     double equip_start_{}, equip_ready_{};
