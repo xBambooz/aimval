@@ -753,8 +753,13 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
             return matches(target / file.path, file);
         });
     };
-    const bool need_build = (options.repair || old.version != manifest.version ||
-                             !fs::exists(target / "aimval.exe")) && !valid();
+    const bool incomplete = std::ranges::any_of(manifest.files, [&](const File& file) {
+        std::error_code error;
+        const auto path = target / file.path;
+        return !fs::is_regular_file(path, error) || error ||
+               fs::file_size(path, error) != file.size || error;
+    });
+    const bool need_build = (options.repair || old.version != manifest.version || incomplete) && !valid();
     const auto content = options.root / L"content" / manifest.upstream_commit;
     const auto ready = content / L"ready.json";
     // A previous attempt can leave files in this folder without making the content playable.
