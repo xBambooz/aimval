@@ -72,6 +72,7 @@ class PlayerScreens final : private Rml::EventListener {
 public:
     PlayerScreens(Menus&, const av::D3D11Renderer&);
     void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
+    void add_coach_playlist(std::string coach, std::vector<std::string> codes);
     ~PlayerScreens();
     MenuAction draw(const av::D3D11Renderer&, Screen, bool escape, double fov,
                     bool reflex_available, float combat_report_opacity = 1);
@@ -367,6 +368,12 @@ private:
     CreatorMap creator_map_;
     std::string creator_status_;
     std::future<void> creator_download_;
+    struct CoachDownload {
+        std::string coach;
+        std::vector<std::string> codes;
+        std::filesystem::path folder, profile;
+    };
+    std::optional<CoachDownload> coach_download_;
     std::future<WorkshopOrigin> workshop_play_;
     struct WorkshopScoreSubmission {
         std::future<nlohmann::json> response;
