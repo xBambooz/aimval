@@ -911,6 +911,8 @@ void DrillSession::resume()
     zoom2_held_ = false;
     crouch_last_pressed_ = crouch_toggled_ = false;
     ability_edge_.fill(false);
+    movement_keys_ = {};
+    movement_feedback_.clear_input();
     pending_slot_.reset();
     // The inspect clock stays: the drill stops advancing under the overlay, so the clip
     // continues from where it paused instead of being cancelled by the menu.
@@ -941,6 +943,12 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
     angle_aids_ = active_angle_aids(player);
     used_unranked_aids_ |= !drill_.source.ends_with("-easy.json") && angle_aids_.any();
+    const bool movement_enabled = player.movement_hud != MovementHudMode::off;
+    if (movement_feedback_enabled_ && !movement_enabled) {
+        movement_feedback_.clear_input();
+        movement_keys_ = {};
+    }
+    movement_feedback_enabled_ = movement_enabled;
     const auto& binds = player.binds;
     slot_keys_ = {
         hud_keybind_label(binds, "equipPrimary", "1"),
@@ -1008,6 +1016,11 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         }
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
+        if (movement_feedback_enabled_) {
+            movement_feedback_.movement(MovementFeedback::Side::left, pressed("moveLeft"), result().time);
+            movement_feedback_.movement(MovementFeedback::Side::right, pressed("moveRight"), result().time);
+            movement_feedback_.fire_edge(pressed("fire"), result().time);
+        }
         if (edge.down) {
             if (bound("fire", edge.key)) {
                 // The camera as of this input event, after every earlier motion event.
@@ -1148,6 +1161,9 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     intent_.inspectHeld = pressed("inspect");
     intent_.glide = pressed("jump");
     intent_.ability1Held = pressed("ability1");
+    if (movement_feedback_enabled_) movement_keys_ = {pressed("moveForward"), pressed("moveLeft"), pressed("moveBack"),
+                      pressed("moveRight"), pressed("walk"), pressed("crouch"),
+                      pressed("jump"), pressed("fire"), pressed("ads")};
 }
 
 void DrillSession::advance(double elapsed, DrillAudio* audio)
@@ -1228,6 +1244,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         }
         if (!click_) click_view_.reset();
         if (playback_) input = playback_->inputs()[round_.tick()];
+        const auto shot_count = result().shootingErrors.size();
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
@@ -1267,6 +1284,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             if (target != active_slot()) pending_slot_ = target;
         }
         const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
+        if (movement_feedback_enabled_) for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
+            movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
+                                    input.movement.crouch);
         if (!previous_.grounded && round_.player().grounded) {
             const auto land_speed = static_cast<float>(std::max(0.0, -previous_.velocity.y));
             land_shake_.trigger(land_speed);
@@ -1960,6 +1980,8 @@ SessionPresentation DrillSession::presentation() const
         out.combat_report = combat_report_;
     }
     auto& h = out.hud;
+    h.movement_feedback = movement_feedback_;
+    h.movement_keys = movement_keys_;
     const auto errors = std::span(result().shootingErrors);
     for (const auto& shot : errors.last(std::min(errors.size(), ShotErrorGraph::capacity)))
         h.shot_errors.push(shot);
