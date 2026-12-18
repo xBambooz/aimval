@@ -325,26 +325,35 @@ TEST_CASE("Player backups include playlist choices and keep history separately s
     write_text(source / "es-playlist-sel-v1.json", R"("p")");
     write_text(source / "es-playlist-runs-v1.json", R"([{"pid":"p"}])");
     write_text(source / "hours-played.json", R"({"total":190})");
+    write_text(source / "openvaim-history.json", R"([{"origin":"legacy","record":{"score":42}}])");
     write_text(source / "launcher.json", "{}");
     write_text(source / "migration.json", "{}");
     const auto settings = aimval::categories(PlayerCategory::settings);
     const auto history = aimval::categories(PlayerCategory::history);
     CHECK(aimval::player_inventory(source, settings).size() == 7);
-    CHECK(aimval::player_inventory(source, history).size() == 2);
+    CHECK(aimval::player_inventory(source, history).size() == 3);
     const auto backup = aimval::create_player_backup(source, "manual");
     const auto checked = aimval::validate_player_bundle(backup);
-    REQUIRE(checked.files.size() == 9);
+    REQUIRE(checked.files.size() == 10);
+    const auto export_dir = scratch("lobby-export") / "data";
+    aimval::export_player_bundle(source, export_dir, history, "test");
+    const auto exported = aimval::validate_player_bundle(export_dir);
+    REQUIRE(exported.files.size() == 3);
+    CHECK(read_text(export_dir / "openvaim-history.json") == R"([{"origin":"legacy","record":{"score":42}}])");
     write_text(target / "hours-played.json", R"({"total":12})");
+    write_text(target / "openvaim-history.json", R"([])");
     aimval::restore_player_bundle(target, checked, settings);
     CHECK(read_text(target / "es-playlists-v1.json") == R"([{"id":"p"}])");
     CHECK(read_text(target / "es-playlist-sel-v1.json") == R"("p")");
     CHECK(read_text(target / "hours-played.json") == R"({"total":12})");
+    CHECK(read_text(target / "openvaim-history.json") == R"([])");
     CHECK(!fs::exists(target / "es-playlist-runs-v1.json"));
     write_text(target / "es-playlist-sel-v1.json", R"("other")");
     aimval::restore_player_bundle(target, checked, history);
     CHECK(read_text(target / "es-playlist-sel-v1.json") == R"("other")");
     CHECK(read_text(target / "es-playlist-runs-v1.json") == R"([{"pid":"p"}])");
     CHECK(read_text(target / "hours-played.json") == R"({"total":190})");
+    CHECK(read_text(target / "openvaim-history.json") == R"([{"origin":"legacy","record":{"score":42}}])");
 }
 
 TEST_CASE("Older bundles leave absent lobby files intact and preserve Unicode draft paths")
