@@ -153,6 +153,11 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
     if (graph != shot_graph_mode_names.end()) {
         value.shot_graph = static_cast<ShotGraphMode>(graph - shot_graph_mode_names.begin());
     }
+    std::string movement_mode;
+    read(doc, "movementHud", movement_mode);
+    const auto movement = std::ranges::find(movement_hud_mode_names, movement_mode);
+    value.movement_hud = movement == movement_hud_mode_names.end() ? MovementHudMode::off
+        : static_cast<MovementHudMode>(movement - movement_hud_mode_names.begin());
     if (const auto aids = doc.find("angleAids"); aids != doc.end()) {
         if (const auto easy = aids->find("easy"); easy != aids->end())
             read_angle_aids(*easy, value.easy_angle_aids);
@@ -393,6 +398,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"show_network_rtt", value.show_network_rtt}, {"show_packet_loss", value.show_packet_loss},
         {"discordPresence", value.discord_presence},
         {"shootingErrorGraph", shot_graph_mode_names[static_cast<std::size_t>(value.shot_graph)]},
+        {"movementHud", movement_hud_mode_names[static_cast<std::size_t>(value.movement_hud)]},
         {"angleAids", {{"easy", write_angle_aids(value.easy_angle_aids)},
                        {"other", write_angle_aids(value.angle_aids)}}},
         {"network_buffering", value.network_buffering},
