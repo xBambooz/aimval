@@ -499,6 +499,7 @@ private:
     [[nodiscard]] bool ability_busy() const;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;
+    bool auto_equip_strongest_{}, auto_equip_skip_melee_{};
     double equip_start_{}, equip_ready_{};
     std::optional<double> inspect_start_;
     std::array<std::string, 3> slot_keys_{"1", "2", "3"};
