@@ -338,7 +338,9 @@ public:
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
     void begin_recording();
-    bool begin_playback(const av::client::DrillRecording& recording);
+    bool begin_playback(av::client::DrillRecording recording);
+    [[nodiscard]] bool playback_active() const { return playback_.has_value() && !playback_finished(); }
+    [[nodiscard]] bool playback_finished() const { return playback_ && (result().complete || round_.tick() >= playback_->inputs().size()); }
     [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
