@@ -330,6 +330,8 @@ public:
     ~DrillRound();
 
     void step(const DrillInput& input);
+    void enable_preaim_analysis();
+    [[nodiscard]] nlohmann::json preaim_analysis() const;
     // port: app/site/local/weapon-loadout.mjs (select) @f74986c
     // port: app/site/next/js/CnrSARj_.js (switch request and equipTick) @f74986c
     // Apply a slot switch at a tick boundary. The caller owns the inactive slots.
