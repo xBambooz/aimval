@@ -21,6 +21,7 @@ enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
 struct CallbackResult { CallbackStatus status; std::string code; std::string verifier; };
 struct BuddyAward { std::string id; int place; int season; };
 struct WorkshopSession { std::string token; std::string name; std::string expiresUtc; std::optional<std::string> account_id; std::vector<BuddyAward> buddies; };
+nlohmann::json clean_buddy_selections(const nlohmann::json& input);
 std::string equipped_buddy(const WorkshopSession& session, const nlohmann::json& preferences, std::string_view weapon);
 bool equip_buddy(const WorkshopSession& session, nlohmann::json& preferences, std::string_view weapon, std::string_view id, bool all);
 enum class IdentityCompletion { apply, discard, refresh };
