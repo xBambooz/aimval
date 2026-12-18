@@ -177,6 +177,21 @@ std::string authorization_url(const PendingAuth& pending)
         L"&challenge=" + encode(pkce_challenge(pending.verifier))), pending);
 }
 
+namespace {
+std::optional<std::chrono::system_clock::time_point> parse_utc(const std::string& s)
+{
+    using namespace std::chrono;
+    if (s.size() != 24 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != '.' || s[23] != 'Z') return std::nullopt;
+    for (size_t i : {0,1,2,3,5,6,8,9,11,12,14,15,17,18,20,21,22})
+        if (s[i] < '0' || s[i] > '9') return std::nullopt;
+    auto number = [&](size_t pos, size_t count) { return std::stoi(s.substr(pos, count)); };
+    year_month_day date{year{number(0, 4)}, month{static_cast<unsigned>(number(5, 2))}, day{static_cast<unsigned>(number(8, 2))}};
+    int hour = number(11, 2), minute = number(14, 2), second = number(17, 2);
+    if (!date.ok() || hour > 23 || minute > 59 || second > 59) return std::nullopt;
+    return sys_days{date} + hours{hour} + minutes{minute} + seconds{second} + milliseconds{number(20, 3)};
+}
+}
+
 WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_clock::time_point now)
 {
     if (!value.is_object() || !value.contains("token") || !value["token"].is_string() ||
@@ -189,17 +204,8 @@ WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_c
         result.account_id = user["id"].get<std::string>();
     if (result.token.size() != 64 || result.token.find_first_not_of("0123456789abcdef") != std::string::npos ||
         result.name.empty()) throw std::runtime_error("Workshop authentication failed");
-    const auto& s = result.expiresUtc;
-    if (s.size() != 24 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != '.' || s[23] != 'Z')
-        throw std::runtime_error("Workshop authentication failed");
-    for (size_t i : {0,1,2,3,5,6,8,9,11,12,14,15,17,18,20,21,22})
-        if (s[i] < '0' || s[i] > '9') throw std::runtime_error("Workshop authentication failed");
-    auto number = [&](size_t pos, size_t count) { return std::stoi(s.substr(pos, count)); };
-    using namespace std::chrono;
-    year_month_day date{year{number(0, 4)}, month{static_cast<unsigned>(number(5, 2))}, day{static_cast<unsigned>(number(8, 2))}};
-    int hour = number(11, 2), minute = number(14, 2), second = number(17, 2);
-    if (!date.ok() || hour > 23 || minute > 59 || second > 59 ||
-        sys_days{date} + hours{hour} + minutes{minute} + seconds{second} + milliseconds{number(20, 3)} <= now)
+    const auto expiry = parse_utc(result.expiresUtc);
+    if (!expiry || *expiry <= now)
         throw std::runtime_error("Workshop authentication failed");
     return result;
 }
@@ -538,6 +544,25 @@ bool row_valid(const nlohmann::json& row, bool ranked)
     return row["killed"].is_number_integer() && row["total"].is_number_integer() &&
         (!ranked || (row.contains("rank") && positive_integer(row["rank"])));
 }
+}
+
+bool score_already_held(const nlohmann::json& response, const nlohmann::json& payload, std::chrono::steady_clock::duration elapsed)
+{
+    if (!response.is_object() || !response.contains("best") || !response.contains("rollingBest") ||
+        !row_valid(response["best"], false) || !row_valid(response["rollingBest"], false) ||
+        !response.contains("serverUtc") || !response["serverUtc"].is_string() || !payload.is_object() ||
+        !payload.contains("score") || !payload["score"].is_number() || !payload.contains("seconds") || !payload["seconds"].is_number() || elapsed < elapsed.zero()) return false;
+    const auto now = parse_utc(response["serverUtc"].get<std::string>());
+    const auto created = parse_utc(response["rollingBest"]["createdUtc"].get<std::string>());
+    if (!now || !created || *created > *now || *now - *created >= std::chrono::hours{24 * 14} ||
+        elapsed >= std::chrono::hours{24 * 14} - (*now - *created)) return false;
+    const double score = payload["score"].get<double>(), seconds = payload["seconds"].get<double>();
+    if (!std::isfinite(score) || !std::isfinite(seconds) || score < 0 || seconds < 0) return false;
+    auto improves = [](double s, double t, const nlohmann::json& row) {
+        return s > row["score"].get<double>() || (s == row["score"].get<double>() && t < row["seconds"].get<double>());
+    };
+    return !improves(score, seconds, response["best"]) &&
+        !improves(std::floor(score + 0.5), std::floor(seconds * 100 + 0.5) / 100, response["rollingBest"]);
 }
 
 void validate_boards(const nlohmann::json& value)

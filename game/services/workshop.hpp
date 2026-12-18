@@ -13,6 +13,7 @@ namespace av::sim { struct DrillFile; struct DrillResult; }
 namespace av::workshop {
 
 std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result);
+bool score_already_held(const nlohmann::json& response, const nlohmann::json& payload, std::chrono::steady_clock::duration elapsed);
 
 struct PendingAuth { std::string state; std::string verifier; std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); };
 enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
