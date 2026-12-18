@@ -123,14 +123,19 @@ std::string class_for(const json& item)
     return "creator-" + kind;
 }
 
-std::filesystem::path pick_import_file()
+std::filesystem::path pick_import_file(const std::filesystem::path& initial_directory = {})
 {
     wchar_t file[MAX_PATH]{};
+    const auto directory = initial_directory.wstring();
+    std::error_code error;
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.lpstrFilter = L"AimVal JSON\0*.json\0All files\0*.*\0";
     dialog.lpstrFile = file;
     dialog.nMaxFile = MAX_PATH;
+    if (!directory.empty() && std::filesystem::is_directory(initial_directory, error)) {
+        dialog.lpstrInitialDir = directory.c_str();
+    }
     dialog.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&dialog)) {
         return std::filesystem::path(file);
@@ -379,7 +384,7 @@ void PlayerScreens::creator_export()
 
 void PlayerScreens::creator_import()
 {
-    const auto file = pick_import_file();
+    const auto file = pick_import_file(creator_folder() / "drafts");
     if (file.empty()) {
         return;
     }
