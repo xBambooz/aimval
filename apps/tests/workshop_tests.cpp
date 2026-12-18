@@ -88,9 +88,9 @@ TEST_CASE("Workshop held scores respect expiry and improvements")
     payload["score"] = 100; payload["seconds"] = 9.994; CHECK_FALSE(held(seconds{0}));
     payload["seconds"] = 9.996; CHECK(held(seconds{0}));
     response["seasonBest"] = {{"score", 100}, {"seconds", 10}};
-    response["seasonEndsUtc"] = "2026-12-15T00:00:00.000Z";
-    CHECK(held(hours{24} - milliseconds{1}));
-    CHECK_FALSE(held(hours{24}));
+    response["seasonEndsUtc"] = "2026-12-14T12:00:00.000Z";
+    CHECK(held(hours{12} - milliseconds{1}));
+    CHECK_FALSE(held(hours{12}));
     response["seasonBest"]["score"] = 99; CHECK_FALSE(held(seconds{0}));
     response["seasonBest"]["score"] = 100;
     response["seasonBest"]["seconds"] = 11; CHECK_FALSE(held(seconds{0}));
