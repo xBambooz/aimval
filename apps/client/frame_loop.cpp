@@ -1260,6 +1260,12 @@ nlohmann::json run(Options options, const Settings& settings,
     bool record_saved = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         const auto& result = run.stats;
+        const auto show_summary = [&](DrillResult summary) {
+            if (drill && menus->settings().movement_hud != MovementHudMode::off &&
+                drill->movement_feedback().shots >= 3)
+                summary.movement_summary = drill->movement_feedback();
+            menus->results(summary);
+        };
         const auto fallback_summary = [&] {
             DrillResult summary{result.time, result.score, result.hit_rate()};
             summary.kills = result.kills;
@@ -1272,7 +1278,7 @@ nlohmann::json run(Options options, const Settings& settings,
         };
         try {
             if (options.menu_flow) {
-                menus->results(fallback_summary());
+                show_summary(fallback_summary());
             } else {
                 const auto history = options.play_test
                     ? options.output->parent_path() / "history" : std::filesystem::path();
@@ -1280,9 +1286,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (drill && drill->used_unranked_aids()) {
                     auto unranked = result;
                     unranked.rank = "unranked";
-                    menus->results(save_drill_result(run.id, unranked, history, timed));
+                    show_summary(save_drill_result(run.id, unranked, history, timed));
                 } else {
-                    menus->results(save_drill_result(run.id, result, history, timed));
+                    show_summary(save_drill_result(run.id, result, history, timed));
                 }
                 if (options.play_test) {
                     av::sim::DrillHistory reopened(history);
@@ -1291,7 +1297,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         } catch (const std::exception& error) {
-            menus->results(fallback_summary());
+            show_summary(fallback_summary());
             menus->error(error.what());
         }
         if (audio) audio->stop_ambience();
