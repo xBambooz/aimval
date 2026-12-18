@@ -36,7 +36,7 @@ void PlayerScreens::update_collection()
             weapon.id, weapon.id == collection_tab_ ? "es-primary" : "es-control",
             t(weapon.label));
     }
-    tabs_rml += std::format(
+    if (menus_.return_to_ != Screen::pause) tabs_rml += std::format(
         "<button action='col-tab' field='agents' class='{}'>{}</button>",
         collection_tab_ == "agents" ? "es-primary" : "es-control", t("Agents"));
     set_text(document_, "col-tabs", tabs_rml);
@@ -242,6 +242,7 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
 {
     const std::string field = element->GetAttribute<Rml::String>("field", {});
     if (action == "col-tab" && !field.empty()) {
+        if (field == "agents" && menus_.return_to_ == Screen::pause) return true;
         collection_tab_ = field;
         collection_preview_id_.clear();
         return true;
@@ -256,6 +257,7 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
         return true;
     }
     if (action == "col-equip-agent" && !field.empty()) {
+        if (menus_.return_to_ == Screen::pause) return true;
         menus_.ui_prefs_.agent = field;
         menus_.save_ui_prefs();
         return true;
