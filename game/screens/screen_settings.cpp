@@ -1087,19 +1087,19 @@ void PlayerScreens::update_settings()
 
     if (openvaim_import_open_) {
         body = "<h2 class='st-section-title'>" + t("Import OpenVAIM settings") + "</h2>";
-        body += "<div class='st-row'>" + t("Missing settings, skins and playlists import next launch. Existing choices are kept.") + "</div>";
-        if (!openvaim_status_.empty()) body += "<div class='st-row'>" + t(openvaim_status_) + "</div>";
+        body += "<div class='st-row'><span class='st-row-label es-text'>" + t("Missing settings, skins and playlists import next launch. Existing choices are kept.") + "</span></div>";
+        if (!openvaim_status_.empty()) body += "<div class='st-row'><span class='st-row-label es-text'>" + t(openvaim_status_) + "</span></div>";
         if (openvaim_preview_ && openvaim_preview_->found && openvaim_status_.empty()) {
             const auto& p = *openvaim_preview_;
             const auto skins = p.ui.contains("skins") ? p.ui["skins"].size() : 0;
-            body += std::format("<div class='st-row'>{}: {} | {}: {} | {}: {}</div>", t("Settings"), p.settings.size() + p.ui.size() - (p.ui.contains("skins") ? 1 : 0), t("Skins"), skins, t("Playlists"), p.playlists.size());
+            body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {} | {}: {}</span></div>", t("Settings"), p.settings.size() + p.ui.size() - (p.ui.contains("skins") ? 1 : 0), t("Skins"), skins, t("Playlists"), p.playlists.size());
         }
         body += "<div class='st-row'>";
         if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
-            body += "<button action='ov-confirm' class='es-control'>" + t("Import") + "</button>";
+            body += "<button action='ov-confirm' class='es-primary'>" + t("Import") + "</button>";
         }
-        if (Menus::lobby_capture_view() != "openvaim-import" && pending_migration_exists(player_data_root())) body += "<button action='ov-remove' class='es-control'>" + t("Cancel import") + "</button>";
-        body += "<button action='ov-cancel' class='es-control'>" + t("Close") + "</button></div>";
+        if (Menus::lobby_capture_view() != "openvaim-import" && pending_migration_exists(player_data_root())) body += "<button action='ov-remove' class='es-quiet'>" + t("Cancel import") + "</button>";
+        body += "<button action='ov-cancel' class='es-quiet'>" + t("Close") + "</button></div>";
     }
     set_text(document_, "st-body",
              std::format("<div class='st-page{}'>{}</div>",
