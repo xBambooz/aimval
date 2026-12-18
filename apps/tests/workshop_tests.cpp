@@ -2,12 +2,38 @@
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
 #include "../client/workshop_session.hpp"
+#include "../client/drill_session.hpp"
+#include "av/core/json.hpp"
 #include "av/sim/studio.hpp"
 #include <windows.h>
 #include <fstream>
 #include <condition_variable>
 #include <cstdlib>
 #include <thread>
+
+TEST_CASE("Workshop origin follows the played scene")
+{
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    av::sim::DrillFile scene;
+    scene.item.shareCode = "0123456789abcdef";
+    scene.doc = av::sim::parse_scene_doc(av::read_json(root / "data/drills/arena.json"), "arena");
+    aimval::DrillLaunchOptions launch;
+    launch.workshop = aimval::WorkshopOrigin{scene, "0123456789ABCDEF", "account"};
+    auto run = [&](av::sim::DrillFile played, aimval::DrillLaunchOptions options) {
+        return aimval::DrillSession(root, std::move(played), 0, av::sim::CollisionWorld{},
+                                    av::sim::ProjectileWorld{}, av::sim::ProjectileWorld{},
+                                    "jett", "valorant", std::move(options));
+    };
+    auto accepted = run(scene, launch);
+    REQUIRE(accepted.workshop_origin());
+    CHECK(accepted.workshop_origin()->code == "0123456789abcdef");
+    auto changed = launch;
+    changed.workshop->published.doc.rules.weapon = "different";
+    auto rejected = run(scene, changed);
+    CHECK_FALSE(rejected.workshop_origin());
+    auto offline = run(scene, {});
+    CHECK_FALSE(offline.workshop_origin());
+}
 
 TEST_CASE("workshop session persists encrypted and isolated from account")
 {
