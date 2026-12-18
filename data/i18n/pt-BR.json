@@ -5,6 +5,8 @@
   "Horizontal FOV": "Campo de visão horizontal",
   "Movement rules": "Regras de movimento",
   "Discord activity": "Atividade no Discord",
+  "Restart when a bot kills you": "Reiniciar quando um bot eliminar você",
+  "Restart on clear or timeout": "Reiniciar ao vencer ou esgotar o tempo",
   ", applies from your next shot": ", vale a partir do próximo tiro",
   ", applies immediately": ", vale na hora",
   ", applies when you start training": ", vale quando você começar o treino",
