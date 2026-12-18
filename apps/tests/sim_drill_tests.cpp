@@ -3,9 +3,10 @@
 #include "av/sim/studio.hpp"
 #include "drill_runtime.hpp"
 #include "drill_recording.hpp"
-#include "drill_preaim.hpp"
 #include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
+
+#include "../../engine/sim/src/drill_preaim.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,51 +17,6 @@
 #include <doctest/doctest.h>
 
 using namespace av::sim;
-
-TEST_CASE("Preaim tracker counts eligible height and records encounters")
-{
-    CollisionWorld pawn;
-    ProjectileWorld sight;
-    preaim::Tracker tracker;
-    tracker.pawn = &pawn;
-    tracker.sight = &sight;
-    tracker.head = [](const DrillBot& bot) { return preaim::Head{bot.position, 0.1}; };
-    preaim::Tick tick;
-    tick.eye = {0, 1.6, 0};
-    tick.tick = 2;
-    tracker.observe(tick);
-    CHECK(tracker.result()["high"].get<double>() == doctest::Approx(1));
-    DrillBot bot;
-    bot.id = 1;
-    bot.position = {0, 1.6, -10};
-    tick.bots = std::span<const DrillBot>(&bot, 1);
-    tick.tick = 6;
-    tracker.observe(tick);
-    CHECK(tracker.result()["encounters"].size() == 1);
-    CHECK(tracker.result()["encounters"][0]["ok"] == true);
-}
-
-TEST_CASE("Preaim tracker excludes airborne blind and dead height")
-{
-    CollisionWorld pawn;
-    ProjectileWorld sight;
-    preaim::Tracker tracker;
-    tracker.pawn = &pawn;
-    tracker.sight = &sight;
-    preaim::Tick tick;
-    tick.grounded = false;
-    tick.tick = 2;
-    tracker.observe(tick);
-    tick.grounded = true;
-    tick.blind = true;
-    tick.tick = 4;
-    tracker.observe(tick);
-    tick.blind = false;
-    tick.dead = true;
-    tick.tick = 6;
-    tracker.observe(tick);
-    CHECK(tracker.result()["countedSeconds"].get<double>() == 0);
-}
 
 TEST_CASE("Bot hit slow recovers during replay and jump but pauses for path and cross air")
 {
@@ -1227,6 +1183,51 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
         play(0, duration, agent);
         CHECK(duration > 0);
     }
+}
+
+TEST_CASE("Preaim tracker counts eligible height and records encounters")
+{
+    CollisionWorld pawn;
+    ProjectileWorld sight;
+    preaim::Tracker tracker;
+    tracker.pawn = &pawn;
+    tracker.sight = &sight;
+    tracker.head = [](const DrillBot& bot) { return preaim::Head{bot.position, 0.1}; };
+    preaim::Tick tick;
+    tick.eye = {0, 1.6, 0};
+    tick.tick = 2;
+    tracker.observe(tick);
+    CHECK(tracker.result()["high"].get<double>() == doctest::Approx(1));
+    DrillBot bot;
+    bot.id = 1;
+    bot.position = {0, 1.6, -10};
+    tick.bots = std::span<const DrillBot>(&bot, 1);
+    tick.tick = 6;
+    tracker.observe(tick);
+    CHECK(tracker.result()["encounters"].size() == 1);
+    CHECK(tracker.result()["encounters"][0]["ok"] == true);
+}
+
+TEST_CASE("Preaim tracker excludes airborne blind and dead height")
+{
+    CollisionWorld pawn;
+    ProjectileWorld sight;
+    preaim::Tracker tracker;
+    tracker.pawn = &pawn;
+    tracker.sight = &sight;
+    preaim::Tick tick;
+    tick.grounded = false;
+    tick.tick = 2;
+    tracker.observe(tick);
+    tick.grounded = true;
+    tick.blind = true;
+    tick.tick = 4;
+    tracker.observe(tick);
+    tick.blind = false;
+    tick.dead = true;
+    tick.tick = 6;
+    tracker.observe(tick);
+    CHECK(tracker.result()["countedSeconds"].get<double>() == 0);
 }
 
 TEST_CASE("Drill history persists the best completed result per rank")
