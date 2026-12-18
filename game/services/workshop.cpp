@@ -489,6 +489,35 @@ std::string catalog_map_id(const nlohmann::json& item)
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
 
+bool score_eligible(std::string_view account, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& identity, const nlohmann::json& current)
+{
+    try {
+        if (account.empty() || !identity.at("user").at("id").is_string() || identity.at("user").at("id").get<std::string>() != account) return false;
+        const auto fresh = av::sim::parse_drill(current, "workshop.json");
+        const auto normalized = normalized_code(code);
+        return normalized_code(published.item.shareCode) == normalized && normalized_code(fresh.item.shareCode) == normalized &&
+            fresh.item.type == published.item.type && fresh.item.mapId == published.item.mapId &&
+            fresh.item.sceneKey == published.item.sceneKey && av::sim::to_json(fresh.doc) == av::sim::to_json(published.doc);
+    } catch (...) { return false; }
+}
+
+nlohmann::json submit_verified_score(const WorkshopSession& session, std::string_view account, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& payload)
+{
+    validate_token(session.token);
+    if (!session.account_id || *session.account_id != account || account.empty()) throw std::runtime_error("Workshop account changed");
+    if (!payload.is_object() || payload.size() != 5) throw std::runtime_error("Invalid Workshop score");
+    for (const auto* key : {"score", "seconds", "accuracy", "killed", "total"})
+        if (!payload.contains(key) || !payload[key].is_number() || !std::isfinite(payload[key].get<double>())) throw std::runtime_error("Invalid Workshop score");
+    const auto score = payload.at("score").get<double>(), seconds = payload.at("seconds").get<double>(), accuracy = payload.at("accuracy").get<double>();
+    const auto killed = payload.at("killed").get<double>(), total = payload.at("total").get<double>();
+    if (score < 0 || score > 1e9 || seconds < 0 || seconds > 86400 || accuracy < 0 || accuracy > 1 || killed < 0 || total < killed || total > 1e6 || std::floor(killed) != killed || std::floor(total) != total) throw std::runtime_error("Invalid Workshop score");
+    const auto identity = fetch_identity(session.token);
+    const auto current = download(code);
+    if (!score_eligible(account, code, published, identity, current)) throw std::runtime_error("Workshop score verification failed");
+    const auto body = payload.dump();
+    return get(L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/scores", &body, session.token, L"POST");
+}
+
 std::wstring scores_path(std::string_view code)
 {
     return L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/scores?period=rolling&limit=100";
