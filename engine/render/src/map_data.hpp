@@ -30,6 +30,9 @@ struct Batch {
     unsigned material{};
     int atlas{-1};
     bool foliage{};
+    // Depth bias state and the layer of its slope bias, see map_depth_layer.hpp.
+    unsigned depth{};
+    unsigned slope{};
     unsigned start{};
     unsigned count{};
     std::vector<unsigned> pvs_bits;
