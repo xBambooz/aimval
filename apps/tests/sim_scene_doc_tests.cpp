@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -240,6 +241,19 @@ TEST_CASE("copycat replay fields round trip and reject malformed strides")
     CHECK(output["moves"] == replay["moves"]);
     CHECK(output["agent"] == replay["agent"]);
     CHECK(output["rz"] == replay["rz"]);
+    replay["moves"] = {"left", "right"};
+    const auto legacy = av::sim::parse_drill(file, "copycat.json");
+    CHECK(av::sim::to_json(legacy.doc)["actors"][0]["behaviors"][5]["moves"] == replay["moves"]);
+    replay["moves"] = {1, "left", 3, 4};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves[1]", "number");
+    for (double value : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        replay["moves"] = {1, 2, value, 4};
+        check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "finite numbers");
+        replay["moves"] = {1, 2, 3, 4};
+        replay["rz"] = {1, 2, 3, value, 5, 6, 7, 8};
+        check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].rz", "finite numbers");
+        replay["rz"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    }
     replay["moves"] = {1, 2, 3};
     check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "four numbers");
     replay["moves"] = {1, 2, 3, 4, 5, 6, 7, 8};
