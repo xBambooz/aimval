@@ -51,6 +51,7 @@ target_sources(aimval PRIVATE
 target_include_directories(aimval PRIVATE ../../game/screens .)
 target_link_libraries(aimval PRIVATE av_ui)
 add_library(av_player_settings STATIC
+    ../../game/services/workshop.cpp
     ../../game/services/player_settings.cpp ../../game/services/valorant_import.cpp
     ../../game/services/player_data.cpp
     ../../game/services/migration.cpp
