@@ -28,7 +28,9 @@ CallbackResult receive_auth_callback(PendingAuth pending, std::stop_token stop, 
 PendingAuth make_pending_auth();
 std::string pkce_challenge(std::string_view verifier);
 
-std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular, bool ranked = false);
+enum class CatalogSort { newest, popular, weekly };
+
+std::wstring catalog_path(std::string_view search, std::string_view map, int page, CatalogSort sort, bool ranked = false);
 std::wstring download_path(std::string_view code);
 std::wstring scores_path(std::string_view code);
 void validate_boards(const nlohmann::json& value);
@@ -37,7 +39,7 @@ void validate_scores(const nlohmann::json& value);
 nlohmann::json boards();
 nlohmann::json scores(std::string_view code);
 std::string catalog_map_id(const nlohmann::json& item);
-nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, bool popular = false, bool ranked = false);
+nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, CatalogSort sort = CatalogSort::newest, bool ranked = false);
 nlohmann::json download(std::string_view code);
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents);
 
