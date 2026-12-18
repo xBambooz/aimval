@@ -534,7 +534,7 @@ test('leaderboards keep the best score and reject invalid values', async t => {
 
 test('rolling scores expire at 14 days and preserve all-time best', async t => {
     let time = Date.parse('2026-01-01T00:00:00.000Z');
-    const { base } = await start(t, { now: () => new Date(time) });
+    const { base } = await start(t, { now: () => new Date(time), exchange: async ({ code }) => ({ id: code, name: code }) });
     const token = await login(base);
     const code = await published(base, token);
     await approve(base, code);
@@ -553,7 +553,19 @@ test('rolling scores expire at 14 days and preserve all-time best', async t => {
     board = await request(base, `${path}?period=rolling`, { token });
     assert.equal(board.json.playerCount, 0);
     assert.equal(board.json.best, null);
-    await submit({ ...score, score: 50 });
+    const result = await submit({ ...score, score: 50 });
+    assert.equal(result.json.best.score, 100.49);
+    assert.equal(result.json.rollingBest.score, 50);
+    assert.equal(result.json.rollingBest.createdUtc, new Date(time).toISOString());
+    assert.equal(result.json.serverUtc, new Date(time).toISOString());
+    assert.deepEqual(Object.keys(result.json.rollingBest).sort(),
+        ['accuracy', 'createdUtc', 'killed', 'name', 'score', 'seconds', 'total'].sort());
+    const other = (await request(base, '/v1/auth/discord/exchange', {
+        method: 'POST', body: { code: 'other', verifier: 'v'.repeat(43) }
+    })).json.token;
+    const otherResult = await request(base, path, { method: 'POST', token: other, body: { ...score, score: 25 } });
+    assert.equal(otherResult.json.rollingBest.name, 'other');
+    assert.equal(otherResult.json.rollingBest.score, 25);
     board = await request(base, `${path}?period=rolling`, { token });
     assert.equal(board.json.best.score, 50);
     assert.equal((await request(base, path, { token })).json.best.score, 100.49);

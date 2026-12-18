@@ -253,6 +253,9 @@ export function createWorkshop({
             'killed = excluded.killed, total = excluded.total, created_at = excluded.created_at ' +
             'WHERE rolling_scores.created_at <= ? OR excluded.score > rolling_scores.score OR ' +
             '(excluded.score = rolling_scores.score AND excluded.seconds < rolling_scores.seconds)'),
+        rollingBest: database.prepare(
+            'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
+            'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ?'),
         rolling: database.prepare(
             'WITH ranked AS (SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name, ' +
             'ROW_NUMBER() OVER (ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
@@ -593,7 +596,9 @@ export function createWorkshop({
             }
             return reply(response, 200, {
                 best: leaderboardRow(statements.best.get(row.id, account.id)),
-                top: statements.top.all(row.id).map(leaderboardRow)
+                top: statements.top.all(row.id).map(leaderboardRow),
+                rollingBest: leaderboardRow(statements.rollingBest.get(row.id, account.id)),
+                serverUtc: stamp.toISOString()
             });
         }
         if (request.method === 'GET' && segments[0] === 'v1' &&
