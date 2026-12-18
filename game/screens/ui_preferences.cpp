@@ -80,6 +80,12 @@ UiPreferences load_ui_preferences(const fs::path& path)
         if (const auto it = doc.find("hideStartupImport"); it != doc.end() && it->is_boolean()) {
             prefs.hide_startup_import = it->get<bool>();
         }
+        if (const auto it = doc.find("autoRestartOnDeath"); it != doc.end() && it->is_boolean()) {
+            prefs.auto_restart_on_death = it->get<bool>();
+        }
+        if (const auto it = doc.find("autoRestartOnWin"); it != doc.end() && it->is_boolean()) {
+            prefs.auto_restart_on_win = it->get<bool>();
+        }
         if (const auto it = doc.find("skins"); it != doc.end() && it->is_object()) {
             for (const auto& [weapon, skin] : it->items()) {
                 if (skin.is_string() && !skin.get<std::string>().empty()) {
@@ -106,6 +112,8 @@ void save_ui_preferences(const fs::path& path, const UiPreferences& prefs)
         {"language", normalize_locale(prefs.language)}, {"hideStartupImport", prefs.hide_startup_import},
         {"sfxVolume", std::clamp(prefs.sfx_volume, 0.0f, 1.0f)},
         {"agent", normalize_agent(prefs.agent)},
+        {"autoRestartOnDeath", prefs.auto_restart_on_death},
+        {"autoRestartOnWin", prefs.auto_restart_on_win},
         {"skins", std::move(skins)},
     };
     fs::create_directories(path.parent_path());
