@@ -12,6 +12,7 @@
 #include "lobby_motion.hpp"
 #include "menus.hpp"
 #include "valorant_preview.hpp"
+#include "../services/workshop.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 
@@ -46,6 +47,7 @@ struct LobbyPlaylistsHook {
 class PlayerScreens final : private Rml::EventListener {
 public:
     PlayerScreens(Menus&, const av::D3D11Renderer&);
+    ~PlayerScreens();
     MenuAction draw(const av::D3D11Renderer&, Screen, bool escape, double fov,
                     bool reflex_available, float combat_report_opacity = 1);
     bool message(unsigned, std::uintptr_t, std::intptr_t);
@@ -336,6 +338,9 @@ private:
     int workshop_total_{};
     int workshop_page_size_{1};
     std::future<nlohmann::json> workshop_catalog_;
+    std::stop_source workshop_sign_in_stop_;
+    std::future<std::optional<av::workshop::WorkshopSession>> workshop_sign_in_;
+    std::string workshop_account_status_;
     bool workshop_scores_open_{};
     unsigned workshop_scores_generation_{};
     std::string workshop_scores_pending_;

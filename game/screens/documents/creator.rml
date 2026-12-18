@@ -52,6 +52,8 @@
     <div id="workshop-panel" class="workshop-panel es-panel is-hidden">
         <div class="workshop-row">
             <h2>Workshop</h2>
+            <button id="workshop-sign-in" action="workshop-sign-in" class="es-control">Sign in with Discord</button>
+            <span id="workshop-account-status" class="es-muted"></span>
             <button action="workshop-close" class="es-control">Close</button>
         </div>
         <div id="workshop-catalog-controls" class="workshop-row">

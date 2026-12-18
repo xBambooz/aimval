@@ -3,6 +3,7 @@
 #include "player_data.hpp"
 #include "player_settings.hpp"
 #include "../services/workshop.hpp"
+#include "../../apps/client/workshop_session.hpp"
 
 #include "av/core/json.hpp"
 #include "av/core/file_layers.hpp"
@@ -25,6 +26,7 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1020,8 +1022,24 @@ std::string PlayerScreens::creator_props_markup()
     return markup;
 }
 
+PlayerScreens::~PlayerScreens()
+{
+    workshop_sign_in_stop_.request_stop();
+    if (workshop_sign_in_.valid()) workshop_sign_in_.wait();
+}
+
 void PlayerScreens::update_creator()
 {
+    if (workshop_sign_in_.valid() && workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            auto session = workshop_sign_in_.get();
+            if (session && !workshop_sign_in_stop_.stop_requested() && workshop_open_) {
+                workshop_account_status_ = save_workshop_session(menus_.account_directory(), *session) ? session->name : "Sign in failed.";
+            }
+        } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
+    }
+    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() && !workshop_sign_in_stop_.stop_requested() ? "Cancel" : "Sign in with Discord");
+    set_text(document_, "workshop-account-status", markup(workshop_account_status_));
     if (!creator_loaded_) {
         creator_load();
     }
@@ -1493,11 +1511,27 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         return false;
     }
     if (action == "workshop-close") {
+        workshop_sign_in_stop_.request_stop();
         workshop_scores_pending_.clear();
         workshop_open_ = false;
         workshop_stale_ = true;
         workshop_scores_open_ = false;
         ++workshop_scores_generation_;
+    } else if (action == "workshop-sign-in") {
+        if (workshop_sign_in_.valid()) {
+            workshop_sign_in_stop_.request_stop();
+        } else {
+            workshop_sign_in_stop_ = std::stop_source{};
+            workshop_account_status_.clear();
+            const auto stop = workshop_sign_in_stop_.get_token();
+            workshop_sign_in_ = std::async(std::launch::async, [stop] {
+                return av::workshop::sign_in(stop, [](const std::string& url) {
+                    const std::wstring wide(url.begin(), url.end());
+                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                        throw std::runtime_error("Could not open browser");
+                });
+            });
+        }
     } else if (action == "workshop-scores-back") {
         workshop_scores_pending_.clear();
         workshop_scores_open_ = false;
