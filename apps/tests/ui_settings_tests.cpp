@@ -671,6 +671,7 @@ TEST_CASE("S14a video settings round-trip with legacy defaults")
     const auto path = fs::path(AV_TEST_SCRATCH) / "video-s14a/settings.json";
     PlayerSettings settings;
     settings.shot_graph = ShotGraphMode::numbers;
+    settings.movement_hud = MovementHudMode::pacer;
     settings.easy_angle_aids.wall_lines = true; // Legacy in-memory opt-in must not persist.
     settings.angle_aids.height_tick = true;
     settings.tracers.custom = true;
@@ -680,6 +681,7 @@ TEST_CASE("S14a video settings round-trip with legacy defaults")
     save_player_settings(path, settings);
     const auto saved = load_player_settings(path, {});
     CHECK(saved.shot_graph == ShotGraphMode::numbers);
+    CHECK(saved.movement_hud == MovementHudMode::pacer);
     CHECK_FALSE(saved.easy_angle_aids.wall_lines);
     CHECK(saved.angle_aids.height_tick);
     CHECK(saved.tracers.custom);
@@ -687,9 +689,10 @@ TEST_CASE("S14a video settings round-trip with legacy defaults")
     CHECK(saved.tracers.enemy.enabled);
     CHECK(saved.tracers.player_look("rgx-vandal-blue").width == doctest::Approx(.053));
 
-    std::ofstream(path) << R"({"shootingErrorGraph":"bad","bulletTracers":{"player":{"color":"bad","width":8}}})";
+    std::ofstream(path) << R"({"shootingErrorGraph":"bad","movementHud":"bad","bulletTracers":{"player":{"color":"bad","width":8}}})";
     const auto legacy = load_player_settings(path, {});
     CHECK(legacy.shot_graph == ShotGraphMode::off);
+    CHECK(legacy.movement_hud == MovementHudMode::off);
     CHECK_FALSE(legacy.easy_angle_aids.wall_lines);
     CHECK_FALSE(legacy.angle_aids.any());
     CHECK_FALSE(legacy.tracers.custom);
