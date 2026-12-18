@@ -315,6 +315,35 @@ TEST_CASE("Shipped stock updates are guarded and exclude custom paths")
         {{"op", "add"}, {"path", "/item/newField"}, {"value", true}}
     })}};
     write_fixture(data / "drills/stock-updates.json", patches.dump());
+    {
+        const auto installed_data = root / "installed/versions/slot/data";
+        const auto installed_upstream = root / "installed/content/upstream";
+        const auto source = installed_upstream / "scenarios" / name;
+        write_fixture(installed_data / "drills/stock-updates.json", patches.dump());
+        write_fixture(source, value.dump());
+        struct RestoreUpstream {
+            std::string previous;
+            bool existed;
+            RestoreUpstream() : existed(std::getenv("AIMVAL_UPSTREAM") != nullptr) {
+                if (existed) previous = std::getenv("AIMVAL_UPSTREAM");
+            }
+            ~RestoreUpstream() {
+#ifdef _WIN32
+                _putenv_s("AIMVAL_UPSTREAM", existed ? previous.c_str() : "");
+#else
+                if (existed) setenv("AIMVAL_UPSTREAM", previous.c_str(), 1);
+                else unsetenv("AIMVAL_UPSTREAM");
+#endif
+            }
+        } restore;
+#ifdef _WIN32
+        REQUIRE(_putenv_s("AIMVAL_UPSTREAM", installed_upstream.string().c_str()) == 0);
+#else
+        REQUIRE(setenv("AIMVAL_UPSTREAM", installed_upstream.string().c_str(), 1) == 0);
+#endif
+        CHECK(av::sim::load_shipped_drill(installed_data, name).item.name == "Updated");
+        CHECK(av::read_json(source) == value);
+    }
     CHECK(av::sim::load_shipped_drill(data, name).item.name == "Updated");
     CHECK(av::sim::load_drill(custom / name).item.name == "Fixture drill");
     value["item"]["status"] = 0;
