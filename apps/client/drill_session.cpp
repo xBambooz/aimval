@@ -1106,10 +1106,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 {"grounded", round_.player().grounded},
             }.dump() << '\n';
         }
+        const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
         for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
             movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
                                     input.movement.crouch);
-        const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
         if (!previous_.grounded && round_.player().grounded) {
             const auto land_speed = static_cast<float>(std::max(0.0, -previous_.velocity.y));
             land_shake_.trigger(land_speed);
