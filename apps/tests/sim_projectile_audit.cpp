@@ -158,6 +158,12 @@ TEST_CASE("Opaque crossing matches the crossing list for glass, volumes and wall
         });
         CHECK(world.opaque_crossing({0, 0, 0}, {0, 0, 1}, limit) == opaque);
         CHECK(opaque == (limit > 8));
+        // Any remembered triangle, even glass or one from another map, gives the same answer.
+        for (const std::uint32_t remembered : {0u, 2u, 3u, 99u}) {
+            auto blocker = remembered;
+            CHECK(world.opaque_crossing({0, 0, 0}, {0, 0, 1}, limit, &blocker) == opaque);
+            if (!opaque) CHECK(blocker == remembered);
+        }
     }
     CHECK_FALSE(world.opaque_crossing({0, 0, 0}, {0, 0, -1}, 20));
 }
