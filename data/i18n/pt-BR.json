@@ -4440,5 +4440,17 @@
   "Crates": "Caixas",
   "Grid lines color": "Cor das linhas da grade",
   "Walls and blocks color": "Cor das paredes e blocos",
-  "Loading the Creator · {}/{}": "Carregando o Criador · {}/{}"
+  "Loading the Creator · {}/{}": "Carregando o Criador · {}/{}",
+ "Import OpenVAIM settings": "Importar configurações do OpenVAIM",
+ "Missing settings, skins and playlists import next launch. Existing choices are kept.": "Configurações, skins e playlists ausentes serão importadas na próxima inicialização. As escolhas existentes serão mantidas.",
+ "Import scheduled for next launch.": "Importação agendada para a próxima inicialização.",
+ "OpenVAIM profile not found.": "Perfil do OpenVAIM não encontrado.",
+ "This profile was already imported.": "Este perfil já foi importado.",
+ "No eligible items to import.": "Nenhum item disponível para importar.",
+ "Could not read the OpenVAIM profile.": "Não foi possível ler o perfil do OpenVAIM.",
+ "Import canceled.": "Importação cancelada.",
+ "Could not cancel the import.": "Não foi possível cancelar a importação.",
+ "Could not schedule the import.": "Não foi possível agendar a importação.",
+ "Cancel import": "Cancelar importação",
+ "Skins": "Skins"
 }

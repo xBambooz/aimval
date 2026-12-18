@@ -904,8 +904,19 @@ TEST_CASE("Missing-only migration preserves current preferences")
                   {"skins", {{"Vandal", "new"}, {"Ghost", "other"}}}};
     write_text(root / "settings.json", R"({"sensitivity":0.7})");
     write_text(root / "settings.ui.json", R"({"skins":{"Vandal":"existing"}})");
+    preview.playlists = json::array({{{"id", "same"}, {"name", "Same"}, {"items", json::array()}},
+                                    {{"id", "new"}, {"name", "New"}, {"items", json::array()}},
+                                    {{"id", "new"}, {"name", "Duplicate"}, {"items", json::array()}}});
+    write_text(root / "es-playlists-v1.json", R"([{"id":"same","name":"Existing","items":[]}])");
+    const auto before = aimval::preview_migration_missing(root, preview);
+    CHECK(before.settings.size() == 1);
+    CHECK(before.ui.size() == 3);
+    CHECK(before.ui.at("skins").size() == 1);
+    REQUIRE(before.playlists.size() == 1);
+    CHECK(before.playlists[0].at("id") == "new");
     const auto result = aimval::apply_migration_missing(root, preview);
     CHECK(result.imported);
+    CHECK(result.playlists_written == 1);
     const auto settings = json::parse(read_text(root / "settings.json"));
     CHECK(settings.at("sensitivity").get<double>() == doctest::Approx(0.7));
     CHECK(settings.at("dpi") == 1600);
