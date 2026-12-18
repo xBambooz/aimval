@@ -271,6 +271,13 @@ bool DrillSession::buy_weapon(const std::string& weapon)
     return true;
 }
 
+void DrillSession::begin_recording()
+{
+    if (recording_started_ || round_.tick() != 0) return;
+    recording_started_ = true;
+    recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
+}
+
 bool DrillSession::buy_armor(const std::string& kind)
 {
     if (!buy_allowed() || !av::sim::buy_is_armor(kind) || result().complete
@@ -298,6 +305,7 @@ bool DrillSession::apply_carry(const nlohmann::json& carried)
         const int slot = static_cast<int>(hold == "secondary"
             ? DrillWeaponSlot::secondary : DrillWeaponSlot::primary);
         if (auto selection = loadout_.select(slot, round_.weapon_state())) {
+            recording_.reset();
             round_.equip(selection->weapon, selection->state, selection->readySeconds);
             previous_weapon_ = round_.weapon_state();
             equip_ready_ = equip_start_ + selection->readySeconds;
@@ -780,13 +788,6 @@ void DrillSession::set_view_angles(double yaw, double pitch)
     last_spring_pitch_ = view_.pitch;
 }
 
-void DrillSession::begin_recording()
-{
-    if (recording_started_ || round_.tick() != 0) return;
-    recording_started_ = true;
-    recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
-}
-
 void DrillSession::resume()
 {
     recording_.reset();
@@ -1043,6 +1044,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         // port: app/site/local/weapon-loadout.mjs (select) @f74986c
         // port: app/site/next/js/CnrSARj_.js (switch request at the tick boundary) @f74986c
         if (const auto requested = std::exchange(pending_slot_, std::nullopt)) {
+            recording_.reset();
             round_.cancel_ability_weapon();
             if (auto selection = loadout_.select(*requested, round_.weapon_state())) {
                 round_.equip(selection->weapon, selection->state, selection->readySeconds);
