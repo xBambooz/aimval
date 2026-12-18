@@ -1185,7 +1185,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             if (recording_ && !recording_->append(tick, input)) recording_.reset();
             timeline_.record(round_.tick(), round_.player().position, round_.player().view.yaw,
                              round_.bots(), result().shots != shots);
-            if (creator_take_) creator_take_->append(round_.tick(), round_.player(), input.fire);
+            if (creator_take_) creator_take_->append(round_.tick(), round_.player(), input.fire, round_.ability_state(), input.movement);
         }
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
