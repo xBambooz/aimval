@@ -2,8 +2,9 @@
  "version": 1,
  "event": "/Game/WwiseAudio/Events/SFX/Weapons/Events_Bullet_Impacts/Play_Bullet_Impact_FirstImpact.Play_Bullet_Impact_FirstImpact",
  "defaultSurface": "Concrete",
- "gain": 0.8,
- "provisional": "gain and attenuation are not extracted: the Wwise volume and attenuation ShareSet are not readable with the current parser, see docs/PARITY_SPECS_2026-12-09.md, Surface audio",
+ "gain": 0.50118723,
+ "gainSource": "SB_Weapons_Base event 853738186: SurfaceType containers 218411019, 180759194 and 915630718 have -6 dB make-up gain (p6)",
+ "provisional": "The Wwise attenuation curve and inherited bus gain are unavailable; AimVal uses its existing falloff shape.",
  "unnamedSurfaceValues": [
   "1669548410"
  ],

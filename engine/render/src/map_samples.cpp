@@ -1,7 +1,7 @@
 #include "av/render/static_map.hpp"
 
 #include "map_data.hpp"
-#include "map_depth_layer.hpp"
+#include <engine/render/src/map_depth_layer.hpp>
 #include "map_pvs.hpp"
 
 #include <algorithm>

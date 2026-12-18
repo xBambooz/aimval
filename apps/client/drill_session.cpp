@@ -1211,6 +1211,8 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             (void)map_doors_.use(round_.player().position, input.movement.view);
         }
         door_use_ = input.movement.use;
+        const auto feet = round_.player().position;
+        map_doors_.update_proximity(tick_seconds, std::span{&feet, 1}, movement_.capsule());
         if (map_doors_.update(tick_seconds)) map_doors_.write_collision(collision_, &projectiles_);
         if (audio) audio->map_doors(map_doors_);
         const auto& melee_skin = tracer_skins_[static_cast<std::size_t>(DrillWeaponSlot::melee)];

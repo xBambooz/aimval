@@ -137,6 +137,14 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
         door.duration = entry.value("duration", 1.0);
         door.cycle = entry.value("cycle", false);
         door.useDistance = entry.value("useDistance", 4.0);
+        if (const auto trigger = entry.find("trigger"); trigger != entry.end()) {
+            const auto center = trigger->at("center").get<std::array<double, 3>>();
+            const auto half = trigger->at("half").get<std::array<double, 3>>();
+            door.triggerCenter = Vec3{center[0], center[1], center[2]};
+            door.triggerHalf = {half[0], half[1], half[2]};
+            door.closeDelay = trigger->at("closeDelay");
+            door.openCooldown = trigger->at("openCooldown");
+        }
         const auto& mapData = maps->at(std::string(map));
         door.sounds = mapData.value("sounds", door.sounds);
         if (const auto motion = mapData.find("motion"); motion != mapData.end()) {
@@ -210,12 +218,18 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
                 door.parts.push_back(std::move(part));
             }
             door.radius = 0;
+            Vec3 low = center;
+            Vec3 high = center;
             for (const auto& tri : all) {
                 for (const auto& v : tri) {
                     const Vec3 d = Vec3(v) - center;
                     door.radius = std::max(door.radius, std::sqrt(d.x * d.x + d.z * d.z));
+                    low = glm::min(low, Vec3(v));
+                    high = glm::max(high, Vec3(v));
                 }
             }
+            door.doorwayCenter = (low + high) * 0.5;
+            door.doorwayHalf = (high - low) * 0.5;
         } else {
             const auto name = entry.at("name").get<std::string>();
             const auto center = entry.at("center").get<std::array<double, 3>>();
@@ -335,6 +349,36 @@ bool MapDoors::update(double seconds)
     return changed;
 }
 
+void MapDoors::update_proximity(double seconds, std::span<const Vec3> feet, const Capsule& capsule)
+{
+    const auto occupied = [&](Vec3 center, Vec3 half) {
+        return std::ranges::any_of(feet, [&](Vec3 position) {
+            const auto delta = position + Vec3{0, capsule.halfHeight, 0} - center;
+            const auto gap = glm::max(glm::abs(delta) - half -
+                Vec3{0, capsule.halfHeight - capsule.radius, 0}, Vec3{0});
+            return glm::dot(gap, gap) <= capsule.radius * capsule.radius;
+        });
+    };
+    for (auto& door : doors_) {
+        if (!door.triggerCenter) continue;
+        door.cooldownRemaining = std::max(0.0, door.cooldownRemaining - seconds);
+        if (occupied(*door.triggerCenter, door.triggerHalf)) {
+            door.unoccupiedSeconds = 0;
+            if (door.phase == DoorPhase::closed && door.cooldownRemaining == 0) {
+                door.phase = DoorPhase::opening;
+            }
+        } else if (door.phase == DoorPhase::open || door.phase == DoorPhase::opening) {
+            door.unoccupiedSeconds += seconds;
+            if (door.unoccupiedSeconds >= door.closeDelay) {
+                door.unoccupiedSeconds = 0;
+                if (occupied(door.doorwayCenter, door.doorwayHalf)) continue;
+                door.phase = DoorPhase::closing;
+                door.cooldownRemaining = door.openCooldown;
+            }
+        }
+    }
+}
+
 std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view)
 {
     const Vec3 eye{feet.x, feet.y + 1.6, feet.z};
@@ -345,7 +389,7 @@ std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view)
     double bestDistance = 1e30;
     for (std::size_t i = 0; i < doors_.size(); ++i) {
         auto& door = doors_[i];
-        if (door.cycle && door.active()) continue;
+        if (door.triggerCenter || (door.cycle && door.active())) continue;
         const double dx = feet.x - door.center.x;
         const double dz = feet.z - door.center.z;
         const double horizontal = std::sqrt(dx * dx + dz * dz);

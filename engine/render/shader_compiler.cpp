@@ -40,14 +40,21 @@ std::string read_text_file(const fs::path& path)
     return data;
 }
 
+fs::path shader_file(const fs::path& first, const fs::path& fallback, const fs::path& name)
+{
+    const auto candidate = first / name;
+    return fs::is_regular_file(candidate) ? candidate : fallback / name;
+}
+
 class IncludeTracker final : public ID3DInclude {
 public:
-    explicit IncludeTracker(fs::path root_dir) : root_dir_(std::move(root_dir)) {}
+    IncludeTracker(fs::path root_dir, fs::path fallback)
+        : root_dir_(std::move(root_dir)), fallback_(std::move(fallback)) {}
 
     HRESULT __stdcall Open(D3D_INCLUDE_TYPE /*IncludeType*/, LPCSTR pFileName,
                            LPCVOID /*pParentData*/, LPCVOID* ppData, UINT* pBytes) override
     {
-        fs::path candidate = root_dir_ / pFileName;
+        fs::path candidate = shader_file(root_dir_, fallback_, pFileName);
         std::error_code ec;
         if (!fs::exists(candidate, ec)) {
             return E_FAIL;
@@ -79,6 +86,7 @@ public:
 
 private:
     fs::path root_dir_;
+    fs::path fallback_;
     std::set<fs::path> included_files_;
     std::uint64_t source_hash_{14695981039346656037ull};
 };
@@ -267,7 +275,7 @@ std::string depfile_escape(const fs::path& p)
 }
 
 int run_build(const fs::path& manifest_path, const fs::path& out_bin,
-              const fs::path& out_cpp, const fs::path& depfile_path)
+              const fs::path& out_cpp, const fs::path& depfile_path, const fs::path& fallback_dir)
 {
     const std::string manifest_text = read_text_file(manifest_path);
     const json manifest = json::parse(manifest_text);
@@ -294,7 +302,7 @@ int run_build(const fs::path& manifest_path, const fs::path& out_bin,
     for (const auto& pass_obj : manifest.at("passes")) {
         const std::string pass = pass_obj.at("pass").get<std::string>();
         const std::string rel_src = pass_obj.at("source").get<std::string>();
-        const fs::path src_path = fs::weakly_canonical(shader_dir / rel_src);
+        const fs::path src_path = fs::weakly_canonical(shader_file(shader_dir, fallback_dir, rel_src));
         all_deps.insert(src_path);
 
         const std::string src_text = read_text_file(src_path);
@@ -328,7 +336,7 @@ int run_build(const fs::path& manifest_path, const fs::path& out_bin,
             }
             macros.push_back({nullptr, nullptr});
 
-            IncludeTracker includes(shader_dir);
+            IncludeTracker includes(shader_dir, fallback_dir);
             ComPtr<ID3DBlob> code;
             ComPtr<ID3DBlob> errors;
             const std::wstring wsrc = src_path.wstring();
@@ -608,6 +616,7 @@ int main(int argc, char** argv)
         fs::path out_cpp;
         fs::path depfile_path;
         fs::path verify_bin;
+        fs::path fallback_dir;
 
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
@@ -616,6 +625,7 @@ int main(int argc, char** argv)
                 return argv[++i];
             };
             if (arg == "--manifest") manifest_path = next();
+            else if (arg == "--shader-dir") fallback_dir = next();
             else if (arg == "--out-bin") out_bin = next();
             else if (arg == "--out-cpp") out_cpp = next();
             else if (arg == "--depfile") depfile_path = next();
@@ -628,9 +638,10 @@ int main(int argc, char** argv)
         }
         if (manifest_path.empty() || out_bin.empty() || out_cpp.empty()) {
             throw std::runtime_error(
-                "Usage: av_shader_compiler --manifest <path> --out-bin <avsh> --out-cpp <cpp> [--depfile <d>]");
+                "Usage: av_shader_compiler --manifest <path> --out-bin <avsh> --out-cpp <cpp>"
+                " [--depfile <d>] [--shader-dir <fallback>]");
         }
-        return run_build(manifest_path, out_bin, out_cpp, depfile_path);
+        return run_build(manifest_path, out_bin, out_cpp, depfile_path, fallback_dir);
     } catch (const std::exception& e) {
         std::cerr << "av_shader_compiler error: " << e.what() << "\n";
         return 1;

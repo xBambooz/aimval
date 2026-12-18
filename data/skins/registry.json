@@ -1,0 +1,400 @@
+{
+  "skins": [
+    {
+      "family": "champions-2024-jade-sword",
+      "weapon": "melee",
+      "name": "Champions 2024 Jade Sword",
+      "variants": [
+        {
+          "id": "champions-2024-jade-sword",
+          "label": "Standard",
+          "swatch": "#318b53",
+          "chroma": "standard"
+        }
+      ]
+    },
+    {
+      "family": "prelude-chaos-vandal",
+      "weapon": "vandal",
+      "name": "Prelude to Chaos Vandal",
+      "media": "prelude-chaos-vandal",
+      "killBanner": "demonstone",
+      "audio": {
+        "fire": "fire",
+        "fireVariants": 5,
+        "fireGain": 0.8,
+        "killExtension": ".mp3",
+        "killGain": 0.65,
+        "actions": {
+          "equip": {
+            "gain": 0.5,
+            "clips": [
+              "equip1.wav",
+              "equip2.wav",
+              "equip3.wav"
+            ]
+          },
+          "inspect": [
+            {"at": 39, "gain": 0.5, "clips": ["inspect-move-stock1.wav"]},
+            {"at": 164, "gain": 0.5, "clips": ["inspect-move-a1.wav"]},
+            {"at": 504, "gain": 0.5, "clips": ["inspect-elem-a1.wav"]},
+            {"at": 2994, "gain": 0.5, "clips": ["inspect-move-b1.wav"]},
+            {"at": 3239, "gain": 0.5, "clips": ["inspect-elem-b1.wav"]}
+          ],
+          "reload": [
+            {
+              "at": 0,
+              "gain": 0.09,
+              "clips": [
+                "reload-move-a1.wav",
+                "reload-move-a2.wav",
+                "reload-move-a3.wav"
+              ]
+            },
+            {
+              "at": 0,
+              "gain": 0.08,
+              "clips": [
+                "reload-elem-a1.wav",
+                "reload-elem-a2.wav",
+                "reload-elem-a3.wav"
+              ]
+            },
+            {
+              "at": 1000,
+              "gain": 0.13,
+              "clips": [
+                "reload-magout1.wav",
+                "reload-magout2.wav",
+                "reload-magout3.wav"
+              ]
+            },
+            {
+              "at": 1530,
+              "gain": 0.13,
+              "clips": [
+                "reload-magin-start1.wav",
+                "reload-magin-start2.wav",
+                "reload-magin-start3.wav"
+              ]
+            },
+            {
+              "at": 1530,
+              "gain": 0.09,
+              "clips": [
+                "reload-move-b1.wav",
+                "reload-move-b2.wav",
+                "reload-move-b3.wav"
+              ]
+            },
+            {
+              "at": 1530,
+              "gain": 0.08,
+              "clips": [
+                "reload-elem-b1.wav",
+                "reload-elem-b2.wav",
+                "reload-elem-b3.wav"
+              ]
+            },
+            {
+              "at": 1660,
+              "gain": 0.12,
+              "clips": [
+                "reload-bolt-back1.wav",
+                "reload-bolt-back2.wav",
+                "reload-bolt-back3.wav"
+              ]
+            },
+            {
+              "at": 1970,
+              "gain": 0.13,
+              "clips": [
+                "reload-magin-end1.wav",
+                "reload-magin-end2.wav",
+                "reload-magin-end3.wav"
+              ]
+            },
+            {
+              "at": 2050,
+              "gain": 0.12,
+              "clips": [
+                "reload-bolt-fwd1.wav",
+                "reload-bolt-fwd2.wav",
+                "reload-bolt-fwd3.wav"
+              ]
+            },
+            {
+              "at": 2050,
+              "gain": 0.09,
+              "clips": [
+                "reload-move-c1.wav",
+                "reload-move-c2.wav",
+                "reload-move-c3.wav"
+              ]
+            },
+            {
+              "at": 2050,
+              "gain": 0.08,
+              "clips": [
+                "reload-elem-c1.wav",
+                "reload-elem-c2.wav",
+                "reload-elem-c3.wav"
+              ]
+            }
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "prelude-chaos-vandal-standard",
+          "label": "Standard",
+          "swatch": "#fb2d1f",
+          "chroma": "standard"
+        },
+        {
+          "id": "prelude-chaos-vandal-green",
+          "label": "Variant 1 Green",
+          "swatch": "#36e07a",
+          "chroma": "green"
+        },
+        {
+          "id": "prelude-chaos-vandal-white",
+          "label": "Variant 2 White",
+          "swatch": "#e6f2c8",
+          "chroma": "white"
+        },
+        {
+          "id": "prelude-chaos-vandal-blue",
+          "label": "Variant 3 Blue",
+          "swatch": "#4a5cf0",
+          "chroma": "blue"
+        }
+      ]
+    },
+    {
+      "family": "kuronami-vandal",
+      "weapon": "vandal",
+      "name": "Kuronami Vandal",
+      "variants": [
+        {
+          "id": "kuronami-vandal-standard",
+          "label": "Standard",
+          "swatch": "#202733",
+          "chroma": "standard"
+        },
+        {
+          "id": "kuronami-vandal-purple",
+          "label": "Variant 1 Purple",
+          "swatch": "#4a2a6e",
+          "chroma": "v1"
+        },
+        {
+          "id": "kuronami-vandal-white",
+          "label": "Variant 2 White",
+          "swatch": "#dceeff",
+          "chroma": "v2"
+        },
+        {
+          "id": "kuronami-vandal-black-red",
+          "label": "Variant 3 Black",
+          "swatch": "#43121a",
+          "chroma": "v3"
+        }
+      ],
+      "killBanner": "ninja",
+      "audio": {
+        "fire": "fire",
+        "fireVariants": 1,
+        "fireGain": 0.8,
+        "killExtension": ".mp3",
+        "killGain": 0.65
+      }
+    },
+    {
+      "family": "blackthorn-vandal",
+      "weapon": "vandal",
+      "name": "Blackthorn Vandal",
+      "media": "blackthorn-vandal",
+      "killBanner": "rose",
+      "audio": {
+        "fire": "fire",
+        "fireVariants": 5,
+        "fireGain": 0.8,
+        "killExtension": ".mp3",
+        "killGain": 0.65,
+        "actions": {
+          "equip": {
+            "gain": 0.5,
+            "clips": ["equip-elem-a1.wav", "equip-elem-a2.wav", "equip-elem-a3.wav"]
+          },
+          "inspect": [
+            {"at": 39, "gain": 0.5, "clips": ["inspect-move-a1.wav"]},
+            {"at": 52, "gain": 0.5, "clips": ["inspect-elem-a1.wav", "inspect-elem-a2.wav", "inspect-elem-a3.wav"]},
+            {"at": 473, "gain": 0.5, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]},
+            {"at": 762, "gain": 0.5, "clips": ["inspect-elem-b1.wav", "inspect-elem-b2.wav", "inspect-elem-b3.wav"]},
+            {"at": 1636, "gain": 0.5, "clips": ["inspect-move-b1.wav"]},
+            {"at": 2291, "gain": 0.5, "clips": ["inspect-elem-c1.wav", "inspect-elem-c2.wav", "inspect-elem-c3.wav"]},
+            {"at": 3038, "gain": 0.5, "clips": ["inspect-elem-d1.wav", "inspect-elem-d2.wav"]},
+            {"at": 3199, "gain": 0.5, "clips": ["inspect-move-c1.wav"]},
+            {"at": 3488, "gain": 0.5, "clips": ["inspect-move-d1.wav"]}
+          ],
+          "reload": [
+            {"at": 24, "gain": 0.35, "clips": ["reload-elem-a1.wav", "reload-elem-a2.wav", "reload-elem-a3.wav"]},
+            {"at": 33, "gain": 0.35, "clips": ["reload-move-a1.wav", "reload-move-a2.wav", "reload-move-a3.wav"]},
+            {"at": 344, "gain": 0.35, "clips": ["reload-magout1.wav", "reload-magout2.wav", "reload-magout3.wav"]},
+            {"at": 1006, "gain": 0.35, "clips": ["reload-elem-b1.wav", "reload-elem-b2.wav", "reload-elem-b3.wav"]},
+            {"at": 1090, "gain": 0.35, "clips": ["reload-magin-vines1.wav", "reload-magin-vines2.wav", "reload-magin-vines3.wav"]},
+            {"at": 1178, "gain": 0.35, "clips": ["reload-magin-start1.wav", "reload-magin-start2.wav", "reload-magin-start3.wav"]},
+            {"at": 1262, "gain": 0.35, "clips": ["reload-magin-end1.wav", "reload-magin-end2.wav", "reload-magin-end3.wav"]},
+            {"at": 1587, "gain": 0.35, "clips": ["reload-elem-c1.wav", "reload-elem-c2.wav", "reload-elem-c3.wav"]},
+            {"at": 1646, "gain": 0.35, "clips": ["reload-bolt-back1.wav", "reload-bolt-back2.wav", "reload-bolt-back3.wav"]},
+            {"at": 1672, "gain": 0.35, "clips": ["reload-bolt-grab1.wav", "reload-bolt-grab2.wav", "reload-bolt-grab3.wav"]},
+            {"at": 2023, "gain": 0.35, "clips": ["reload-bolt-fwd1.wav", "reload-bolt-fwd2.wav", "reload-bolt-fwd3.wav"]},
+            {"at": 2487, "gain": 0.35, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]}
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "blackthorn-vandal-standard",
+          "label": "Standard",
+          "swatch": "#a9061b",
+          "chroma": "standard"
+        },
+        {
+          "id": "blackthorn-vandal-gold",
+          "label": "Variant 1 Gold",
+          "swatch": "#fe892a",
+          "chroma": "gold"
+        },
+        {
+          "id": "blackthorn-vandal-blue",
+          "label": "Variant 2 Blue",
+          "swatch": "#3cc7a7",
+          "chroma": "blue"
+        },
+        {
+          "id": "blackthorn-vandal-purple",
+          "label": "Variant 3 Purple Shear",
+          "swatch": "#b569fe",
+          "chroma": "purple"
+        }
+      ]
+    },
+    {
+      "family": "forsaken-vandal",
+      "weapon": "vandal",
+      "name": "Forsaken Vandal",
+      "media": "forsaken-vandal",
+      "killBanner": "fallen",
+      "audio": {
+        "fire": "fire",
+        "fireVariants": 5,
+        "fireGain": 0.8,
+        "killExtension": ".mp3",
+        "killGain": 0.65,
+        "actions": {
+          "equip": {
+            "gain": 0.5,
+            "clips": ["equip1.wav", "equip2.wav", "equip3.wav"]
+          },
+          "inspect": [
+            {"at": 31, "gain": 0.5, "clips": ["inspect-mvt-a-element1.wav", "inspect-mvt-a-element2.wav", "inspect-mvt-a-element3.wav"]},
+            {"at": 39, "gain": 0.5, "clips": ["inspect-mvt-a1.wav", "inspect-mvt-a2.wav", "inspect-mvt-a3.wav"]},
+            {"at": 473, "gain": 0.5, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]},
+            {"at": 1511, "gain": 0.5, "clips": ["inspect-mvt-b-element1.wav", "inspect-mvt-b-element2.wav", "inspect-mvt-b-element3.wav"]},
+            {"at": 1636, "gain": 0.5, "clips": ["inspect-mvt-b1.wav", "inspect-mvt-b2.wav", "inspect-mvt-b3.wav"]},
+            {"at": 3117, "gain": 0.5, "clips": ["inspect-mvt-c-element1.wav", "inspect-mvt-c-element2.wav", "inspect-mvt-c-element3.wav"]},
+            {"at": 3199, "gain": 0.5, "clips": ["inspect-mvt-c1.wav", "inspect-mvt-c2.wav", "inspect-mvt-c3.wav"]},
+            {"at": 3488, "gain": 0.5, "clips": ["inspect-mvt-d1.wav", "inspect-mvt-d2.wav", "inspect-mvt-d3.wav"]}
+          ],
+          "reload": [
+            {"at": 0, "gain": 0.35, "clips": ["reload-mvt-a-element1.wav", "reload-mvt-a-element2.wav", "reload-mvt-a-element3.wav"]},
+            {"at": 33, "gain": 0.35, "clips": ["reload-mvt-a1.wav", "reload-mvt-a2.wav", "reload-mvt-a3.wav"]},
+            {"at": 353, "gain": 0.35, "clips": ["magout1.wav", "magout2.wav", "magout3.wav"]},
+            {"at": 458, "gain": 0.35, "clips": ["magout-element1.wav", "magout-element2.wav", "magout-element3.wav"]},
+            {"at": 1178, "gain": 0.35, "clips": ["magin-start1.wav", "magin-start2.wav", "magin-start3.wav"]},
+            {"at": 1252, "gain": 0.35, "clips": ["magin-end-element1.wav", "magin-end-element2.wav", "magin-end-element3.wav"]},
+            {"at": 1335, "gain": 0.35, "clips": ["magin-end1.wav", "magin-end2.wav", "magin-end3.wav"]},
+            {"at": 1672, "gain": 0.35, "clips": ["chg-hndl-grab1.wav", "chg-hndl-grab2.wav", "chg-hndl-grab3.wav"]},
+            {"at": 1711, "gain": 0.35, "clips": ["chg-hndl-back-element1.wav", "chg-hndl-back-element2.wav", "chg-hndl-back-element3.wav"]},
+            {"at": 1755, "gain": 0.35, "clips": ["chg-hndl-back1.wav", "chg-hndl-back2.wav", "chg-hndl-back3.wav"]},
+            {"at": 1854, "gain": 0.35, "clips": ["chg-hndl-fwd-element1.wav", "chg-hndl-fwd-element2.wav", "chg-hndl-fwd-element3.wav"]},
+            {"at": 2023, "gain": 0.35, "clips": ["chg-hndl-fwd1.wav", "chg-hndl-fwd2.wav", "chg-hndl-fwd3.wav"]},
+            {"at": 2487, "gain": 0.35, "clips": ["grab1.wav", "grab2.wav", "grab3.wav"]}
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "forsaken-vandal-standard",
+          "label": "Standard",
+          "swatch": "#1f6b45",
+          "chroma": "standard"
+        },
+        {
+          "id": "forsaken-vandal-gold",
+          "label": "Variant 1 Gold",
+          "swatch": "#c9a14a",
+          "chroma": "gold"
+        }
+      ]
+    },
+    {
+      "family": "singularity-sheriff",
+      "weapon": "sheriff",
+      "name": "Singularity Sheriff",
+      "variants": [
+        {
+          "id": "singularity-sheriff",
+          "label": "Standard",
+          "chroma": "standard"
+        }
+      ]
+    },
+    {
+      "family": "ruined-king-blade",
+      "weapon": "melee",
+      "name": "Broken Blade of the Ruined King",
+      "variants": [
+        {
+          "id": "ruined-king-blade-standard",
+          "label": "Standard",
+          "swatch": "#65ebdd",
+          "chroma": "standard"
+        },
+        {
+          "id": "ruined-king-blade-purple",
+          "label": "Variant 1 Purple",
+          "swatch": "#c3a1cd",
+          "chroma": "purple"
+        },
+        {
+          "id": "ruined-king-blade-red-yellow",
+          "label": "Variant 2 Red/Yellow",
+          "swatch": "#fec881",
+          "chroma": "red-yellow"
+        },
+        {
+          "id": "ruined-king-blade-green",
+          "label": "Variant 3 Green",
+          "swatch": "#b0e488",
+          "chroma": "green"
+        }
+      ]
+    },
+    {
+      "family": "onimaru-kunitsuna",
+      "weapon": "melee",
+      "name": "Onimaru Kunitsuna",
+      "variants": [
+        {
+          "id": "onimaru-kunitsuna-standard",
+          "label": "Standard",
+          "swatch": "#ffe87b",
+          "chroma": "standard"
+        }
+      ]
+    }
+  ]
+}

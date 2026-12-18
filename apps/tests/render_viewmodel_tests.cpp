@@ -1,0 +1,2646 @@
+#include "viewmodel/fpgraph.hpp"
+#include "viewmodel/procedural.hpp"
+#include "viewmodel/rig.hpp"
+#include "viewmodel/viewmodel.hpp"
+#include "../client/drill_session.hpp"
+#include "../client/map_session.hpp"
+
+#include "av/assets/pack.hpp"
+#include "av/core/file_layers.hpp"
+#include "av/core/json.hpp"
+#include "av/core/melee_motion.hpp"
+#include "av/core/skin_family.hpp"
+#include "av/core/sight.hpp"
+#include "av/sim/movement.hpp"
+
+#include <d3d11.h>
+#include <doctest/doctest.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <numbers>
+
+TEST_CASE("viewmodel fallback weapon root matches exported weapon socket poses")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto packs = source / "content/viewmodels";
+    const auto scratch = std::filesystem::path(AV_TEST_SCRATCH);
+    const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    struct Reference {
+        const char* id;
+        std::array<float, 3> idle;
+        std::array<float, 3> first_shot;
+        std::array<float, 3> second_shot;
+    };
+    // Camera-relative Root at the exported FP_Core_Skeleton WeaponPoint socket on the animated
+    // R_WeaponMaster bone, at idle and 1/30 s after shots 0.1 s apart.
+    const Reference references[] = {
+        {"bandit", {.18178f, -.15621f, -.54431f}, {.18141f, -.16201f, -.50736f},
+            {.18137f, -.16205f, -.50700f}},
+        {"ghost", {.18178f, -.15620f, -.54431f}, {.18165f, -.15576f, -.52644f},
+            {.18161f, -.15580f, -.52609f}},
+        {"default-vandal", {.13761f, -.19111f, -.26920f}, {.13686f, -.19177f, -.26728f},
+            {.13686f, -.19186f, -.26692f}},
+        {"sheriff", {}, {.15886f, -.13723f, -.47176f}, {}},
+        {"knife", {}, {.41740f, -.21413f, -.72529f}, {}},
+    };
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    for (const auto& reference : references) {
+        CAPTURE(std::string(reference.id));
+        const auto filename = std::string(reference.id) + ".pack";
+        if (!std::filesystem::exists(packs / filename)) {
+            continue; // Stock viewmodel packs are optional in asset-free test checkouts.
+        }
+        if (!gpu) {
+            REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+                0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+        }
+        auto pack = av::assets::read_pack(packs / filename);
+        const auto it = std::ranges::find(pack.blobs,
+            "aim-viewmodel/" + std::string(reference.id) + ".json", &av::assets::PackedBlob::name);
+        REQUIRE(it != pack.blobs.end());
+        auto manifest = nlohmann::json::parse(it->bytes.begin(), it->bytes.end());
+        // Read the root through the public muzzle query without changing the pose or skinning.
+        for (auto& name : manifest["gun"]["skeleton"]["names"]) {
+            if (name == "Muzzle" || name == "MuzzlePoint") name = "TestMuzzle";
+            if (name == "Root") name = "Muzzle";
+        }
+        manifest.erase("silencer");
+        const auto json_bytes = manifest.dump();
+        it->bytes.resize(json_bytes.size());
+        std::memcpy(it->bytes.data(), json_bytes.data(), json_bytes.size());
+        std::filesystem::create_directories(scratch);
+        const auto path = scratch / ("s21-" + suffix + "-" + filename);
+        av::assets::write_pack(path, pack);
+        av::Viewmodel model(gpu.Get(), path, source, reference.id);
+        std::filesystem::remove(path);
+        const auto check = [&](const av::ViewmodelInput& input, const std::array<float, 3>& expected) {
+            model.prepare(input);
+            const auto position = model.muzzle_view_position();
+            REQUIRE(position.has_value());
+            for (std::size_t axis = 0; axis < expected.size(); ++axis) {
+                CAPTURE(axis);
+                CAPTURE((*position)[axis]);
+                const float tolerance = std::string_view(reference.id) == "knife" ? .0001f : .00002f;
+                CHECK(std::abs((*position)[axis] - expected[axis]) < tolerance);
+            }
+        };
+        const bool first_only = std::string_view(reference.id) == "sheriff" ||
+            std::string_view(reference.id) == "knife";
+        if (!first_only) check({}, reference.idle);
+        av::ViewmodelInput shot;
+        shot.seconds = shot.fire_seconds = 1.f / 30.f;
+        shot.is_melee = std::string_view(reference.id) == "knife";
+        check(shot, reference.first_shot);
+        shot.seconds += .1f;
+        shot.fire_burst_span = shot.fire_interval_seconds = .1f;
+        shot.fire_burst_index = 1;
+        if (!first_only) check(shot, reference.second_shot);
+        if (std::string_view(reference.id) == "knife") {
+            shot.seconds = shot.fire_seconds = 1.f / 30.f;
+            shot.melee_combo = 0;
+            model.prepare(shot);
+            const auto first = model.muzzle_view_position();
+            REQUIRE(first);
+            shot.melee_combo = 1;
+            model.prepare(shot);
+            const auto second = model.muzzle_view_position();
+            REQUIRE(second);
+            CHECK(*first != *second);
+            shot.melee_combo = 2;
+            model.prepare(shot);
+            REQUIRE(model.muzzle_view_position());
+            CHECK(*model.muzzle_view_position() != *first);
+            CHECK(*model.muzzle_view_position() != *second);
+            shot.melee_combo = 3;
+            model.prepare(shot);
+            REQUIRE(model.muzzle_view_position());
+            CHECK(*model.muzzle_view_position() == *first);
+            shot.melee_heavy = true;
+            model.prepare(shot);
+            REQUIRE(model.muzzle_view_position());
+            CHECK(*model.muzzle_view_position() != *first);
+            CHECK(*model.muzzle_view_position() != *second);
+        }
+        if (std::string_view(reference.id) == "bandit") {
+            av::ViewmodelInput movement;
+            movement.forward_speed = 4.f;
+            movement.right_speed = 3.f;
+            movement.moving = 1.f;
+            movement.zoomable = false;
+            movement.warmup_seconds = .6f;
+            check(movement, {.17822f, -.16336f, -.52124f});
+        }
+        if (std::string_view(reference.id) == "default-vandal" &&
+            std::filesystem::exists(std::filesystem::path(AV_UPSTREAM_DIR) /
+                "app/site/aim-ads/viewmodel.fpgraph.f955f486d1.json")) {
+            av::ViewmodelInput native_shot;
+            native_shot.native_graph_frame = true;
+            native_shot.seconds = native_shot.fire_seconds = 1.f / 30.f;
+            // Preserve AimVal's pre-S21 native graph fire pose, which mounts to WeaponGameOverride.
+            check(native_shot, {.13961f, -.19470f, -.19609f});
+        }
+    }
+}
+
+TEST_CASE("Xenohunter melee selects each motion by combo")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto path = source / "content/viewmodels/xenohunter-knife.pack";
+    if (!std::filesystem::exists(path)) {
+        MESSAGE("Xenohunter pack is not available");
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+        0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    auto pack = av::assets::read_pack(path);
+    const auto it = std::ranges::find(pack.blobs, "aim-viewmodel/xenohunter-knife.json",
+                                      &av::assets::PackedBlob::name);
+    REQUIRE(it != pack.blobs.end());
+    auto manifest = nlohmann::json::parse(it->bytes.begin(), it->bytes.end());
+    for (auto& name : manifest["gun"]["skeleton"]["names"]) {
+        if (name == "Muzzle" || name == "MuzzlePoint") name = "TestMuzzle";
+        if (name == "Root") name = "Muzzle";
+    }
+    const auto bytes = manifest.dump();
+    it->bytes.resize(bytes.size());
+    std::memcpy(it->bytes.data(), bytes.data(), bytes.size());
+    const auto scratch = std::filesystem::path(AV_TEST_SCRATCH);
+    std::filesystem::create_directories(scratch);
+    const auto temp = scratch / ("xenohunter-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".pack");
+    av::assets::write_pack(temp, pack);
+    av::Viewmodel model(gpu.Get(), temp, source, "xenohunter-knife");
+    std::filesystem::remove(temp);
+    av::ViewmodelInput input;
+    input.is_melee = true;
+    input.seconds = input.fire_seconds = .2f;
+    std::array<std::array<float, 3>, 7> positions;
+    for (unsigned i = 0; i < positions.size(); ++i) {
+        input.melee_combo = i;
+        model.prepare(input);
+        REQUIRE(model.muzzle_view_position());
+        positions[i] = *model.muzzle_view_position();
+        for (unsigned j = 0; j < i; ++j) CHECK(positions[i] != positions[j]);
+    }
+    input.melee_combo = 7;
+    model.prepare(input);
+    REQUIRE(model.muzzle_view_position());
+    CHECK(*model.muzzle_view_position() == positions[0]);
+}
+TEST_CASE("fpgraph matches upstream bone transforms")
+{
+    const auto* fixture = std::getenv("AIMVAL_FPGRAPH_FIXTURE");
+    if (!fixture) {
+        return; // The Node-backed CTest case supplies the fixture.
+    }
+    const auto reference = av::read_json(fixture);
+    const auto base = reference.at("graph").get<std::string>();
+    const auto* upstream = std::getenv("AIMVAL_UPSTREAM");
+    const auto root = upstream ? std::filesystem::path(upstream)
+                               : std::filesystem::path(AV_UPSTREAM_DIR);
+    const auto model = av::read_json(root / "app/site/aim-viewmodel/default-vandal.json");
+    const auto rig = av::vm::read_rig(model.at("arms").at("skeleton"));
+    const auto manifest = av::read_json(base + ".json");
+    const auto bytes = av::assets::read_asset_bytes(base + ".bin");
+    const av::vm::FpGraph graph(manifest, bytes, rig, false);
+    const auto compare = [&](const av::vm::Pose& pose, const nlohmann::json& expected) {
+        REQUIRE(pose.size() == expected.size());
+        for (std::size_t i = 0; i < pose.size(); ++i) {
+            const auto v = expected.at(i).get<std::array<float, 10>>();
+            CAPTURE(rig.names[i]);
+            CHECK(glm::length(pose[i].position - glm::vec3{v[0], v[1], v[2]}) < .0002f);
+            auto q = glm::quat{v[6], v[3], v[4], v[5]};
+            if (glm::dot(pose[i].rotation, q) < 0) {
+                q = -q;
+            }
+            CHECK(glm::length(pose[i].rotation - q) < .00002f);
+            CHECK(glm::length(pose[i].scale - glm::vec3{v[7], v[8], v[9]}) < .00001f);
+        }
+    };
+
+    for (const auto& test : reference.at("cases")) {
+        CAPTURE(test.value("name", test.value("space", "")));
+        av::vm::Pose pose;
+        if (test.contains("space")) {
+            const auto input = test.at("input").get<std::array<float, 2>>();
+            pose = graph.aim(test.at("space").get<std::string>(), {input[0], input[1]});
+        } else {
+            pose = graph.clip(test.at("name").get<std::string>(), test.at("time").get<float>());
+        }
+        compare(pose, test.at("bones"));
+        auto local = rig.bind;
+        av::vm::apply_delta(local, pose, rig, test.at("weight").get<float>());
+        compare(local, test.at("localPose"));
+    }
+}
+
+TEST_CASE("viewmodel aim-lag spring converges, clamps, and mirrors")
+{
+    av::vm::AimLagSpring spring;
+    CHECK(spring.aim_yaw() == doctest::Approx(0.0f));
+    CHECK(spring.aim_pitch() == doctest::Approx(0.0f));
+
+    spring.add_delta(20.0f, -10.0f);
+    CHECK(spring.active());
+    CHECK(spring.aim_yaw() == doctest::Approx(-15.0f));
+    CHECK(spring.aim_pitch() == doctest::Approx(7.5f));
+
+    for (int i = 0; i < 120; ++i) {
+        spring.step(1.0f / 60.0f);
+    }
+    CHECK_FALSE(spring.active());
+    CHECK(spring.aim_yaw() == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(spring.aim_pitch() == doctest::Approx(0.0f).epsilon(0.01));
+
+    spring.add_delta(500.0f, -500.0f);
+    CHECK(spring.aim_yaw() == doctest::Approx(-89.0f));
+    CHECK(spring.aim_pitch() == doctest::Approx(89.0f));
+}
+
+TEST_CASE("viewmodel procedural lean, lowering curve, ADS attenuation, and left-handed mirror")
+{
+    CHECK(av::vm::procedural_bob_curve(0.0f) == doctest::Approx(0.0f));
+    CHECK(av::vm::procedural_bob_curve(0.2f) == doctest::Approx(0.0f));
+    CHECK(av::vm::procedural_bob_curve(0.6f) > 0.0f);
+    CHECK(av::vm::procedural_bob_curve(0.6f) < 1.0f);
+    CHECK(av::vm::procedural_bob_curve(1.0f) == doctest::Approx(1.0f));
+
+    const auto lower_hip = av::vm::procedural_lower(5.4f, 5.4f, false, 0.0f);
+    CHECK(lower_hip.alpha == doctest::Approx(0.8f));
+    CHECK(lower_hip.translation_rig.x == doctest::Approx(-5.0f));
+    CHECK(lower_hip.translation_rig.z == doctest::Approx(-1.25f));
+    CHECK(lower_hip.pitch_deg == doctest::Approx(0.5f));
+
+    const auto lower_zoomable = av::vm::procedural_lower(5.4f, 5.4f, true, 0.0f);
+    CHECK(lower_zoomable.alpha == doctest::Approx(1.0f));
+
+    const auto lower_half_ads = av::vm::procedural_lower(5.4f, 5.4f, true, 0.5f);
+    CHECK(lower_half_ads.alpha == doctest::Approx(0.5f));
+    CHECK(av::vm::procedural_lower(5.4f, 5.4f, true, 1.0f).alpha == doctest::Approx(0.0f));
+
+    const auto lean_rh = av::vm::procedural_lean(2.0f, 4.0f, false, false);
+    const auto lean_lh = av::vm::procedural_lean(2.0f, 4.0f, true, true);
+    CHECK(lean_rh.alpha == doctest::Approx(0.67f));
+    CHECK(lean_lh.alpha == doctest::Approx(1.0f));
+    CHECK(lean_lh.translation_rig.y == doctest::Approx(-lean_rh.translation_rig.y));
+    CHECK(lean_lh.roll_deg == doctest::Approx(-lean_rh.roll_deg));
+    CHECK(lean_lh.pitch_deg == doctest::Approx(lean_rh.pitch_deg));
+}
+
+TEST_CASE("viewmodel landing camera shake envelope and melee airborne dip")
+{
+    av::vm::LandingCameraShake shake;
+    shake.trigger(0.20f);
+    CHECK_FALSE(shake.active());
+
+    shake.trigger(2.0f);
+    REQUIRE(shake.active());
+    shake.advance(0.05f);
+    const auto peak = shake.sample();
+    CHECK(peak.eye_y_m == doctest::Approx(-0.02f));
+    CHECK(peak.roll_rad == doctest::Approx(0.5f * std::numbers::pi_v<float> / 180.0f));
+
+    shake.advance(0.0625f);
+    const auto mid = shake.sample();
+    CHECK(mid.eye_y_m == doctest::Approx(-0.01f));
+
+    shake.advance(0.07f);
+    CHECK_FALSE(shake.active());
+    CHECK(shake.sample().eye_y_m == doctest::Approx(0.0f));
+
+    av::vm::MeleeAirborneState melee;
+    for (int i = 0; i < 20; ++i) {
+        melee.update(0.02f, false, -5.0f);
+    }
+    CHECK(melee.lift() > 0.02f);
+    CHECK(melee.pitch() > 0.04f);
+    for (int i = 0; i < 40; ++i) {
+        melee.update(0.02f, true, 0.0f);
+    }
+    CHECK(melee.lift() == doctest::Approx(0.0f).epsilon(0.001));
+    CHECK(melee.pitch() == doctest::Approx(0.0f).epsilon(0.001));
+}
+
+TEST_CASE("victim hit roll classes follow the damage type camera mods")
+{
+    using av::vm::HitRollKind;
+    using av::vm::hit_roll_kind;
+    for (const auto* id : {"vandal", "phantom", "bulldog", "warden", "guardian", "sheriff", "operator", "marshal",
+                           "outlaw", "headhunter", "tourdeforce", "ares"}) {
+        CAPTURE(id);
+        CHECK(hit_roll_kind(id, true) == HitRollKind::rifle);
+        CHECK(hit_roll_kind(id, false) == HitRollKind::none);
+    }
+    for (const auto* id : {"classic", "ghost", "frenzy", "spectre", "stinger"}) {
+        CAPTURE(id);
+        CHECK(hit_roll_kind(id, true) == HitRollKind::pistol);
+        CHECK(hit_roll_kind(id, false) == HitRollKind::none);
+    }
+    for (const auto* id : {"bucky", "judge", "shorty"}) {
+        CAPTURE(id);
+        CHECK(hit_roll_kind(id, true) == HitRollKind::shotgun);
+        CHECK(hit_roll_kind(id, false) == HitRollKind::none);
+    }
+    // BasePawn.ShouldAimPunch: Odin plays the machine gun roll on a non headshot hit, Ares has no body roll.
+    CHECK(hit_roll_kind("odin", false) == HitRollKind::machine_gun);
+    CHECK(hit_roll_kind("ares", false) == HitRollKind::none);
+    CHECK(hit_roll_kind("odin", true) == HitRollKind::rifle);
+    CHECK(hit_roll_kind("knife", true) == HitRollKind::none);
+    CHECK(hit_roll_kind("", true) == HitRollKind::none);
+}
+
+TEST_CASE("victim hit roll parameters match the HitRollEffect assets")
+{
+    using av::vm::HitRollKind;
+    const auto& rifle = av::vm::hit_roll_params(HitRollKind::rifle);
+    CHECK(rifle.duration == doctest::Approx(0.2f));
+    CHECK(rifle.blend_in == doctest::Approx(0.05f));
+    CHECK(rifle.blend_out == doctest::Approx(0.15f));
+    CHECK(rifle.pitch_deg == doctest::Approx(4.5f));
+    CHECK(rifle.roll_deg == doctest::Approx(5.0f));
+    const auto& tagged = av::vm::hit_roll_params(HitRollKind::land_tagged);
+    CHECK(tagged.pitch_deg == doctest::Approx(-3.0f));
+    CHECK(tagged.roll_deg == doctest::Approx(12.0f));
+    CHECK(av::vm::hit_roll_params(HitRollKind::pistol).roll_deg == doctest::Approx(4.0f));
+    CHECK(av::vm::hit_roll_params(HitRollKind::shotgun).roll_deg == doctest::Approx(1.75f));
+    CHECK(av::vm::hit_roll_params(HitRollKind::machine_gun).pitch_deg == doctest::Approx(3.0f));
+}
+
+TEST_CASE("victim hit roll envelope and roll direction")
+{
+    constexpr float deg = std::numbers::pi_v<float> / 180.0f;
+    av::vm::HitRollShake shake;
+    CHECK_FALSE(shake.on_hit("vandal", false, 0.25f));
+    CHECK_FALSE(shake.active());
+
+    REQUIRE(shake.on_hit("vandal", true, 0.25f));
+    CHECK(shake.sample().pitch_rad == doctest::Approx(0.0f));
+    shake.advance(0.05f);
+    const auto peak = shake.sample();
+    CHECK(peak.pitch_rad == doctest::Approx(4.5f * deg));
+    CHECK(peak.yaw_rad == doctest::Approx(0.35f * deg));
+    CHECK(peak.roll_rad == doctest::Approx(5.0f * deg));
+    shake.advance(0.075f);
+    CHECK(shake.sample().pitch_rad == doctest::Approx(2.25f * deg));
+    shake.advance(0.08f);
+    CHECK_FALSE(shake.active());
+    CHECK(shake.sample().pitch_rad == 0.0f);
+    CHECK(shake.sample().roll_rad == 0.0f);
+
+    // A phase of 0.75 rolls the other way.
+    av::vm::HitRollShake other;
+    REQUIRE(other.on_hit("vandal", true, 0.75f));
+    other.advance(0.05f);
+    CHECK(other.sample().roll_rad == doctest::Approx(-5.0f * deg));
+    CHECK(other.sample().pitch_rad == doctest::Approx(4.5f * deg));
+
+    // The pistol roll blends out for longer than its duration, so it peaks below the full amplitude.
+    av::vm::HitRollShake pistol;
+    REQUIRE(pistol.on_hit("classic", true, 0.25f));
+    pistol.advance(0.0375f);
+    CHECK(pistol.sample().pitch_rad == doctest::Approx(3.25f * deg * (0.225f - 0.0375f) / 0.2625f));
+}
+
+TEST_CASE("victim hit rolls wait 0.75 s between rolls and Odin rolls on body hits")
+{
+    av::vm::HitRollShake shake;
+    REQUIRE(shake.on_hit("vandal", true, 0.25f));
+    shake.advance(0.5f);
+    CHECK_FALSE(shake.on_hit("vandal", true, 0.25f));
+    // A hit that plays no roll does not restart the window.
+    CHECK_FALSE(shake.on_hit("vandal", false, 0.25f));
+    shake.advance(0.24f);
+    CHECK_FALSE(shake.on_hit("vandal", true, 0.25f));
+    shake.advance(0.02f);
+    CHECK(shake.on_hit("vandal", true, 0.25f));
+
+    av::vm::HitRollShake odin;
+    REQUIRE(odin.on_hit("odin", false, 0.25f));
+    odin.advance(0.025f);
+    CHECK(odin.sample().pitch_rad == doctest::Approx(3.0f * std::numbers::pi_v<float> / 180.0f));
+    odin.advance(0.1f);
+    CHECK_FALSE(odin.on_hit("odin", false, 0.25f));
+
+    shake.reset();
+    CHECK(shake.on_hit("classic", true, 0.25f));
+}
+
+TEST_CASE("landing while tagged adds the larger roll scaled by the landing curve")
+{
+    constexpr float deg = std::numbers::pi_v<float> / 180.0f;
+    av::vm::HitRollShake shake;
+    shake.on_land_tagged(0.20f, 0.25f);
+    CHECK_FALSE(shake.active());
+
+    shake.on_land_tagged(2.0f, 0.25f);
+    REQUIRE(shake.active());
+    shake.advance(0.025f);
+    const auto s = shake.sample();
+    CHECK(s.roll_rad == doctest::Approx(12.0f * deg * (0.4f - 0.025f) / 0.375f));
+    CHECK(s.pitch_rad == doctest::Approx(-3.0f * deg));
+    shake.advance(0.4f);
+    CHECK_FALSE(shake.active());
+
+    // Both rolls add, and the hit roll cooldown does not gate the landing roll.
+    av::vm::HitRollShake both;
+    REQUIRE(both.on_hit("vandal", true, 0.25f));
+    both.on_land_tagged(2.0f, 0.25f);
+    both.advance(0.05f);
+    CHECK(both.sample().pitch_rad == doctest::Approx((4.5f - 3.0f * (0.4f - 0.05f) / 0.375f) * deg));
+}
+
+TEST_CASE("tagged landing shake plays once per active hit tag across bhop landings")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    REQUIRE(av::sim::tag_scale(player) < 1.0);
+
+    int started = 0;
+    for (int hop = 0; hop < 6; ++hop) {
+        // Airborne frames pause hitTagElapsed, matching movement.cpp.
+        player.grounded = false;
+        shake.note_tag(av::sim::tag_scale(player) < 1.0);
+        // Each bhop touches the ground for one tick.
+        player.grounded = true;
+        player.hitTagElapsed += av::sim::tick_seconds;
+        REQUIRE(av::sim::tag_scale(player) < 1.0);
+        if (shake.on_land_tagged(3.0f, 0.25f)) {
+            ++started;
+            CHECK(hop == 0);
+        }
+        shake.note_tag(av::sim::tag_scale(player) < 1.0);
+        shake.advance(0.5f);
+    }
+    CHECK(started == 1);
+}
+
+TEST_CASE("fresh damage hit while airborne re-arms the tagged landing shake")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.advance(0.5f);
+
+    // A new hit refreshes the tag while airborne and re-arms the one-shot roll.
+    player.grounded = false;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(player.hitTagElapsed == doctest::Approx(0.0));
+    shake.on_tag_hit();
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+    player.grounded = true;
+    player.hitTagElapsed += av::sim::tick_seconds;
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("tag expiry clears the tagged landing latch for a later hit")
+{
+    av::vm::HitRollShake shake;
+    av::sim::PlayerState player;
+    av::sim::apply_hit_tag(player, 0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.advance(0.5f);
+
+    player.hitTagType = -1;
+    player.hitTagElapsed = 0;
+    REQUIRE(av::sim::tag_scale(player) == 1.0);
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+
+    av::sim::apply_hit_tag(player, 0);
+    shake.on_tag_hit();
+    shake.note_tag(av::sim::tag_scale(player) < 1.0);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("tagged landing deadzone does not consume the latch and reset clears it")
+{
+    av::vm::HitRollShake shake;
+    CHECK_FALSE(shake.on_land_tagged(0.25f, 0.25f));
+    CHECK_FALSE(shake.active());
+    // The deadzone landing did not consume the one-shot latch.
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.75f));
+
+    shake.note_tag(true);
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+    shake.note_tag(false);
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+
+    shake.reset();
+    CHECK(shake.on_land_tagged(3.0f, 0.25f));
+    CHECK_FALSE(shake.on_land_tagged(3.0f, 0.25f));
+}
+
+TEST_CASE("victim hit roll phase generator stays in range")
+{
+    av::vm::HitRollShake shake;
+    float lo = 1.0f;
+    float hi = 0.0f;
+    for (int i = 0; i < 1000; ++i) {
+        const float p = shake.next_phase();
+        REQUIRE(p >= 0.0f);
+        REQUIRE(p < 1.0f);
+        lo = std::min(lo, p);
+        hi = std::max(hi, p);
+    }
+    CHECK(lo < 0.1f);
+    CHECK(hi > 0.9f);
+}
+
+TEST_CASE("viewmodel landing camera dip stays within four centimetres for jumps and high falls")
+{
+    for (const float speed : {5.0f, 30.0f}) {
+        CAPTURE(speed);
+        av::vm::LandingCameraShake shake;
+        shake.trigger(speed);
+        REQUIRE(shake.active());
+        shake.advance(0.025f);
+        CHECK(shake.sample().eye_y_m == doctest::Approx(-0.02f));
+        shake.advance(0.025f);
+        CHECK(shake.sample().eye_y_m == doctest::Approx(-0.04f));
+        CHECK(shake.sample().roll_rad == doctest::Approx(std::numbers::pi_v<float> / 180.0f));
+        shake.advance(0.0625f);
+        CHECK(shake.sample().eye_y_m == doctest::Approx(-0.02f));
+        shake.advance(0.0625f);
+        CHECK_FALSE(shake.active());
+        CHECK(shake.sample().eye_y_m == 0.0f);
+        CHECK(shake.sample().roll_rad == 0.0f);
+    }
+}
+
+TEST_CASE("DrillSession full jump camera arc at 240 Hz has only a subtle landing dip")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const aimval::Drill arena{"aimval-arena", "Arena", "", "arena", "vandal", "arena.json"};
+    aimval::DrillSession session(source, arena, 0);
+    aimval::PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    aimval::Settings settings{};
+    settings.pitch_limit = 89;
+    constexpr double frame = 1.0 / 240.0;
+    for (int i = 0; i < 120; ++i) {
+        session.advance(frame, nullptr);
+    }
+    const float standing = session.camera(103).eye[1];
+    av::InputSample down, up;
+    const auto jump = player.binds.at("jump").at(0).get<unsigned>();
+    down.edges.push_back({jump, true, 0});
+    up.edges.push_back({jump, false, 0});
+    session.apply_input(down, player, settings);
+    session.apply_input(up, player, settings);
+    float previous = standing;
+    float highest = standing;
+    float lowest = standing;
+    float largest_step = 0.0f;
+    for (int i = 0; i < 480; ++i) {
+        session.advance(frame, nullptr);
+        const float eye = session.camera(103).eye[1];
+        highest = std::max(highest, eye);
+        lowest = std::min(lowest, eye);
+        largest_step = std::max(largest_step, std::abs(eye - previous));
+        previous = eye;
+    }
+    CHECK(highest > standing + 0.8f);
+    CHECK(lowest >= standing - 0.0401f);
+    CHECK(lowest < standing - 0.035f);
+    CHECK(largest_step < 0.06f);
+    CHECK(previous == doctest::Approx(standing));
+}
+
+TEST_CASE("viewmodel recoil kick-back decays over 0.25s")
+{
+    CHECK(av::vm::procedural_recoil_kick(-0.1f, 2.0f, 1.0f, 5.0f, 10, false).kick_alpha ==
+          doctest::Approx(0.0f));
+
+    const auto start = av::vm::procedural_recoil_kick(0.0f, 2.0f, 1.0f, 5.0f, 10, false);
+    CHECK(start.kick_alpha == doctest::Approx(1.0f));
+    CHECK(start.loco_scale == doctest::Approx(0.4f));
+    CHECK(start.kick_back_cm == doctest::Approx(-4.0f));
+    CHECK(start.pitch_deg == doctest::Approx(0.56f));
+    CHECK(start.yaw_deg == doctest::Approx(0.6f));
+
+    const auto mirrored = av::vm::procedural_recoil_kick(0.0f, 2.0f, 1.0f, 5.0f, 10, true);
+    CHECK(mirrored.yaw_deg == doctest::Approx(-0.6f));
+
+    const auto mid = av::vm::procedural_recoil_kick(0.125f, 2.0f, 1.0f, 5.0f, 10, false);
+    CHECK(mid.kick_alpha == doctest::Approx(0.75f));
+
+    const auto end = av::vm::procedural_recoil_kick(0.25f, 2.0f, 1.0f, 5.0f, 10, false);
+    CHECK(end.kick_alpha == doctest::Approx(0.0f));
+    CHECK(end.loco_scale == doctest::Approx(1.0f));
+}
+
+TEST_CASE("viewmodel motion tuning follows upstream's weapon table and movement states")
+{
+    const auto vandal = av::vm::gun_motion_tuning("prelude-chaos-vandal");
+    CHECK(vandal.fire_blend_out == doctest::Approx(0.25f));
+    CHECK(vandal.secondary_stiffness == doctest::Approx(220.0f));
+    const auto phantom = av::vm::gun_motion_tuning("phantom");
+    CHECK(phantom.fire_blend_out == doctest::Approx(0.1f));
+    CHECK(phantom.kick_distance == doctest::Approx(0.5f));
+    CHECK(av::vm::gun_motion_tuning("guardian").secondary_stiffness == doctest::Approx(775.0f));
+    CHECK(av::vm::gun_motion_tuning("classic").primary_stiffness == doctest::Approx(600.0f));
+
+    CHECK(av::vm::procedural_recoil_kick(0.0f, 2.0f, 1.0f, 5.0f, 10, false, 3.0f).kick_back_cm ==
+          doctest::Approx(-12.0f));
+
+    // Walking and crouching reach full movement weight at their own top speed.
+    CHECK(av::vm::movement_alpha(5.4f, 5.4f, false, false, 1.0f) == doctest::Approx(1.0f));
+    CHECK(av::vm::movement_alpha(5.4f * 0.6f, 5.4f, false, true, 1.0f) == doctest::Approx(1.0f));
+    CHECK(av::vm::movement_alpha(5.4f * 0.35f, 5.4f, true, false, 1.0f) == doctest::Approx(1.0f));
+    CHECK(av::vm::movement_alpha(5.4f * 0.76f, 5.4f, false, false, 0.76f) ==
+          doctest::Approx(1.0f));
+    CHECK(av::vm::movement_alpha(1.0f, 0.0f, false, false, 1.0f) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("viewmodel aim sway secondary spring trails the primary")
+{
+    av::vm::AimSway sway;
+    sway.configure("vandal");
+    // A right turn: upstream's last minus current yaw is negative, which drives the east pose.
+    sway.add_delta(-10.0f, 0.0f);
+    CHECK(sway.primary().aim_yaw() == doctest::Approx(7.5f));
+    CHECK(sway.secondary().aim_yaw() == doctest::Approx(7.5f));
+    for (int i = 0; i < 6; ++i) {
+        sway.step(1.0f / 60.0f);
+    }
+    CHECK(sway.secondary().aim_yaw() > sway.primary().aim_yaw() + 1.0f);
+
+    sway.configure("vandal");
+    CHECK(sway.secondary().active());
+    sway.configure("phantom");
+    CHECK_FALSE(sway.secondary().active());
+}
+
+TEST_CASE("fpgraph fire montage is additive and blends out")
+{
+    const std::filesystem::path root = AV_UPSTREAM_DIR;
+    const auto base = root / "app/site/aim-ads/viewmodel.fpgraph.f955f486d1";
+    const auto model_path = root / "app/site/aim-viewmodel/default-vandal.json";
+    if (!std::filesystem::exists(base.string() + ".json") || !std::filesystem::exists(model_path)) {
+        return;
+    }
+    const auto rig = av::vm::read_rig(av::read_json(model_path).at("arms").at("skeleton"));
+    const auto bytes = av::assets::read_asset_bytes(base.string() + ".bin");
+    const av::vm::FpGraph graph(av::read_json(base.string() + ".json"), bytes, rig, false);
+    REQUIRE(graph.has_fire());
+
+    const auto moved = [&](float seconds) {
+        auto pose = rig.bind;
+        graph.apply_fire(pose, rig, seconds, 0.0f, 0.25f);
+        float largest = 0.0f;
+        for (std::size_t i = 0; i < pose.size(); ++i) {
+            largest = std::max(largest, glm::length(pose[i].position - rig.bind[i].position));
+            largest = std::max(largest, 1.0f - std::abs(glm::dot(pose[i].rotation,
+                                                                 rig.bind[i].rotation)));
+        }
+        return largest;
+    };
+    CHECK(moved(0.05f) > 1e-4f);
+    CHECK(moved(0.4f) == doctest::Approx(0.0f));
+    CHECK(moved(-1.0f) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("DrillSession interpolates sub-tick alpha between 0 and 1")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const aimval::Drill arena{"aimval-arena", "Arena", "", "arena", "vandal", "arena.json"};
+    aimval::DrillSession session(source, arena, 0);
+
+    session.advance(0.01, nullptr);
+    const double first_alpha = session.alpha();
+    CHECK(first_alpha > 0.0);
+    CHECK(first_alpha < 1.0);
+
+    const auto v0 = session.weapon_view(0.0);
+    const auto v_mid = session.weapon_view(0.5);
+    const auto v1 = session.weapon_view(1.0);
+    CHECK(v1.seconds > v0.seconds);
+    CHECK(v_mid.seconds == doctest::Approx(0.5f * (v0.seconds + v1.seconds)));
+}
+
+TEST_CASE("Melee skin receives the inspect and alternate inputs from a drill")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    aimval::DrillSession session(source, {"aimval-arena", "Arena", "", "arena", "vandal", "arena.json"}, 0);
+    aimval::PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    aimval::Settings settings{};
+    const auto press = [&](const char* action) {
+        av::InputSample sample;
+        const auto key = player.binds.at(action).at(0).get<unsigned>();
+        sample.edges.push_back({key, true, 0});
+        sample.edges.push_back({key, false, 0});
+        session.apply_input(sample, player, settings);
+    };
+    press("equipMelee");
+    for (int i = 0; i < 20; ++i) session.advance(0.1, nullptr);
+    REQUIRE(session.weapon_view().is_melee);
+    press("inspect");
+    session.advance(0.1, nullptr);
+    CHECK(session.weapon_view(1).inspect_seconds > 0);
+    press("ads");
+    session.advance(0.1, nullptr);
+    CHECK(session.weapon_view(1).fire_seconds >= 0);
+    CHECK(session.weapon_view(1).fire_heavy);
+    press("equipPrimary");
+    session.advance(0.1, nullptr);
+    press("equipMelee");
+    session.advance(0.1, nullptr);
+    REQUIRE(session.weapon_view(1).is_melee);
+    CHECK(session.weapon_view(1).fire_tick == -1);
+}
+
+TEST_CASE("Gun inspect obeys equip and action cancellation in a drill")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    aimval::DrillSession session(source, {"aimval-arena", "Arena", "", "arena", "vandal", "arena.json"}, 0);
+    session.set_inspect_clips({true, false, false});
+    aimval::PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    aimval::Settings settings{};
+    const auto press = [&](const char* action) {
+        av::InputSample sample;
+        const auto key = player.binds.at(action).at(0).get<unsigned>();
+        sample.edges.push_back({key, true, 0});
+        sample.edges.push_back({key, false, 0});
+        session.apply_input(sample, player, settings);
+    };
+    press("equipMelee");
+    session.advance(.1, nullptr);
+    press("equipPrimary");
+    session.advance(.1, nullptr);
+    press("inspect");
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+    for (int i = 0; i < 20; ++i) session.advance(.1, nullptr);
+    press("inspect");
+    session.advance(.1, nullptr);
+    CHECK(session.weapon_view(1).inspect_seconds >= 0);
+    press("fire");
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+    session.advance(.1, nullptr);
+    press("inspect");
+    CHECK(session.weapon_view(1).inspect_seconds >= 0);
+    // The Esc menu pauses the drill and resumes it; the inspect keeps its clock.
+    const auto before_menu = session.weapon_view(1).inspect_seconds;
+    session.resume();
+    CHECK(session.weapon_view(1).inspect_seconds == doctest::Approx(before_menu));
+    press("ads");
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+    press("equipMelee");
+    session.advance(.1, nullptr);
+    CHECK(session.weapon_view(1).is_melee);
+    CHECK(session.weapon_view(1).inspect_seconds < 0);
+}
+
+TEST_CASE("Prelude pack contains both inspect clips")
+{
+    for (const auto* variant : {"standard", "green", "white", "blue"}) {
+        const auto id = std::string("prelude-chaos-vandal-") + variant;
+        const auto path = std::filesystem::path(AV_TEST_SOURCE_ROOT) /
+            "assets-local/content/viewmodels" / (id + ".pack");
+        if (!std::filesystem::exists(path)) continue;
+        const auto pack = av::assets::read_pack(path);
+        const auto manifest = std::ranges::find(pack.blobs,
+            "aim-viewmodel/" + id + ".json", &av::assets::PackedBlob::name);
+        REQUIRE(manifest != pack.blobs.end());
+        const auto json = nlohmann::json::parse(manifest->bytes.begin(), manifest->bytes.end());
+        CHECK(json.at("anims").contains("armsInspect"));
+        CHECK(json.at("anims").contains("gunInspect"));
+
+        // The sessions gate inspect on this flag, so the loaded model must report the clip.
+        Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+        REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+            D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+        const av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, id);
+        CHECK(model.has_inspect());
+    }
+}
+
+#if AV_PRIVATE_VISUALS
+#include <apps/tests/viewmodel_track_tests.inc>
+#endif
+
+TEST_CASE("Viewmodel treats null materialMaps entries as absent")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+
+    // 3 verts * (12 + 12 + 8 + 4 + 4) + 3 indices * 2 = 126 bytes per mesh.
+    constexpr std::size_t mesh_bytes = 3 * (12 + 12 + 8 + 4 + 4) + 6;
+    std::vector<std::byte> bin(mesh_bytes * 2);
+    const auto write_indices = [&](std::size_t offset) {
+        const std::array<std::uint16_t, 3> idx{0, 1, 2};
+        std::memcpy(bin.data() + offset + mesh_bytes - 6, idx.data(), sizeof(idx));
+    };
+    write_indices(0);
+    write_indices(mesh_bytes);
+
+    const nlohmann::json manifest = {
+        {"toViewQuat", {0.0, 0.0, 0.0, 1.0}},
+        {"camera", {0.0, 0.0, 0.0}},
+        {"attach", {{"bone", "R_WeaponPoint"}, {"q", {0.0, 0.0, 0.0, 1.0}}}},
+        {"gun", {
+            {"verts", 3}, {"tris", 1},
+            {"skeleton", {{"names", {"Root"}}, {"parents", {-1}}, {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}},
+            {"groups", {{{"start", 0}, {"count", 3}, {"materialIndex", 0}},
+                        {{"start", 0}, {"count", 3}, {"materialIndex", 1}}}}
+        }},
+        {"arms", {
+            {"verts", 3}, {"tris", 1},
+            {"skeleton", {{"names", {"R_WeaponPoint"}}, {"parents", {-1}}, {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+        }},
+        {"anims", nlohmann::json::object()},
+        {"offsets", {{"gun.mesh", {0, mesh_bytes}}, {"arms.mesh", {mesh_bytes, mesh_bytes}}}},
+        {"skinMaterials", {
+            {{"alphaMode", "OPAQUE"}, {"materialMaps", {
+                {"map", nullptr}, {"normalMap", nullptr}, {"roughnessMap", nullptr},
+                {"metalnessMap", nullptr}, {"aoMap", nullptr}
+            }}},
+            {{"alphaMode", "BLEND"},
+             {"iridescence", {{"mode", nullptr}, {"intensity", nullptr}}},
+             {"materialMaps", {
+                {"roughnessMap", nullptr}, {"metalnessMap", nullptr}, {"aoMap", nullptr},
+                {"emissiveMap", nullptr}, {"iridescenceMask", nullptr}, {"iridescenceGradient", nullptr}
+            }}}
+        }}
+    };
+    const auto text = manifest.dump();
+    std::vector<std::byte> json_bytes(text.size());
+    std::memcpy(json_bytes.data(), text.data(), text.size());
+
+    av::assets::Pack pack;
+    pack.blobs.push_back({"aim-viewmodel/null-maps-test.json", std::move(json_bytes)});
+    pack.blobs.push_back({"aim-viewmodel/null-maps-test.bin", std::move(bin)});
+
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto pack_path = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("null-maps-viewmodel-" + std::to_string(suffix) + ".pack");
+    std::filesystem::create_directories(pack_path.parent_path());
+    av::assets::write_pack(pack_path, pack);
+
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    CHECK_NOTHROW(av::Viewmodel(gpu.Get(), pack_path, source, "null-maps-test"));
+
+    std::error_code ignored;
+    std::filesystem::remove(pack_path, ignored);
+}
+
+TEST_CASE("kayo 1p arm bone map preserves hardware bones at bind pose")
+{
+    const nlohmann::json source_spec = {
+        {"names", {"Root", "L_Elbow", "R_Elbow"}},
+        {"parents", {-1, 0, 0}},
+        {"t", {0, 0, 0,  10, 0, 0,  -10, 0, 0}},
+        {"q", {0, 0, 0, 1,  0, 0, 0, 1,  0, 0, 0, 1}}
+    };
+    const nlohmann::json target_spec = {
+        {"names", {"Root", "L_Elbow", "L_ElbowPlate", "R_Elbow", "R_KnifeCartridge"}},
+        {"parents", {-1, 0, 1, 0, 3}},
+        {"t", {0, 0, 0,  8, 0, 0,  0, 2, 0,  -10, 0, 0,  0, -3, 0}},
+        {"q", {0, 0, 0, 1,  0, 0, 0, 1,  0, 0, 0, 1,  0, 0, 0, 1,  0, 0, 0, 1}}
+    };
+    const auto source_rig = av::vm::read_rig(source_spec);
+    const auto target_rig = av::vm::read_rig(target_spec);
+    const auto bone_map = av::vm::map_arm_bones(target_rig, source_rig);
+    REQUIRE(bone_map.size() == 5);
+    CHECK(bone_map[0] == 0);
+    CHECK(bone_map[1] == 1);
+    CHECK(bone_map[2] == -1);
+    CHECK(bone_map[3] == 2);
+    CHECK(bone_map[4] == -1);
+
+    auto animated = source_rig.bind;
+    animated[1].position = {15.f, 5.f, 0.f};
+    animated[1].rotation = {0.f, 0.f, 0.f, 1.f};
+    animated[1].scale = {2.f, 2.f, 2.f};
+    animated[2].position.y = 1.f;
+    const auto remapped = av::vm::remap_arm_pose(target_rig, source_rig, animated, bone_map);
+    CHECK(remapped[1].position == target_rig.bind[1].position);
+    CHECK(remapped[1].rotation == animated[1].rotation);
+    CHECK(remapped[1].scale == target_rig.bind[1].scale);
+    CHECK(remapped[2].position == glm::vec3{0.f, 2.f, 0.f});
+    const auto world = target_rig.world(remapped);
+    CHECK(glm::vec3(world[2][3]) == glm::vec3{8.f, -2.f, 0.f});
+    CHECK(glm::vec3(world[4][3]) == glm::vec3{-10.f, -2.f, 0.f});
+
+    const auto kayo_pack_path = std::filesystem::path(AV_TEST_SOURCE_ROOT) /
+        "content-src/packs/viewmodels/kayo-player-arms.pack";
+    if (std::filesystem::is_regular_file(kayo_pack_path)) {
+        const auto pack = av::assets::read_pack(kayo_pack_path);
+        const auto json_it = std::ranges::find(
+            pack.blobs, "aim-viewmodel/kayo-player-arms.json", &av::assets::PackedBlob::name);
+        REQUIRE(json_it != pack.blobs.end());
+        const auto manifest = nlohmann::json::parse(
+            reinterpret_cast<const char*>(json_it->bytes.data()),
+            reinterpret_cast<const char*>(json_it->bytes.data() + json_it->bytes.size()));
+        const auto rig = av::vm::read_rig(manifest.at("arms").at("skeleton"));
+        CHECK(rig.names.size() == 128);
+        CHECK(manifest.at("arms").at("verts").get<int>() == 12522);
+        CHECK(manifest.at("arms").at("tris").get<int>() == 18458);
+        const auto mask_it = std::ranges::find(
+            pack.images, "aim-viewmodel/kayo-player-arms-mask.png", &av::assets::PackedImage::name);
+        CHECK(mask_it != pack.images.end());
+    }
+}
+
+#if AV_PRIVATE_VISUALS
+#include <apps/tests/viewmodel_arm_shading_tests.inc>
+#endif
+
+TEST_CASE("melee motion manifest follows upstream skin mapping")
+{
+    using av::melee::motion_stem;
+    CHECK(motion_stem("knife") == "melee.knife.b996f03cc9");
+    CHECK(motion_stem("xenohunter-knife") == "xenohunter-knife.motions");
+    CHECK(motion_stem("kuronami") == "kuronami.motions");
+    CHECK(motion_stem("kuronami-jettview") == "kuronami.motions");
+    CHECK(motion_stem("kuronami-vandal-standard").empty());
+    CHECK(motion_stem("kuronami-vandal-white").empty());
+    CHECK(motion_stem("kuronami-sheriff-white").empty());
+    CHECK(motion_stem("vct-2026-sigil-green") == "vct-2026-sigil.motions");
+    CHECK(motion_stem("champions-2021-karambit") == "champions-2021-karambit.motions");
+    CHECK(motion_stem("champions-2024-blade") == "champions-2024-blade.motions");
+    CHECK(motion_stem("blackmarket-butterfly") == "blackmarket-butterfly.motions");
+    CHECK(motion_stem("prime-axe-crowbar") == "prime-axe.motions");
+    CHECK(motion_stem("silkleaf-fan") == "silkleaf-fan.motions");
+    CHECK(motion_stem("damascus-karambit").empty());
+    CHECK(motion_stem("vandal").empty());
+}
+
+TEST_CASE("melee inspect weights follow the base knife blend seconds")
+{
+    using av::melee::montage_time;
+    using av::melee::montage_weight;
+    constexpr float duration = 3.21667f;
+    constexpr float blend_in = .2f;
+    constexpr float blend_out = .2f;
+    CHECK(montage_weight(-.01f, duration, blend_in, blend_out, false) == 0.f);
+    CHECK(montage_weight(.1f, duration, blend_in, blend_out, false) == doctest::Approx(.5f));
+    CHECK(montage_weight(1.5f, duration, blend_in, blend_out, false) == doctest::Approx(1.f));
+    CHECK(montage_weight(duration - .1f, duration, blend_in, blend_out, false) ==
+          doctest::Approx(.5f));
+    CHECK(montage_weight(duration, duration, blend_in, blend_out, false) == 0.f);
+    // Kuronami loops after its loop start and keeps full weight.
+    CHECK(montage_weight(2.f, 1.23f, .08f, .12f, true) == doctest::Approx(1.f));
+    CHECK(montage_time(1.5f, 1.23f, .28f, true) == doctest::Approx(.55f));
+    CHECK(montage_time(1.f, 1.23f, .28f, true) == doctest::Approx(1.f));
+}
+
+TEST_CASE("melee inspect stays live until a later shot, reload, equip or ADS")
+{
+    using av::melee::inspect_running;
+    constexpr float duration = 3.21667f;
+    CHECK(inspect_running(1.f, duration, -1.f, -1.f, -1.f, 0.f));
+    CHECK_FALSE(inspect_running(-1.f, duration, -1.f, -1.f, -1.f, 0.f));
+    CHECK_FALSE(inspect_running(duration, duration, -1.f, -1.f, -1.f, 0.f));
+    // A shot at inspect start or later cancels; an older shot does not.
+    CHECK_FALSE(inspect_running(1.f, duration, .5f, -1.f, -1.f, 0.f));
+    CHECK(inspect_running(1.f, duration, 1.5f, -1.f, -1.f, 0.f));
+    CHECK_FALSE(inspect_running(1.f, duration, -1.f, .5f, -1.f, 0.f));
+    CHECK_FALSE(inspect_running(1.f, duration, -1.f, -1.f, .5f, 0.f));
+    CHECK_FALSE(inspect_running(1.f, duration, -1.f, -1.f, -1.f, .1f));
+    // The looping skin has no end time until another input cancels it.
+    CHECK(inspect_running(4.f, 1.23f, -1.f, -1.f, -1.f, 0.f, true));
+}
+
+TEST_CASE("melee montage decode applies 16 bit scales and hold bones")
+{
+    using nlohmann::json;
+    av::vm::Rig rig;
+    rig.names = {"A", "B"};
+    rig.parents = {-1, -1};
+    rig.bind = {av::vm::Bone{}, av::vm::Bone{}};
+    const std::vector<std::int16_t> anim{
+        100, 0, 0, 0, 0, 0, 32767,
+        300, 0, 0, 0, 0, 0, 32767,
+    };
+    const std::vector<float> hold{1, 2, 3, 0, 0, 0, 1};
+    std::vector<std::byte> bytes((anim.size() + hold.size()) * sizeof(float));
+    std::memcpy(bytes.data(), anim.data(), anim.size() * sizeof(std::int16_t));
+    std::memcpy(bytes.data() + anim.size() * sizeof(std::int16_t), hold.data(),
+                hold.size() * sizeof(float));
+    const json manifest{
+        {"tScale", 100}, {"qScale", 32767},
+        {"offsets", {{"inspect.anim", {0, anim.size() * sizeof(std::int16_t)}},
+                     {"inspect.hold", {anim.size() * sizeof(std::int16_t),
+                                       hold.size() * sizeof(float)}}}},
+    };
+    const json spec{
+        {"frames", 2}, {"duration", 1.0}, {"bones", json::array({"A"})},
+        {"hold", json::array({"B"})},
+    };
+    const auto clip = av::vm::read_montage_clip(manifest, bytes, "inspect", spec, rig);
+    av::vm::Pose pose = rig.bind;
+    clip.sample(.5f, false, pose);
+    CHECK(pose[0].position.x == doctest::Approx(2.f));
+    CHECK(pose[1].position == glm::vec3{1, 2, 3});
+    CHECK(pose[1].rotation.w == doctest::Approx(1.f));
+    CHECK(pose[0].rotation.w == doctest::Approx(1.f));
+}
+
+
+TEST_CASE("collection sights route by skin and gun like upstream")
+{
+    using av::sight::Device;
+    using av::sight::route;
+    // port: app/site/aim-ads/reflex/device-runtime.mjs:7 and DXHU7cEs.js:182 @91eb5be
+    const auto reddot = route("ares", "", "ares.gun.png", true);
+    CHECK(reddot.device == Device::red_dot);
+    CHECK(reddot.manifest == "aim-ads/reflex/reddot");
+    CHECK(reddot.binary == "aim-ads/reflex/reddot.bin");
+    CHECK(reddot.body_texture.empty()); // the shared device embeds its map
+    CHECK(reddot.mesh_visible);
+    // A skinned gun still routes the shared device, but upstream never draws it.
+    const auto skin = route("viewmodel", "rgx-vandal-yellow", "rgx-vandal-yellow-fmodel-color.png",
+                            true);
+    CHECK(skin.device == Device::red_dot);
+    CHECK_FALSE(skin.mesh_visible);
+    // Without a first person graph the shared device is not drawn either.
+    CHECK_FALSE(route("phantom", "", "phantom.gun.png", false).mesh_visible);
+
+    // port: app/site/aim-ads/reflex/gaia-runtime.mjs:13-22 @91eb5be
+    const auto gaia = route("viewmodel", "gaia-vandal-white", "gaia-vandal-white-color.png", true);
+    CHECK(gaia.device == Device::gaia);
+    CHECK(gaia.variant == "white");
+    CHECK(gaia.manifest == "aim-viewmodel/gaia-reflex");
+    CHECK(gaia.binary == "aim-viewmodel/gaia-reflex.mesh.bin");
+    CHECK(gaia.body_texture == "aim-viewmodel/gaia-reflex-white-color.png");
+    CHECK(gaia.normal_texture == "aim-viewmodel/gaia-reflex-white-normal.png");
+    CHECK(gaia.orm_texture == "aim-viewmodel/gaia-reflex-white-orm.png");
+    CHECK(gaia.mesh_visible);
+    // The crystal reticle and wing projectors share one mask in every variant and ship in the pack.
+    CHECK(gaia.projector_texture == "aim-viewmodel/gaia-reflex-projector.png");
+    const auto gaia_packs = av::sight::device_packs();
+    const auto gaia_pack = std::ranges::find(gaia_packs, "gaia-reflex-white",
+                                             &av::sight::DevicePack::id);
+    REQUIRE(gaia_pack != gaia_packs.end());
+    CHECK(std::ranges::find(gaia_pack->files, gaia.projector_texture) != gaia_pack->files.end());
+    CHECK(route("viewmodel", "gaia-vandal-orange", "", true).variant == "orange");
+    CHECK(route("viewmodel", "gaia-vandal-blue", "", true).variant == "blue");
+
+    const auto prime = route("viewmodel", "prime-vandal-yellow", "", true);
+    CHECK(prime.device == Device::prime);
+    CHECK(prime.variant == "yellow");
+    CHECK(prime.emissive_texture == "aim-viewmodel/prime-reflex-yellow-emissive.png");
+    CHECK(route("viewmodel", "prime-vandal", "", true).variant == "standard");
+
+    CHECK(route("viewmodel", "rogue-vandal", "", true).device == Device::rogue);
+    CHECK(route("viewmodel", "rogue-vandal-white", "", true).variant == "white");
+    CHECK(route("viewmodel", "evori-vandal-pink", "", true).device == Device::evori);
+    CHECK(route("viewmodel", "evori-vandal-pink", "", true).variant == "pink");
+    CHECK(route("phantom", "oni-phantom", "", true).device == Device::oni);
+    CHECK(route("viewmodel", "champions-vandal-mvp", "", true).device == Device::champions);
+    CHECK(route("viewmodel", "champions-vandal-mvp", "", true).manifest ==
+          "aim-viewmodel/champions-2021-reflex");
+    CHECK(route("viewmodel", "champions-vandal-mvp", "", true).binary == "aim-ads/reflex/reddot.bin");
+
+    CHECK(route("phantom", "mystbloom-phantom-blue", "", true).device == Device::mystbloom);
+    CHECK(route("phantom", "mystbloom-phantom", "", true).ring_texture ==
+          "aim-viewmodel/mystbloom-ads-ring.png");
+
+    // Chromas that ship only a manifest borrow their family mesh.
+    CHECK(av::skin::shared_stem("mystbloom-phantom-purple") == "mystbloom-phantom");
+    CHECK(av::skin::shared_stem("phaseguard-splitter-blue") == "phaseguard-splitter");
+    CHECK(av::skin::shared_stem("prime-vandal") == "prime-vandal");
+    CHECK(av::skin::pack_alias("half-life-crowbar") == "prime-axe-crowbar");
+
+    // Every device has its own pack beside the viewmodels, named from its manifest and variant.
+    // port: app/site/aim-ads/reflex/gaia-runtime.mjs:13 (packed device files) @91eb5be
+    const auto packs = av::sight::device_packs();
+    const auto pack_id = [&](std::string_view id) {
+        return std::ranges::find(packs, id, &av::sight::DevicePack::id) != packs.end();
+    };
+    CHECK(pack_id("reddot"));
+    CHECK(pack_id("gaia-reflex-white"));
+    CHECK(pack_id("gaia-reflex-orange"));
+    CHECK(pack_id("gaia-reflex-blue"));
+    CHECK(pack_id("prime-reflex-standard"));
+    CHECK(pack_id("prime-reflex-yellow"));
+    CHECK(pack_id("kuronami-reflex-black-red"));
+    CHECK(pack_id("primordium-reflex-cobalt"));
+    CHECK(pack_id("rogue-reflex-white"));
+    CHECK(pack_id("evori-reflex-pink"));
+    CHECK(pack_id("oni-reflex"));
+    CHECK(pack_id("champions-2021-reflex"));
+    for (const auto& pack : packs) {
+        CHECK(!pack.id.empty());
+        CHECK(!pack.files.empty());
+        for (const auto& file : pack.files) {
+            CHECK(!file.empty());
+        }
+    }
+
+    const auto kuronami = route("viewmodel", "kuronami-vandal-black-red", "", true);
+    CHECK(kuronami.device == Device::kuronami);
+    CHECK(kuronami.variant == "black-red");
+    CHECK(kuronami.reticle_texture == "aim-viewmodel/kuronami-reflex-reticle.png");
+    // Kuronami White and Purple are not device skins upstream, so the shared dot is hidden.
+    CHECK(route("viewmodel", "kuronami-vandal-white", "", true).device == Device::red_dot);
+    CHECK_FALSE(route("viewmodel", "kuronami-vandal-white", "", true).mesh_visible);
+
+    const auto primordium = route("viewmodel", "primordium-vandal-cobalt", "", true);
+    CHECK(primordium.device == Device::primordium);
+    CHECK(primordium.variant == "cobalt");
+    CHECK(primordium.reticle_texture == "aim-viewmodel/primordium-reflex-reticle.png");
+    CHECK(primordium.fire_texture == "aim-viewmodel/primordium-reflex-fire.png");
+    CHECK(primordium.smoke_texture == "aim-viewmodel/primordium-reflex-smoke.png");
+    CHECK(primordium.flow_texture == "aim-viewmodel/primordium-reflex-flow.png");
+    CHECK(route("viewmodel", "primordium-vandal", "", true).variant == "base");
+
+    // Unsighted guns and melee carry no device.
+    CHECK(route("headhunter", "headhunter", "headhunter-color.png", true).device == Device::none);
+    CHECK(route("ghost", "smite-ghost", "", true).device == Device::none);
+    CHECK(route("knife", "", "knife.png", false).device == Device::none);
+
+    // port: DXHU7cEs.js:35 (reflexMount.position.z) @91eb5be. The rail table only applies to a
+    // gun without a first person graph.
+    CHECK(route("ares", "", "ares.gun.png", false).mount_z == doctest::Approx(-2.574f));
+    CHECK(route("spectre", "", "spectre.gun.png", false).mount_z == doctest::Approx(-3.004f));
+    CHECK(route("odin", "", "odin.gun.png", false).mount_z == doctest::Approx(-3.976f));
+    CHECK(route("ares", "", "ares.gun.png", true).mount_z == doctest::Approx(0.f));
+    CHECK(route("phantom", "blastx-phantom", "", true).mount_z == doctest::Approx(3.f));
+
+    // port: DXHU7cEs.js:33 (__aimNewDot) @91eb5be. The scene dot only exists without a graph
+    // and only when the gun has no native red dot texture to show instead.
+    CHECK_FALSE(route("ares", "", "ares.gun.png", false).reticle);
+    CHECK_FALSE(route("ares", "", "ares.gun.png", true).reticle);
+    CHECK(route("viewmodel", "rgx-vandal-yellow", "rgx-vandal-yellow-fmodel-color.png", false)
+              .reticle);
+}
+
+TEST_CASE("Primordium Vandal and shared Vandals expose inspect and Primordium sight textures")
+{
+    const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto primordium_pack = root / "content/viewmodels/primordium-vandal.pack";
+    const auto champions_pack = root / "content/viewmodels/champions-vandal.pack";
+    const auto mvp_pack = root / "content/viewmodels/champions-vandal-mvp.pack";
+    if (!std::filesystem::is_regular_file(primordium_pack) ||
+        !std::filesystem::is_regular_file(mvp_pack)) {
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                 D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        return;
+    }
+    av::Viewmodel primordium(device.Get(), primordium_pack, root, "primordium-vandal");
+    CHECK(primordium.has_inspect());
+    if (std::filesystem::is_regular_file(champions_pack)) {
+        av::Viewmodel champions(device.Get(), champions_pack, root, "champions-vandal");
+        CHECK(champions.has_inspect());
+    }
+    av::ViewmodelInput input;
+    input.ads = 1.f;
+    input.seconds = .4f;
+    primordium.prepare(input);
+    const auto sight = primordium.sight_info();
+    REQUIRE(sight.has_value());
+    CHECK(sight->device == "primordium");
+    CHECK(sight->visible);
+    CHECK(sight->reticle);
+}
+
+TEST_CASE("collection sight fold follows the ADS blend")
+{
+    using av::sight::Fold;
+    constexpr float open_duration = .25f;
+    constexpr float close_duration = .25f;
+    av::sight::OpenState state;
+    state.update(0.f, 0.f);
+    CHECK_FALSE(state.open);
+    state.update(1.f, .5f);
+    CHECK(state.open);
+    CHECK(state.open_at == doctest::Approx(.5f));
+    // The open clip runs for its montage, then openIdle holds frame zero.
+    auto pose = av::sight::fold(.6f, true, state.open_at, -1.f, open_duration, close_duration);
+    CHECK(pose.clip == Fold::Clip::open);
+    CHECK(pose.time == doctest::Approx(.1f));
+    pose = av::sight::fold(.8f, true, state.open_at, -1.f, open_duration, close_duration);
+    CHECK(pose.clip == Fold::Clip::idle);
+    CHECK(pose.time == doctest::Approx(0.f));
+    // Releasing ADS plays the close clip, then the bind pose.
+    state.update(0.f, 2.f);
+    CHECK_FALSE(state.open);
+    CHECK(state.close_at == doctest::Approx(2.f));
+    pose = av::sight::fold(2.1f, false, -1.f, state.close_at, open_duration, close_duration);
+    CHECK(pose.clip == Fold::Clip::close);
+    CHECK(pose.time == doctest::Approx(.1f));
+    pose = av::sight::fold(2.3f, false, -1.f, state.close_at, open_duration, close_duration);
+    CHECK(pose.clip == Fold::Clip::bind);
+    // A device without montage durations snaps between openIdle and bind.
+    pose = av::sight::fold(.2f, true, .1f, -1.f, 0.f, 0.f);
+    CHECK(pose.clip == Fold::Clip::idle);
+    pose = av::sight::fold(.2f, false, -1.f, .1f, 0.f, 0.f);
+    CHECK(pose.clip == Fold::Clip::bind);
+
+    // port: DXHU7cEs.js:182 (adsBlend > 0.01) and gaia-runtime.mjs:103 (fade) @91eb5be
+    CHECK(av::sight::ads_open(.0101f));
+    CHECK_FALSE(av::sight::ads_open(.01f));
+    CHECK(av::sight::gaia_fade(.5f, .5f) == doctest::Approx(0.f));
+    CHECK(av::sight::gaia_fade(.5f, .625f) == doctest::Approx(.5f));
+    CHECK(av::sight::gaia_fade(.5f, 2.f) == doctest::Approx(1.f));
+    CHECK(av::sight::gaia_fade(-1.f, 2.f) == doctest::Approx(0.f));
+}
+
+TEST_CASE("collection sight device loads on the Reflex socket and opens with ADS")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto packs = source / "content/viewmodels";
+    const auto sights = source / "content/sights";
+    if (!std::filesystem::exists(packs / "ares.pack") ||
+        !std::filesystem::exists(sights / "reddot.pack")) {
+        return; // Shared content is optional in asset-free test checkouts.
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+
+    av::Viewmodel ares(gpu.Get(), packs / "ares.pack", source, "ares");
+    auto info = ares.sight_info();
+    REQUIRE(info.has_value());
+    CHECK(info->device == "red-dot");
+    CHECK(info->socket == "Reflex");
+    CHECK(info->vertices == 772);
+    CHECK_FALSE(info->open);
+    CHECK(info->visible);
+
+    av::ViewmodelInput input;
+    input.ads = 1;
+    ares.prepare(input);
+    info = ares.sight_info();
+    REQUIRE(info.has_value());
+    CHECK(info->open);
+    input.seconds = .3f;
+    ares.prepare(input);
+    CHECK(ares.sight_info()->open);
+
+    // A skinned gun routes the shared device but upstream hides its mesh.
+    if (std::filesystem::exists(packs / "viewmodel.pack")) {
+        av::Viewmodel vandal(gpu.Get(), packs / "viewmodel.pack", source, "viewmodel");
+        const auto skinned = vandal.sight_info();
+        REQUIRE(skinned.has_value());
+        CHECK(skinned->device == "red-dot");
+        CHECK_FALSE(skinned->visible);
+    }
+    // A skin with its own rig loads that rig instead.
+    if (std::filesystem::exists(packs / "gaia-vandal-white.pack") &&
+        std::filesystem::exists(sights / "gaia-reflex-white.pack")) {
+        av::Viewmodel gaia(gpu.Get(), packs / "gaia-vandal-white.pack", source,
+                           "gaia-vandal-white");
+        const auto device = gaia.sight_info();
+        REQUIRE(device.has_value());
+        CHECK(device->device == "gaia");
+        CHECK(device->socket == "Reflex");
+        CHECK(device->vertices == 149);
+        CHECK(device->visible);
+    }
+    // Champions reuses the shared red dot geometry with its own manifest and maps.
+    if (std::filesystem::exists(packs / "champions-vandal.pack") &&
+        std::filesystem::exists(sights / "champions-2021-reflex.pack")) {
+        av::Viewmodel champions(gpu.Get(), packs / "champions-vandal.pack", source,
+                                "champions-vandal");
+        const auto device = champions.sight_info();
+        REQUIRE(device.has_value());
+        CHECK(device->device == "champions");
+        CHECK(device->vertices == 772);
+        CHECK(device->visible);
+    }
+}
+
+TEST_CASE("Forsaken Vandal routes to the Fallen skeletal sight")
+{
+    using av::sight::Device;
+    for (const std::string chroma : {"standard", "gold"}) {
+        const auto route = av::sight::route("viewmodel", "forsaken-vandal-" + chroma, "", true);
+        CHECK(route.device == Device::forsaken);
+        CHECK(route.variant == chroma);
+        CHECK(route.manifest == "aim-viewmodel/forsaken-reflex");
+        CHECK(route.thorns_texture == "aim-viewmodel/forsaken-reflex-" + chroma + "-thorns-color.png");
+        CHECK(route.reticle_texture == "aim-viewmodel/forsaken-reflex-reticle.png");
+        CHECK(route.mesh_visible);
+        // FXC_RedDot_Fallen_VFX replaces ADS_Base_ProjectionPannel_VFX with its own core frame.
+        CHECK_FALSE(av::sight::lens_holo_reticle(route.device));
+        CHECK(av::sight::pack_id(route) == "forsaken-reflex-" + chroma);
+    }
+    CHECK(av::sight::route("phantom", "forsaken-vandal-gold", "", true).device != Device::forsaken);
+    const auto packs = av::sight::device_packs();
+    CHECK(std::ranges::find(packs, "forsaken-reflex-gold", &av::sight::DevicePack::id) != packs.end());
+}
+
+TEST_CASE("Blackthorn Vandal routes to the Rose skeletal sight and opens with ADS")
+{
+    using av::sight::Device;
+    for (const std::string chroma : {"standard", "gold", "blue", "purple"}) {
+        const auto route = av::sight::route("viewmodel", "blackthorn-vandal-" + chroma, "", true);
+        CHECK(route.device == Device::blackthorn);
+        CHECK(route.variant == chroma);
+        CHECK(route.manifest == "aim-viewmodel/blackthorn-reflex");
+        CHECK(route.binary == "aim-viewmodel/blackthorn-reflex.mesh.bin");
+        CHECK(route.body_texture == "aim-viewmodel/blackthorn-reflex-" + chroma + "-color.png");
+        CHECK(route.thorns_texture ==
+              "aim-viewmodel/blackthorn-reflex-" + chroma + "-thorns-color.png");
+        CHECK(route.reticle_texture == "aim-viewmodel/blackthorn-reflex-reticle.png");
+        CHECK(route.projector_texture == "aim-viewmodel/blackthorn-reflex-projector.png");
+        CHECK(route.mesh_visible);
+        CHECK(av::sight::lens_holo_reticle(route.device));
+        CHECK(av::sight::pack_id(route) == "blackthorn-reflex-" + chroma);
+    }
+    CHECK(av::sight::route("viewmodel", "blackthorn-vandal-pink", "", true).device != Device::blackthorn);
+    CHECK(av::sight::route("phantom", "blackthorn-vandal-blue", "", true).device != Device::blackthorn);
+    const auto packs = av::sight::device_packs();
+    const auto pack = std::ranges::find(packs, "blackthorn-reflex-blue", &av::sight::DevicePack::id);
+    REQUIRE(pack != packs.end());
+    CHECK(std::ranges::find(pack->files, "aim-viewmodel/blackthorn-reflex-blue-thorns-orm.png") !=
+          pack->files.end());
+
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto viewmodels = source / "content/viewmodels/blackthorn-vandal-blue.pack";
+    if (!std::filesystem::exists(viewmodels) ||
+        !std::filesystem::exists(source / "content/sights/blackthorn-reflex-blue.pack")) {
+        return; // The skin is optional in asset-free test checkouts.
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    av::Viewmodel blue(gpu.Get(), viewmodels, source, "blackthorn-vandal-blue");
+    auto info = blue.sight_info();
+    REQUIRE(info.has_value());
+    CHECK(info->device == "blackthorn");
+    CHECK(info->socket == "Reflex");
+    CHECK(info->vertices == 510);
+    CHECK(info->visible);
+    CHECK(info->reticle);
+    CHECK_FALSE(info->open);
+    av::ViewmodelInput input;
+    input.ads = 1;
+    blue.prepare(input);
+    CHECK(blue.sight_info()->open);
+}
+
+TEST_CASE("collection sight device resolves from its pack without the upstream folder")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto packs = source / "content/viewmodels";
+    const auto sights = source / "content/sights";
+    if (!std::filesystem::exists(packs / "gaia-vandal-white.pack") ||
+        !std::filesystem::exists(sights / "gaia-reflex-white.pack")) {
+        return;
+    }
+    // Only the packed device can answer here, the same as a release install with no upstream.
+    const auto empty = std::filesystem::temp_directory_path() / "aimval-sight-no-upstream";
+    std::error_code error;
+    std::filesystem::create_directories(empty, error);
+    const auto previous = std::getenv("AIMVAL_UPSTREAM");
+    const std::string saved = previous ? previous : "";
+    _putenv_s("AIMVAL_UPSTREAM", empty.string().c_str());
+
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    av::Viewmodel gaia(gpu.Get(), packs / "gaia-vandal-white.pack", source,
+                       "gaia-vandal-white");
+    const auto info = gaia.sight_info();
+    _putenv_s("AIMVAL_UPSTREAM", saved.c_str());
+    REQUIRE(info.has_value());
+    CHECK(info->device == "gaia");
+    CHECK(info->socket == "Reflex");
+    CHECK(info->vertices == 149);
+    CHECK(info->visible);
+}
+
+TEST_CASE("Naru Kami viewmodel switches form mesh and montages per naru-kami.mjs")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto path = source / "content/viewmodels/naru-kami.pack";
+    if (!std::filesystem::exists(path)) {
+        MESSAGE("naru-kami pack is not available");
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+        0, D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+
+    auto pack = av::assets::read_pack(path);
+    const auto it = std::ranges::find(pack.blobs, "aim-viewmodel/naru-kami.json",
+                                      &av::assets::PackedBlob::name);
+    REQUIRE(it != pack.blobs.end());
+    auto manifest = nlohmann::json::parse(it->bytes.begin(), it->bytes.end());
+    // Alias Root to Muzzle so muzzle_view_position() observes the animated gun pose.
+    for (auto& name : manifest["gun"]["skeleton"]["names"]) {
+        if (name == "Root") name = "Muzzle";
+    }
+    const auto bytes = manifest.dump();
+    it->bytes.resize(bytes.size());
+    std::memcpy(it->bytes.data(), bytes.data(), bytes.size());
+    const auto scratch = std::filesystem::path(AV_TEST_SCRATCH);
+    std::filesystem::create_directories(scratch);
+    const auto temp = scratch / ("naru-kami-test-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".pack");
+    av::assets::write_pack(temp, pack);
+    av::Viewmodel model(gpu.Get(), temp, source, "naru-kami");
+    std::filesystem::remove(temp);
+
+    av::ViewmodelInput katana_idle;
+    katana_idle.is_melee = true;
+    model.prepare(katana_idle);
+    const auto katana_idle_pos = model.muzzle_view_position();
+    REQUIRE(katana_idle_pos);
+
+    av::ViewmodelInput kunai_idle;
+    kunai_idle.is_melee = true;
+    kunai_idle.melee_kunai = true;
+    model.prepare(kunai_idle);
+    const auto kunai_idle_pos = model.muzzle_view_position();
+    REQUIRE(kunai_idle_pos);
+    CHECK(*kunai_idle_pos != *katana_idle_pos);
+
+    // Katana attack4 vs Kunai attack3 (combo 3 wraps to attack1 in kunai form).
+    av::ViewmodelInput katana_atk;
+    katana_atk.is_melee = true;
+    katana_atk.seconds = katana_atk.fire_seconds = .25f;
+    katana_atk.melee_combo = 3;
+    model.prepare(katana_atk);
+    const auto katana_atk4 = model.muzzle_view_position();
+    REQUIRE(katana_atk4);
+
+    av::ViewmodelInput kunai_atk1;
+    kunai_atk1.is_melee = true;
+    kunai_atk1.melee_kunai = true;
+    kunai_atk1.seconds = kunai_atk1.fire_seconds = .25f;
+    kunai_atk1.melee_combo = 0;
+    model.prepare(kunai_atk1);
+    const auto kunai_atk1_pos = model.muzzle_view_position();
+    REQUIRE(kunai_atk1_pos);
+    CHECK(*kunai_atk1_pos != *katana_atk4);
+
+    // Transform montages toKunai and toKatana play and differ from idle and regular inspect.
+    av::ViewmodelInput to_kunai;
+    to_kunai.is_melee = true;
+    to_kunai.melee_transform = true;
+    to_kunai.melee_from_kunai = false;
+    to_kunai.melee_kunai = true;
+    to_kunai.seconds = to_kunai.inspect_seconds = 1.5f;
+    model.prepare(to_kunai);
+    const auto to_kunai_pos = model.muzzle_view_position();
+    REQUIRE(to_kunai_pos);
+    CHECK(*to_kunai_pos != *katana_idle_pos);
+
+    // Equipping resets form back to katana even if melee_kunai was left set.
+    av::ViewmodelInput equipped;
+    equipped.is_melee = true;
+    equipped.melee_kunai = true;
+    equipped.equip_seconds = 1.5f;
+    model.prepare(equipped);
+    const auto equipped_pos = model.muzzle_view_position();
+    REQUIRE(equipped_pos);
+    CHECK(*equipped_pos == *katana_idle_pos);
+
+    for (const char* variant : {"naru-kami-purple", "naru-kami-white", "naru-kami-black"}) {
+        const auto variant_path = source / "content/viewmodels" / (std::string(variant) + ".pack");
+        if (std::filesystem::exists(variant_path)) {
+            CHECK_NOTHROW(av::Viewmodel(gpu.Get(), variant_path, source, variant));
+        }
+    }
+}
+
+TEST_CASE("Naru Kami viewmodel swaps Kunai_J and Katana_J visibility at swap timing")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+
+    const auto append_bytes = [](std::vector<std::byte>& dst, const void* src, std::size_t size) {
+        const auto offset = dst.size();
+        dst.resize(offset + size);
+        std::memcpy(dst.data() + offset, src, size);
+        return std::array<std::size_t, 2>{offset, size};
+    };
+
+    // Build two quads on gun rig: Katana_J on left (x=-15..-5 cm), Kunai_J on right (x=+5..+15 cm).
+    std::vector<glm::vec3> gun_pos{
+        {-15, -5, -40}, {-5, -5, -40}, {-5, 5, -40}, {-15, 5, -40},
+        {5, -5, -40}, {15, -5, -40}, {15, 5, -40}, {5, 5, -40},
+    };
+    std::vector<glm::vec3> gun_nrm(8, glm::vec3{0, 0, 1});
+    std::vector<glm::vec2> gun_uv(8, glm::vec2{0.5f, 0.5f});
+    std::vector<std::array<std::uint8_t, 4>> gun_joints{
+        {2, 0, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0},
+        {1, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0},
+    };
+    std::vector<std::array<std::uint8_t, 4>> gun_weights(8, std::array<std::uint8_t, 4>{255, 0, 0, 0});
+    std::vector<std::uint16_t> gun_idx{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+
+    std::vector<std::byte> gun_mesh_bytes;
+    append_bytes(gun_mesh_bytes, gun_pos.data(), gun_pos.size() * sizeof(glm::vec3));
+    append_bytes(gun_mesh_bytes, gun_nrm.data(), gun_nrm.size() * sizeof(glm::vec3));
+    append_bytes(gun_mesh_bytes, gun_uv.data(), gun_uv.size() * sizeof(glm::vec2));
+    append_bytes(gun_mesh_bytes, gun_joints.data(), gun_joints.size() * 4);
+    append_bytes(gun_mesh_bytes, gun_weights.data(), gun_weights.size() * 4);
+    append_bytes(gun_mesh_bytes, gun_idx.data(), gun_idx.size() * sizeof(std::uint16_t));
+
+    // Tiny hidden triangle for arms mesh.
+    std::vector<glm::vec3> arms_pos{{0, 0, 50}, {1, 0, 50}, {0, 1, 50}};
+    std::vector<glm::vec3> arms_nrm(3, glm::vec3{0, 0, 1});
+    std::vector<glm::vec2> arms_uv(3, glm::vec2{0.5f, 0.5f});
+    std::vector<std::array<std::uint8_t, 4>> arms_joints(3, std::array<std::uint8_t, 4>{0, 0, 0, 0});
+    std::vector<std::array<std::uint8_t, 4>> arms_weights(3, std::array<std::uint8_t, 4>{255, 0, 0, 0});
+    std::vector<std::uint16_t> arms_idx{0, 1, 2};
+
+    std::vector<std::byte> arms_mesh_bytes;
+    append_bytes(arms_mesh_bytes, arms_pos.data(), arms_pos.size() * sizeof(glm::vec3));
+    append_bytes(arms_mesh_bytes, arms_nrm.data(), arms_nrm.size() * sizeof(glm::vec3));
+    append_bytes(arms_mesh_bytes, arms_uv.data(), arms_uv.size() * sizeof(glm::vec2));
+    append_bytes(arms_mesh_bytes, arms_joints.data(), arms_joints.size() * 4);
+    append_bytes(arms_mesh_bytes, arms_weights.data(), arms_weights.size() * 4);
+    append_bytes(arms_mesh_bytes, arms_idx.data(), arms_idx.size() * sizeof(std::uint16_t));
+
+    const std::array<float, 14> idle_anim{
+        0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 0, 0, 0, 1,
+    };
+
+    std::vector<std::byte> bin;
+    const auto gun_range = append_bytes(bin, gun_mesh_bytes.data(), gun_mesh_bytes.size());
+    const auto arms_range = append_bytes(bin, arms_mesh_bytes.data(), arms_mesh_bytes.size());
+    const auto idle_range = append_bytes(bin, idle_anim.data(), sizeof(idle_anim));
+    const auto kunai_idle_range = append_bytes(bin, idle_anim.data(), sizeof(idle_anim));
+
+    const nlohmann::json manifest{
+        {"camera", {0, 0, 0}},
+        {"toViewQuat", {0, 0, 0, 1}},
+        {"attach", {{"bone", "R_WeaponPoint"}, {"q", {0, 0, 0, 1}}}},
+        {"arms", {
+            {"verts", 3}, {"tris", 1}, {"texture", "arms.png"},
+            {"skeleton", {{"names", {"R_WeaponPoint"}}, {"parents", {-1}},
+                          {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}},
+        }},
+        {"gun", {
+            {"verts", 8}, {"tris", 4}, {"texture", "gun.png"},
+            {"skeleton", {{"names", {"Root", "Kunai_J", "Katana_J"}}, {"parents", {-1, 0, 0}},
+                          {"t", {0, 0, 0, 0, 0, 0, 0, 0, 0}},
+                          {"q", {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}}}},
+        }},
+        {"anims", {
+            {"armsIdle", {{"frames", 2}, {"duration", 1.0}, {"bones", {0}}}},
+        }},
+        {"skinMaterials", nlohmann::json::array({{
+            {"baseColorFactor", {1, 1, 1, 1}},
+            {"emissiveFactor", {1, 1, 1}},
+        }})},
+        {"naruKami", {
+            {"kunaiIdle", {{"frames", 2}, {"duration", 1.0}, {"bones", {0}}}},
+            {"start", "katana"},
+            {"swap", {{"katana", 1.22}, {"kunai", 0.55}}},
+            {"bones", {{"kunai", "Kunai_J"}, {"katana", "Katana_J"}}},
+        }},
+        {"offsets", {
+            {"gun.mesh", gun_range},
+            {"arms.mesh", arms_range},
+            {"armsIdle.anim", idle_range},
+            {"kunaiIdle.anim", kunai_idle_range},
+        }},
+    };
+
+    av::assets::Pack pack;
+    const auto json_str = manifest.dump();
+    pack.blobs.push_back({"aim-viewmodel/naru-synth.json",
+                          std::vector<std::byte>(reinterpret_cast<const std::byte*>(json_str.data()),
+                                                 reinterpret_cast<const std::byte*>(json_str.data() + json_str.size()))});
+    pack.blobs.push_back({"aim-viewmodel/naru-synth.bin", std::move(bin)});
+    pack.images.push_back({"aim-viewmodel/arms.png",
+        av::assets::Texture{av::assets::TextureFormat::rgba8, true, {{1, 1, {255, 255, 255, 255}}}}});
+    pack.images.push_back({"aim-viewmodel/gun.png",
+        av::assets::Texture{av::assets::TextureFormat::rgba8, true, {{1, 1, {255, 255, 255, 255}}}}});
+
+    const auto pack_path = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("naru-synth-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".pack");
+    std::filesystem::create_directories(pack_path.parent_path());
+    av::assets::write_pack(pack_path, pack);
+    av::Viewmodel model(gpu.Get(), pack_path, AV_TEST_SOURCE_ROOT, "naru-synth");
+    std::filesystem::remove(pack_path);
+
+    D3D11_TEXTURE2D_DESC rt_desc{};
+    rt_desc.Width = 64;
+    rt_desc.Height = 32;
+    rt_desc.MipLevels = 1;
+    rt_desc.ArraySize = 1;
+    rt_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rt_desc.SampleDesc.Count = 1;
+    rt_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> rt;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &rt)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(rt.Get(), nullptr, &rtv)));
+    rt_desc.BindFlags = 0;
+    rt_desc.Usage = D3D11_USAGE_STAGING;
+    rt_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &staging)));
+
+    const auto sample_sides = [&](const av::ViewmodelInput& in) {
+        const float clear[4]{0, 0, 0, 1};
+        context->ClearRenderTargetView(rtv.Get(), clear);
+        model.draw(context.Get(), rtv.Get(), 64, 32, in);
+        context->CopyResource(staging.Get(), rt.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + 16 * mapped.RowPitch;
+        const bool left_lit = row[20 * 4] > 40;  // Katana_J at x=-10 cm
+        const bool right_lit = row[44 * 4] > 40; // Kunai_J at x=+10 cm
+        context->Unmap(staging.Get(), 0);
+        return std::pair{left_lit, right_lit};
+    };
+
+    // Idle starts as katana.
+    av::ViewmodelInput in;
+    in.is_melee = true;
+    CHECK(sample_sides(in) == std::pair{true, false});
+
+    // Transforming katana -> kunai keeps katana visible before 1.22 s and swaps at 1.22 s.
+    in.melee_transform = true;
+    in.melee_from_kunai = false;
+    in.melee_kunai = true;
+    in.inspect_seconds = 1.21f;
+    CHECK(sample_sides(in) == std::pair{true, false});
+    in.inspect_seconds = 1.22f;
+    CHECK(sample_sides(in) == std::pair{false, true});
+
+    // Transforming kunai -> katana keeps kunai visible before 0.55 s and swaps at 0.55 s.
+    in.melee_from_kunai = true;
+    in.melee_kunai = false;
+    in.inspect_seconds = 0.54f;
+    CHECK(sample_sides(in) == std::pair{false, true});
+    in.inspect_seconds = 0.55f;
+    CHECK(sample_sides(in) == std::pair{true, false});
+}
+
+#if AV_PRIVATE_VISUALS
+#include <apps/tests/viewmodel_naru_kami_vfx_tests.inc>
+#endif
+
+TEST_CASE("viewmodel reload fades the actual last sample and its socket into live idle")
+{
+    using av::vm::Pose;
+    using av::vm::ReloadBlend;
+    using Phase = ReloadBlend::Phase;
+    ReloadBlend blend;
+    Pose arms(1), gun(1);
+    glm::mat4 motion{1};
+    glm::mat4 socket = glm::mat4_cast(glm::angleAxis(glm::radians(90.f), glm::vec3{0, 1, 0}));
+    socket[3].x = 8.f;
+    arms[0].position.x = 2.f;
+    blend.update(0.f, Phase::reload, arms, gun, motion);
+    arms[0].position.x = 4.f;
+    gun[0].scale.y = .2f;
+    motion[3].z = 2.f;
+    blend.update(.5f, Phase::reload, arms, gun, motion);
+    const auto idle = [&](float seconds, float x) {
+        arms = Pose(1);
+        arms[0].position.x = x;
+        gun = Pose(1);
+        motion = glm::mat4{1};
+        blend.update(seconds, Phase::idle, arms, gun, motion);
+        return blend.blend_socket(glm::mat4{1}, socket);
+    };
+    CHECK(idle(.5f, 0.f) == socket);
+    CHECK(arms[0].position.x == 4.f);
+    CHECK(gun[0].scale.y == doctest::Approx(.2f));
+    CHECK(motion[3].z == 2.f);
+    const auto halfway = idle(.56f, 2.f);
+    CHECK(arms[0].position.x == doctest::Approx(3.f));
+    CHECK(gun[0].scale.y == doctest::Approx(.6f));
+    CHECK(motion[3].z == doctest::Approx(1.f));
+    CHECK(halfway[3].x == doctest::Approx(4.f));
+    CHECK(halfway[0].x == doctest::Approx(std::sqrt(.5f)));
+    CHECK(glm::length(glm::vec3{halfway[0]}) == doctest::Approx(1.f));
+    CHECK(idle(.56f, 2.f) == halfway); // paused clock
+    CHECK(idle(.63f, 3.f) == glm::mat4{1});
+    CHECK(arms[0].position.x == 3.f);
+    CHECK(gun[0].scale.y == 1.f);
+    CHECK(motion[3].z == 0.f);
+}
+
+TEST_CASE("viewmodel reload fade is time based and cannot reappear after interruption")
+{
+    using av::vm::Pose;
+    using av::vm::ReloadBlend;
+    using Phase = ReloadBlend::Phase;
+    for (const int fps : {30, 60, 120, 144, 240, 480}) {
+        CAPTURE(fps);
+        ReloadBlend blend;
+        Pose arms(1), gun(1);
+        glm::mat4 motion{1};
+        const auto sample = [&](float seconds, Phase phase, float x) {
+            arms[0].position.x = x;
+            blend.update(seconds, phase, arms, gun, motion);
+            return arms[0].position.x;
+        };
+        float last = sample(0.f, Phase::reload, 1.f);
+        for (int frame = 1; frame <= std::ceil(.12f * fps); ++frame) {
+            const float seconds = static_cast<float>(frame) / fps;
+            const float value = sample(seconds, Phase::idle, 0.f);
+            CHECK(value < last);
+            CHECK(last - value < .45f);
+            if (seconds < .12f) CHECK(value > 0.f);
+            last = value;
+        }
+        CHECK(last == 0.f);
+        CHECK(sample(1.f, Phase::reload, 4.f) == 4.f);
+        CHECK(sample(1.04f, Phase::reload, 2.f) == 2.f);
+        CHECK(sample(1.04f, Phase::idle, 0.f) == 2.f);
+        CHECK(sample(1.05f, Phase::interrupt, 5.f) == 5.f);
+        CHECK(sample(1.06f, Phase::idle, 0.f) == 0.f);
+        CHECK(sample(2.f, Phase::reload, 1.f) == 1.f);
+        CHECK(sample(1.99f, Phase::idle, 0.f) == 0.f); // clock rewind
+        CHECK(sample(2.01f, Phase::idle, 0.f) == 0.f);
+    }
+}
+
+TEST_CASE("viewmodel reload fade stays continuous across a half turn in live idle")
+{
+    using av::vm::ReloadBlend;
+    ReloadBlend blend;
+    av::vm::Pose arms(1), gun(1);
+    glm::mat4 motion{1};
+    blend.update(0.f, ReloadBlend::Phase::reload, arms, gun, motion);
+    const auto idle = [&](float seconds, float degrees) {
+        arms[0].rotation = glm::angleAxis(glm::radians(degrees), glm::vec3{0, 1, 0});
+        blend.update(seconds, ReloadBlend::Phase::idle, arms, gun, motion);
+        return arms[0].rotation;
+    };
+    const auto before = idle(.059f, 179.9f);
+    const auto after = idle(.061f, -179.9f);
+    CHECK(std::abs(glm::dot(before, after)) > .995f);
+    CHECK(glm::length(after) == doctest::Approx(1.f));
+}
+
+TEST_CASE("viewmodel reload keeps motion and a moving socket on the same arc through a half turn")
+{
+    using av::vm::ReloadBlend;
+    ReloadBlend blend;
+    av::vm::Pose arms(1), gun(1);
+    glm::mat4 motion{1};
+    blend.update(0.f, ReloadBlend::Phase::reload, arms, gun, motion);
+    const auto idle = [&](float seconds, float degrees) {
+        const auto live = glm::mat4_cast(glm::angleAxis(glm::radians(degrees), glm::vec3{0, 1, 0}));
+        motion = live;
+        blend.update(seconds, ReloadBlend::Phase::idle, arms, gun, motion);
+        return blend.blend_socket(glm::mat4{1}, live);
+    };
+    const auto socket_before = idle(.059f, 179.9f);
+    const auto motion_before = motion;
+    const auto socket_after = idle(.061f, -179.9f);
+    CHECK(glm::dot(socket_before[0], socket_after[0]) > .99f);
+    CHECK(glm::dot(motion_before[0], motion[0]) > .99f);
+    CHECK(idle(.13f, 90.f) == glm::mat4{1});
+}
+
+TEST_CASE("viewmodel reload keeps the attachment continuous when the client clears its timer")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    for (const auto* id : {"default-vandal", "prelude-chaos-vandal-standard",
+                           "prelude-chaos-vandal-green", "prelude-chaos-vandal-white",
+                           "prelude-chaos-vandal-blue"}) {
+        CAPTURE(std::string(id));
+        const auto filename = std::string(id) + ".pack";
+        std::filesystem::path path;
+        for (const auto& root : {av::pack_root(source), source / "content", source / "assets-local/content"}) {
+            const auto candidate = root / "viewmodels" / filename;
+            if (std::filesystem::is_regular_file(candidate)) { path = candidate; break; }
+        }
+        if (path.empty()) continue; // Optional local packs. The math tests above always run.
+        if (!gpu) {
+            REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+                0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+        }
+        av::Viewmodel model(gpu.Get(), path, source, id);
+        av::ViewmodelInput in;
+        in.native_graph_frame = true;
+        in.seconds = 3.f;
+        model.prepare(in);
+        const auto idle = model.muzzle_view_position();
+        REQUIRE(idle);
+        in.reload_seconds = 1.f; // End partway through a clip to expose any reset to bind or idle.
+        model.prepare(in);
+        const auto before = model.muzzle_view_position();
+        REQUIRE(before);
+        REQUIRE(*before != *idle);
+        in.reload_seconds = -1.f;
+        model.prepare(in); // The exact same timestamp must preserve the last rendered pose.
+        const auto after = model.muzzle_view_position();
+        REQUIRE(after);
+        for (int axis = 0; axis < 3; ++axis) {
+            CHECK(std::abs((*after)[axis] - (*before)[axis]) < .0001f);
+        }
+        in.seconds += .06f;
+        model.prepare(in);
+        const auto middle = model.muzzle_view_position();
+        REQUIRE(middle);
+        CHECK(*middle != *after);
+        in.seconds += .07f;
+        model.prepare(in);
+        const auto settled = model.muzzle_view_position();
+        REQUIRE(settled);
+        CHECK(*settled != *middle);
+    }
+}
+
+TEST_CASE("viewmodel idle breathing sways gently in idle and blends out on active states")
+{
+    // Pure math check: 0 at seconds == 0 and blend == 0; millimetres and fraction of a degree in idle.
+    const auto zero_t = av::vm::procedural_idle_breathing(0.f, 1.f);
+    CHECK(zero_t.alpha == 0.f);
+    CHECK(zero_t.translation_rig == glm::vec3{0.f});
+    CHECK(zero_t.pitch_deg == 0.f);
+
+    const auto zero_b = av::vm::procedural_idle_breathing(0.9f, 0.f);
+    CHECK(zero_b.alpha == 0.f);
+    CHECK(zero_b.translation_rig == glm::vec3{0.f});
+
+    const auto inhale = av::vm::procedural_idle_breathing(0.9f, 1.f);
+    const auto exhale = av::vm::procedural_idle_breathing(2.7f, 1.f);
+    CHECK(inhale.alpha == doctest::Approx(1.f));
+    CHECK(inhale.translation_rig.y > 0.001f);
+    CHECK(inhale.translation_rig.y < 0.005f);
+    CHECK(exhale.translation_rig.y < -0.001f);
+    CHECK(std::abs(inhale.pitch_deg) > 0.05f);
+    CHECK(std::abs(inhale.pitch_deg) < 1.0f);
+
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    const auto find_pack = [&](std::string_view id) -> std::filesystem::path {
+        const auto name = std::string(id) + ".pack";
+        for (const auto& candidate : {
+                 av::pack_root(source) / "viewmodels" / name,
+                 source / "content/viewmodels" / name,
+                 source / "assets-local/content/viewmodels" / name}) {
+            if (std::filesystem::is_regular_file(candidate)) return candidate;
+        }
+        return {};
+    };
+
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    for (const auto* id : {"default-vandal", "champions-2024-jade-sword"}) {
+        const auto path = find_pack(id);
+        if (path.empty()) continue;
+        if (!gpu) {
+            REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+                0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+        }
+        auto pack = av::assets::read_pack(path);
+        const auto it = std::ranges::find(pack.blobs,
+            "aim-viewmodel/" + std::string(id) + ".json", &av::assets::PackedBlob::name);
+        REQUIRE(it != pack.blobs.end());
+        auto manifest = nlohmann::json::parse(it->bytes.begin(), it->bytes.end());
+        for (auto& name : manifest["gun"]["skeleton"]["names"]) {
+            if (name == "Muzzle" || name == "MuzzlePoint") name = "TestMuzzle";
+            if (name == "Root") name = "Muzzle";
+        }
+        manifest.erase("silencer");
+        const auto json_bytes = manifest.dump();
+        it->bytes.resize(json_bytes.size());
+        std::memcpy(it->bytes.data(), json_bytes.data(), json_bytes.size());
+        const auto scratch = std::filesystem::path(AV_TEST_SCRATCH);
+        std::filesystem::create_directories(scratch);
+        const auto temp = scratch / ("breath-" + std::string(id) + ".pack");
+        av::assets::write_pack(temp, pack);
+        av::Viewmodel model(gpu.Get(), temp, source, id);
+        std::filesystem::remove(temp);
+
+        const bool melee = std::string_view(id) == "champions-2024-jade-sword";
+        av::ViewmodelInput base;
+        base.is_melee = melee;
+        if (melee) {
+            av::ViewmodelInput equip = base;
+            equip.seconds = equip.equip_seconds = .3f;
+            model.prepare(equip);
+            const auto equip_pos = model.muzzle_view_position();
+            REQUIRE(equip_pos);
+            equip.inspect_seconds = .2f;
+            model.prepare(equip);
+            const auto inspect_pos = model.muzzle_view_position();
+            REQUIRE(inspect_pos);
+            CHECK(av::melee::montage_weight(.2f, 3.f, .2f, .2f, false) > 0.f);
+            CHECK(*inspect_pos != *equip_pos);
+        }
+        model.prepare(base);
+        const auto p0 = model.muzzle_view_position();
+        REQUIRE(p0);
+
+        av::ViewmodelInput up = base;
+        up.seconds = 0.9f;
+        model.prepare(up);
+        const auto p_up = model.muzzle_view_position();
+        REQUIRE(p_up);
+
+        av::ViewmodelInput down = base;
+        down.seconds = 2.7f;
+        model.prepare(down);
+        const auto p_down = model.muzzle_view_position();
+        REQUIRE(p_down);
+
+        // Breathing moves the viewmodel by a few millimetres across the 3.6 s cycle.
+        CHECK((*p_up)[1] > (*p0)[1] + 0.001f);
+        CHECK((*p_down)[1] < (*p0)[1] - 0.001f);
+        CHECK(std::abs((*p_up)[1] - (*p0)[1]) < 0.01f);
+
+        // Smooth blend out when transitioning from idle to moving (verified on melee without locomotion,
+        // where moving doesn't introduce its own walkAdd vertical bob).
+        if (melee) {
+            av::ViewmodelInput moving = up;
+            moving.moving = 1.f;
+            model.prepare(up);
+            moving.seconds = 0.95f;
+            model.prepare(moving);
+            const auto early_move = model.muzzle_view_position();
+            REQUIRE(early_move);
+            for (int k = 1; k <= 12; ++k) {
+                moving.seconds = 0.95f + k * 0.05f;
+                model.prepare(moving);
+            }
+            const auto settled_move = model.muzzle_view_position();
+            REQUIRE(settled_move);
+            CHECK(std::abs((*early_move)[1] - (*p0)[1]) > std::abs((*settled_move)[1] - (*p0)[1]));
+
+            // Non-idle states (equip, fire, inspect, ads) cancel breathing on fresh entry.
+            for (const auto make_active : {
+                     +[](av::ViewmodelInput v) { v.equip_seconds = 0.2f; return v; },
+                     +[](av::ViewmodelInput v) { v.fire_seconds = 0.05f; return v; },
+                     +[](av::ViewmodelInput v) { v.inspect_seconds = 0.5f; return v; },
+                     +[](av::ViewmodelInput v) { v.ads = 1.f; return v; },
+                 }) {
+                av::ViewmodelInput active = make_active(up);
+                av::ViewmodelInput compare = make_active(base);
+                av::ViewmodelInput t_prev = active;
+                t_prev.seconds = 10.f;
+                model.prepare(t_prev);
+                model.prepare(active);
+                const auto pos_active = model.muzzle_view_position();
+                t_prev = compare;
+                t_prev.seconds = 10.f;
+                model.prepare(t_prev);
+                model.prepare(compare);
+                const auto pos_compare = model.muzzle_view_position();
+                REQUIRE(pos_active);
+                REQUIRE(pos_compare);
+                CHECK((*pos_active)[0] == doctest::Approx((*pos_compare)[0]).epsilon(1e-5));
+                CHECK((*pos_active)[1] == doctest::Approx((*pos_compare)[1]).epsilon(1e-5));
+                CHECK((*pos_active)[2] == doctest::Approx((*pos_compare)[2]).epsilon(1e-5));
+            }
+        }
+    }
+}
+
+TEST_CASE("viewmodel ADS during the draw clip reaches the ADS placement")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    std::filesystem::path path;
+    for (const auto& candidate : {
+             av::pack_root(source) / "viewmodels" / "default-vandal.pack",
+             source / "content/viewmodels/default-vandal.pack",
+             source / "assets-local/content/viewmodels/default-vandal.pack"}) {
+        if (std::filesystem::is_regular_file(candidate)) { path = candidate; break; }
+    }
+    if (path.empty()) return;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr,
+        0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    auto pack = av::assets::read_pack(path);
+    const auto it = std::ranges::find(pack.blobs, "aim-viewmodel/default-vandal.json",
+        &av::assets::PackedBlob::name);
+    REQUIRE(it != pack.blobs.end());
+    auto manifest = nlohmann::json::parse(it->bytes.begin(), it->bytes.end());
+    for (auto& name : manifest["gun"]["skeleton"]["names"]) {
+        if (name == "Muzzle" || name == "MuzzlePoint") name = "TestMuzzle";
+        if (name == "Root") name = "Muzzle";
+    }
+    manifest.erase("silencer");
+    const auto json_bytes = manifest.dump();
+    it->bytes.resize(json_bytes.size());
+    std::memcpy(it->bytes.data(), json_bytes.data(), json_bytes.size());
+    const auto scratch = std::filesystem::path(AV_TEST_SCRATCH);
+    std::filesystem::create_directories(scratch);
+    const auto temp = scratch / "ads-equip-vandal.pack";
+    av::assets::write_pack(temp, pack);
+
+    // Zoom advances during the draw clip in the sim; the gun must settle in the same placement
+    // as a gun whose draw clip already ended.
+    const auto settle = [&](float equip_start) {
+        av::Viewmodel model(gpu.Get(), temp, source, "default-vandal");
+        std::optional<std::array<float, 3>> last;
+        for (int k = 0; k <= 30; ++k) {
+            av::ViewmodelInput in;
+            in.native_graph_frame = true;
+            in.seconds = 0.1f + k * 0.02f;
+            in.equip_seconds = equip_start + k * 0.02f;
+            in.ads = std::min(1.f, k / 8.f);
+            in.zoom_scale = 1.f;
+            model.prepare(in);
+            last = model.muzzle_view_position();
+        }
+        return last;
+    };
+    const auto during_draw = settle(0.f);
+    const auto after_draw = settle(30.f);
+    std::filesystem::remove(temp);
+    REQUIRE(during_draw);
+    REQUIRE(after_draw);
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK(std::abs((*during_draw)[axis] - (*after_draw)[axis]) < 0.002f);
+    }
+}
+
+namespace {
+std::vector<std::byte> viewmodel_test_quad(float half_size, float z_cm)
+{
+    std::vector<std::byte> bytes(4 * 40 + 12);
+    const std::array<glm::vec3, 4> pos{
+        glm::vec3{-half_size, -half_size, z_cm}, glm::vec3{half_size, -half_size, z_cm},
+        glm::vec3{half_size, half_size, z_cm}, glm::vec3{-half_size, half_size, z_cm}};
+    const std::array<glm::vec3, 4> norm{
+        glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}, glm::vec3{0, 0, 1}};
+    const std::array<glm::vec2, 4> uvs{
+        glm::vec2{0, 0}, glm::vec2{1, 0}, glm::vec2{1, 1}, glm::vec2{0, 1}};
+    std::memcpy(bytes.data(), pos.data(), sizeof(pos));
+    std::memcpy(bytes.data() + 4 * 12, norm.data(), sizeof(norm));
+    std::memcpy(bytes.data() + 4 * 24, uvs.data(), sizeof(uvs));
+    for (std::size_t i = 0; i < 4; ++i) {
+        bytes[4 * 36 + i * 4] = std::byte{255};
+    }
+    const std::array<std::uint16_t, 6> idx{0, 1, 2, 0, 2, 3};
+    std::memcpy(bytes.data() + 4 * 40, idx.data(), sizeof(idx));
+    return bytes;
+}
+
+std::filesystem::path write_viewmodel_test_pack(
+    const std::filesystem::path& dir, std::string_view id, const nlohmann::json& skin_materials,
+    bool buddy_socket = false)
+{
+    const auto gun = viewmodel_test_quad(50.f, -50.f);
+    const auto arms = viewmodel_test_quad(50.f, -100.f);
+    nlohmann::json manifest = {
+        {"toViewQuat", {0.0, 0.0, 0.0, 1.0}},
+        {"camera", {0.0, 0.0, 0.0}},
+        {"attach", {{"bone", "R_WeaponPoint"}, {"q", {0.0, 0.0, 0.0, 1.0}}}},
+        {"gun", {
+            {"verts", 4}, {"tris", 2},
+            {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
+                          {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+        }},
+        {"arms", {
+            {"verts", 4}, {"tris", 2},
+            {"skeleton", {{"names", {"R_WeaponPoint"}}, {"parents", {-1}},
+                          {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+        }},
+        {"anims", nlohmann::json::object()},
+        {"offsets", {{"gun.mesh", {0, gun.size()}},
+                     {"arms.mesh", {gun.size(), arms.size()}}}},
+        {"skinMaterials", skin_materials}
+    };
+    if (buddy_socket) {
+        manifest["gun"]["skeleton"] = {{"names", {"Root", "Gun_Buddy"}}, {"parents", {-1, 0}},
+            {"t", {0, 0, 0, 0, 0, 0}}, {"q", {0, 0, 0, 1, 0, 0, 0, 1}}};
+    }
+    const auto text = manifest.dump();
+    av::assets::Pack pack;
+    pack.blobs.push_back({"aim-viewmodel/" + std::string(id) + ".json",
+        {reinterpret_cast<const std::byte*>(text.data()),
+         reinterpret_cast<const std::byte*>(text.data() + text.size())}});
+    std::vector<std::byte> bin;
+    bin.insert(bin.end(), gun.begin(), gun.end());
+    bin.insert(bin.end(), arms.begin(), arms.end());
+    pack.blobs.push_back({"aim-viewmodel/" + std::string(id) + ".bin", std::move(bin)});
+    const auto path = dir / (std::string(id) + ".pack");
+    av::assets::write_pack(path, pack);
+    return path;
+}
+
+std::array<std::uint8_t, 4> draw_viewmodel_center(ID3D11Device* gpu,
+                                                   ID3D11DeviceContext* context,
+                                                   av::Viewmodel& model, const av::ViewmodelInput& input)
+{
+    constexpr unsigned size = 32;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(texture.Get(), nullptr, &rtv)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &staging)));
+    const float clear[4]{0, 0, 0, 1};
+    context->ClearRenderTargetView(rtv.Get(), clear);
+    model.draw(context, rtv.Get(), size, size, input);
+    context->CopyResource(staging.Get(), texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + (size / 2) * mapped.RowPitch;
+    const std::array<std::uint8_t, 4> px{row[size / 2 * 4], row[size / 2 * 4 + 1],
+                                         row[size / 2 * 4 + 2], row[size / 2 * 4 + 3]};
+    context->Unmap(staging.Get(), 0);
+    return px;
+}
+}
+
+TEST_CASE("optional gun buddy selections preserve weapon rendering")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("buddy-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir / "viewmodels");
+    std::filesystem::create_directories(dir / "buddies");
+    const nlohmann::json materials = nlohmann::json::array({
+        {{"name", "solid"}, {"unlitColor", {.08f, .35f, .42f}}, {"doubleSided", false}}
+    });
+    const auto path = write_viewmodel_test_pack(dir / "viewmodels", "buddy-test", materials, true);
+    const auto quad = viewmodel_test_quad(20.f, -30.f);
+    nlohmann::json buddy = {
+        {"mesh", {{"verts", 4}, {"tris", 2}}},
+        {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
+                      {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}},
+        {"offsets", {{"mesh", {0}}}},
+        {"materials", {{{"type", "glow"}, {"tint", {1, 0, 0}}}}}
+    };
+    for (const char* id : {"immortal", "radiant"}) {
+        auto manifest = buddy;
+        if (std::string_view(id) == "radiant") manifest["offsets"]["mesh"] = {quad.size() + 1};
+        const auto json = manifest.dump();
+        const std::string stem = std::string("aim-viewmodel/gun-buddy-") + id;
+        av::assets::Pack pack;
+        pack.blobs.push_back({stem + ".json", {reinterpret_cast<const std::byte*>(json.data()),
+            reinterpret_cast<const std::byte*>(json.data() + json.size())}});
+        pack.blobs.push_back({stem + ".bin", quad});
+        av::assets::write_pack(dir / "buddies" / (std::string(id) + ".pack"), pack);
+    }
+    av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, "buddy-test");
+    av::ViewmodelInput input;
+    model.prepare(input);
+    const auto baseline = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+    CHECK((baseline[0] + baseline[1] + baseline[2]) > 0);
+    for (const char* selection : {"../radiant", "invalid", "radiant", "none", ""}) {
+        INFO(selection);
+        input.gun_buddy = selection;
+        CHECK_NOTHROW(model.prepare(input));
+        CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
+    }
+    D3D11_QUERY_DESC query_desc{D3D11_QUERY_PIPELINE_STATISTICS, 0};
+    Microsoft::WRL::ComPtr<ID3D11Query> query;
+    REQUIRE(SUCCEEDED(gpu->CreateQuery(&query_desc, &query)));
+    auto primitives = [&](const char* selection) {
+        input.gun_buddy = selection;
+        model.prepare(input);
+        context->Begin(query.Get());
+        draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+        context->End(query.Get());
+        context->Flush();
+        D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        HRESULT result;
+        do { result = context->GetData(query.Get(), &stats, sizeof(stats), 0); }
+        while (result == S_FALSE && std::chrono::steady_clock::now() < deadline);
+        CHECK(result == S_OK);
+        return stats.IAPrimitives;
+    };
+    const auto baseline_primitives = primitives("none");
+    CHECK(primitives("immortal") > baseline_primitives);
+    CHECK(primitives("radiant") == baseline_primitives);
+    CHECK(primitives("none") == baseline_primitives);
+    CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+#if AV_PRIVATE_VISUALS
+#include <apps/tests/viewmodel_lighting_tests.inc>
+#endif
+
+TEST_CASE("Parity viewmodel packs load and render without error")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &ctx)));
+
+    D3D11_TEXTURE2D_DESC rt_desc{};
+    rt_desc.Width = 64;
+    rt_desc.Height = 64;
+    rt_desc.MipLevels = 1;
+    rt_desc.ArraySize = 1;
+    rt_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rt_desc.SampleDesc.Count = 1;
+    rt_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> rt;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&rt_desc, nullptr, &rt)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(rt.Get(), nullptr, &rtv)));
+
+    for (const char* id : {
+             "bandit", "warden", "headhunter", "rogue-vandal", "solarstride-vandal-blue",
+             "vct-2025-vandal", "champions-vandal-mvp", "champions-2024-blade",
+             "vct-2026-sigil-americas-mvp", "evori-vandal-pink", "recon-phantom",
+             "gaia-vandal-blue", "mystbloom-phantom", "soulstrife", "prime-kunai",
+             "phaseguard-splitter"}) {
+        const auto path = source / "content/viewmodels" / (std::string(id) + ".pack");
+        if (!std::filesystem::is_regular_file(path)) continue;
+        av::Viewmodel vm(gpu.Get(), path, source, id);
+        av::ViewmodelInput in;
+        in.seconds = 0.5f;
+        in.ads = 0.8f;
+        in.equip_seconds = 0.4f;
+        in.inspect_seconds = 0.5f;
+        in.fire_seconds = 0.1f;
+        vm.prepare(in);
+        vm.draw(ctx.Get(), rtv.Get(), 64, 64, in);
+        CHECK(vm.muzzle_view_position().has_value() == (std::string_view(id) != "champions-2024-blade" &&
+              std::string_view(id) != "vct-2026-sigil-americas-mvp" &&
+              std::string_view(id) != "soulstrife" && std::string_view(id) != "prime-kunai" &&
+              std::string_view(id) != "phaseguard-splitter"));
+    }
+}
+
+namespace {
+struct RestoreEnvironment {
+    std::string name;
+    bool existed{};
+    std::string value;
+    explicit RestoreEnvironment(const char* key) : name(key)
+    {
+        if (const char* current = std::getenv(key)) {
+            existed = true;
+            value = current;
+        }
+    }
+    ~RestoreEnvironment()
+    {
+        _putenv_s(name.c_str(), existed ? value.c_str() : "");
+    }
+    void clear() { _putenv_s(name.c_str(), ""); }
+};
+
+std::filesystem::path write_pin_scale_test_pack(const std::filesystem::path& dir)
+{
+    const auto gun_mesh = viewmodel_test_quad(50.f, -50.f);
+    const auto arms_mesh = viewmodel_test_quad(50.f, -100.f);
+    const auto floats = [](std::initializer_list<float> values) {
+        std::vector<std::byte> bytes(values.size() * sizeof(float));
+        std::memcpy(bytes.data(), values.begin(), bytes.size());
+        return bytes;
+    };
+    const auto arms_idle = floats({0, 0, 0, 0, 0, 0, 1});
+    const auto gun_idle = floats({
+        0, 0, 0, 0, 0, 0, 1,
+        5, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 0, 0, 0, 1,
+        5, 0, 0, 0, 0, 0, 1,
+    });
+    const auto gun_fire = floats({
+        0, 0, 0, 0, 0, 0, 1,
+        5, 0, 0, 0, 0, 0, 1,
+        0, 0, 100, 0, 0, 0, 1,
+        55, 0, 0, 0, 0, 0, 1,
+    });
+    std::vector<std::byte> bin;
+    nlohmann::json offsets = nlohmann::json::object();
+    const auto append = [&](const char* name, const std::vector<std::byte>& bytes) {
+        offsets[name] = {bin.size(), bytes.size()};
+        bin.insert(bin.end(), bytes.begin(), bytes.end());
+    };
+    append("gun.mesh", gun_mesh);
+    append("arms.mesh", arms_mesh);
+    append("armsIdle.anim", arms_idle);
+    append("gunIdle.anim", gun_idle);
+    append("gunFire.anim", gun_fire);
+    const nlohmann::json materials = nlohmann::json::array({
+        {{"name", "matte"}, {"baseColorTexture", false}, {"normalTexture", false},
+         {"ormTexture", false}, {"baseColorFactor", {1, 1, 1, 1}},
+         {"roughness", 1}, {"metalness", 0}}
+    });
+    const nlohmann::json manifest = {
+        {"toViewQuat", {0.0, 0.0, 0.0, 1.0}},
+        {"camera", {0.0, 0.0, 0.0}},
+        {"attach", {{"bone", "MasterWeapon"}, {"q", {0.0, 0.0, 0.0, 1.0}}}},
+        {"gun", {
+            {"verts", 4}, {"tris", 2},
+            {"skeleton", {
+                {"names", {"Root", "Mag_Rotator", "Muzzle"}},
+                {"parents", {-1, -1, -1}},
+                {"t", {0, 0, 0, 5, 0, 0, 0, 0, 0}},
+                {"q", {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}}}}
+        }},
+        {"arms", {
+            {"verts", 4}, {"tris", 2},
+            {"skeleton", {{"names", {"MasterWeapon"}}, {"parents", {-1}},
+                          {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}}
+        }},
+        {"anims", {
+            {"armsIdle", {{"frames", 1}, {"duration", 0.1f}, {"bones", {0}}}},
+            {"gunIdle", {{"frames", 2}, {"duration", 0.1f}, {"bones", {0, 1}}}},
+            {"gunFire", {{"frames", 2}, {"duration", 0.2f}, {"bones", {0, 1}}}}
+        }},
+        {"gunIdlePins", {"Mag_Rotator"}},
+        {"scaleFireToInterval", true},
+        {"skinMaterials", materials},
+        {"offsets", offsets}
+    };
+    const auto text = manifest.dump();
+    av::assets::Pack pack;
+    pack.blobs.push_back({"aim-viewmodel/pin-scale.json",
+        {reinterpret_cast<const std::byte*>(text.data()),
+         reinterpret_cast<const std::byte*>(text.data() + text.size())}});
+    pack.blobs.push_back({"aim-viewmodel/pin-scale.bin", std::move(bin)});
+    const auto path = dir / "pin-scale.pack";
+    av::assets::write_pack(path, pack);
+    return path;
+}
+
+std::vector<std::uint8_t> render_viewmodel_pixels(ID3D11Device* gpu, ID3D11DeviceContext* context,
+                                                  av::Viewmodel& model, const av::ViewmodelInput& input)
+{
+    constexpr unsigned size = 64;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(texture.Get(), nullptr, &rtv)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &staging)));
+    const float clear[4]{0, 0, 0, 0};
+    context->ClearRenderTargetView(rtv.Get(), clear);
+    model.draw(context, rtv.Get(), size, size, input);
+    context->CopyResource(staging.Get(), texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    std::vector<std::uint8_t> pixels(size * size * 4);
+    for (unsigned y = 0; y < size; ++y) {
+        std::memcpy(pixels.data() + y * size * 4,
+                    static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch,
+                    size * 4);
+    }
+    context->Unmap(staging.Get(), 0);
+    return pixels;
+}
+}
+
+TEST_CASE("viewmodel gunIdlePins keeps pinned bones idle and scaleFireToInterval scales fire time")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("pin-scale-test-" + std::to_string(suffix));
+    std::filesystem::create_directories(dir);
+    const auto path = write_pin_scale_test_pack(dir);
+    av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, "pin-scale");
+
+    av::ViewmodelInput idle;
+    idle.seconds = 0.f;
+    model.prepare(idle);
+    const auto idle_mag = model.gun_bone_view_position("Mag_Rotator");
+    const auto idle_root = model.gun_bone_view_position("Root");
+    REQUIRE(idle_mag.has_value());
+    REQUIRE(idle_root.has_value());
+
+    av::ViewmodelInput fire;
+    fire.seconds = 0.f;
+    fire.fire_seconds = 0.03f;
+    fire.fire_interval_seconds = 0.06f;
+    model.prepare(fire);
+    const auto fire_mag = model.gun_bone_view_position("Mag_Rotator");
+    const auto fire_root = model.gun_bone_view_position("Root");
+    REQUIRE(fire_mag.has_value());
+    REQUIRE(fire_root.has_value());
+    // gunIdle frame zero holds Mag_Rotator even though gunFire moves it.
+    CHECK(*fire_mag == *idle_mag);
+    // The scaled fire clip is half way through its 0.2 s length at 0.03 s of a 0.06 s interval.
+    CHECK(std::abs((*fire_root)[2] - (*idle_root)[2]) > 0.1f);
+
+    av::ViewmodelInput reference = fire;
+    reference.fire_seconds = 0.1f;
+    reference.fire_interval_seconds = 0.2f;
+    model.prepare(reference);
+    const auto reference_root = model.gun_bone_view_position("Root");
+    REQUIRE(reference_root.has_value());
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK((*reference_root)[axis] == doctest::Approx((*fire_root)[axis]));
+    }
+
+    av::ViewmodelInput raw = fire;
+    raw.fire_interval_seconds = 0.2f;
+    model.prepare(raw);
+    const auto raw_root = model.gun_bone_view_position("Root");
+    REQUIRE(raw_root.has_value());
+    CHECK(std::abs((*raw_root)[2] - (*idle_root)[2]) <
+          std::abs((*fire_root)[2] - (*idle_root)[2]) * 0.5f);
+
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+TEST_CASE("Odin magazine stays pinned to its idle pose while the gun fires")
+{
+    const auto source = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto path = source / "content/viewmodels/odin.pack";
+    if (!std::filesystem::is_regular_file(path)) {
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+    av::Viewmodel odin(gpu.Get(), path, source, "odin");
+    av::ViewmodelInput idle;
+    idle.seconds = 0.f;
+    odin.prepare(idle);
+    const auto idle_mag = odin.gun_bone_view_position("Mag_Rotator");
+    const auto idle_muzzle = odin.gun_bone_view_position("Muzzle");
+    REQUIRE(idle_mag.has_value());
+    REQUIRE(idle_muzzle.has_value());
+
+    av::ViewmodelInput fire;
+    fire.seconds = 0.f;
+    fire.fire_seconds = 0.04f;
+    fire.fire_interval_seconds = 1.f / 12.f;
+    fire.native_graph_frame = true;
+    odin.prepare(fire);
+    const auto fire_mag = odin.gun_bone_view_position("Mag_Rotator");
+    const auto fire_muzzle = odin.gun_bone_view_position("Muzzle");
+    REQUIRE(fire_mag.has_value());
+    REQUIRE(fire_muzzle.has_value());
+    // Root recoil moves the whole gun; the pinned mag and muzzle keep their idle offset.
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK((*fire_mag)[axis] - (*fire_muzzle)[axis] ==
+              doctest::Approx((*idle_mag)[axis] - (*idle_muzzle)[axis]).epsilon(0.001));
+    }
+}
+
+TEST_CASE("lens holo reticle loads for Prime, Rogue, Evori, Oni and Champions sights")
+{
+    using Device = av::sight::Device;
+    CHECK(av::sight::lens_holo_reticle(Device::red_dot));
+    CHECK(av::sight::lens_holo_reticle(Device::prime));
+    CHECK(av::sight::lens_holo_reticle(Device::rogue));
+    CHECK(av::sight::lens_holo_reticle(Device::evori));
+    CHECK(av::sight::lens_holo_reticle(Device::oni));
+    CHECK(av::sight::lens_holo_reticle(Device::champions));
+    CHECK_FALSE(av::sight::lens_holo_reticle(Device::gaia));
+    CHECK_FALSE(av::sight::lens_holo_reticle(Device::kuronami));
+    CHECK_FALSE(av::sight::lens_holo_reticle(Device::primordium));
+    CHECK_FALSE(av::sight::lens_holo_reticle(Device::mystbloom));
+    CHECK_FALSE(av::sight::lens_holo_reticle(Device::none));
+
+    const auto source = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    struct Case {
+        const char* id;
+        const char* device;
+        const char* sight_pack;
+    };
+    constexpr Case cases[] = {
+        {"prime-vandal", "prime", "prime-reflex-standard"},
+        {"rogue-vandal", "rogue", "rogue-reflex-standard"},
+        {"evori-vandal-pink", "evori", "evori-reflex-pink"},
+        {"oni-phantom", "oni", "oni-reflex"},
+        {"champions-vandal", "champions", "champions-2021-reflex"},
+    };
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    bool any = false;
+    for (const auto& entry : cases) {
+        const auto model_pack = source / "content/viewmodels" / (std::string(entry.id) + ".pack");
+        const auto sight_pack = source / "content/sights" / (std::string(entry.sight_pack) + ".pack");
+        if (!std::filesystem::is_regular_file(model_pack) ||
+            !std::filesystem::is_regular_file(sight_pack)) {
+            continue;
+        }
+        any = true;
+        CAPTURE(entry.id);
+        if (!gpu) {
+            REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                D3D11_SDK_VERSION, &gpu, nullptr, nullptr)));
+        }
+        av::Viewmodel model(gpu.Get(), model_pack, source, entry.id);
+        const auto info = model.sight_info();
+        REQUIRE(info.has_value());
+        CHECK(info->device == entry.device);
+        CHECK(info->visible);
+        CHECK(info->reticle);
+        av::ViewmodelInput ads;
+        ads.seconds = 0.4f;
+        ads.ads = 1.f;
+        model.prepare(ads);
+        const auto open = model.sight_info();
+        REQUIRE(open.has_value());
+        CHECK(open->reticle);
+    }
+    if (!any) {
+        MESSAGE("Lens reticle checks require the local viewmodel and sight packs");
+    }
+}
+
+TEST_CASE("Frenzy pack resolves through the content fallback and renders")
+{
+    const auto source = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const auto pack = source / "content/viewmodels/frenzy.pack";
+    if (!std::filesystem::is_regular_file(pack)) {
+        MESSAGE("Frenzy pack is not available");
+        return;
+    }
+    RestoreEnvironment saved_root("AIMVAL_PACK_ROOT");
+    RestoreEnvironment saved_content("AIMVAL_CONTENT");
+    saved_root.clear();
+    saved_content.clear();
+    const auto resolved = aimval::viewmodel_pack(source, L"frenzy");
+    CHECK(std::filesystem::equivalent(resolved, pack));
+
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    av::Viewmodel model(gpu.Get(), resolved, source, "frenzy");
+    av::ViewmodelInput input;
+    input.native_graph_frame = true;
+    input.seconds = 0.2f;
+    model.prepare(input);
+    REQUIRE(model.muzzle_view_position().has_value());
+    const auto pixels = render_viewmodel_pixels(gpu.Get(), context.Get(), model, input);
+    std::uint64_t lit = 0;
+    for (std::size_t i = 0; i + 2 < pixels.size(); i += 4) {
+        lit += pixels[i] + pixels[i + 1] + pixels[i + 2];
+    }
+    CHECK(lit > 0);
+
+    const auto absent = aimval::select_drill_skin(source, L"no_such_gun", L"");
+    CHECK(absent.pack.empty());
+}
+
+TEST_CASE("Tour de Force ADS draws the amber scope overlay")
+{
+    const auto source = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    av::Crosshair hud(gpu.Get(), source, true);
+    constexpr unsigned size = 64;
+    D3D11_TEXTURE2D_DESC desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(texture.Get(), nullptr, &rtv)));
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &staging)));
+    const float clear[4]{0, 0, 0, 0};
+    context->ClearRenderTargetView(rtv.Get(), clear);
+    av::CrosshairInput input;
+    input.scope = 1.f;
+    input.ads = true;
+    input.tourdeforce_scope = true;
+    const nlohmann::json profile = {
+        {"advancedOptions", true}, {"sniperCenterDot", false}
+    };
+    hud.draw(context.Get(), rtv.Get(), size, size, profile, input);
+    context->CopyResource(staging.Get(), texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    const auto* row = static_cast<const std::uint8_t*>(mapped.pData) +
+        (size / 2) * mapped.RowPitch;
+    const std::array<int, 3> center{row[(size / 2) * 4], row[(size / 2) * 4 + 1],
+                                    row[(size / 2) * 4 + 2]};
+    context->Unmap(staging.Get(), 0);
+    CHECK(center[0] > 80);
+    CHECK(center[0] > center[2]);
+    CHECK(center[1] > center[2]);
+}
