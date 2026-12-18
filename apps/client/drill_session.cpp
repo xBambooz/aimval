@@ -350,6 +350,15 @@ void DrillSession::begin_recording()
     recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
 }
 
+void DrillSession::enable_preaim_analysis()
+{
+    if (round_.tick() != 0 || playback_ || creator_take_ ||
+        collision_path_.string().starts_with("synthetic:") ||
+        !drill_.doc.environment.map || drill_.doc.environment.map->empty() ||
+        !drill_.doc.rules.playerMovable) return;
+    round_.enable_preaim_analysis();
+}
+
 void DrillSession::begin_ranked_recording(bool eligible)
 {
     if (!eligible || !workshop_origin_ || !workshop_origin_->ranked || playback_ || recording_started_ || round_.tick() != 0) return;

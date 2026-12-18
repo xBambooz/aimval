@@ -5,6 +5,7 @@
 
 #include "player_settings.hpp"
 #include "movement_feedback.hpp"
+#include "preaim_summary.hpp"
 #include "updates.hpp"
 #include "ui_preferences.hpp"
 #include "av/sim/drill_history.hpp"
@@ -150,6 +151,7 @@ struct DrillResult {
     std::optional<av::sim::DrillHistory::RunSummary> saved_run;
     bool timed_records{};
     std::optional<MovementFeedback> movement_summary;
+    std::optional<av::client::PreaimSummary> preaim_summary;
     [[nodiscard]] std::string record_text(double value) const;
 };
 
