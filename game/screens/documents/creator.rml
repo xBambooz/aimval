@@ -54,20 +54,22 @@
             <h2>Workshop</h2>
             <button action="workshop-close" class="es-control">Close</button>
         </div>
-        <div class="workshop-row">
+        <div id="workshop-catalog-controls" class="workshop-row">
             <div class="creator-field"><label>Search</label><input id="workshop-query" class="text" type="text"/></div>
             <div class="creator-field"><label>Map</label><input id="workshop-map" class="text" type="text"/></div>
             <button action="workshop-search" class="es-control">Search</button>
             <button id="workshop-sort" action="workshop-sort" class="es-control">Sort</button>
         </div>
         <div id="workshop-results" class="workshop-results"></div>
-        <div class="workshop-row">
+        <div id="workshop-scores" class="workshop-results is-hidden"></div>
+        <div id="workshop-pages" class="workshop-row">
             <button id="workshop-prev" action="workshop-prev" class="es-control">Previous</button>
             <span id="workshop-page"></span>
             <button id="workshop-next" action="workshop-next" class="es-control">Next</button>
-            <span id="workshop-status" class="es-muted"></span>
         </div>
-        <div class="workshop-row">
+        <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden">Back</button>
+        <span id="workshop-status" class="es-muted"></span>
+        <div id="workshop-share" class="workshop-row">
             <div class="creator-field"><label>Share code</label><input id="creator-share-code" class="text" type="text"/></div>
             <button action="creator-download" class="es-control">Download</button>
         </div>
