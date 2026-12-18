@@ -14,6 +14,103 @@
 
 using namespace av::sim;
 
+TEST_CASE("Chamber practice Tour de Force cycles both zoom levels")
+{
+    DrillFile file;
+    file.doc.rules.duration = 30;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.fireMode = "hold";
+    file.doc.rules.scoring = "clicking";
+    file.doc.rules.playerMovable = true;
+    SceneBlock floor;
+    floor.id = "floor";
+    floor.position = {0, -0.5, 0};
+    floor.size = {40, 1, 40};
+    floor.color = "#888888";
+    floor.collidable = true;
+    floor.bulletCollidable = true;
+    file.doc.blocks.push_back(floor);
+    file.doc.playerSpawn.position = {0, 0, 0};
+    test::DrillResources resources;
+    auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const auto sharedLevels = resources.weapons.weapon("tourdeforce").levels;
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles,
+                     {.agent = AgentId::chamber});
+    for (int i = 0; i < 200; ++i) round.step(DrillInput{});
+    DrillInput ultimate; ultimate.ultimate = true; round.step(ultimate);
+    REQUIRE(round.weapon().id == "tourdeforce");
+    REQUIRE(round.weapon().levels.size() == 2);
+    CHECK(round.weapon().levels[0].magnification == doctest::Approx(2.5));
+    CHECK(round.weapon().levels[1].magnification == doctest::Approx(5));
+    CHECK(round.weapon().levels[0].viewmodelFovDegrees == doctest::Approx(5));
+    CHECK(round.weapon().levels[1].viewmodelFovDegrees == doctest::Approx(5));
+    for (int level : {1, 2, 0}) {
+        for (int i = 0; i < 200; ++i) round.step(DrillInput{});
+        DrillInput zoom; zoom.zoom = level; round.step(zoom);
+        CHECK(round.weapon_state().zoomLevel == level);
+    }
+    const auto& after = resources.weapons.weapon("tourdeforce").levels;
+    REQUIRE(after.size() == sharedLevels.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        CHECK(after[i].magnification == sharedLevels[i].magnification);
+        CHECK(after[i].viewmodelFovDegrees == sharedLevels[i].viewmodelFovDegrees);
+        CHECK(after[i].scoped == sharedLevels[i].scoped);
+    }
+}
+
+TEST_CASE("Chamber gun swaps drop ADS")
+{
+    DrillFile file;
+    file.doc.rules.duration = 5;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.fireMode = "hold";
+    file.doc.rules.scoring = "clicking";
+    file.doc.rules.playerMovable = true;
+    SceneBlock floor;
+    floor.id = "floor";
+    floor.position = {0, -0.5, 0};
+    floor.size = {40, 1, 40};
+    floor.color = "#888888";
+    floor.collidable = true;
+    floor.bulletCollidable = true;
+    file.doc.blocks.push_back(floor);
+    file.doc.playerSpawn.position = {0, 0, 0};
+
+    test::DrillResources resources;
+    test::DrillWorld world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles,
+                     {.agent = AgentId::chamber});
+    const auto idle = [&](int ticks) { for (int i = 0; i < ticks; ++i) round.step(DrillInput{}); };
+    const auto aim = [&] { DrillInput in; in.zoom = 1; round.step(in); idle(5); };
+    idle(200);
+    aim();
+    REQUIRE(round.weapon_state().zoomLevel == 1);
+    DrillInput q; q.ability2 = true; round.step(q);
+    REQUIRE(round.weapon().id == "headhunter");
+    CHECK(round.weapon_state().zoomLevel == 0);
+    idle(200);
+    aim();
+    REQUIRE(round.weapon_state().zoomLevel == 1);
+    round.step(q);
+    REQUIRE(round.weapon().id == "vandal");
+    CHECK(round.weapon_state().zoomLevel == 0);
+    CHECK(round.weapon_state().adsAmount == doctest::Approx(0));
+    idle(200);
+    aim();
+    REQUIRE(round.weapon_state().zoomLevel == 1);
+    round.step(q);
+    idle(200);
+    aim();
+    REQUIRE(round.weapon_state().zoomLevel == 1);
+    round.cancel_ability_weapon();
+    round.step(DrillInput{});
+    REQUIRE(round.weapon().id == "vandal");
+    CHECK(round.weapon_state().zoomLevel == 0);
+    CHECK(round.weapon_state().adsAmount == doctest::Approx(0));
+}
+
 namespace {
 
 AbilityRules loaded_rules()
