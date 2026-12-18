@@ -2,6 +2,8 @@
 #include "drill_runtime.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 #include <glm/geometric.hpp>
 
 namespace av::sim::drill_detail {
@@ -727,8 +729,74 @@ std::optional<double> ground(const Frame& frame, Vec3 position, double above, do
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 47324-47326) @f74986c
+bool crosshair_ready(Bot& bot, const Frame& frame)
+{
+    const auto& cfg = *bot.actor->crosshairTrigger;
+    auto& state = bot.crosshairSensor;
+    if (state.born != bot.view.bornTick) {
+        state.born = bot.view.bornTick;
+        if (cfg.repeatable) {
+            state.dwell = 0.0;
+            state.dwellTarget.reset();
+            state.readyAt.reset();
+            state.fired = false;
+        }
+    }
+    if (state.fired) return true;
+    if (state.readyAt) {
+        if (frame.elapsed < *state.readyAt) return false;
+        state.fired = true;
+        return true;
+    }
+    const double cp = std::cos(frame.playerPitch);
+    const Vec3 dir{-std::sin(frame.playerYaw) * cp, std::sin(frame.playerPitch),
+                   -std::cos(frame.playerYaw) * cp};
+    bool hit = false;
+    if (frame.bodies) {
+        DrillBodies::Shapes shapes;
+        for (const auto& target : frame.actors) {
+            if (!target.view.alive || !target.view.body ||
+                std::ranges::find(cfg.targets, target.view.templateId) == cfg.targets.end()) continue;
+            for (const auto& shape : frame.bodies->place(*target.view.body, bot_pose(target.view), shapes)) {
+                if ((cfg.zone == CrosshairZone::head && shape.zone != HitZone::head) ||
+                    (cfg.zone == CrosshairZone::body && shape.zone == HitZone::head)) continue;
+                Vec3 point;
+                if (cfg.coneDeg > 0.0) {
+                    const Vec3 delta = shape.center - frame.eye;
+                    const double dist = glm::length(delta);
+                    if (dist <= 1e-6 || glm::dot(dir, delta / dist) < std::cos(cfg.coneDeg * std::numbers::pi / 180.0)) continue;
+                    point = shape.center;
+                } else {
+                    const auto distance = ray_hit_shape(frame.eye, dir, shape);
+                    if (!distance || *distance < 0.0) continue;
+                    point = frame.eye + dir * *distance;
+                }
+                if (cfg.requireSight && (!frame.projectiles.sight_clear(frame.eye, point, 0.0) || smoke_blocks(frame.eye, point, frame))) continue;
+                hit = true;
+                break;
+            }
+            if (hit) break;
+        }
+    }
+    if (hit) {
+        if (!state.dwellTarget) state.dwellTarget = bot.rng.range(cfg.dwell);
+        state.dwell += tick_seconds;
+        if (state.dwell >= *state.dwellTarget) {
+            const double delay = bot.rng.range(cfg.delay);
+            if (delay <= 0.0) return state.fired = true;
+            state.readyAt = frame.elapsed + delay;
+        }
+    } else if (cfg.resetOnLeave) {
+        state.dwell = 0.0;
+        state.dwellTarget.reset();
+    }
+    return false;
+}
+
 void initialize(Bot& bot, const Frame& frame)
 {
+    bot.crosshairSensor = {};
+    bot.crosshairSensor.born = bot.view.bornTick;
     for (const auto& behavior : bot.actor->behaviors) {
         if (const auto* cross = behavior.as<CrossBehavior>()) {
             restart_cross(bot, *cross, frame);
@@ -763,9 +831,14 @@ void update_bot(Bot& bot, const Frame& frame)
         bot.speedScale *= 1 - (1 - frame.settings.crouchSpeedRatio) * bot.view.crouch;
     }
     bot.view.offset = {};
+    const bool crosshairHold = bot.actor->crosshairTrigger && bot.view.alive && !crosshair_ready(bot, frame);
     for (const auto& behavior : bot.actor->behaviors) {
         if (const auto* respawn = behavior.as<RespawnBehavior>()) {
             respawn_step(bot, *respawn, frame);
+        } else if (crosshairHold) {
+            if (const auto* shooter = behavior.as<ShooterBehavior>(); shooter && !bot.actor->crosshairTrigger->holdShooter) {
+                update_shooter(bot, *shooter, frame);
+            }
         } else if (const auto* cross = behavior.as<CrossBehavior>()) {
             cross_step(bot, *cross, frame);
         } else if (const auto* path = behavior.as<PathBehavior>()) {
