@@ -128,6 +128,7 @@ private:
     void update_agent_picker();
     void update_creator();
     void request_workshop();
+    void request_workshop_identity();
     void update_duel_setups();
     void update_combat_report();
     void update_duel_summary();
