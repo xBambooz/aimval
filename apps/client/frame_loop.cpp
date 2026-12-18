@@ -214,6 +214,9 @@ nlohmann::json run(Options options, const Settings& settings,
     }
     if (options.play_test) {
         menus->select_drill(*options.play_test);
+    } else if (const char* skin = std::getenv("AIMVAL_TEST_PRACTICE_SKIN");
+               options.menu_flow && skin && *skin) {
+        menus->select_drill("ascent-a-main-attack-pre-aim-easy.json");
     }
     av::RoundPriority priority;
     av::ViewAngles view;
