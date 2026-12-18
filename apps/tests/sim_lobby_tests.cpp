@@ -219,24 +219,35 @@ TEST_CASE("Lobby scores Aim Rush by points and moments by completed times only")
 TEST_CASE("Lobby merges imported history without changing native runs")
 {
     using namespace av::sim;
-    const auto file = fs::temp_directory_path() / "aimval-lobby-import-test.json";
-    std::ofstream(file) << R"([{"origin":"local","record":{"shareCode":"timed","createdAt":1704153600000,"score":100,"seconds":12,"end":"cleared"}},{"origin":"local","record":{"shareCode":"timed","createdAt":1704326400000,"score":200,"seconds":1,"end":"died"}},{"origin":"local","record":{"shareCode":"timed","createdAt":1704412800000,"score":300,"seconds":2,"end":"cleared","deletedAt":1704500000000}}])";
+    const auto file = lobby_scratch("import-history") / "history.json";
     const std::vector<DrillHistory::RunSummary> native{
         {1, "timed", "gold", 50, 20, "2024-01-01 00:00:00", "cleared"},
         {2, "timed", "gold", 60, 15, "2024-01-03 00:00:00", "cleared"}};
     auto display = native;
+    merge_openvaim_history(display, file.parent_path() / "missing.json");
+    REQUIRE(display.size() == 2);
+    CHECK(display[0].id == native[0].id);
+    CHECK(display[1].playedAt == native[1].playedAt);
+    std::ofstream(file) << "not json";
+    merge_openvaim_history(display, file);
+    REQUIRE(display.size() == 2);
+    CHECK(display[1].id == native[1].id);
+    CHECK(display[0].score == native[0].score);
+    std::ofstream(file) << R"([{"record":{"shareCode":"timed","createdAt":1704153600900,"score":110,"seconds":11,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":1704153600100,"score":100,"seconds":12,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":"bad","score":1,"seconds":1,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":253402300800000,"score":1,"seconds":1,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":-62135596800001,"score":1,"seconds":1,"end":"cleared"}}])";
     merge_openvaim_history(display, file);
     LobbyDrillEntry entry;
     entry.code = "timed";
     entry.type = "moment";
     entry.timeBased = true;
     const auto runs = recent_lobby_runs(entry, display);
-    REQUIRE(runs.size() == 3);
+    REQUIRE(runs.size() == 4);
     CHECK(runs[0].score == 50);
     CHECK(runs[1].score == 100);
     CHECK(runs[1].time == 12);
     CHECK(runs[1].rank.empty());
-    CHECK(runs[2].score == 60);
+    CHECK(runs[1].playedAt == "2024-01-02 00:00:00");
+    CHECK(runs[2].score == 110);
+    CHECK(runs[3].score == 60);
     CHECK(native.size() == 2);
     CHECK(native[0].playedAt == "2024-01-01 00:00:00");
     fs::remove(file);

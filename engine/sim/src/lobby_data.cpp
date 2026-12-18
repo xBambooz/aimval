@@ -1196,7 +1196,7 @@ void merge_openvaim_history(std::vector<DrillHistory::RunSummary>& display, cons
         run.score = score;
         run.time = seconds;
         run.endReason = end;
-        run.playedAt = std::format("{:04d}-{:02u}-{:02u} {:02d}:{:02d}:{:02d}",
+        run.playedAt = std::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}",
             int(ymd.year()), unsigned(ymd.month()), unsigned(ymd.day()),
             int(tod.hours().count()), int(tod.minutes().count()), int(tod.seconds().count()));
         merged.push_back({std::move(run), int(tod.subseconds().count())});
