@@ -5,10 +5,15 @@
 #include <string_view>
 #include <filesystem>
 #include <optional>
+#include <chrono>
 
 namespace av::workshop {
 
-struct PendingAuth { std::string state; std::string verifier; };
+struct PendingAuth { std::string state; std::string verifier; std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); };
+enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
+struct CallbackResult { CallbackStatus status; std::string code; std::string verifier; };
+CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::string_view host, std::string_view target,
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 PendingAuth make_pending_auth();
 std::string pkce_challenge(std::string_view verifier);
 
