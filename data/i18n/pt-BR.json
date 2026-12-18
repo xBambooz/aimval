@@ -4207,6 +4207,7 @@
   "High Vis": "Alta visibilidade",
   "Default: native resolution, full frame rate": "Padrão: resolução nativa, taxa de quadros total",
   "NVIDIA cards only. Lowers input lag; On + boost also keeps the GPU clocks up": "Só placas NVIDIA. Reduz o atraso de entrada; Ligado + boost também mantém o clock da GPU alto",
+  "Needs an NVIDIA GPU": "Requer uma GPU NVIDIA",
   "On + boost": "Ligado + boost",
   "Raw input buffer": "Buffer de entrada bruta",
   "Native game only. Reads mouse input in batches, like the VALORANT Raw Input Buffer. Off is the VALORANT default; try it on only if your high polling rate mouse drops FPS": "Só no jogo nativo. Lê a entrada do mouse em lotes, como o Raw Input Buffer do VALORANT. Desligado é o padrão do VALORANT; ligue só se seu mouse com polling rate alto derrubar o FPS",
