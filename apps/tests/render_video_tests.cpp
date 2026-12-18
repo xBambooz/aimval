@@ -391,6 +391,15 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
         vertex.color[3] = 1;
     }
+    // Unlit source materials glow with color times emissive and take no lighting.
+    constexpr auto unlit = R"({"aimvalUnlit":true})";
+    source.emissive = {0, 0, 0};
+    CHECK(render("", unlit) == std::array<int, 3>{0, 0, 0});
+    source.emissive = {1, 1, 1};
+    const auto glowing = render("", unlit);
+    CHECK(glowing[0] > 0);
+    CHECK(glowing[0] == glowing[1]);
+    source.emissive = {0, 0, 0};
 
     pack.scene.nodes.front().name = "panel#1";
     pack.images.push_back({"aim-maps/irr.png", {}});
