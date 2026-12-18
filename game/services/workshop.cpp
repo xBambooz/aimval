@@ -242,6 +242,19 @@ bool apply_identity(WorkshopSession& current, std::string_view requested_token, 
         !user.contains("name") || !user["name"].is_string() || user["name"].get_ref<const std::string&>().empty()) return false;
     current.account_id = user["id"].get<std::string>();
     current.name = user["name"].get<std::string>();
+    current.buddies.clear();
+    if (user.contains("buddies") && user["buddies"].is_array()) {
+        for (const auto& buddy : user["buddies"]) {
+            if (!buddy.is_object() || !buddy.contains("id") || !buddy["id"].is_string() ||
+                !buddy.contains("place") || !buddy["place"].is_number_integer() ||
+                !buddy.contains("season") || !buddy["season"].is_number_integer()) continue;
+            const auto& id = buddy["id"].get_ref<const std::string&>();
+            if ((id != "immortal" && id != "radiant") || buddy["place"] < 1 ||
+                buddy["place"] > (id == "radiant" ? 1 : 10) || buddy["season"] < 0 ||
+                buddy["season"] > (std::numeric_limits<int>::max)()) continue;
+            current.buddies.push_back({id, buddy["place"].get<int>(), buddy["season"].get<int>()});
+        }
+    }
     return true;
 }
 
