@@ -62,7 +62,7 @@ TEST_CASE("Chamber practice Tour de Force cycles both zoom levels")
 TEST_CASE("Chamber gun swaps drop ADS")
 {
     DrillFile file;
-    file.doc.rules.duration = 5;
+    file.doc.rules.duration = 30;
     file.doc.rules.weapon = "vandal";
     file.doc.rules.fireMode = "hold";
     file.doc.rules.scoring = "clicking";
@@ -102,6 +102,8 @@ TEST_CASE("Chamber gun swaps drop ADS")
     REQUIRE(round.weapon_state().zoomLevel == 1);
     round.step(q);
     idle(200);
+    REQUIRE_FALSE(round.result().complete);
+    REQUIRE(round.weapon().id == "headhunter");
     aim();
     REQUIRE(round.weapon_state().zoomLevel == 1);
     round.cancel_ability_weapon();
