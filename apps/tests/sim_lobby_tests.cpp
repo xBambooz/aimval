@@ -6,6 +6,7 @@
 #include "av/sim/lobby_data.hpp"
 #include "../../game/screens/lobby_motion.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -233,8 +234,20 @@ TEST_CASE("Lobby merges imported history without changing native runs")
     REQUIRE(display.size() == 2);
     CHECK(display[1].id == native[1].id);
     CHECK(display[0].score == native[0].score);
-    std::ofstream(file) << R"([{"record":{"shareCode":"timed","createdAt":1704153600900,"score":110,"seconds":11,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":1704153600100,"score":100,"seconds":12,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":"bad","score":1,"seconds":1,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":253402300800000,"score":1,"seconds":1,"end":"cleared"}},{"record":{"shareCode":"timed","createdAt":-62135596800001,"score":1,"seconds":1,"end":"cleared"}}])";
+    std::ofstream(file) << R"([
+        {"record":{"shareCode":"timed","createdAt":1704153600900,"score":110,"seconds":11,"end":"cleared"}},
+        {"record":{"shareCode":"timed","createdAt":1704153600100,"score":100,"seconds":12,"end":"cleared"}},
+        {"origin":"local","record":{"shareCode":"timed","createdAt":1704326400000,"score":200,"seconds":1,"end":"died"}},
+        {"origin":"local","record":{"shareCode":"timed","createdAt":1704412800000,"score":300,"seconds":2,"end":"cleared","deletedAt":1704500000000}},
+        {"record":{"shareCode":"timed-other","createdAt":1704412800000,"score":400,"seconds":3,"end":"cleared"}},
+        {"record":{"shareCode":"timed","createdAt":"bad","score":1,"seconds":1,"end":"cleared"}},
+        {"record":{"shareCode":"timed","createdAt":253402300800000,"score":1,"seconds":1,"end":"cleared"}},
+        {"record":{"shareCode":"timed","createdAt":-62135596800001,"score":1,"seconds":1,"end":"cleared"}}
+    ])";
     merge_openvaim_history(display, file);
+    REQUIRE(display.size() == 6);
+    CHECK(std::count_if(display.begin(), display.end(), [](const auto& run) { return run.score == 200; }) == 1);
+    CHECK(std::count_if(display.begin(), display.end(), [](const auto& run) { return run.score == 300; }) == 0);
     LobbyDrillEntry entry;
     entry.code = "timed";
     entry.type = "moment";
@@ -248,6 +261,10 @@ TEST_CASE("Lobby merges imported history without changing native runs")
     CHECK(runs[1].playedAt == "2024-01-02 00:00:00");
     CHECK(runs[2].score == 110);
     CHECK(runs[3].score == 60);
+    std::vector<LobbyDrillEntry> entries{entry};
+    apply_lobby_history(entries, display);
+    REQUIRE(entries[0].bestTime);
+    CHECK(*entries[0].bestTime == 11);
     CHECK(native.size() == 2);
     CHECK(native[0].playedAt == "2024-01-01 00:00:00");
     fs::remove(file);
