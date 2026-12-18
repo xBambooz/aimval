@@ -158,8 +158,25 @@ CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::st
     const auto code = fields.find("code"), error = fields.find("error");
     if (code != fields.end() && error == fields.end()) {
         auto& value = code->second;
-        const auto first = value.find_first_not_of(' '), last = value.find_last_not_of(' ');
-        value = first == value.npos ? "" : value.substr(first, last - first + 1);
+        if (value.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return {CallbackStatus::invalid, {}, {}};
+        int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
+        if (!length) return {CallbackStatus::invalid, {}, {}};
+        std::wstring wide(length, L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), wide.data(), length);
+        auto whitespace = [](wchar_t c) {
+            return c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+                c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+        };
+        size_t first = 0;
+        while (first < wide.size() && whitespace(wide[first])) ++first;
+        if (first == wide.size()) value.clear();
+        else {
+            size_t last = wide.size();
+            while (last > first && whitespace(wide[last - 1])) --last;
+            int start = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(first), nullptr, 0, nullptr, nullptr);
+            int count = WideCharToMultiByte(CP_UTF8, 0, wide.data() + first, static_cast<int>(last - first), nullptr, 0, nullptr, nullptr);
+            value = value.substr(start, count);
+        }
         if (valid_filter(value, 512) && !valid_filter(value, 3) &&
             valid_filter(auth.verifier, 128) && !valid_filter(auth.verifier, 42) &&
             auth.verifier.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~") == std::string::npos)
