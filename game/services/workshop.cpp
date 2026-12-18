@@ -14,6 +14,15 @@ namespace {
 struct Close { void operator()(void* h) const { if (h) WinHttpCloseHandle(h); } };
 using Handle = std::unique_ptr<void, Close>;
 
+std::string normalized_code(std::string_view code)
+{
+    if (code.size() != 16 || code.find_first_not_of("0123456789abcdefABCDEF") != code.npos)
+        throw std::invalid_argument("Invalid Workshop share code");
+    std::string result(code);
+    for (auto& c : result) if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+    return result;
+}
+
 bool valid_filter(std::string_view value, int limit)
 {
     if (value.empty()) return true;
@@ -84,9 +93,7 @@ std::wstring catalog_path(std::string_view search, std::string_view map, int pag
 
 std::wstring download_path(std::string_view code)
 {
-    if (code.size() != 16 || code.find_first_not_of("0123456789abcdefABCDEF") != code.npos)
-        throw std::invalid_argument("Invalid Workshop share code");
-    return L"/aimval/workshop/v1/scenes/" + std::wstring(code.begin(), code.end()) + L"?format=drill";
+    return L"/aimval/workshop/v1/scenes/" + encode(normalized_code(code)) + L"?format=drill";
 }
 
 nlohmann::json catalog(std::string_view search, std::string_view map, int page, bool popular, bool ranked)
@@ -99,8 +106,7 @@ nlohmann::json download(std::string_view code) { return get(download_path(code))
 
 std::wstring scores_path(std::string_view code)
 {
-    (void)download_path(code);
-    return L"/aimval/workshop/v1/workshop/" + std::wstring(code.begin(), code.end()) + L"/scores?period=rolling&limit=100";
+    return L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/scores?period=rolling&limit=100";
 }
 
 namespace {
@@ -157,11 +163,11 @@ nlohmann::json boards() { auto result = get(L"/aimval/workshop/v1/boards"); vali
 nlohmann::json scores(std::string_view code) { auto result = get(scores_path(code)); validate_scores(result); return result; }
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents)
 {
-    (void)download_path(code);
-    (void)av::sim::parse_drill(contents, "workshop.json");
+    const auto normalized = normalized_code(code);
+    const auto drill = av::sim::parse_drill(contents, "workshop.json");
+    if (normalized_code(drill.item.shareCode) != normalized)
+        throw std::runtime_error("Workshop share code does not match drill");
     const auto bytes = contents.dump(2);
-    std::string normalized(code);
-    for (auto& c : normalized) if (c >= 'A' && c <= 'F') c += 'a' - 'A';
     std::filesystem::create_directories(folder);
     const auto path = folder / ("workshop-" + normalized + ".json");
     HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
