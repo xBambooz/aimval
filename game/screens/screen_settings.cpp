@@ -1087,7 +1087,7 @@ void PlayerScreens::update_settings()
 
     if (openvaim_import_open_) {
         body = "<h2 class='st-section-title'>" + t("Import OpenVAIM settings") + "</h2>";
-        body += "<div class='st-row'><span class='st-row-label es-text'>" + t("Missing settings, skins and playlists import next launch. Existing choices are kept.") + "</span></div>";
+        body += "<div class='st-row'><span class='st-row-label es-text'>" + t("Missing items import next launch. Existing choices are kept.") + "</span></div>";
         if (!openvaim_status_.empty()) body += "<div class='st-row'><span class='st-row-label es-text'>" + t(openvaim_status_) + "</span></div>";
         if (openvaim_preview_ && openvaim_preview_->found && openvaim_status_.empty()) {
             const auto& p = *openvaim_preview_;
