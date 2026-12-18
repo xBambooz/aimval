@@ -197,7 +197,7 @@ export function createWorkshop({
 
     const allowedMaps = new Set(maps);
     const addresses = new Map();
-    const catalog = createCatalog(database);
+    const catalog = createCatalog(database, now);
 
     const statements = {
         user: database.prepare(
@@ -431,7 +431,7 @@ export function createWorkshop({
             const q = text(url.searchParams.get('q') ?? '', 0, 128);
             const map = text(url.searchParams.get('map') ?? '', 0, 32);
             const sort = url.searchParams.get('sort') ?? 'newest';
-            if (q === null || map === null || (sort !== 'newest' && sort !== 'popular')) {
+            if (q === null || map === null || (sort !== 'newest' && sort !== 'popular' && sort !== 'weekly')) {
                 throw new RequestError(400, 'Invalid workshop filters');
             }
             const filters = { q, map, sort, page };
