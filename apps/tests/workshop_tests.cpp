@@ -239,6 +239,13 @@ TEST_CASE("Workshop origin follows the played scene")
     REQUIRE(locked.recording());
     CHECK(locked.recording()->agent() == "raze");
     CHECK(locked.recording()->movement_ruleset() == "upstream");
+    ranked.set_view_angles(35, 12);
+    aimval::PlayerSettings player;
+    player.binds = av::read_json(root / "data/input/default-binds.json");
+    aimval::Settings settings{};
+    av::InputSample movement;
+    movement.edges.push_back({player.binds.at("moveForward").at(0).get<unsigned>(), true, 0});
+    ranked.apply_input(movement, player, settings);
     for (int i = 0; i < 5; ++i) ranked.advance(1.0 / 128.0, nullptr);
     REQUIRE(ranked.recording());
     CHECK_FALSE(ranked.recording()->inputs().empty());
@@ -252,6 +259,32 @@ TEST_CASE("Workshop origin follows the played scene")
     CHECK(restored->agent() == "jett");
     CHECK(restored->movement_ruleset() == "valorant");
     CHECK(restored->to_json() == json);
+    CHECK(restored->inputs().front().movement.forward != 0);
+    auto viewer_launch = ranked_launch;
+    viewer_launch.workshop->account_id.clear();
+    viewer_launch.workshop->replay = std::make_shared<av::client::DrillRecording>(*restored);
+    auto replay = viewer_launch.workshop->replay;
+    aimval::DrillSession viewer(root, scene, 0, av::sim::CollisionWorld{},
+                                av::sim::ProjectileWorld{}, av::sim::ProjectileWorld{},
+                                *replay->agent(), *replay->movement_ruleset(), viewer_launch);
+    CHECK_FALSE(viewer.workshop_origin());
+    av::client::DrillRecording wrong(replay->seed() + 1, *replay->agent(), *replay->movement_ruleset());
+    REQUIRE(wrong.append(0, replay->inputs().front()));
+    CHECK_FALSE(viewer.begin_playback(wrong));
+    REQUIRE(viewer.begin_playback(*replay));
+    viewer.begin_ranked_recording(true);
+    CHECK_FALSE(viewer.recording());
+    av::InputSample unrelated;
+    unrelated.edges.push_back({player.binds.at("equipSecondary").at(0).get<unsigned>(), true, 0});
+    viewer.apply_input(unrelated, player, settings);
+    for (int i = 0; i < 10; ++i) viewer.advance(1.0 / 128.0, nullptr);
+    CHECK(viewer.playback_finished());
+    CHECK(viewer.round().tick() == ranked.round().tick());
+    CHECK(viewer.round().player().position.x == doctest::Approx(ranked.round().player().position.x));
+    CHECK(viewer.round().player().position.y == doctest::Approx(ranked.round().player().position.y));
+    CHECK(viewer.round().player().position.z == doctest::Approx(ranked.round().player().position.z));
+    CHECK(viewer.camera(103).yaw == doctest::Approx(ranked.camera(103).yaw));
+    CHECK(viewer.camera(103).pitch == doctest::Approx(ranked.camera(103).pitch));
     auto invalid = *json;
     invalid["agent"] = "Jett";
     CHECK_FALSE(av::client::DrillRecording::from_json(invalid));
