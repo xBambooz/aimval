@@ -1540,9 +1540,39 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             lobby_nav_fade_pending_ = true;
         }
     }
+    const bool check_replay = screen == Screen::results && Menus::lobby_capture_view() == "replay" && !replay_capture_checked_;
+    if (check_replay) {
+        replay_capture_checked_ = true;
+        auto require = [](bool condition, const char* message) {
+            if (!condition) throw std::runtime_error(message);
+        };
+        auto* play = document_->GetElementById("replay-play");
+        auto* seek = document_->GetElementById("replay-seek");
+        auto* close = document_->QuerySelector("[action=replay-close]");
+        auto* open = document_->GetElementById("replay-open");
+        require(play && seek && close && open && menus_.replay_open_, "Replay capture: missing controls or closed replay");
+        handle_click(play);
+        require(menus_.practice_playback_.playing(), "Replay capture: play failed");
+        handle_click(play);
+        require(!menus_.practice_playback_.playing(), "Replay capture: pause failed");
+        seek->DispatchEvent(Rml::EventId::Change, {{"value", 250.f}});
+        require(std::abs(menus_.practice_playback_.progress(menus_.practice_timeline_) - 0.25) < 0.001, "Replay capture: seek failed");
+        seek->DispatchEvent(Rml::EventId::Change, {{"value", 500.f}});
+        require(std::abs(menus_.practice_playback_.progress(menus_.practice_timeline_) - 0.5) < 0.001, "Replay capture: restore seek failed");
+        handle_click(close);
+        require(!menus_.replay_open_, "Replay capture: close failed");
+        handle_click(open);
+        require(menus_.replay_open_, "Replay capture: reopen failed");
+        escape = true;
+    }
     if (escape && screen == Screen::results && menus_.replay_open_) {
         close_replay();
         escape = false;
+    }
+    if (check_replay) {
+        if (menus_.replay_open_ || escape) throw std::runtime_error("Replay capture: escape failed");
+        handle_click(document_->GetElementById("replay-open"));
+        if (!menus_.replay_open_ || menus_.practice_playback_.playing()) throw std::runtime_error("Replay capture: final reopen failed");
     }
     if (escape && import_.document) {
         close_import_wizard();
