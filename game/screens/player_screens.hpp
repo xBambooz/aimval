@@ -219,6 +219,7 @@ private:
     std::chrono::steady_clock::time_point playlist_started_;
     std::chrono::steady_clock::time_point playlist_deadline_;
     std::chrono::steady_clock::time_point replay_opened_;
+    bool replay_capture_checked_{};
     av::sim::LobbyPicks lobby_picks_;
     av::sim::HoursPlayed lobby_hours_;
     av::sim::DrillTweaksMap lobby_tweaks_;
