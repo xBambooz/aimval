@@ -175,6 +175,8 @@ struct LobbyDrillGroup {
 
 void apply_lobby_history(std::vector<LobbyDrillEntry>& entries,
                          const std::vector<DrillHistory::RunSummary>& runs);
+void merge_openvaim_history(std::vector<DrillHistory::RunSummary>& display,
+                            const std::filesystem::path& file);
 [[nodiscard]] std::vector<DrillHistory::RunSummary> recent_lobby_runs(
     const LobbyDrillEntry& entry, const std::vector<DrillHistory::RunSummary>& runs,
     std::size_t limit = 20);

@@ -7,6 +7,7 @@
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "player_data.hpp"
+#include "migration.hpp"
 
 #include <shellapi.h>
 
@@ -261,6 +262,9 @@ Options parse(int argc, wchar_t** argv)
             } else if (value == L"account-modal" || value == L"account-card" ||
                        value == L"account-panel" || value == L"account-duels-signed-out") {
                 result.menu_capture = Screen::drills;
+                result.rml_ui = true;
+            } else if (value == L"openvaim-import") {
+                result.menu_capture = Screen::settings;
                 result.rml_ui = true;
             } else if (value == L"settings" || value == L"sens" || value == L"sensitivity" ||
                        value == L"crosshair" || value == L"keybinds" || value == L"video" ||
@@ -632,7 +636,7 @@ Options parse(int argc, wchar_t** argv)
         result.menu_capture == Screen::servers ||
             (result.menu_capture == Screen::drills && !result.online.lobby.empty()), menu_size);
     Menus::configure_lobby_capture(
-        (menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
+        (menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
          menu_screen_name == L"replay" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
@@ -769,6 +773,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 } catch (const std::exception& error) {
                     av::log(av::LogLevel::warning,
                             std::string("Player data backup skipped: ") + error.what());
+                }
+                try {
+                    aimval::consume_pending_migration(aimval::player_data_root(),
+                                                      aimval::upstream_profile_root());
+                } catch (const std::exception& error) {
+                    av::log(av::LogLevel::warning,
+                            std::string("Pending import failed: ") + error.what());
                 }
                 options.player = aimval::load_player_settings(options.settings_file, defaults);
                 aimval::enforce_competitive_lighting(*options.player);
