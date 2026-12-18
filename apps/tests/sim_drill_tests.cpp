@@ -2,6 +2,8 @@
 #include "av/sim/drill_history.hpp"
 #include "av/sim/studio.hpp"
 #include "drill_runtime.hpp"
+#include "drill_recording.hpp"
+#include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
 
 #include <algorithm>
@@ -2005,4 +2007,125 @@ TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
     CHECK(green);
     CHECK(rocket);
     CHECK(moving);
+}
+
+TEST_CASE("practice timeline samples visible enemies and records shots")
+{
+    aimval::PracticeTimeline timeline;
+    std::array<DrillBot, 3> bots{};
+    bots[0].id = 7;
+    bots[0].position = {2, 3, 4};
+    bots[1].visible = false;
+    bots[2].alive = false;
+    timeline.record(10, {1, 2, 3}, 0.5, bots, false);
+    timeline.record(11, {}, 0, bots, true);
+    timeline.record(22, {}, 0, bots, false);
+    timeline.record(23, {}, 0, bots, true);
+    REQUIRE(timeline.samples().size() == 2);
+    CHECK(timeline.samples()[0].tick == 10);
+    CHECK(timeline.samples()[1].tick == 23);
+    CHECK(timeline.samples()[0].x == 1);
+    CHECK(timeline.samples()[0].z == 3);
+    CHECK(timeline.samples()[0].yaw == 0.5);
+    REQUIRE(timeline.samples()[0].enemies.size() == 1);
+    CHECK(timeline.samples()[0].enemies[0].id == 7);
+    CHECK(timeline.samples()[0].enemies[0].x == 2);
+    CHECK(timeline.samples()[0].enemies[0].z == 4);
+    REQUIRE(timeline.shots().size() == 2);
+    CHECK(timeline.shots()[0] == 11);
+    CHECK(timeline.shots()[1] == 23);
+    timeline = {};
+    CHECK(timeline.samples().empty());
+    CHECK(timeline.shots().empty());
+}
+
+TEST_CASE("practice playback seeks and advances across sample ticks")
+{
+    aimval::PracticeTimeline timeline;
+    aimval::PracticePlayback playback;
+    CHECK(playback.current_sample(timeline) == nullptr);
+    playback.play();
+    playback.advance(timeline, 1, 1);
+    CHECK_FALSE(playback.playing());
+    timeline.record(100, {}, 0, {}, false);
+    timeline.record(164, {}, 0, {}, false);
+    timeline.record(228, {}, 0, {}, false);
+    REQUIRE(playback.current_sample(timeline));
+    CHECK(playback.current_sample(timeline)->tick == 100);
+    playback.seek(timeline, 500);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.seek(timeline, -1);
+    playback.play();
+    playback.advance(timeline, 0.25, 2);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.pause();
+    playback.advance(timeline, 1, 1);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.play();
+    playback.advance(timeline, 10, 1);
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.seek(timeline, 2000);
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.reset();
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 100);
+}
+
+TEST_CASE("Drill recording replays seeded inputs in tick order")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(10);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    av::client::DrillRecording recording(42);
+    DrillRound original(file, test::rules, resources.bodies, resources.movement,
+                        resources.weapons, world.collision, world.projectiles, {.seed = recording.seed()});
+    DrillInput input;
+    CHECK_FALSE(recording.append(1, input));
+    for (std::uint64_t tick = 0; tick < 300; ++tick) {
+        input.fire = tick > 150;
+        input.shotView = tick == 5 ? std::optional<ViewAngles>({0.25, -0.5}) : std::nullopt;
+        input.zoom = tick == 5 ? std::optional<int>(2) : std::nullopt;
+        input.movement.forward = tick < 80 ? 1.0 : 0.0;
+        REQUIRE(recording.append(tick, input));
+        CHECK_FALSE(recording.append(tick, input));
+        original.step(input);
+    }
+    const auto json = recording.to_json();
+    REQUIRE(json);
+    auto decoded = av::client::DrillRecording::from_json(nlohmann::json::parse(json->dump()));
+    REQUIRE(decoded);
+    REQUIRE(decoded->to_json());
+    CHECK(*decoded->to_json() == *json);
+    auto malformed = *json;
+    malformed["inputs"][0]["fire"] = 1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["inputs"][0]["movement.forward"] = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["version"] = 2;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["seed"] = -1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed["seed"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["inputs"][0]["zoom"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed["inputs"][0]["zoom"] = static_cast<std::int64_t>(std::numeric_limits<int>::min()) - 1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    DrillRound replay(file, test::rules, resources.bodies, resources.movement,
+                      resources.weapons, world.collision, world.projectiles, {.seed = decoded->seed()});
+    for (const auto& recorded : decoded->inputs()) replay.step(recorded);
+    CHECK(replay.player().position.x == original.player().position.x);
+    CHECK(replay.player().position.y == original.player().position.y);
+    CHECK(replay.player().position.z == original.player().position.z);
+    CHECK(replay.player().velocity.x == original.player().velocity.x);
+    CHECK(replay.player().velocity.y == original.player().velocity.y);
+    CHECK(replay.player().velocity.z == original.player().velocity.z);
+    CHECK(replay.result().shots == original.result().shots);
+    CHECK(replay.result().score == original.result().score);
+    CHECK(original.result().shots > 0);
 }

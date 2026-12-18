@@ -384,13 +384,26 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
     if (capture_duel_summary_fixture) {
         duel_summary_ = duel_summary_fixture();
     }
-    if (lobby_capture_view_mode == "playlist-result") {
+    if (lobby_capture_view_mode == "playlist-result" || lobby_capture_view_mode == "replay") {
         result_.seconds = 42.3;
         result_.score = 1850.0;
         result_.hit_rate = 0.64;
         result_.kills = 18;
         result_.end_reason = "cleared";
         result_.rank = 4;
+    }
+    if (lobby_capture_view_mode == "replay") {
+        PracticeTimeline timeline;
+        av::sim::DrillBot enemy;
+        enemy.id = 1;
+        enemy.position = {4, 0, 6};
+        for (std::uint64_t tick = 0; tick <= 1280; tick += 128) {
+            timeline.record(tick, {static_cast<double>(tick) / 320.0, 0, 0}, 0,
+                            std::span<const av::sim::DrillBot>(&enemy, 1), tick == 640);
+        }
+        set_practice_timeline(std::move(timeline));
+        practice_playback_.seek(practice_timeline_, 500);
+        replay_open_ = true;
     }
     if (settings_.duel_weapon != "any" && !std::ranges::any_of(duel_weapon_tiers_, [&](const auto& tier) {
             return settings_.duel_weapon == "random-" + tier.first ||
@@ -629,6 +642,7 @@ void Menus::open_agent_picker()
 
 void Menus::set_screen(Screen next)
 {
+    if (screen_ == Screen::results && next != Screen::results) set_practice_timeline({});
     if (screen_ == Screen::servers && next != screen_) {
         cancel_login();
         account_.page = DuelAccount::Page::servers;

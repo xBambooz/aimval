@@ -85,6 +85,7 @@ private:
     void handle_playlist_drag(Rml::Event& event);
     void launch_playlist_round();
     void advance_playlist();
+    void close_replay();
     void retry_playlist_round();
     void update_playlist_results();
     const av::sim::DrillFile* cached_lobby_drill(const av::sim::LobbyDrillEntry& entry);
@@ -176,6 +177,7 @@ private:
     Screen screen_{Screen::playing};
     MenuAction action_{MenuAction::none};
     bool update_{true};
+    bool updating_replay_seek_{};
     bool update_duel_panel_{true};
     std::array<std::string, 4> duel_panel_markup_;
     int drill_columns_{4};
@@ -216,6 +218,8 @@ private:
     int playlist_round_{};
     std::chrono::steady_clock::time_point playlist_started_;
     std::chrono::steady_clock::time_point playlist_deadline_;
+    std::chrono::steady_clock::time_point replay_opened_;
+    bool replay_capture_checked_{};
     av::sim::LobbyPicks lobby_picks_;
     av::sim::HoursPlayed lobby_hours_;
     av::sim::DrillTweaksMap lobby_tweaks_;

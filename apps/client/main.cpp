@@ -290,7 +290,7 @@ Options parse(int argc, wchar_t** argv)
                 result.rml_ui = true;
             } else if (value == L"results") {
                 result.menu_capture = Screen::results;
-            } else if (value == L"playlist-result") {
+            } else if (value == L"playlist-result" || value == L"replay") {
                 result.menu_capture = Screen::results;
                 result.rml_ui = true;
             } else if (value == L"loading") {
@@ -634,6 +634,7 @@ Options parse(int argc, wchar_t** argv)
     Menus::configure_lobby_capture(
         (menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
+         menu_screen_name == L"replay" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
          menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard")
