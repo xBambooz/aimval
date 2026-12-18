@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { gzipSync, gunzipSync } from 'node:zlib';
 
 import { createDiscordExchange } from '../discord.mjs';
 import { createWorkshop } from '../workshop.mjs';
@@ -893,4 +894,50 @@ test('season awards are private and persist after the boundary', async t => {
     time += 604800000;
     assert.deepEqual((await session(0)).buddies.map(b => b.id).sort(), ['immortal', 'radiant']);
     assert.deepEqual((await session(10)).buddies, []);
+});
+
+test('ranked run tickets protect recordings and standings', async t => {
+    let time = Date.parse('2026-01-01T00:00:00Z');
+    let nextUser = 0;
+    const { base } = await start(t, { now: () => new Date(time),
+        exchange: async () => ({ id: `run-${++nextUser}`, name: `Player ${nextUser}` }) });
+    const token = await login(base);
+    const other = await login(base);
+    const code = await published(base, token);
+    await approve(base, code);
+    await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { action: 'rank' } });
+    const submit = score => request(base, `/v1/workshop/${code}/scores`, {
+        method: 'POST', token, body: { score, seconds: 10, accuracy: 1, killed: 1, total: 1 }
+    });
+    const row = Object.fromEntries(['movement.jump', 'movement.crouch', 'movement.walk', 'movement.use', 'fire', 'reload', 'alternate', 'inspect', 'inspectHeld', 'naruKami', 'kuronamiMelee', 'ability1', 'ability1Held', 'ability2', 'ability3', 'ultimate', 'glide', 'weaponSelect'].map(k => [k, false]));
+    Object.assign(row, { meleeSwingCount: 3, 'movement.forward': 0, 'movement.strafe': 0, 'movement.view.yaw': 0, 'movement.view.pitch': 0, shotView: null, zoom: null });
+    const recording = { version: 1, seed: 123, inputs: [row] };
+    const run = gzipSync(JSON.stringify(recording)).toString('base64');
+    const upload = async (who, ticket) => {
+        const response = await fetch(`${base}/v1/workshop/${code}/run`, { method: 'POST',
+            headers: { Authorization: `Bearer ${who}`, 'X-Run-Ticket': ticket, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ run }) });
+        return { status: response.status, json: await response.json() };
+    };
+    const rejected = result => assert.ok(result.status >= 400 && result.status < 500, `status ${result.status}`);
+    const first = (await submit(100)).json.runTicket;
+    assert.ok(first);
+    rejected(await upload(other, first));
+    const second = (await submit(101)).json.runTicket;
+    assert.ok(second);
+    rejected(await upload(token, first));
+    assert.deepEqual((await upload(token, second)).json, { kept: true });
+    rejected(await upload(token, second));
+    const saved = await request(base, `/v1/workshop/${code}/run?place=1`);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(saved.json.gz, 'base64'))), recording);
+    const board = await request(base, `/v1/workshop/${code}/scores`);
+    assert.doesNotMatch(board.text, /runTicket|run-ticket/);
+    assert.ok(!board.text.includes(second));
+    const expired = (await submit(102)).json.runTicket;
+    time += 8 * 24 * 60 * 60 * 1000;
+    rejected(await upload(token, expired));
+    const hidden = (await submit(103)).json.runTicket;
+    await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { status: 'hidden' } });
+    rejected(await upload(token, hidden));
 });
