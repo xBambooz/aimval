@@ -67,6 +67,9 @@ struct Playlist {
     bool operator==(const Playlist&) const = default;
 };
 
+[[nodiscard]] std::optional<Playlist> coach_playlist(const std::vector<Playlist>& existing,
+    std::string_view coach, const std::vector<std::string>& codes);
+
 // A run owns the labels, order and scoring rules that were in effect at start.
 // The same drill can occur more than once, even with different round counts.
 struct PlaylistRunItem {
