@@ -347,6 +347,12 @@ struct DrillRound::State {
             gun.melee = {};
         }
         gun.tick = tick;
+        gun.zoomLevel = 0;
+        gun.adsAmount = 0;
+        gun.zoomMagnification = gun.zoomFrom = gun.zoomTarget = 1;
+        gun.zoomAmount = 1;
+        gun.zoomDuration = 0;
+        gun.zoomUnlockTick = 0;
         gun.equipReadyTick = tick + static_cast<std::int64_t>(
             std::ceil(baseWeapon->equipReadySeconds * tick_rate - 1e-9));
         ++equipCount;
