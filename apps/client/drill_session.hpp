@@ -5,6 +5,7 @@
 #include "client.hpp"
 #include "damage_indicator.hpp"
 #include "drill_audio.hpp"
+#include "drill_recording.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/combat_loadout.hpp"
 #include "av/sim/buy_menu.hpp"
@@ -336,6 +337,8 @@ public:
     void set_tracer_skins(std::array<std::string, 3> skins) { tracer_skins_ = std::move(skins); }
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
+    void begin_recording();
+    [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
@@ -496,6 +499,8 @@ private:
     std::string agent_;
     std::string armor_kind_;
     av::sim::DrillRound round_;
+    std::optional<av::client::DrillRecording> recording_;
+    bool recording_started_{};
     PracticeTimeline timeline_;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;
