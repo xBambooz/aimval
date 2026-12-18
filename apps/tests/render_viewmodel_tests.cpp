@@ -2806,22 +2806,61 @@ TEST_CASE("optional gun buddy selections preserve weapon rendering")
         D3D11_SDK_VERSION, &gpu, nullptr, &context)));
     const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
         ("buddy-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(dir);
+    std::filesystem::create_directories(dir / "viewmodels");
+    std::filesystem::create_directories(dir / "buddies");
     const nlohmann::json materials = nlohmann::json::array({
         {{"name", "solid"}, {"unlitColor", {.08f, .35f, .42f}}, {"doubleSided", false}}
     });
-    const auto path = write_viewmodel_test_pack(dir, "buddy-test", materials, true);
+    const auto path = write_viewmodel_test_pack(dir / "viewmodels", "buddy-test", materials, true);
+    const auto quad = viewmodel_test_quad(20.f, -30.f);
+    nlohmann::json buddy = {
+        {"mesh", {{"verts", 4}, {"tris", 2}}},
+        {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
+                      {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}},
+        {"offsets", {{"mesh", {0}}}},
+        {"materials", {{{"type", "glow"}, {"tint", {1, 0, 0}}}}}
+    };
+    for (const char* id : {"immortal", "radiant"}) {
+        auto manifest = buddy;
+        if (std::string_view(id) == "radiant") manifest["offsets"]["mesh"] = {quad.size() + 1};
+        const auto json = manifest.dump();
+        const std::string stem = std::string("aim-viewmodel/gun-buddy-") + id;
+        av::assets::Pack pack;
+        pack.blobs.push_back({stem + ".json", {reinterpret_cast<const std::byte*>(json.data()),
+            reinterpret_cast<const std::byte*>(json.data() + json.size())}});
+        pack.blobs.push_back({stem + ".bin", quad});
+        av::assets::write_pack(dir / "buddies" / (std::string(id) + ".pack"), pack);
+    }
     av::Viewmodel model(gpu.Get(), path, dir, "buddy-test");
     av::ViewmodelInput input;
     model.prepare(input);
     const auto baseline = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
     CHECK((baseline[0] + baseline[1] + baseline[2]) > 0);
-    for (const char* selection : {"../radiant", "invalid", "immortal", "radiant", "none", ""}) {
+    for (const char* selection : {"../radiant", "invalid", "radiant", "none", ""}) {
         INFO(selection);
         input.gun_buddy = selection;
         CHECK_NOTHROW(model.prepare(input));
         CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
     }
+    D3D11_QUERY_DESC query_desc{D3D11_QUERY_PIPELINE_STATISTICS, 0};
+    Microsoft::WRL::ComPtr<ID3D11Query> query;
+    REQUIRE(SUCCEEDED(gpu->CreateQuery(&query_desc, &query)));
+    auto primitives = [&](const char* selection) {
+        input.gun_buddy = selection;
+        model.prepare(input);
+        context->Begin(query.Get());
+        draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+        context->End(query.Get());
+        context->Flush();
+        D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};
+        while (context->GetData(query.Get(), &stats, sizeof(stats), 0) == S_FALSE) {}
+        return stats.IAPrimitives;
+    };
+    const auto baseline_primitives = primitives("none");
+    CHECK(primitives("immortal") > baseline_primitives);
+    CHECK(primitives("radiant") == baseline_primitives);
+    CHECK(primitives("none") == baseline_primitives);
+    CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }
