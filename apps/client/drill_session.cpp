@@ -24,11 +24,11 @@ using namespace av::sim;
 constexpr double radians = std::numbers::pi / 180;
 std::atomic<std::uint64_t> next_effects_epoch{1};
 
-fs::path scenario_path(const fs::path& root, const fs::path& name)
+DrillFile load_client_scenario(const fs::path& root, const fs::path& name)
 {
     std::error_code error;
     if (fs::is_regular_file(name, error)) {
-        return name;
+        return load_drill(name);
     }
     if (name.has_parent_path() || name.extension() != ".json") {
         throw std::runtime_error("Invalid scenario filename");
@@ -39,28 +39,16 @@ fs::path scenario_path(const fs::path& root, const fs::path& name)
         const auto creator = fs::path(appdata) / "AimVal" / "creator" / name;
         std::error_code error;
         if (fs::is_regular_file(creator, error)) {
-            return creator;
+            return load_drill(creator);
         }
     }
-    for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
-        const auto upstream = _wgetenv(L"AIMVAL_UPSTREAM");
-        const auto folder = upstream && *upstream ? fs::path(upstream)
-                                                   : dir / ".upstream/open-aim";
-        const auto candidate = folder / "scenarios" / name;
-        if (fs::is_regular_file(candidate)) {
-            return candidate;
-        }
-        if (dir == dir.root_path()) {
-            break;
-        }
-    }
-    throw std::runtime_error("Missing scenario: " + name.string());
+    return load_shipped_drill(root / "data", name);
 }
 
 DrillFile load_client_drill(const fs::path& root, const Drill& drill)
 {
     if (drill.id != "aimval-arena") {
-        return load_drill(scenario_path(root, drill.file));
+        return load_client_scenario(root, drill.file);
     }
     DrillFile local;
     local.item.shareCode = drill.id;
