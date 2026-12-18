@@ -109,6 +109,8 @@ TEST_CASE("I18n loader resolves locale packs with English fallback and override 
         const auto locale = aimval::I18nCatalog::load(source_data, code);
         CHECK(locale.loaded());
         CHECK(locale.translate("Settings") != "Settings");
+        CHECK(locale.translate("Calibration") != "Calibration");
+        CHECK(locale.translate("Crosshair") != "Crosshair");
         CHECK(locale.translate("Unmapped English phrase 9876") == "Unmapped English phrase 9876");
     }
     const auto pt = aimval::I18nCatalog::load(source_data, "pt-BR");
