@@ -1405,6 +1405,21 @@ void PlayerScreens::update_content()
     }
 }
 
+void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result)
+{
+    if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id ||
+        workshop_session_->account_id->empty() || origin.account_id.empty() ||
+        *workshop_session_->account_id != origin.account_id || workshop_submissions_.size() >= 16) return;
+    auto payload = av::workshop::score_payload(result);
+    if (!payload) return;
+    try {
+        workshop_submissions_.push_back(std::async(std::launch::async,
+            [session = *workshop_session_, origin, payload = std::move(*payload)] {
+                return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload);
+            }));
+    } catch (...) {}
+}
+
 MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen, bool escape,
                                double fov, bool reflex_available, float combat_report_opacity)
 {
@@ -1594,6 +1609,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             }
             escape = false;
         }
+    }
+    for (auto it = workshop_submissions_.begin(); it != workshop_submissions_.end();) {
+        if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        try { (void)it->get(); } catch (...) {}
+        it = workshop_submissions_.erase(it);
     }
     if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const bool current = workshop_play_current(workshop_play_stale_, screen == Screen::creator, workshop_open_,

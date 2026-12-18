@@ -26,6 +26,7 @@
 
 struct ImGuiContext;
 namespace av { class D3D11Renderer; }
+namespace av::sim { struct DrillResult; }
 
 namespace aimval {
 
@@ -230,6 +231,7 @@ public:
     void results(DrillResult value);
     void select_drill(std::string_view file);
     bool select_workshop_drill(WorkshopOrigin origin);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
