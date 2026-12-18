@@ -471,6 +471,39 @@ test('rolling scores expire at 14 days and preserve all-time best', async t => {
     assert.equal((await request(base, `${path}?period=rolling&limit=4`)).status, 400);
 });
 
+test('rolling leaderboard ranks rounded scores and leaves likes unchanged', async t => {
+    const { base } = await start(t, { exchange: async ({ code }) => ({ id: code, name: code }) });
+    const tokens = [];
+    for (let i = 0; i < 6; i++) {
+        const result = await request(base, '/v1/auth/discord/exchange', {
+            method: 'POST', body: { code: `player${i}`, verifier: 'v'.repeat(43) }
+        });
+        tokens.push(result.json.token);
+    }
+    const code = await published(base, tokens[0]);
+    await approve(base, code);
+    const path = `/v1/workshop/${code}/scores`;
+    for (let i = 0; i < tokens.length; i++) {
+        await request(base, path, { method: 'POST', token: tokens[i], body: {
+            score: 100.4, seconds: i < 2 ? 10.001 : 11 + i,
+            accuracy: 0.5, killed: 1, total: 2
+        } });
+    }
+    await request(base, path, { method: 'POST', token: tokens[2], body: {
+        score: 100.49, seconds: 9.994, accuracy: 0.9, killed: 2, total: 2
+    } });
+    const board = (await request(base, `${path}?period=rolling`, { token: tokens[5] })).json;
+    assert.equal(board.playerCount, 6);
+    assert.deepEqual(board.top.map(row => row.name), ['player2', 'player0', 'player1', 'player3', 'player4']);
+    assert.equal(board.best.rank, 6);
+    assert.equal(board.top[0].seconds, 9.99);
+    assert.equal(board.top[0].score, 100);
+    assert.equal('user_id' in board.top[0], false);
+    assert.equal('playerCount' in board.top[0], false);
+    assert.deepEqual((await request(base, `/v1/workshop/${code}/like?period=rolling`, { token: tokens[0] })).json,
+        { likes: 0, liked: false });
+});
+
 test('daily publish quota and logout invalidate access', async t => {
     const { base } = await start(t, { maxCodesPerDay: 2 });
     const token = await login(base);

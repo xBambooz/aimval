@@ -254,10 +254,11 @@ export function createWorkshop({
             'WHERE rolling_scores.created_at <= ? OR excluded.score > rolling_scores.score OR ' +
             '(excluded.score = rolling_scores.score AND excluded.seconds < rolling_scores.seconds)'),
         rolling: database.prepare(
-            'SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
-            'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id ' +
-            'WHERE s.drill_id = ? AND s.created_at > ? ' +
-            'ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC'),
+            'WITH ranked AS (SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name, ' +
+            'ROW_NUMBER() OVER (ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
+            'COUNT(*) OVER () AS playerCount FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id ' +
+            'WHERE s.drill_id = ? AND s.created_at > ?) ' +
+            'SELECT * FROM ranked WHERE rank <= ? OR user_id = ? ORDER BY rank'),
         top: database.prepare(
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? ' +
@@ -492,20 +493,6 @@ export function createWorkshop({
             if (!row) throw new RequestError(404, 'Drill not found');
             if (request.method === 'GET') {
                 const account = user(request);
-                if (url.searchParams.get('period') === 'rolling') {
-                    const rawLimit = url.searchParams.get('limit') ?? '5';
-                    if (!/^(?:[5-9]|[1-9][0-9]|100)$/.test(rawLimit)) {
-                        throw new RequestError(400, 'Invalid limit');
-                    }
-                    const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
-                    const rows = statements.rolling.all(row.id, cutoff);
-                    const index = account ? rows.findIndex(entry => entry.user_id === account.id) : -1;
-                    return reply(response, 200, {
-                        top: rows.slice(0, Number(rawLimit)).map((entry, i) => ({ ...leaderboardRow(entry), rank: i + 1 })),
-                        playerCount: rows.length,
-                        best: index < 0 ? null : { ...leaderboardRow(rows[index]), rank: index + 1 }
-                    });
-                }
                 return reply(response, 200, {
                     likes: countLikes(row.id),
                     liked: account ? Boolean(statements.liked.get(row.id, account.id)) : false
@@ -532,6 +519,20 @@ export function createWorkshop({
             if (!row) throw new RequestError(404, 'Drill not found');
             if (request.method === 'GET') {
                 const account = user(request);
+                if (url.searchParams.get('period') === 'rolling') {
+                    const rawLimit = url.searchParams.get('limit') ?? '5';
+                    if (!/^(?:[5-9]|[1-9][0-9]|100)$/.test(rawLimit)) {
+                        throw new RequestError(400, 'Invalid limit');
+                    }
+                    const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
+                    const rows = statements.rolling.all(row.id, cutoff, Number(rawLimit), account?.id ?? null);
+                    const best = account && rows.find(entry => entry.user_id === account.id);
+                    return reply(response, 200, {
+                        top: rows.filter(entry => entry.rank <= Number(rawLimit)).map(entry => ({ ...leaderboardRow(entry), rank: entry.rank })),
+                        playerCount: rows[0]?.playerCount ?? 0,
+                        best: best ? { ...leaderboardRow(best), rank: best.rank } : null
+                    });
+                }
                 const best = account ? statements.best.get(row.id, account.id) : undefined;
                 return reply(response, 200, {
                     top: statements.top.all(row.id).map(leaderboardRow),
@@ -553,12 +554,19 @@ export function createWorkshop({
                 killed > 1e6 || !Number.isInteger(total) || total < killed || total > 1e6) {
                 throw new RequestError(400, 'Invalid score');
             }
-            statements.scoreUpsert.run(row.id, account.id, score, seconds, accuracy, killed,
-                total, iso(now));
             const stamp = now();
-            statements.rollingUpsert.run(row.id, account.id, Math.round(score), Math.round(seconds * 100) / 100,
-                accuracy, killed, total, stamp.toISOString(),
-                new Date(stamp.getTime() - 14 * 86_400_000).toISOString());
+            database.exec('BEGIN');
+            try {
+                statements.scoreUpsert.run(row.id, account.id, score, seconds, accuracy, killed,
+                    total, stamp.toISOString());
+                statements.rollingUpsert.run(row.id, account.id, Math.round(score), Math.round(seconds * 100) / 100,
+                    accuracy, killed, total, stamp.toISOString(),
+                    new Date(stamp.getTime() - 14 * 86_400_000).toISOString());
+                database.exec('COMMIT');
+            } catch (error) {
+                database.exec('ROLLBACK');
+                throw error;
+            }
             return reply(response, 200, {
                 best: leaderboardRow(statements.best.get(row.id, account.id)),
                 top: statements.top.all(row.id).map(leaderboardRow)
