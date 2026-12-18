@@ -12,6 +12,8 @@
 .workshop-row input.text:focus { border-color: #ff4655; }
 .workshop-row button { height: 30px; line-height: 28px; padding: 0 9px; font-size: 12px; }
 .workshop-results { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.workshop-panel .is-hidden { display: none; }
+.workshop-score-row { display: flex; gap: 16px; padding: 6px 0; }
 .creator-shell {
     display: flex;
     flex-direction: row;

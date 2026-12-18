@@ -1042,7 +1042,9 @@ void PlayerScreens::update_creator()
                     results += "<div><span>" + markup(item.value("title", std::string{})) + "</span> <span>" +
                         markup(av::workshop::catalog_map_id(item)) + "</span> <span>" +
                         std::to_string(item.value("likes", 0)) + "</span> <button action=\"creator-download\" code=\"" +
-                        markup(code) + "\" class=\"es-control\">Download</button></div>";
+                        markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
+                        markup(code) + "\" class=\"es-control\">Scores</button>" +
+                        (item.value("ranked", false) ? " <span>Ranked</span>" : "") + "</div>";
                 }
                 set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
                 creator_status_.clear();
@@ -1064,6 +1066,30 @@ void PlayerScreens::update_creator()
         workshop_stale_ = false;
         if (refresh) request_workshop();
     }
+    for (auto it = workshop_scores_.begin(); it != workshop_scores_.end();) {
+        if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        const bool current = workshop_open_ && workshop_scores_open_ && it->first == workshop_scores_generation_;
+        try {
+            auto scores = it->second.get();
+            if (current) {
+                std::string rows;
+                for (const auto& row : scores.at("top")) {
+                    rows += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span><span>{:.1f}%</span></div>",
+                        row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(),
+                        row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0);
+                }
+                set_text(document_, "workshop-scores", rows.empty() ? "No scores yet." : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span></div>" + rows);
+                creator_status_.clear();
+            }
+        } catch (const std::exception& error) {
+            if (current) creator_status_ = std::string("Scores failed: ") + error.what();
+        } catch (...) { if (current) creator_status_ = "Scores failed."; }
+        it = workshop_scores_.erase(it);
+    }
+    for (const auto* id : {"workshop-catalog-controls", "workshop-results", "workshop-pages", "workshop-share"})
+        if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", workshop_scores_open_);
+    for (const auto* id : {"workshop-scores", "workshop-scores-back"})
+        if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", !workshop_scores_open_);
     set_text(document_, "workshop-page", std::to_string(workshop_page_));
     set_text(document_, "workshop-sort", workshop_popular_ ? "Popular" : "Latest");
     const auto place = creator_.value("place", std::string("range"));
@@ -1440,6 +1466,21 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     if (action == "workshop-close") {
         workshop_open_ = false;
         workshop_stale_ = true;
+        workshop_scores_open_ = false;
+        ++workshop_scores_generation_;
+    } else if (action == "workshop-scores-back") {
+        workshop_scores_open_ = false;
+        ++workshop_scores_generation_;
+        creator_status_.clear();
+    } else if (action == "workshop-scores") {
+        const auto code = element->GetAttribute<Rml::String>("code", "");
+        workshop_scores_open_ = true;
+        ++workshop_scores_generation_;
+        set_text(document_, "workshop-scores", "");
+        try {
+            workshop_scores_.emplace_back(workshop_scores_generation_, std::async(std::launch::async, [code] { return av::workshop::scores(code); }));
+            creator_status_ = "Loading scores...";
+        } catch (const std::exception& error) { creator_status_ = std::string("Scores failed: ") + error.what(); }
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-prev" || action == "workshop-next") {
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
