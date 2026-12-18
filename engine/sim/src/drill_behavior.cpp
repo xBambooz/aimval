@@ -818,7 +818,10 @@ bool crosshair_ready(Bot& bot, const Frame& frame)
 
 void initialize(Bot& bot, const Frame& frame)
 {
+    const bool fired = bot.actor->crosshairTrigger && !bot.actor->crosshairTrigger->repeatable
+        && bot.crosshairSensor.fired;
     bot.crosshairSensor = {};
+    bot.crosshairSensor.fired = fired;
     bot.crosshairSensor.born = bot.view.bornTick;
     for (const auto& behavior : bot.actor->behaviors) {
         if (const auto* cross = behavior.as<CrossBehavior>()) {
