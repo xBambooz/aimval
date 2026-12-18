@@ -181,6 +181,15 @@ export function createWorkshop({
             UNIQUE (drill_id, user_id)
         );
         CREATE INDEX IF NOT EXISTS scores_board ON scores(drill_id, score DESC, seconds ASC);
+        CREATE TABLE IF NOT EXISTS rolling_scores (
+            id INTEGER PRIMARY KEY,
+            drill_id INTEGER NOT NULL REFERENCES drills(id),
+            user_id TEXT NOT NULL REFERENCES users(discord_id),
+            score REAL NOT NULL, seconds REAL NOT NULL, accuracy REAL NOT NULL,
+            killed INTEGER NOT NULL, total INTEGER NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE (drill_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS rolling_scores_board ON rolling_scores(drill_id, score DESC, seconds ASC);
     `);
     if (!database.prepare('PRAGMA table_info(drills)').all().some(column => column.name === 'ranked')) {
         database.exec('ALTER TABLE drills ADD COLUMN ranked INTEGER NOT NULL DEFAULT 0');
@@ -237,6 +246,18 @@ export function createWorkshop({
             'killed = excluded.killed, total = excluded.total, created_at = excluded.created_at ' +
             'WHERE excluded.score > scores.score OR (excluded.score = scores.score AND ' +
             'excluded.seconds < scores.seconds)'),
+        rollingUpsert: database.prepare(
+            'INSERT INTO rolling_scores(drill_id, user_id, score, seconds, accuracy, killed, total, created_at) ' +
+            'VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(drill_id, user_id) DO UPDATE SET ' +
+            'score = excluded.score, seconds = excluded.seconds, accuracy = excluded.accuracy, ' +
+            'killed = excluded.killed, total = excluded.total, created_at = excluded.created_at ' +
+            'WHERE rolling_scores.created_at <= ? OR excluded.score > rolling_scores.score OR ' +
+            '(excluded.score = rolling_scores.score AND excluded.seconds < rolling_scores.seconds)'),
+        rolling: database.prepare(
+            'SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
+            'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id ' +
+            'WHERE s.drill_id = ? AND s.created_at > ? ' +
+            'ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC'),
         top: database.prepare(
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? ' +
@@ -471,6 +492,20 @@ export function createWorkshop({
             if (!row) throw new RequestError(404, 'Drill not found');
             if (request.method === 'GET') {
                 const account = user(request);
+                if (url.searchParams.get('period') === 'rolling') {
+                    const rawLimit = url.searchParams.get('limit') ?? '5';
+                    if (!/^(?:[5-9]|[1-9][0-9]|100)$/.test(rawLimit)) {
+                        throw new RequestError(400, 'Invalid limit');
+                    }
+                    const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
+                    const rows = statements.rolling.all(row.id, cutoff);
+                    const index = account ? rows.findIndex(entry => entry.user_id === account.id) : -1;
+                    return reply(response, 200, {
+                        top: rows.slice(0, Number(rawLimit)).map((entry, i) => ({ ...leaderboardRow(entry), rank: i + 1 })),
+                        playerCount: rows.length,
+                        best: index < 0 ? null : { ...leaderboardRow(rows[index]), rank: index + 1 }
+                    });
+                }
                 return reply(response, 200, {
                     likes: countLikes(row.id),
                     liked: account ? Boolean(statements.liked.get(row.id, account.id)) : false
@@ -520,6 +555,10 @@ export function createWorkshop({
             }
             statements.scoreUpsert.run(row.id, account.id, score, seconds, accuracy, killed,
                 total, iso(now));
+            const stamp = now();
+            statements.rollingUpsert.run(row.id, account.id, Math.round(score), Math.round(seconds * 100) / 100,
+                accuracy, killed, total, stamp.toISOString(),
+                new Date(stamp.getTime() - 14 * 86_400_000).toISOString());
             return reply(response, 200, {
                 best: leaderboardRow(statements.best.get(row.id, account.id)),
                 top: statements.top.all(row.id).map(leaderboardRow)

@@ -443,6 +443,34 @@ test('leaderboards keep the best score and reject invalid values', async t => {
     assert.equal(board.json.best.score, 200);
 });
 
+test('rolling scores expire at 14 days and preserve all-time best', async t => {
+    let time = Date.parse('2026-01-01T00:00:00.000Z');
+    const { base } = await start(t, { now: () => new Date(time) });
+    const token = await login(base);
+    const code = await published(base, token);
+    await approve(base, code);
+    const path = `/v1/workshop/${code}/scores`;
+    const submit = body => request(base, path, { method: 'POST', token, body });
+    const score = { score: 100.4, seconds: 42.004, accuracy: 0.75, killed: 30, total: 40 };
+    await submit(score);
+    time += 13 * 86_400_000;
+    await submit({ ...score, score: 100.49, seconds: 42.003 });
+    let board = await request(base, `${path}?period=rolling&limit=5`, { token });
+    assert.equal(board.json.best.score, 100);
+    assert.equal(board.json.best.seconds, 42);
+    assert.equal(board.json.best.rank, 1);
+    assert.equal(board.json.playerCount, 1);
+    time += 86_400_000;
+    board = await request(base, `${path}?period=rolling`, { token });
+    assert.equal(board.json.playerCount, 0);
+    assert.equal(board.json.best, null);
+    await submit({ ...score, score: 50 });
+    board = await request(base, `${path}?period=rolling`, { token });
+    assert.equal(board.json.best.score, 50);
+    assert.equal((await request(base, path, { token })).json.best.score, 100.49);
+    assert.equal((await request(base, `${path}?period=rolling&limit=4`)).status, 400);
+});
+
 test('daily publish quota and logout invalidate access', async t => {
     const { base } = await start(t, { maxCodesPerDay: 2 });
     const token = await login(base);
