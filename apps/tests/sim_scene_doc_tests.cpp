@@ -297,6 +297,54 @@ TEST_CASE("Shipped scenario lookup falls back to content layers")
                       "Missing scenario: aimval-test-shipped-lookup-unique.json");
 }
 
+TEST_CASE("Shipped stock updates are guarded and exclude custom paths")
+{
+    const auto root = scratch / "stock-updates";
+    const auto data = root / "data";
+    const auto upstream = root / ".upstream/open-aim/scenarios";
+    const auto custom = data / "overrides/scenarios";
+    const auto name = "aimval-test-stock-update-unique.json";
+    auto value = fixture();
+    write_fixture(upstream / name, value.dump());
+    write_fixture(custom / name, value.dump());
+    const json patches = {{"aimval-test-stock-update-unique", json::array({
+        {{"op", "test"}, {"path", "/item/name"}, {"value", "Fixture drill"}},
+        {{"op", "replace"}, {"path", "/item/name"}, {"value", "Updated"}},
+        {{"op", "test"}, {"path", "/item/status"}, {"value", 1}},
+        {{"op", "replace"}, {"path", "/item/status"}, {"value", 2}},
+        {{"op", "add"}, {"path", "/item/newField"}, {"value", true}}
+    })}};
+    write_fixture(data / "drills/stock-updates.json", patches.dump());
+    CHECK(av::sim::load_shipped_drill(data, name).item.name == "Updated");
+    CHECK(av::sim::load_drill(custom / name).item.name == "Fixture drill");
+    value["item"]["status"] = 0;
+    write_fixture(upstream / name, value.dump());
+    CHECK_THROWS(av::sim::load_shipped_drill(data, name));
+    CHECK(av::read_json(upstream / name)["item"]["name"] == "Fixture drill");
+    value["item"]["status"] = 1;
+    value["item"]["newField"] = false;
+    write_fixture(upstream / name, value.dump());
+    CHECK_THROWS(av::sim::load_shipped_drill(data, name));
+    fs::remove(upstream / name);
+    CHECK(av::sim::load_shipped_drill(data, name).item.name == "Fixture drill");
+    CHECK_THROWS(av::sim::load_shipped_drill(data, "../other.json"));
+}
+
+TEST_CASE("All shipped stock updates load against upstream")
+{
+    if (!fs::is_directory(upstream_scenarios())) {
+        std::cout << "skipped: upstream clone not found" << std::endl;
+        return;
+    }
+    const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
+    const auto patches = av::read_json(data / "drills/stock-updates.json");
+    REQUIRE(patches.size() == 42);
+    for (auto it = patches.begin(); it != patches.end(); ++it) {
+        CAPTURE(it.key());
+        CHECK_NOTHROW(av::sim::load_shipped_drill(data, it.key() + ".json"));
+    }
+}
+
 TEST_CASE("Workshop downloads use the same file contract as Creator imports")
 {
     // The Workshop HTTP test checks its response against this same file.
