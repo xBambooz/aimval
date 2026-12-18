@@ -459,7 +459,8 @@ void PlayerScreens::update_playlist_results()
     const double progress = playlist_auto_ ? av::sim::playlist_countdown_progress(seconds) : 1.0;
 
     auto* result_el = document_->GetElementById("playlist-result");
-    if (!playlist_card_hidden_) {
+    if (result_el) result_el->SetClass("hidden", playlist_card_hidden_ || menus_.replay_open_);
+    if (!playlist_card_hidden_ && !menus_.replay_open_) {
         auto* arc_el = document_->GetElementById("pl-arc-fill");
         auto* num_el = document_->GetElementById("pl-ring-num");
         const std::string ring_text = playlist_auto_ ? std::to_string(remaining) : std::string("Go");

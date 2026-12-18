@@ -1934,7 +1934,7 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     const auto key = static_cast<Rml::Input::KeyIdentifier>(
         event.GetParameter("key_identifier", 0));
     auto* target = event.GetTargetElement();
-    if (screen_ == Screen::results && playlist_running_ && !playlist_paused_) {
+    if (screen_ == Screen::results && playlist_running_ && !playlist_paused_ && !menus_.replay_open_) {
         if (!playlist_recorded_ || action_ != MenuAction::none) return;
         if (key == Rml::Input::KI_SPACE || key == Rml::Input::KI_RETURN) {
             advance_playlist();
