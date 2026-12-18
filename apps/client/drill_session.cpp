@@ -86,7 +86,9 @@ DrillFile apply_client_launch(DrillFile loaded, const DrillLaunchOptions& launch
 DrillFile prepare_client_drill(const fs::path& root, const Drill& drill,
                                const DrillLaunchOptions& launch)
 {
-    return apply_client_launch(load_client_drill(root, drill), launch);
+    const bool recording = launch.creator_scene &&
+        launch.creator_scene->doc.rules.extras.value("studioRecord", false);
+    return apply_client_launch(recording ? *launch.creator_scene : load_client_drill(root, drill), launch);
 }
 
 ProjectileWorld projectile_world(const fs::path& collision, std::span<const Triangle> blocks)
@@ -748,6 +750,8 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       previous_(round_.player()),
       previous_weapon_(round_.weapon_state())
 {
+    if (launch.creator_scene && launch.creator_scene->doc.rules.extras.value("studioRecord", false) &&
+        !collision_path_.string().starts_with("synthetic:")) creator_take_.emplace();
     if (!collision_path_.string().starts_with("synthetic:")) {
         map_doors_ = MapDoors::load(root / "data/map-doors.json",
                                    drill_.doc.environment.map.value_or(""), collision_path_);
@@ -1083,7 +1087,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
         const auto kills = result().kills;
+        const auto previous_tick = round_.tick();
         round_.step(input);
+        if (creator_take_ && round_.tick() > previous_tick)
+            creator_take_->append(round_.tick(), round_.player(), input.fire);
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
