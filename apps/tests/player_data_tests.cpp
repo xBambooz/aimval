@@ -648,6 +648,61 @@ TEST_CASE("Migration preview finds missing recorded runs")
     CHECK(edited.source_hash != duplicate.source_hash);
 }
 
+TEST_CASE("Migration recorded runs pending import preserves track and rejects changed source")
+{
+    const auto profile = scratch("pending-runs-profile");
+    const auto root = scratch("pending-runs-root");
+    const auto source = profile / "studio-runs" / "0123456789abcdef.json";
+    const auto target = root / "creator" / "runs" / source.filename();
+    const std::string run = R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})";
+    write_text(source, run);
+    auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.runs.size() == 1);
+    aimval::queue_pending_migration(root, preview);
+    write_text(source, run + " ");
+    CHECK_THROWS(aimval::consume_pending_migration(root, profile));
+    CHECK(!fs::exists(target));
+    CHECK(!aimval::pending_migration_exists(root));
+    preview = aimval::preview_upstream_profile(profile, root);
+    aimval::queue_pending_migration(root, preview);
+    const auto result = aimval::consume_pending_migration(root, profile);
+    CHECK(result.imported);
+    CHECK(result.runs_written == 1);
+    const auto saved = json::parse(read_text(target));
+    CHECK(saved.at("track").at("m") == json::array({0, 1, 2, 3}));
+    CHECK(saved.at("track").at("agent") == "jett");
+    CHECK(json::parse(read_text(result.marker)).at("sections") == json::array({"runs"}));
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+}
+
+TEST_CASE("Migration recorded runs preserve duplicates and roll back new files")
+{
+    const auto profile = scratch("migration-runs-race-profile");
+    const auto root = scratch("migration-runs-race-root");
+    const auto source = profile / "studio-runs" / "0123456789abcdef.json";
+    const auto target = root / "creator" / "runs" / source.filename();
+    const std::string run = R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})";
+    write_text(source, run);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.runs.size() == 1);
+    write_text(target, "old run");
+    const auto duplicate = aimval::apply_migration(root, preview, true);
+    CHECK(duplicate.runs_written == 0);
+    CHECK(read_text(target) == "old run");
+
+    const auto rollback_root = scratch("migration-runs-rollback-root");
+    const auto old = rollback_root / "creator" / "runs" / "1111111111111111.json";
+    write_text(old, "old run");
+    write_text(rollback_root / "creator" / "unfinished.json", "{");
+    const auto rollback_preview = aimval::preview_upstream_profile(profile, rollback_root);
+    REQUIRE(rollback_preview.runs.size() == 1);
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(rollback_root)));
+    CHECK_THROWS(aimval::apply_migration(rollback_root, rollback_preview));
+    CHECK(!fs::exists(rollback_root / "creator" / "runs" / source.filename()));
+    CHECK(read_text(old) == "old run");
+    CHECK(read_text(rollback_root / "creator" / "unfinished.json") == "{");
+}
+
 TEST_CASE("Migration preview maps recognized openVaim values")
 {
     const auto profile = scratch("migration-profile");
