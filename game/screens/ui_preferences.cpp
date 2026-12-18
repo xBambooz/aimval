@@ -2,6 +2,7 @@
 
 #include "i18n.hpp"
 #include "av/core/json.hpp"
+#include "../services/workshop.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -18,6 +19,11 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 namespace {
+
+json clean_buddy_selections(const json& input)
+{
+    return av::workshop::clean_buddy_selections(input);
+}
 
 std::string normalize_agent(std::string_view agent)
 {
@@ -93,6 +99,9 @@ UiPreferences load_ui_preferences(const fs::path& path)
                 }
             }
         }
+        if (const auto it = doc.find("buddy_selections"); it != doc.end()) {
+            prefs.buddy_selections = clean_buddy_selections(*it);
+        }
     } catch (const std::exception&) {
         return UiPreferences{};
     }
@@ -115,6 +124,7 @@ void save_ui_preferences(const fs::path& path, const UiPreferences& prefs)
         {"autoRestartOnDeath", prefs.auto_restart_on_death},
         {"autoRestartOnWin", prefs.auto_restart_on_win},
         {"skins", std::move(skins)},
+        {"buddy_selections", clean_buddy_selections(prefs.buddy_selections)},
     };
     fs::create_directories(path.parent_path());
     auto temp = path;

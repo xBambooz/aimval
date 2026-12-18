@@ -531,6 +531,29 @@ TEST_CASE("Workshop identity completion refreshes only stale active sessions")
     CHECK(identity_completion(false, true, true, true) == IdentityCompletion::apply);
 }
 
+TEST_CASE("Workshop buddy preferences are account scoped and require awards")
+{
+    using namespace av::workshop;
+    WorkshopSession first{"secret-token", "Player", "expiry", "first", {{"radiant", 1, 1}}};
+    WorkshopSession second{"other-token", "Player", "expiry", "second", {{"immortal", 2, 1}}};
+    nlohmann::json preferences;
+    CHECK_FALSE(equip_buddy(first, preferences, "vandal", "immortal", false));
+    CHECK_FALSE(equip_buddy(first, preferences, "invalid", "radiant", true));
+    REQUIRE(equip_buddy(first, preferences, "vandal", "radiant", true));
+    CHECK(equipped_buddy(first, preferences, "operator") == "radiant");
+    CHECK(equipped_buddy(second, preferences, "vandal") == "none");
+    REQUIRE(equip_buddy(second, preferences, "vandal", "immortal", false));
+    CHECK(equipped_buddy(first, preferences, "vandal") == "radiant");
+    first.buddies.clear();
+    CHECK(equipped_buddy(first, preferences, "vandal") == "none");
+    REQUIRE(equip_buddy(first, preferences, "vandal", "none", false));
+    CHECK(equipped_buddy(first, preferences, "vandal") == "none");
+    first.account_id = "";
+    CHECK_FALSE(equip_buddy(first, preferences, "vandal", "none", false));
+    CHECK(equipped_buddy(first, preferences, "vandal") == "none");
+    CHECK(preferences.dump().find("token") == std::string::npos);
+}
+
 TEST_CASE("workshop authorization URL validates offline")
 {
     using namespace av::workshop;

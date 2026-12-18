@@ -19,6 +19,60 @@
 #include <thread>
 
 namespace av::workshop {
+
+namespace {
+constexpr std::string_view buddy_weapons[] = {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"};
+bool valid_buddy(const WorkshopSession& session, std::string_view id) {
+    return id == "none" || ((id == "immortal" || id == "radiant") &&
+        std::any_of(session.buddies.begin(), session.buddies.end(), [id](const auto& award) { return award.id == id; }));
+}
+bool valid_weapon(std::string_view weapon) {
+    return std::find(std::begin(buddy_weapons), std::end(buddy_weapons), weapon) != std::end(buddy_weapons);
+}
+std::string account_key(std::string_view id) {
+    thread_local std::string last_id, last_key;
+    if (last_id != id || last_key.empty()) {
+        last_key = pkce_challenge(std::string("AimVal Workshop buddy selections v1:") + std::string(id));
+        last_id = id;
+    }
+    return last_key;
+}
+}
+
+nlohmann::json clean_buddy_selections(const nlohmann::json& input) {
+    auto result = nlohmann::json::object();
+    if (!input.is_object()) return result;
+    for (const auto& [key, weapons] : input.items()) {
+        if (key.size() != 43 || key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
+            std::string_view("AEIMQUYcgkosw048").find(key.back()) == std::string_view::npos || !weapons.is_object()) continue;
+        for (const auto& [weapon, id] : weapons.items()) {
+            if (valid_weapon(weapon) && id.is_string() && (id == "none" || id == "immortal" || id == "radiant"))
+                result[key][weapon] = id;
+        }
+    }
+    return result;
+}
+
+std::string equipped_buddy(const WorkshopSession& session, const nlohmann::json& preferences, std::string_view weapon) {
+    if (!session.account_id || session.account_id->empty() || !valid_weapon(weapon) || !preferences.is_object()) return "none";
+    const auto account = preferences.find(account_key(*session.account_id));
+    if (account == preferences.end() || !account->is_object()) return "none";
+    const auto value = account->find(std::string(weapon));
+    if (value == account->end() || !value->is_string()) return "none";
+    const auto id = value->get<std::string>();
+    return valid_buddy(session, id) ? id : "none";
+}
+
+bool equip_buddy(const WorkshopSession& session, nlohmann::json& preferences, std::string_view weapon, std::string_view id, bool all) {
+    if (!session.account_id || session.account_id->empty() || !valid_weapon(weapon) || !valid_buddy(session, id) ||
+        (!preferences.is_null() && !preferences.is_object())) return false;
+    const auto key = account_key(*session.account_id);
+    if (preferences.contains(key) && !preferences[key].is_object()) return false;
+    auto& account = preferences[key];
+    if (all) for (const auto target : buddy_weapons) account[std::string(target)] = std::string(id);
+    else account[std::string(weapon)] = std::string(id);
+    return true;
+}
 std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result)
 {
     if (!result.complete || !result.targetsTotal || !std::isfinite(result.score) ||
