@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
+#include "av/sim/studio.hpp"
+#include <windows.h>
+#include <fstream>
 
 TEST_CASE("workshop paths validate and encode input")
 {
@@ -23,4 +26,21 @@ TEST_CASE("workshop paths validate and encode input")
     CHECK(download_path("0123456789abcdef") == L"/aimval/workshop/v1/scenes/0123456789abcdef?format=drill");
     CHECK_THROWS(download_path("0123456789abcdeg"));
     CHECK_THROWS(download_path("123"));
+}
+
+TEST_CASE("workshop saves drills without overwriting files")
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("aimval-workshop-" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(folder);
+    const auto draft = folder / "draft.json";
+    { std::ofstream out(draft); out << "draft"; }
+    const auto drill = av::sim::export_scenario(av::sim::new_drill());
+    av::workshop::save_drill("0123456789abcdef", folder, drill);
+    CHECK(std::filesystem::exists(folder / "workshop-0123456789abcdef.json"));
+    CHECK_THROWS(av::workshop::save_drill("0123456789ABCDEF", folder, drill));
+    std::ifstream in(draft);
+    std::string text;
+    in >> text;
+    CHECK(text == "draft");
+    std::filesystem::remove_all(folder);
 }

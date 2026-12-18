@@ -326,6 +326,7 @@ private:
     av::sim::StudioDrill creator_;
     CreatorMap creator_map_;
     std::string creator_status_;
+    std::future<void> creator_download_;
     bool creator_loaded_{};
     bool creator_export_ok_{};
     bool creator_detailed_{};

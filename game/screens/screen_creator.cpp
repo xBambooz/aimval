@@ -2,6 +2,7 @@
 #include "creator_detailed.hpp"
 #include "player_data.hpp"
 #include "player_settings.hpp"
+#include "../services/workshop.hpp"
 
 #include "av/core/json.hpp"
 #include "av/core/file_layers.hpp"
@@ -12,6 +13,7 @@
 #include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/RenderInterface.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -1381,6 +1383,20 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_export();
     } else if (action == "creator-import") {
         creator_import();
+    } else if (action == "creator-download") {
+        if (!creator_download_.valid()) {
+            auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("creator-share-code"));
+            const auto code = field ? field->GetValue() : std::string{};
+            try {
+                const auto folder = creator_folder();
+                creator_download_ = std::async(std::launch::async, [code, folder] {
+                    av::workshop::save_drill(code, folder, av::workshop::download(code));
+                });
+                creator_status_ = "Downloading drill...";
+            } catch (const std::exception& error) {
+                creator_status_ = std::string("Download failed: ") + error.what();
+            }
+        }
     } else if (action == "creator-run-import") {
         creator_import_run();
     } else if (action == "creator-back") {
