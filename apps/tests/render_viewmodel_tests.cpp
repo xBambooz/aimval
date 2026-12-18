@@ -2853,7 +2853,11 @@ TEST_CASE("optional gun buddy selections preserve weapon rendering")
         context->End(query.Get());
         context->Flush();
         D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};
-        while (context->GetData(query.Get(), &stats, sizeof(stats), 0) == S_FALSE) {}
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        HRESULT result;
+        do { result = context->GetData(query.Get(), &stats, sizeof(stats), 0); }
+        while (result == S_FALSE && std::chrono::steady_clock::now() < deadline);
+        CHECK(result == S_OK);
         return stats.IAPrimitives;
     };
     const auto baseline_primitives = primitives("none");
