@@ -255,10 +255,11 @@ av::sim::BuyOriginal DrillSession::buy_original() const
 
 bool DrillSession::buy_weapon(const std::string& weapon)
 {
-    if (playback_ || !buy_allowed() || !av::sim::buy_is_gun(weapon) || result().complete
+    if (!buy_allowed() || !av::sim::buy_is_gun(weapon) || result().complete
         || result().playerDied) {
         return false;
     }
+    if (playback_) return false;
     round_.cancel_ability_weapon();
     recording_.reset();
     const auto selection = loadout_.buy(weapon, round_.weapon_state());
@@ -1083,34 +1084,33 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         if (map_doors_.update(tick_seconds)) map_doors_.write_collision(collision_, &projectiles_);
         if (audio) audio->map_doors(map_doors_);
         const auto& melee_skin = tracer_skins_[static_cast<std::size_t>(DrillWeaponSlot::melee)];
-        if (!playback_) {
-            input.naruKami = av::melee::is_naru_kami(melee_skin);
-            input.kuronamiMelee = melee_skin == "kuronami";
-            input.meleeSwingCount = av::melee::swing_count(
-                melee_skin, round_.weapon_state().naru.form == av::melee::NaruForm::kunai);
-            input.ability1 = std::exchange(ability_edge_[0], false);
-            input.ability2 = std::exchange(ability_edge_[1], false);
-            input.ability3 = std::exchange(ability_edge_[2], false);
-            input.ultimate = std::exchange(ability_edge_[3], false);
-            input.weaponSelect = std::exchange(ability_edge_[4], false);
-            input.fire = !release_fire_ && (click_ || intent_.fire);
-            // Only a shot that this tick's click started aims at the click. Held fire follows the
-            // view of the tick it fires in.
-            if (click_ && click_view_ && !release_fire_) input.shotView = *click_view_;
-            input.movement.jump = std::exchange(jump_, false);
-            input.reload = std::exchange(reload_, false);
-            input.alternate = std::exchange(alternate_, false);
-            input.inspect = std::exchange(inspect_, false);
-            // The gun inspect starts in apply_input; its sound starts with it.
-            if (std::exchange(gun_inspect_audio_, false) && audio) audio->gun_inspect(weapon().id);
-            intent_.zoom.reset();
-            if (release_fire_) {
-                release_fire_ = false;
-            } else {
-                release_fire_ = std::exchange(click_, false) && !intent_.fire;
-            }
-            if (!click_) click_view_.reset();
+        input.naruKami = av::melee::is_naru_kami(melee_skin);
+        input.kuronamiMelee = melee_skin == "kuronami";
+        input.meleeSwingCount = av::melee::swing_count(
+            melee_skin, round_.weapon_state().naru.form == av::melee::NaruForm::kunai);
+        input.ability1 = std::exchange(ability_edge_[0], false);
+        input.ability2 = std::exchange(ability_edge_[1], false);
+        input.ability3 = std::exchange(ability_edge_[2], false);
+        input.ultimate = std::exchange(ability_edge_[3], false);
+        input.weaponSelect = std::exchange(ability_edge_[4], false);
+        input.fire = !release_fire_ && (click_ || intent_.fire);
+        // Only a shot that this tick's click started aims at the click. Held fire follows the
+        // view of the tick it fires in.
+        if (click_ && click_view_ && !release_fire_) input.shotView = *click_view_;
+        input.movement.jump = std::exchange(jump_, false);
+        input.reload = std::exchange(reload_, false);
+        input.alternate = std::exchange(alternate_, false);
+        input.inspect = std::exchange(inspect_, false);
+        // The gun inspect starts in apply_input; its sound starts with it.
+        if (std::exchange(gun_inspect_audio_, false) && audio && !playback_) audio->gun_inspect(weapon().id);
+        intent_.zoom.reset();
+        if (release_fire_) {
+            release_fire_ = false;
+        } else {
+            release_fire_ = std::exchange(click_, false) && !intent_.fire;
         }
+        if (!click_) click_view_.reset();
+        if (playback_) input = playback_->inputs()[round_.tick()];
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
