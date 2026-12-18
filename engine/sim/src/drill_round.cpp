@@ -1768,6 +1768,44 @@ DrillSpecialView DrillRound::special() const
         view.razeRocket = bot.raze.rocketLive;
         view.razeRocketPosition = bot.raze.rocketPosition;
         view.razeResult = bot.raze.result;
+        if (bot.raze.active && !bot.raze.holding && bot.raze.run >= 0
+            && static_cast<std::size_t>(bot.raze.run) < s.razeConfig.runs.size()) {
+            const auto& events = s.razeConfig.runs[bot.raze.run].events;
+            const RazeEvent* thrown = nullptr;
+            const RazeEvent* stuck = nullptr;
+            unsigned index = 0;
+            for (const auto& event : events) {
+                if (event.kind == "razeSatchelThrow") {
+                    thrown = &event;
+                    stuck = nullptr;
+                } else if (event.kind == "razeSatchelStick" && thrown) {
+                    if (stuck || event.t < thrown->t) thrown = nullptr;
+                    else stuck = &event;
+                } else if (event.kind == "razeSatchelBoom" && thrown) {
+                    const auto currentIndex = index++;
+                    if (event.t < thrown->t || (stuck && event.t < stuck->t)) {
+                        thrown = nullptr;
+                        continue;
+                    }
+                    const double elapsed = bot.raze.t - event.t;
+                    if (bot.raze.t >= thrown->t && elapsed < 40 * tick_seconds) {
+                        const auto& end = stuck ? *stuck : event;
+                        const double duration = std::max(0.01, end.t - thrown->t);
+                        const double u = std::clamp((bot.raze.t - thrown->t) / duration, 0.0, 1.0);
+                        auto position = thrown->position + (end.position - thrown->position) * u;
+                        position.y += 0.5 * 17.5 * duration * duration * u * (1.0 - u);
+                        if (elapsed >= 0) position = event.position;
+                        position.x *= bot.raze.mirror;
+                        view.razeSatchels.push_back({position, currentIndex,
+                            stuck && bot.raze.t >= stuck->t + 1.5,
+                            stuck && bot.raze.t >= stuck->t,
+                            elapsed >= 0 ? s.tick - static_cast<std::int64_t>(std::floor(elapsed * tick_rate + 1e-9)) : -1});
+                    }
+                    thrown = nullptr;
+                    stuck = nullptr;
+                }
+            }
+        }
         break;
     }
     view.holdDotState = view.razeIntercept ? (view.razeGreen ? 2 : 1) : 0;
