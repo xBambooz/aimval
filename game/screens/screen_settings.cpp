@@ -1021,6 +1021,8 @@ void PlayerScreens::update_settings()
         body += toggle_row("vid-packet-loss", "", "Packet loss", menus_.settings_.show_packet_loss);
         video_choices("Shooting error graph", "vid-shot-graph", int(menus_.settings_.shot_graph),
                       std::array{"Off", "Graph", "Graph + numbers"}, std::array{0, 1, 2});
+        video_choices("Movement HUD", "vid-movement-hud", int(menus_.settings_.movement_hud),
+                      std::array{"Off", "HUD", "HUD + Pacer"}, std::array{0, 1, 2});
         body += "<h2 class='st-section-title st-section-gap'>" + t("Pre-aim aids") + "</h2>";
         body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Preset") + "</span><div class='st-seg'>";
@@ -1128,6 +1130,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
                     : action == "aid-height" ? aids.height_tick
                     : aids.next_bot_xray;
         value = !value;
+        menus_.save();
+        return true;
+    }
+    if (action == "vid-movement-hud" && index >= 0 && index < int(movement_hud_mode_names.size())) {
+        s.movement_hud = static_cast<MovementHudMode>(index);
         menus_.save();
         return true;
     }

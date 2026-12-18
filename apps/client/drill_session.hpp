@@ -341,6 +341,7 @@ public:
                  DrillLaunchOptions launch = {});
 
     void apply_input(const av::InputSample&, const PlayerSettings&, const Settings&);
+    [[nodiscard]] const MovementFeedback& movement_feedback() const { return movement_feedback_; }
     void set_headshot_effect(HeadshotEffect effect) { shot_effects_.set_headshot_effect(effect); }
     void set_tracer_skins(std::array<std::string, 3> skins) { tracer_skins_ = std::move(skins); }
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
@@ -554,6 +555,9 @@ private:
     unsigned kill_streak_{};
     av::ViewAngles view_;
     av::sim::DrillInput intent_;
+    MovementFeedback movement_feedback_;
+    bool movement_feedback_enabled_{};
+    std::array<bool, 9> movement_keys_{};
     std::bitset<257> held_;
     double tick_budget_{}, hit_feedback_{}, previous_time_{};
     av::sim::PlayerState previous_;

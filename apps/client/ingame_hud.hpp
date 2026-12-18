@@ -3,6 +3,7 @@
 #include "ability_screen_fx.hpp"
 #include "player_settings.hpp"
 #include "shot_error_graph.hpp"
+#include "movement_feedback.hpp"
 #include "angle_aids.hpp"
 #include "killfeed.hpp"
 #include "scoreboard.hpp"
@@ -159,6 +160,9 @@ struct IngameHudData {
     bool dead{};
     ShotGraphMode shot_graph_mode{};
     ShotErrorGraph shot_errors;
+    MovementHudMode movement_hud{};
+    MovementFeedback movement_feedback;
+    std::array<bool, 9> movement_keys{};
     BotOrderHud bot_order;
     unsigned order_total{}, order_done{};
     std::optional<HeightTick> height_tick;

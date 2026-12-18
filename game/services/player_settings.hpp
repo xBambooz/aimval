@@ -13,6 +13,9 @@
 namespace aimval {
 
 enum class HeadshotEffect { flash, blood, sparks };
+enum class MovementHudMode { off, hud, pacer };
+inline constexpr std::array movement_hud_mode_names{"off", "hud", "pacer"};
+
 enum class ShotGraphMode { off, graph, numbers };
 inline constexpr std::array shot_graph_mode_names{"off", "graph", "numbers"};
 // openVaim 1.5.0 Performance counter modes (app/frame-meter.js:29-32 @91eb5be).
@@ -77,6 +80,7 @@ struct PlayerSettings {
     bool discord_presence{true};
     bool show_packet_loss{false};
     ShotGraphMode shot_graph{ShotGraphMode::off};
+    MovementHudMode movement_hud{MovementHudMode::off};
     AngleAidSettings easy_angle_aids{angle_aids_preset("easy").easy};
     AngleAidSettings angle_aids{angle_aids_preset("easy").other};
     int network_buffering{0}; // 0 = Minimum (1 tick), 1 = Moderate (2 ticks), 2 = Maximum (4 ticks).

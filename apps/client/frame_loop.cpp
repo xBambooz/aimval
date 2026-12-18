@@ -1319,6 +1319,12 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto show_results = [&](const SessionPresentation::Result& run) {
         workshop_score_eligible = false;
         const auto& result = run.stats;
+        const auto show_summary = [&](DrillResult summary) {
+            if (drill && menus->settings().movement_hud != MovementHudMode::off &&
+                drill->movement_feedback().shots >= 3)
+                summary.movement_summary = drill->movement_feedback();
+            menus->results(summary);
+        };
         const auto fallback_summary = [&] {
             DrillResult summary{result.time, result.score, result.hit_rate()};
             summary.kills = result.kills;
@@ -1331,7 +1337,7 @@ nlohmann::json run(Options options, const Settings& settings,
         };
         try {
             if (options.menu_flow) {
-                menus->results(fallback_summary());
+                show_summary(fallback_summary());
             } else {
                 const auto history = options.play_test
                     ? options.output->parent_path() / "history" : std::filesystem::path();
@@ -1339,9 +1345,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (drill && drill->used_unranked_aids()) {
                     auto unranked = result;
                     unranked.rank = "unranked";
-                    menus->results(save_drill_result(run.id, unranked, history, timed));
+                    show_summary(save_drill_result(run.id, unranked, history, timed));
                 } else {
-                    menus->results(save_drill_result(run.id, result, history, timed));
+                    show_summary(save_drill_result(run.id, result, history, timed));
                 }
                 if (options.play_test) {
                     av::sim::DrillHistory reopened(history);
@@ -1350,7 +1356,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         } catch (const std::exception& error) {
-            menus->results(fallback_summary());
+            show_summary(fallback_summary());
             menus->error(error.what());
         }
         menus->set_practice_timeline(drill ? drill->take_timeline() : PracticeTimeline{});
@@ -3873,6 +3879,8 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
+            if (drill && !online && !drill->result().complete)
+                frame.ingame_hud.movement_hud = menus->settings().movement_hud;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
             if (online) {
                 const auto now = std::chrono::steady_clock::now();
