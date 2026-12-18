@@ -260,6 +260,7 @@ bool DrillSession::buy_weapon(const std::string& weapon)
         return false;
     }
     round_.cancel_ability_weapon();
+    recording_.reset();
     const auto selection = loadout_.buy(weapon, round_.weapon_state());
     round_.equip(selection.weapon, selection.state, selection.readySeconds);
     previous_weapon_ = round_.weapon_state();
@@ -277,6 +278,7 @@ bool DrillSession::buy_armor(const std::string& kind)
         return false;
     }
     round_.set_armor(kind);
+    recording_.reset();
     armor_kind_ = kind;
     return true;
 }
@@ -778,8 +780,16 @@ void DrillSession::set_view_angles(double yaw, double pitch)
     last_spring_pitch_ = view_.pitch;
 }
 
+void DrillSession::begin_recording()
+{
+    if (recording_started_ || round_.tick() != 0) return;
+    recording_started_ = true;
+    recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
+}
+
 void DrillSession::resume()
 {
+    recording_.reset();
     held_.reset();
     click_ = jump_ = reload_ = alternate_ = inspect_ = release_fire_ = false;
     click_view_.reset();
@@ -1087,6 +1097,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         const auto shots = result().shots;
         round_.step(input);
         if (round_.tick() != tick) {
+            if (recording_ && !recording_->append(tick, input)) recording_.reset();
             timeline_.record(round_.tick(), round_.player().position, round_.player().view.yaw,
                              round_.bots(), result().shots != shots);
         }
