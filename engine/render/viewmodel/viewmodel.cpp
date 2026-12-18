@@ -2077,17 +2077,24 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                 break;
             }
         }
-        try {
-            const auto& offsets = manifest.at("offsets");
-            auto gun_data = section(manifest, payload,
-                offsets.contains("gun.mesh") ? "gun.mesh" : "gun");
-            buddy_gun_positions = take<glm::vec3>(gun_data, gun_spec.at("verts").get<std::size_t>());
-        } catch (const std::exception&) {
-            buddy_gun_positions.clear();
-        }
         buddy_pack_dirs = {file.parent_path().parent_path() / "buddies",
             pack_root(root) / "buddies", root / "content" / "buddies",
             root / "content-src" / "packs" / "buddies"};
+        const bool has_buddy_pack = std::ranges::any_of(buddy_pack_dirs, [](const auto& dir) {
+            std::error_code error;
+            return std::filesystem::is_regular_file(dir / "immortal.pack", error) ||
+                std::filesystem::is_regular_file(dir / "radiant.pack", error);
+        });
+        try {
+            if (has_buddy_pack) {
+                const auto& offsets = manifest.at("offsets");
+                auto gun_data = section(manifest, payload,
+                    offsets.contains("gun.mesh") ? "gun.mesh" : "gun");
+                buddy_gun_positions = take<glm::vec3>(gun_data, gun_spec.at("verts").get<std::size_t>());
+            }
+        } catch (const std::exception&) {
+            buddy_gun_positions.clear();
+        }
     }
     ik = find_arm_ik_rig(arms);
     const auto& attach = manifest.at("attach");
@@ -3697,13 +3704,20 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 cb.surface = group.material.surface;
                 cb.surface.z = group.material.tracks ? 0.f : 1.f;
                 cb.iridescence = {0.f, 0.f, 0.f, 0.f};
+                cb.albedo = group.material.albedo;
                 cb.arm_tint = {0.f, 0.f, 0.f, 0.f};
                 cb.arm_mask_info = {0.f, 0.f, 0.f, 0.f};
                 cb.skin_mode = {0.f, 0.f, 0.f, 0.f};
+                cb.skin_params = group.material.skin_params;
+                cb.skin_params2 = group.material.skin_params2;
+                cb.skin_color = group.material.skin_color;
+                cb.skin_color2 = group.material.skin_color2;
                 bind_material_effects(group.material, buddy_socket);
                 context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
                 const auto& textures = input.valorant_lighting ? group.material.valorant_textures : group.material.textures;
                 context->PSSetShaderResources(0, 6, textures.data());
+                ID3D11ShaderResourceView* no_skin[2]{};
+                context->PSSetShaderResources(8, 2, no_skin);
                 context->DrawIndexed(group.count, group.first, 0);
             }
         }
