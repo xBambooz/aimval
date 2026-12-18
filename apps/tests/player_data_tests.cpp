@@ -873,6 +873,12 @@ TEST_CASE("Pending migration consumes only the confirmed profile")
     write_text(log_path, log);
     auto preview = aimval::preview_upstream_profile(profile, root);
     aimval::queue_pending_migration(root, preview);
+    CHECK(aimval::pending_migration_exists(root));
+    aimval::cancel_pending_migration(root);
+    CHECK(!aimval::pending_migration_exists(root));
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+    CHECK(!fs::exists(root / "settings.json"));
+    aimval::queue_pending_migration(root, preview);
     append_batch(log, 2, {{storage_key("al-sensitivity-v1"), value("0.4")}});
     write_text(log_path, log);
     CHECK_THROWS(aimval::consume_pending_migration(root, profile));
@@ -921,6 +927,10 @@ TEST_CASE("Missing-only migration preserves current preferences")
     protected_preview.found = true;
     protected_preview.settings = {{"aim-sky-background-v1", "autumn"}, {"unexpected", true}};
     protected_preview.ui = {{"unexpected", true}};
+    const auto eligible = aimval::preview_migration_missing(protected_root, protected_preview);
+    CHECK(eligible.settings.empty());
+    CHECK(eligible.ui.empty());
+    CHECK(eligible.playlists.empty());
     const auto protected_result = aimval::apply_migration_missing(protected_root, protected_preview);
     CHECK(!protected_result.imported);
     CHECK(!fs::exists(protected_result.marker));
