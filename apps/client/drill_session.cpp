@@ -781,16 +781,14 @@ void DrillSession::set_view_angles(double yaw, double pitch)
 void DrillSession::resume()
 {
     held_.reset();
-    movement_keys_ = {};
-    movement_feedback_.movement(MovementFeedback::Side::left, false, result().time);
-    movement_feedback_.movement(MovementFeedback::Side::right, false, result().time);
-    movement_feedback_.fire_edge(false, result().time);
     click_ = jump_ = reload_ = alternate_ = inspect_ = release_fire_ = false;
     click_view_.reset();
     ads_held_ = false;
     zoom2_held_ = false;
     crouch_last_pressed_ = crouch_toggled_ = false;
     ability_edge_.fill(false);
+    movement_keys_ = {};
+    movement_feedback_.clear_input();
     pending_slot_.reset();
     // The inspect clock stays: the drill stops advancing under the overlay, so the clip
     // continues from where it paused instead of being cancelled by the menu.
@@ -1085,6 +1083,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             release_fire_ = std::exchange(click_, false) && !intent_.fire;
         }
         if (!click_) click_view_.reset();
+        const auto shot_count = result().shootingErrors.size();
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
@@ -1093,11 +1092,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
         const auto kills = result().kills;
-        const auto shot_count = result().shootingErrors.size();
         round_.step(input);
-        for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
-            movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
-                                    input.movement.crouch);
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
@@ -1111,6 +1106,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 {"grounded", round_.player().grounded},
             }.dump() << '\n';
         }
+        for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
+            movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
+                                    input.movement.crouch);
         const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
         if (!previous_.grounded && round_.player().grounded) {
             const auto land_speed = static_cast<float>(std::max(0.0, -previous_.velocity.y));
