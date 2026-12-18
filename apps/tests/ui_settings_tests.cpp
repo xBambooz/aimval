@@ -1399,3 +1399,25 @@ TEST_CASE("Competitive low original skybox uses per-map image without Autumn Fie
     CHECK(ascent.path.filename() == L"ascent.png");
     CHECK(aimval::map_sky(source, L"canyon").path.empty());
 }
+
+TEST_CASE("Map height fog reads the exported UE component with UE defaults")
+{
+    const auto source = fs::path(AV_TEST_SOURCE_ROOT);
+    const auto ascent = av::read_map_height_fog(source, "ascent");
+    REQUIRE(ascent);
+    CHECK(ascent->density == doctest::Approx(.2f));
+    CHECK(ascent->height == doctest::Approx(1575.f));
+    CHECK(ascent->directional_exponent == doctest::Approx(8.f));
+    CHECK(ascent->directional_start == doctest::Approx(10000.f));
+    // Summit's component omits density and falloff, so UE's constructor values apply.
+    const auto plummet = av::read_map_height_fog(source, "plummet");
+    REQUIRE(plummet);
+    CHECK(plummet->density == doctest::Approx(.02f));
+    CHECK(plummet->height_falloff == doctest::Approx(.2f));
+    CHECK(plummet->max_opacity == doctest::Approx(.1f));
+    const auto packed = av::height_fog_constants(ascent, false);
+    CHECK(packed.color[3] == 0);
+    CHECK(packed.params[0] == doctest::Approx(15.75f));
+    CHECK(packed.extra[2] == doctest::Approx(.02f));
+    CHECK_FALSE(av::read_map_height_fog(source, "nomap"));
+}

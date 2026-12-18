@@ -2366,13 +2366,13 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         constants.fog_params = {m.lighting.fog_start, environment.fog_far,
                                  m.lighting.fog_density, m.lighting.fog_opacity};
     }
-    if (const auto& f = m.sky.fog; f.density > 0) {
-        // FExponentialHeightFogSceneInfo: density and falloff are per cm / 1000.
-        constexpr float cm = .01f;
-        constants.fog = extend(f.inscattering, constants.fog[3]);
-        constants.height_fog = {f.height * cm, f.height_falloff * .1f, f.start * cm, f.cutoff * cm};
-        constants.height_fog_directional = extend(f.directional, f.directional_exponent);
-        constants.height_fog_extra = {f.directional_start * cm, 1 - f.max_opacity, f.density * .1f, 1};
+    if (m.sky.fog) {
+        const auto f = height_fog_constants(m.sky.fog, environment.fog);
+        constants.fog = f.color;
+        constants.height_fog = f.params;
+        constants.height_fog_directional = f.directional;
+        constants.height_fog_extra = f.extra;
+        constants.height_fog_extra[3] = 1;
     }
     const auto right = XMVector3Normalize(XMVector3Cross(forward, up));
     const auto camera_up = XMVector3Cross(right, forward);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/render/d3d11_renderer.hpp"
+#include "av/render/height_fog.hpp"
 #include "av/render/map_profiler.hpp"
 #include "av/render/spatial_lighting.hpp"
 
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -75,20 +77,8 @@ struct MapSky {
     float yaw_degrees{};
     float v_horizon{1.0f};
     std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
-    // ExponentialHeightFogComponent values in UE units (cm, density x1000) from the
-    // map's _Lighting.umap. density 0 means the map has no height fog.
-    struct HeightFog {
-        float density{};
-        float height_falloff{};
-        float height{};
-        std::array<float, 3> inscattering{};
-        std::array<float, 3> directional{};
-        float directional_exponent{4};
-        float directional_start{10000};
-        float max_opacity{1};
-        float start{};
-        float cutoff{};
-    } fog;
+    // The map's ExponentialHeightFogComponent; none for maps without fog data.
+    std::optional<HeightFog> fog;
 };
 
 struct MapDrawStats {

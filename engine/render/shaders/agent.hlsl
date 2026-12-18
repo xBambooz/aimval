@@ -1,4 +1,5 @@
 #include "color_pipeline.hlsli"
+#include "height_fog.hlsli"
 #include "sun_shadow.hlsli"
 
 cbuffer Scene : register(b0) {
@@ -10,6 +11,10 @@ cbuffer Scene : register(b0) {
     float4 groundLight;
     float4 environmentSky;
     float4 environmentSun;
+    float4 fogColor;       // see av::HeightFogConstants
+    float4 fogParams;
+    float4 fogDirectional;
+    float4 fogExtra;
 };
 cbuffer Actor : register(b1) {
     column_major float4x4 model;
@@ -32,6 +37,11 @@ struct Vtx {
     uint4 joints : BLENDINDICES;
     float4 weights : BLENDWEIGHT;
 };
+float3 agent_fog(float3 rgb, float3 world) {
+    return av_apply_height_fog(rgb, fogColor, fogParams, fogDirectional, fogExtra, eye.xyz, world,
+                               sunDirection.xyz);
+}
+
 struct Pixel {
     float4 position : SV_POSITION;
     float3 world : TEXCOORD0;
@@ -134,6 +144,7 @@ float4 agent_body(Pixel input, bool candidate) {
         float3 lambert = base *
             ((hemi + max(dot(normal, sunDirection.xyz), 0) * sun.rgb * mapVisibility / sun.w) / 3.14159265
              + .38 * sky.w);
+        lambert = agent_fog(lambert, input.world);
         return float4(srgb(environmentSky.w > 0 ? aces(lambert) : saturate(lambert)), 1);
     }
     float3 view = normalize(eye.xyz - input.world);
@@ -164,6 +175,7 @@ float4 agent_body(Pixel input, bool candidate) {
     if (teamTint.w > 0) {
         color += teamTint.rgb * max(emissiveMask * .55, accentMask * .22);
     }
+    color = agent_fog(color, input.world);
     float alpha = 0;
     if (actorOptions.x > 0) {
         float dist = distance(eye.xyz, input.world);
@@ -221,7 +233,7 @@ float4 ps_face(Pixel input) : SV_TARGET {
     if (sampleColor.a <= 0.004) {
         discard;
     }
-    color *= faceOptions.z;
+    color = agent_fog(color * faceOptions.z, input.world);
     color = environmentSky.w > 0 ? aces(color) : saturate(color);
     if (teamTint.w > 0) {
         // Replace the colored glow after tone mapping, keeping the white glyph.
