@@ -203,6 +203,25 @@ WorkshopSession exchange(const CallbackResult& callback)
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
+nlohmann::json fetch_identity(std::string_view token)
+{
+    validate_token(token);
+    try { return get(L"/aimval/workshop/v1/auth/session", nullptr, token); }
+    catch (...) { throw std::runtime_error("Workshop authentication failed"); }
+}
+
+bool apply_identity(WorkshopSession& current, std::string_view requested_token, const nlohmann::json& response)
+{
+    if (requested_token.empty() || current.token != requested_token || !response.is_object() ||
+        !response.contains("user") || !response["user"].is_object()) return false;
+    const auto& user = response["user"];
+    if (!user.contains("id") || !user["id"].is_string() || user["id"].get_ref<const std::string&>().empty() ||
+        !user.contains("name") || !user["name"].is_string() || user["name"].get_ref<const std::string&>().empty()) return false;
+    current.account_id = user["id"].get<std::string>();
+    current.name = user["name"].get<std::string>();
+    return true;
+}
+
 void logout(std::string_view token)
 {
     validate_token(token);
