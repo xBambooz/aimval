@@ -11,6 +11,7 @@
 #include "lobby_art.hpp"
 #include "lobby_motion.hpp"
 #include "menus.hpp"
+#include "migration.hpp"
 #include "valorant_preview.hpp"
 #include "../services/workshop.hpp"
 
@@ -225,6 +226,7 @@ private:
     LobbyPlaylistsHook lobby_playlists_;
     std::vector<av::sim::Playlist> playlists_;
     std::vector<av::sim::DrillHistory::RunSummary> playlist_drill_runs_;
+    std::vector<av::sim::DrillHistory::RunSummary> lobby_drill_runs_;
     av::sim::PlaylistHistory playlist_runs_;
     std::string playlist_selected_;
     std::string playlist_run_id_;
@@ -318,6 +320,9 @@ private:
     std::string sens_edit_target_;
     // Settings page motion and per-category scroll (screen_settings.cpp)
     bool settings_enter_{};
+    bool openvaim_import_open_{};
+    std::optional<MigrationPreview> openvaim_preview_;
+    std::string openvaim_status_;
     int settings_scroll_tab_{};
     std::array<float, 6> settings_scroll_{};
     // Scroll to apply after the next layout, when a rebuild changes the content height.
