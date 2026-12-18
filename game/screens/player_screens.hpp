@@ -78,6 +78,7 @@ public:
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     void draw_online_hud(const av::D3D11Renderer&, const std::string&);
     [[nodiscard]] std::string creator_place() const;
+    [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
     void finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take);
     [[nodiscard]] bool playlist_running() const { return playlist_running_; }
     void invalidate() { update_ = true; }

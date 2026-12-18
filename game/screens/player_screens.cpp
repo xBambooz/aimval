@@ -388,6 +388,13 @@ std::string PlayerScreens::creator_place() const
     return creator_.value("place", std::string("range"));
 }
 
+std::string PlayerScreens::equipped_buddy(std::string_view weapon) const
+{
+    if (!workshop_session_ || workshop_session_->token.empty() || workshop_identity_.valid() || workshop_identity_stale_)
+        return "none";
+    return av::workshop::equipped_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, weapon);
+}
+
 std::string PlayerScreens::tr(std::string_view text) const
 {
     return i18n_.translate(text);
