@@ -22,6 +22,8 @@ namespace av::sim::studio_detail {
 
 using json = nlohmann::json;
 
+json cut_track(const json& source);
+
 inline double js_round(double value)
 {
     return std::floor(value + 0.5);
