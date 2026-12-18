@@ -58,7 +58,7 @@ struct LobbyPlaylistsHook {
 class PlayerScreens final : private Rml::EventListener {
 public:
     PlayerScreens(Menus&, const av::D3D11Renderer&);
-    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
     ~PlayerScreens();
     MenuAction draw(const av::D3D11Renderer&, Screen, bool escape, double fov,
                     bool reflex_available, float combat_report_opacity = 1);
@@ -353,6 +353,7 @@ private:
         std::chrono::steady_clock::time_point started;
         std::string token, account, code;
         std::uint64_t generation;
+        std::shared_ptr<const av::client::DrillRecording> recording;
     };
     struct WorkshopScoreCache {
         nlohmann::json response;

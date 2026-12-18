@@ -1414,7 +1414,7 @@ void PlayerScreens::update_content()
     }
 }
 
-void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result)
+void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording)
 {
     if (!workshop_score_identity_current(workshop_session_, origin.account_id)) return;
     if (workshop_submissions_.size() >= 16) {
@@ -1432,7 +1432,7 @@ void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av
         workshop_submissions_.push_back({std::async(std::launch::async,
             [session = *workshop_session_, origin, payload = std::move(*payload)] {
                 return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload);
-            }), started, workshop_session_->token, origin.account_id, origin.code, workshop_score_generation_});
+            }), started, workshop_session_->token, origin.account_id, origin.code, workshop_score_generation_, std::move(recording)});
     } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission could not start"); }
 }
 
