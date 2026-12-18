@@ -16,11 +16,13 @@ struct LocaleInfo {
     std::string_view html_lang;
 };
 
-inline constexpr std::array<LocaleInfo, 4> supported_locales{{
+inline constexpr std::array<LocaleInfo, 6> supported_locales{{
     {"en", "English", "English", "en"},
     {"ko", "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4", "Korean", "ko"},
     {"ja", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "Japanese", "ja"},
     {"zh", "\xe4\xb8\xad\xe6\x96\x87", "Chinese (Simplified)", "zh-CN"},
+    {"pt-BR", "Portugu\xc3\xaas (Brasil)", "Portuguese (Brazil)", "pt-BR"},
+    {"ru", "\xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9", "Russian", "ru"},
 }};
 
 const LocaleInfo& locale_info(std::string_view code);
