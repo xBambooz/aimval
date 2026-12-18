@@ -2,6 +2,7 @@
 #include "av/sim/drill_history.hpp"
 #include "av/sim/studio.hpp"
 #include "drill_runtime.hpp"
+#include "drill_recording.hpp"
 #include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
 
@@ -2070,3 +2071,35 @@ TEST_CASE("practice playback seeks and advances across sample ticks")
     CHECK_FALSE(playback.playing());
     CHECK(playback.current_sample(timeline)->tick == 100);
 }
+
+TEST_CASE("Drill recording replays seeded inputs in tick order")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(10);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    av::client::DrillRecording recording(42);
+    DrillRound original(file, test::rules, resources.bodies, resources.movement,
+                        resources.weapons, world.collision, world.projectiles, {.seed = recording.seed()});
+    DrillInput input;
+    CHECK_FALSE(recording.append(1, input));
+    for (std::uint64_t tick = 0; tick < 300; ++tick) {
+        input.fire = tick > 150;
+        input.movement.moveAxes[0] = tick < 80 ? 127 : 0;
+        REQUIRE(recording.append(tick, input));
+        CHECK_FALSE(recording.append(tick, input));
+        original.step(input);
+    }
+    DrillRound replay(file, test::rules, resources.bodies, resources.movement,
+                      resources.weapons, world.collision, world.projectiles, {.seed = recording.seed()});
+    for (const auto& recorded : recording.inputs()) replay.step(recorded);
+    CHECK(replay.player().position.x == original.player().position.x);
+    CHECK(replay.player().position.y == original.player().position.y);
+    CHECK(replay.player().position.z == original.player().position.z);
+    CHECK(replay.player().velocity.x == original.player().velocity.x);
+    CHECK(replay.player().velocity.y == original.player().velocity.y);
+    CHECK(replay.player().velocity.z == original.player().velocity.z);
+    CHECK(replay.result().shots == original.result().shots);
+    CHECK(replay.result().score == original.result().score);
+    CHECK(original.result().shots > 0);
+}
+
