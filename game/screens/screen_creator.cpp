@@ -1098,7 +1098,7 @@ void PlayerScreens::update_creator()
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
-                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"creator-download\" code=\"" +
+                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" class=\"es-control\">Play</button> <button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
                 }
@@ -1534,7 +1534,10 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     if (!action.starts_with("creator-") && !action.starts_with("workshop-")) {
         return false;
     }
+    if (action == "creator-play" || action == "creator-download" || action == "creator-back")
+        workshop_play_stale_ = true;
     if (action == "workshop-close") {
+        workshop_play_stale_ = true;
         workshop_sign_in_stop_.request_stop();
         workshop_scores_pending_.clear();
         workshop_open_ = false;
@@ -1549,6 +1552,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 workshop_account_status_ = "Sign out failed.";
             } else {
                 auto token = std::move(workshop_session_->token);
+                workshop_play_stale_ = true;
                 workshop_like_stale_ = true;
                 workshop_identity_stale_ = true;
                 workshop_session_.reset();
@@ -1630,6 +1634,25 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_export();
     } else if (action == "creator-import") {
         creator_import();
+    } else if (action == "workshop-play") {
+        if (workshop_open_) {
+            if (workshop_play_.valid()) {
+                workshop_play_stale_ = true;
+            } else {
+                const auto code = element->GetAttribute<Rml::String>("code", "");
+                try {
+                    const auto folder = creator_folder();
+                    const auto account_id = workshop_session_ ? workshop_session_->account_id.value_or("") : std::string{};
+                    workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
+                    workshop_play_stale_ = false;
+                    workshop_play_ = std::async(std::launch::async, [code, folder, account_id] {
+                        return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, av::workshop::download(code)), code, account_id};
+                    });
+                } catch (const std::exception& error) {
+                    creator_status_ = std::string("Play failed: ") + error.what();
+                }
+            }
+        }
     } else if (action == "creator-download") {
         if (!creator_download_.valid()) {
             auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("creator-share-code"));
