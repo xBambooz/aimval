@@ -175,6 +175,7 @@ TEST_CASE("Workshop origin follows the played scene")
     auto origin = config.take_workshop_origin("workshop-0123456789abcdef.json");
     REQUIRE(origin);
     CHECK_FALSE(origin->ranked);
+    CHECK_FALSE(origin->share_replay);
     CHECK_FALSE(config.take_workshop_origin("workshop-0123456789abcdef.json"));
     config.workshop = *origin;
     config.workshop->ranked = true;
@@ -222,6 +223,21 @@ TEST_CASE("Workshop origin follows the played scene")
     const auto restored = av::client::DrillRecording::from_json(*json);
     REQUIRE(restored);
     CHECK(restored->to_json() == json);
+    CHECK_FALSE(ranked.take_shared_recording());
+    CHECK(ranked.recording());
+    ranked_launch.workshop->share_replay = true;
+    auto shared = run(scene, ranked_launch);
+    shared.begin_ranked_recording(true);
+    CHECK_FALSE(shared.take_shared_recording());
+    for (int i = 0; i < 5; ++i) shared.advance(1.0 / 128.0, nullptr);
+    REQUIRE(shared.recording());
+    const auto count = shared.recording()->inputs().size();
+    REQUIRE(count > 0);
+    auto transferred = shared.take_shared_recording();
+    REQUIRE(transferred);
+    CHECK(transferred->inputs().size() == count);
+    CHECK_FALSE(shared.recording());
+    CHECK_FALSE(shared.take_shared_recording());
 }
 
 TEST_CASE("workshop session persists encrypted and isolated from account")
