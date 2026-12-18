@@ -388,7 +388,7 @@ InstanceVColors parse_instance_vcolors(const json& data)
 
 void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                      const InstanceVColors& vcolors, bool apply_vcolors,
-                     const OpenEdges* open_edges)
+                     const VColorEntry* paint, const OpenEdges* open_edges)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
@@ -420,6 +420,16 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                 if (color_override->lookup_point(vertex.position, matched)) {
                     vertex.color = matched;
                 }
+            }
+        }
+        if (paint) {
+            Float4 matched{};
+            // Unmatched or ambiguous points keep the base surface.
+            if (paint->lookup_point(vertex.position, matched)) {
+                // Painted materials use RGB for overlay UV and validity, alpha for coverage.
+                vertex.color = matched;
+            } else {
+                vertex.color = {};
             }
         }
         const auto& lm = instance.lightmap;
@@ -943,10 +953,11 @@ void fan_overlapping_layers(std::vector<std::pair<std::tuple<unsigned, unsigned,
 
 Geometry build_geometry(const assets::Scene& scene, const json& metadata, const json& pvs,
                         bool remove_details, const json& detail_manifest,
-                        const json& instance_vcolors)
+                        const json& instance_vcolors, const json& paint)
 {
     const auto detail_filter = parse_detail_filter(detail_manifest);
     const auto vcolors = parse_instance_vcolors(instance_vcolors);
+    const auto layers = parse_instance_vcolors(paint);
     // openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), uF and pU.
     using SourceKey = std::tuple<unsigned, unsigned, int, bool>;
     std::vector<std::pair<SourceKey, Instance>> instances;
@@ -1237,8 +1248,16 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             scene.materials[material].name.find("__vc") == std::string::npos;
         const bool opaque = material >= scene.materials.size() ||
             scene.materials[material].alpha_mode == assets::AlphaMode::opaque;
+        const VColorEntry* layer = nullptr;
+        if (!layers.by_name.empty() && material < scene.materials.size()) {
+            const auto& src = scene.materials[material];
+            if (src.extras.find("\"paintBlend\"") != std::string::npos) {
+                const auto& name = src.name;
+                layer = layers.find(name.ends_with("__A") ? name.substr(0, name.size() - 3) : name, false);
+            }
+        }
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance, vcolors, apply_vcolors,
+            append_geometry(result, batch, *instance, vcolors, apply_vcolors, layer,
                             opaque ? &open_edges.at(instance->primitive) : nullptr);
         }
         result.batches.push_back(std::move(batch));

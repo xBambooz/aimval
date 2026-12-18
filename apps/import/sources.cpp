@@ -268,15 +268,26 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
         if (!entry.is_object()) {
             throw std::runtime_error("map hires entry must be an object: " + name);
         }
-        for (const auto* key : {"baseColor", "normal", "layerColor", "layerNormal"}) {
+        for (const auto* key : {"baseColor", "normal", "layerColor", "layerNormal", "overlayColor"}) {
             if (entry.contains(key) && !entry.at(key).is_string()) {
                 throw std::runtime_error(std::string("map hires ") + key +
                                          " must be a string: " + name);
             }
         }
+        const bool use_alpha = entry.value("useLayerAlpha", false);
+        const float power = entry.value("maskPower", 1.f);
+        if (use_alpha && (!std::isfinite(power) || power <= 0)) {
+            throw std::runtime_error("Invalid layer mask power: " + name);
+        }
         for (auto& material : scene.materials) {
             if (material.name != name) {
                 continue;
+            }
+            if (use_alpha && name.ends_with("__VB") && !entry.contains("layerColor")) {
+                auto extras = json::parse(material.extras, nullptr, false);
+                if (!extras.is_object()) extras = json::object();
+                extras["aimvalOverlayMaskPower"] = power;
+                material.extras = extras.dump();
             }
             if (entry.contains("baseColor")) {
                 const auto found = textures.find(entry.at("baseColor").get<std::string>());
@@ -331,9 +342,34 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                                           entry.at("layerTint")[2].get<float>()};
                 }
                 blend["layerScale"] = entry.value("layerScale", 1.0f);
+                if (entry.contains("worldTextureScale")) {
+                    const float cm = entry.at("worldTextureScale").get<float>();
+                    if (!std::isfinite(cm) || cm <= 0) {
+                        throw std::runtime_error("Invalid world texture scale: " + name);
+                    }
+                    blend["worldTextureScale"] = cm;
+                }
                 const auto ch = entry.value("blendChannel", std::string{"r"});
                 blend["channel"] = ch == "g" ? 1 : ch == "b" ? 2 : ch == "a" ? 3 : 0;
                 blend["invert"] = entry.value("blendInvert", true);
+                if (entry.value("paintBlend", false)) {
+                    blend["paintBlend"] = true;
+                    if (entry.contains("overlayColor")) {
+                        const auto overlay = textures.find(entry.at("overlayColor").get<std::string>());
+                        if (overlay == textures.end()) throw std::runtime_error("Unknown overlay: " + name);
+                        blend["overlayColor"] = overlay->second;
+                    }
+                    for (auto key : {"vertexMix", "vertexBlend", "opacityB", "overlayA", "overlayB"}) {
+                        if (entry.contains(key)) {
+                            const float value = entry.at(key).get<float>();
+                            if (!std::isfinite(value)) throw std::runtime_error("Invalid paint setting: " + name);
+                            blend[key] = value;
+                        }
+                    }
+                    blend["useLayerAlpha"] = use_alpha;
+                } else if (use_alpha) {
+                    blend["maskPower"] = power;
+                }
                 extras["aimvalBlend"] = std::move(blend);
                 material.extras = extras.dump();
             }
@@ -374,7 +410,7 @@ void compact_textures(assets::Scene& scene)
         if (extras.is_object() && extras.contains("aimvalBlend") &&
             extras.at("aimvalBlend").is_object()) {
             const auto& blend = extras.at("aimvalBlend");
-            for (const auto* key : {"layerColor", "layerNormal"}) {
+            for (const auto* key : {"layerColor", "layerNormal", "overlayColor"}) {
                 if (blend.contains(key) && blend.at(key).is_number_unsigned()) {
                     used.insert(blend.at(key).get<std::uint32_t>());
                 }
@@ -419,7 +455,7 @@ void compact_textures(assets::Scene& scene)
         if (extras.is_object() && extras.contains("aimvalBlend") &&
             extras.at("aimvalBlend").is_object()) {
             auto& blend = extras.at("aimvalBlend");
-            for (const auto* key : {"layerColor", "layerNormal"}) {
+            for (const auto* key : {"layerColor", "layerNormal", "overlayColor"}) {
                 if (blend.contains(key) && blend.at(key).is_number_unsigned()) {
                     const auto index = blend.at(key).get<std::uint32_t>();
                     if (index < remap.size() && remap[index] != assets::no_index) {
@@ -1155,7 +1191,7 @@ Inputs Sources::map(const std::string& id) const
             if (!entry.is_object()) {
                 throw std::runtime_error("map hires entry must be an object in " + id);
             }
-            for (const auto* key : {"baseColor", "normal", "layerColor", "layerNormal"}) {
+            for (const auto* key : {"baseColor", "normal", "layerColor", "layerNormal", "overlayColor"}) {
                 if (!entry.contains(key)) {
                     continue;
                 }
@@ -1244,7 +1280,7 @@ Inputs Sources::map(const std::string& id) const
         inputs.pvs_objects = std::move(objects);
     }
     for (const auto* suffix : {".json", ".surfaces.json", ".ropes.json", ".minimap.json",
-                               ".detail.json", ".vcolors.json"}) {
+                               ".detail.json", ".vcolors.json", ".paint.json"}) {
         if (auto file = resolve(prefix + suffix)) {
             append(inputs, std::move(*file));
         }

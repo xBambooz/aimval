@@ -1,6 +1,7 @@
 #include "color_pipeline.hlsli"
 #include "ground_shadow.hlsli"
 #include "sun_shadow.hlsli"
+#include "surface_blend.hlsli"
 
 struct LocalLight {
     float4 positionRadius;
@@ -50,6 +51,8 @@ cbuffer Material : register(b1) {
     float4 emissionParams;
     float4 layerTint;
     float4 layerParams;
+    float4 paintParams;
+    float4 overlayParams;
 };
 
 Texture2D albedo : register(t0);
@@ -63,6 +66,7 @@ Texture2D layerColor : register(t7);
 Texture2D layerNormal : register(t8);
 Texture2D screenTexture : register(t9);
 Texture2D bakedAo : register(t17);
+Texture2D surfaceOverlay : register(t18);
 SamplerState colorSampler : register(s0);
 SamplerState normalSampler : register(s1);
 SamplerState propertySampler : register(s2);
@@ -296,6 +300,16 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 bakeN
     float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
         skyLight.rgb * (.5 + .5 * normal.y);
     float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal) : ambient;
+    // Empirical correction for magenta bounce in packed atlases. Above diffuse
+    // white, trim blue on cool surfaces without darkening warm sunlit materials.
+    if (lightmap.w != 0) {
+        float deficit = max(0, min(light.r, light.b) - light.g);
+        float bright = smoothstep(.75, 1.25, light.g / pi);
+        float3 reflected = diffuseColor * light;
+        float cool = smoothstep(.25, .75, reflected.b / max(reflected.r, .001));
+        light.g += (1 - bright) * min(deficit, light.g * .25);
+        light.b -= bright * cool * min(2 * deficit, light.b * .35);
+    }
     float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
     float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
@@ -425,6 +439,24 @@ float3 apply_map_fog(float3 rgb, float depth) {
 #endif
 }
 
+// Smooth compression blocks on magnified legacy surfaces. Keep high contrast edges
+// and let the normal anisotropic sampler handle oblique and distant surfaces.
+float3 reconstruct_albedo(float2 uv, float3 center) {
+    uint w, h;
+    albedo.GetDimensions(w, h);
+    float2 size = float2(w, h);
+    float2 dx = ddx(uv) * size, dy = ddy(uv) * size;
+    float weight = 1 - smoothstep(.04, .25, max(dot(dx, dx), dot(dy, dy)));
+    [branch] if (weight <= 0 || max(w, h) > 256) return center;
+    float2 stepUV = .85 / size;
+    float3 mean = .25 * (albedo.SampleLevel(colorSampler, uv + stepUV, 0).rgb +
+                          albedo.SampleLevel(colorSampler, uv - stepUV, 0).rgb +
+                          albedo.SampleLevel(colorSampler, uv + float2(stepUV.x, -stepUV.y), 0).rgb +
+                          albedo.SampleLevel(colorSampler, uv + float2(-stepUV.x, stepUV.y), 0).rgb);
+    float3 delta = abs(mean - center);
+    return lerp(center, mean, weight * .75 * (1 - smoothstep(.02, .08, max(delta.r, max(delta.g, delta.b)))));
+}
+
 float4 shade(Pixel input, bool front, bool masked) {
     bool valorant = lightingParams.x != 0;
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
@@ -433,10 +465,17 @@ float4 shade(Pixel input, bool front, bool masked) {
     float4 color = (flags.x & 576)
         ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
         : baseColor * input.color;
+    float diffuseAlpha = 1;
     if (flags.x & 1) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
                               : albedo.Sample(colorSampler, uv);
+        if (valorant && !flat && (flags.x & 2048)) sampled.rgb = reconstruct_albedo(uv, sampled.rgb);
+        // Split overlays store layer B in the base slot. Apply its mask before vertex coverage.
+        if (!(flags.x & 64) && layerParams.z > 0) {
+            sampled.a = pow(saturate(sampled.a), layerParams.z);
+        }
+        diffuseAlpha = sampled.a;
         color *= sampled;
     }
     if (masked) {
@@ -470,20 +509,35 @@ float4 shade(Pixel input, bool front, bool masked) {
             ? surface_normal(input, geometric, uv, bump, maps[1].scaleOffset.xy, maps[1].rotationUv.xyz)
             : mapped_normal(input, geometric, uv, bump);
     }
-    float debugBlend = 0;
+    float debugBlend = flags.y == 1 ? color.a : 0;
     if (flags.x & 64) {
-        float2 uv = input.uv * layerTint.w;
+        // UE horizontal axes are -Z and X in the map's meter coordinates.
+        float2 uv = ((flags.x & 8192) ? float2(-input.world.z, input.world.x) : input.uv) * layerTint.w;
         float ch = layerParams.x < 0.5 ? input.color.r :
                    layerParams.x < 1.5 ? input.color.g :
                    layerParams.x < 2.5 ? input.color.b : input.color.a;
         float blend = saturate(layerParams.y > 0.5 ? (1 - ch) : ch);
+        float4 layerSample = flat
+            ? layerColor.SampleLevel(layerSampler, uv, 16)
+            : layerColor.Sample(layerSampler, uv);
+        if (flags.x & 16384) {
+            blend = surface_blend(input.color.a, diffuseAlpha, layerSample.a, (flags.x & 32768) != 0,
+                                  paintParams.x, paintParams.y, paintParams.z);
+        } else if (layerParams.z > 0) {
+            blend *= pow(saturate(layerSample.a), layerParams.z);
+        }
         debugBlend = blend;
-        float3 layerRgb = (flat
-            ? layerColor.SampleLevel(layerSampler, uv, 16).rgb
-            : layerColor.Sample(layerSampler, uv).rgb) * layerTint.rgb;
+        float3 layerRgb = layerSample.rgb * layerTint.rgb;
+        if (flags.x & 65536) {
+            float3 overlay = flat ? surfaceOverlay.SampleLevel(layerSampler, input.color.xy, 16).rgb
+                                  : surfaceOverlay.Sample(layerSampler, input.color.xy).rgb;
+            float2 amount = overlayParams.xy * saturate(input.color.z);
+            color.rgb = surface_overlay(color.rgb, overlay, amount.x);
+            layerRgb = surface_overlay(layerRgb, overlay, amount.y);
+        }
         color.rgb = lerp(color.rgb, layerRgb, blend);
         float3 layer = geometric;
-        if (layerParams.z > 0.5) {
+        if (flags.x & 4096) {
             float3 bump = layerNormal.Sample(layerSampler, uv).xyz * 2 - 1;
             if (flags.x & 128) {
                 bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));

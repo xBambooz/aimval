@@ -318,6 +318,13 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
             vertex.uv0[1] += .5f;
         }
     }
+    layer.mips.front().bytes[11] = 128;
+    constexpr auto painted = R"({"aimvalBlend":{"layerColor":1,"layerScale":2,"channel":3,
+                                                  "invert":false,"maskPower":2}})";
+    // .25 vertex coverage times (128 / 255)^2, shared by color and normal blending.
+    CHECK(render("layer_mask", painted) == std::array<int, 3>{16, 16, 16});
+    CHECK(render("layer_mask", blend) == mask);
+    layer.mips.front().bytes[11] = 255;
     const auto legacy = render("albedo", "{}");
     CHECK(legacy[0] == 14);
     CHECK(std::abs(legacy[1] - 141) <= 1);
@@ -325,6 +332,87 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(render("albedo", R"({"aimvalBlend":{"layerColor":8}})") == legacy);
     source.name = "Stone_M1_RoughStoneTilesGrassBlend_MI";
     CHECK(render("layer_mask", "{}") == mask);
+
+    source.name = "painted_arch";
+    source.base_color = {1, 1, 1, 1};
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color = {1, 1, 1, 1};
+        vertex.uv0 = {.25f, .25f};
+    }
+    auto& tex = pack.scene.textures.front();
+    tex.srgb = false;
+    tex.mips.front() = {2, 2, {100, 100, 100, 255, 110, 110, 110, 255,
+                               110, 110, 110, 255, 110, 110, 110, 255}};
+    constexpr auto old = R"({"fromOldBuild":true})";
+    const auto unfiltered = render("albedo", "{}", true);
+    const auto smooth = render("albedo", old, true);
+    CHECK(smooth[0] > unfiltered[0]);
+    CHECK(smooth[0] <= 110);
+    CHECK(render("albedo", old, false) == render("albedo", "{}", false));
+
+    constexpr auto paint = R"({"aimvalBlend":{"layerColor":1,"paintBlend":true}})";
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.color[3] = .32f;
+    // A alpha 1 gives .32 / .4 = .8, remapped to .3. B alpha zero gives no coverage.
+    CHECK(std::abs(render("layer_mask", paint)[0] - 77) <= 1);
+    CHECK(std::abs(render("layer_mask", R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"opacityB":0.5}})")[0] - 38) <= 1);
+    layer.mips.front().bytes[3] = 0;
+    CHECK(render("layer_mask", R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"useLayerAlpha":true}})")[0] == 0);
+    layer.mips.front().bytes[3] = 255;
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color = {.25f, .25f, 1, 0};
+    }
+    constexpr auto overlay = R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"overlayColor":1}})";
+    CHECK(render("albedo", overlay) == std::array<int, 3>{200, 0, 0});
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.color = {1, 1, 1, 1};
+    const auto original = tex.mips.front();
+    tex.mips.front() = {1, 1, {100, 100, 100, 255}};
+    constexpr auto projected = R"({"aimvalBlend":{"layerColor":1,"worldTextureScale":256,
+                                                   "channel":3,"invert":false,"maskPower":2}})";
+    for (size_t i = 3; i < layer.mips.front().bytes.size(); i += 4) layer.mips.front().bytes[i] = 128;
+    CHECK(std::abs(render("layer_mask", projected)[0] - 64) <= 1);
+    const auto projected_color = render("albedo", projected);
+    CHECK(projected_color != unfiltered);
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.uv0[0] += .5f;
+    CHECK(render("albedo", projected) == projected_color);
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.uv0[0] -= .5f;
+    for (size_t i = 3; i < layer.mips.front().bytes.size(); i += 4) layer.mips.front().bytes[i] = 255;
+
+    source.name = "fixture__VB";
+    source.alpha_mode = assets::AlphaMode::mask;
+    tex.mips.front() = {1, 1, {128, 128, 128, 128}};
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color[3] = .5f;
+    }
+    CHECK(render("layer_mask", old)[0] == 64);
+    CHECK(render("layer_mask", R"({"aimvalOverlayMaskPower":2})")[0] == 32);
+    tex.mips.front() = original;
+    source.name = "painted_arch";
+    source.alpha_mode = assets::AlphaMode::opaque;
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color[3] = 1;
+    }
+
+    pack.scene.nodes.front().name = "panel#1";
+    pack.images.push_back({"aim-maps/irr.png", {}});
+    pack.images.back().texture.mips.push_back({1, 1, {190, 140, 180, 255}});
+    pack.images.push_back({"aim-maps/sh.png", {}});
+    pack.images.back().texture.mips.push_back({1, 1, {128, 128, 128, 255}});
+    pack.blobs.erase(pack.blobs.begin());
+    const auto lit = [&](bool packed, float gain) {
+        fixture_blob(pack, id, "lightmaps.json", nlohmann::json{
+            {"inst", {{"1", {{"a", 0}, {"cs", {1, 1}}, {"cb", {0, 0}}}}}},
+            {"atlases", {{"0", {{"irr", "irr.png"}, {"sh", "sh.png"}}}}},
+            {"K", gain}, {"shRange", 0}, {"shL0", 1},
+            {"encoding", packed ? "packed-exponent-alpha-v1" : ""}
+        }.dump());
+        auto pixel = render("", "{}", true);
+        pack.blobs.pop_back();
+        return pixel;
+    };
+    CHECK(lit(true, 2)[1] > lit(false, 2)[1]);
+    CHECK(lit(true, 18)[2] < lit(false, 18)[2]);
+    pack.images[pack.images.size() - 2].texture.mips.front().bytes = {150, 150, 150, 255};
+    CHECK(lit(true, 2) == lit(false, 2));
 }
 
 TEST_CASE("map batch dump records bounds and submitted triangles")
@@ -1466,6 +1554,16 @@ TEST_CASE("DXGI device loss classification and controlled failure message")
     CHECK(fallback.find("HRESULT") != std::string::npos);
 }
 
+TEST_CASE("Map vertex paint keeps graded opacity without changing cutouts")
+{
+    using av::assets::AlphaMode;
+    using av::map_detail::surface_alpha;
+    CHECK(surface_alpha("plaster__VB", AlphaMode::mask) == AlphaMode::blend);
+    CHECK(surface_alpha("plaster__VB", AlphaMode::opaque) == AlphaMode::opaque);
+    CHECK(surface_alpha("foliage", AlphaMode::mask) == AlphaMode::mask);
+    CHECK(surface_alpha("trim__VB_extra", AlphaMode::mask) == AlphaMode::mask);
+}
+
 TEST_CASE("Map materials get a stable depth state that puts decals over finish over trim over surface")
 {
     using av::assets::AlphaMode;
@@ -1970,6 +2068,19 @@ TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance v
         }
     }
     CHECK(found_painted);
+    scene.materials.front().extras = R"({"aimvalBlend":{"paintBlend":true}})";
+    const json paint = {{"instances", {{scene.materials.front().name,
+        {{"points", {{10.f, 0.f, 0.f, .61f, .57f, 1.f, .35f}}}}}}}};
+    const auto layers = build_geometry(scene, nullptr, nullptr, true, detail, vcolors, paint);
+    for (const auto& v : layers.vertices) {
+        const auto& p = v.surface.position;
+        const bool matched = std::abs(p[0] - 10.f) < .01f && std::abs(p[2]) < .01f;
+        CHECK(v.surface.color[3] == (matched ? .35f : 0.f));
+        if (matched) {
+            CHECK(v.surface.color[0] == doctest::Approx(.61f));
+            CHECK(v.surface.color[1] == doctest::Approx(.57f));
+        }
+    }
 
     // optional_map_json returns null when absent and parses cleanly when present.
     av::assets::Pack pack;

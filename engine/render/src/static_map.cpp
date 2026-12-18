@@ -352,6 +352,8 @@ struct MaterialConstants {
     Float4 emission_params{1};
     Float4 layer_tint{1, 1, 1, 4};
     Float4 layer_params{0, 1, 0, 0};
+    Float4 paint_params{};
+    Float4 overlay_params{};
 };
 
 struct MaterialDraw {
@@ -359,6 +361,7 @@ struct MaterialDraw {
     std::array<ID3D11ShaderResourceView*, 9> views{};
     std::array<ID3D11ShaderResourceView*, 9> valorant_views{};
     ID3D11ShaderResourceView* ao{};
+    ID3D11ShaderResourceView* overlay_view{};
     std::array<ID3D11SamplerState*, 5> samplers{};
     std::array<ID3D11SamplerState*, 5> valorant_samplers{};
     unsigned blend{};
@@ -986,7 +989,7 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     const auto detail_data = optional_map_json(pack, id + ".detail.json");
     const auto vcolors_data = optional_map_json(pack, id + ".vcolors.json");
     const auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
-                                         detail_data, vcolors_data);
+                                         detail_data, vcolors_data, optional_map_json(pack, id + ".paint.json"));
     if (geometry.indices.empty()) {
         throw std::runtime_error("Map has no triangle geometry");
     }
@@ -1469,6 +1472,10 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         data.flags[0] |= 32;
     }
     const auto extras = nlohmann::json::parse(src.extras, nullptr, false);
+    if (draw.views[0] && src.alpha_mode == assets::AlphaMode::opaque &&
+        extras.is_object() && extras.value("fromOldBuild", false)) {
+        data.flags[0] |= 2048;
+    }
     if ((authored_visual && (draw.views[1] || draw.views[2])) ||
         (extras.is_object() && extras.value("aimvalPbr", false))) {
         data.flags[2] = 1;
@@ -1496,6 +1503,18 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         const auto color_idx = blend.value("layerColor", assets::no_index);
         if (color_idx < textures.size()) {
             data.flags[0] |= 64;
+            if (blend.value("paintBlend", false)) {
+                data.flags[0] |= 16384;
+                const auto overlay = blend.value("overlayColor", assets::no_index);
+                if (overlay < textures.size()) {
+                    data.flags[0] |= 65536;
+                    draw.overlay_view = textures.at(overlay).enhanced();
+                    data.overlay_params = {blend.value("overlayA", 1.f), blend.value("overlayB", 1.f), 0, 0};
+                }
+                data.paint_params = {blend.value("vertexMix", .6f), blend.value("vertexBlend", -2.5f),
+                                     blend.value("opacityB", 1.f), 0};
+                if (blend.value("useLayerAlpha", false)) data.flags[0] |= 32768;
+            }
             const auto& layer_tex = textures.at(color_idx);
             draw.views[7] = layer_tex.legacy.Get();
             draw.valorant_views[7] = layer_tex.enhanced();
@@ -1506,14 +1525,19 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
                 tint[1] = blend.at("layerTint")[1].get<float>();
                 tint[2] = blend.at("layerTint")[2].get<float>();
             }
+            const float cm = blend.value("worldTextureScale", 0.f);
+            if (cm > 0 && std::isfinite(cm)) {
+                data.flags[0] |= 8192;
+                tint[3] = 100.f / cm;
+            }
             data.layer_tint = tint;
-            float has_normal = 0.0f;
+
             const auto normal_idx = blend.value("layerNormal", assets::no_index);
             if (normal_idx < textures.size()) {
                 const auto& norm_tex = textures.at(normal_idx);
                 draw.views[8] = norm_tex.legacy.Get();
                 draw.valorant_views[8] = norm_tex.enhanced();
-                has_normal = 1.0f;
+                data.flags[0] |= 4096;
                 if (texture_formats.at(normal_idx) == assets::TextureFormat::bc5) {
                     data.flags[0] |= 128;
                 }
@@ -1521,7 +1545,7 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
             data.layer_params = {
                 static_cast<float>(blend.value("channel", 0)),
                 blend.value("invert", true) ? 1.0f : 0.0f,
-                has_normal,
+                blend.value("maskPower", 0.f),
                 0.0f,
             };
         }
@@ -1533,8 +1557,8 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         // The Haven garden material instances and their parent use vertex alpha for Layer B.
         const bool garden_alpha = src.name == "Stone_M1_RoughStoneTilesGrassBlend_MI" ||
                                   src.name == "Stone_M1_RoughStoneTilesGrassBlendST_MI";
-        data.layer_params = {garden_alpha ? 3.0f : 0.0f, 1.0f,
-                             layers[1].legacy ? 1.0f : 0.0f, 0.0f};
+        data.layer_params = {garden_alpha ? 3.0f : 0.0f, 1.0f, 0.0f, 0.0f};
+        if (layers[1].legacy) data.flags[0] |= 4096;
         draw.views[7] = layers[0].legacy.Get();
         draw.views[8] = layers[1].legacy.Get();
         draw.valorant_views[7] = layers[0].enhanced();
@@ -1562,10 +1586,15 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     }
 
     // openVaim app/site/next/js/BiMsX6Xn.js:4213,4221 (f74986c), aimTransmit, eU, nU.
-    draw.mask = src.alpha_mode == assets::AlphaMode::mask;
+    const auto alpha = map_detail::surface_alpha(src.name, src.alpha_mode);
+    if (src.alpha_mode == assets::AlphaMode::mask && alpha == assets::AlphaMode::blend &&
+        extras.is_object() && !draw.views[7]) {
+        data.layer_params[2] = extras.value("aimvalOverlayMaskPower", 0.f);
+    }
+    draw.mask = alpha == assets::AlphaMode::mask;
     animated_cutouts |= draw.mask && (data.scroll[0][0] != 0 || data.scroll[0][1] != 0);
     draw.blend = src.name.ends_with("__aimT") ? 2 :
-                 src.alpha_mode == assets::AlphaMode::blend ? 1 : 0;
+                 alpha == assets::AlphaMode::blend ? 1 : 0;
     data.flags[1] = draw.blend;
     std::string name = src.name;
     std::ranges::transform(name, name.begin(), [](unsigned char c) {
@@ -2544,6 +2573,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
             ID3D11ShaderResourceView* ao_view = state.ao ? state.ao : m.ao_white.Get();
             context->PSSetShaderResources(17, 1, &ao_view);
+            context->PSSetShaderResources(18, 1, &state.overlay_view);
             context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
             context->RSSetState(m.raster[state.raster][state.two_sided].Get());
             auto* shader = depth_only ? (state.mask ? m.shadow_ps.Get() : nullptr)

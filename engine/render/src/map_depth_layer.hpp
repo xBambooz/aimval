@@ -97,6 +97,12 @@ inline constexpr float depth_slope_per_layer = 1.5f;
     return tail == "va" || tail == "a" || tail == "mix" || tail == "layerb" ? 1 : 0;
 }
 
+// Old map exports label painted second layers as cutouts despite graded vertex opacity.
+[[nodiscard]] inline assets::AlphaMode surface_alpha(std::string_view name, assets::AlphaMode mode)
+{
+    return mode == assets::AlphaMode::mask && name.ends_with("__VB") ? assets::AlphaMode::blend : mode;
+}
+
 [[nodiscard]] inline unsigned depth_layer(std::string_view name, assets::AlphaMode mode)
 {
     const auto lower = lower_name(name);
