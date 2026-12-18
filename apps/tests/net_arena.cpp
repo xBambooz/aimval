@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <string>
@@ -88,6 +89,8 @@ struct ArenaNet {
         }
     };
 
+    SendBatch batch;
+
     std::size_t add()
     {
         const auto predict = [](PlayerState state, const av::sim::PlayerInput&) { return state; };
@@ -133,7 +136,7 @@ struct ArenaNet {
                 const auto message = clients[i]->step(now, input(i), {});
                 if (!message.empty()) rooms->receive(endpoints[i], message, now, 1000, send);
             }
-            (void)rooms->step(now, send);
+            (void)rooms->step(now, send, batch);
             for (std::size_t i = 0; i < clients.size(); ++i) {
                 if (!active[i]) continue;
                 for (auto& event : clients[i]->take_events(now)) events[i].push_back(std::move(event));
@@ -300,6 +303,75 @@ TEST_CASE("Arena observer crosshair limits data to renderer settings")
     auto invalid = nlohmann::json::parse(wire);
     invalid[0] = "true";
     CHECK(decode_observer_crosshair(invalid.dump()).is_null());
+}
+
+TEST_CASE("Arena sends every client one snapshot per tick with and without batching")
+{
+    for (const bool batched : {false, true}) {
+        CAPTURE(batched);
+        ArenaNet net(8, 0, 7, 1, 30 * tickRate);
+        std::mutex mutex;
+        std::size_t batchedPackets = 0;
+        if (batched) {
+            net.batch = [&](std::span<const Datagram> packets) {
+                std::lock_guard lock(mutex);
+                batchedPackets += packets.size();
+                for (const auto& packet : packets) net.send(packet.to, packet.bytes);
+            };
+        }
+        for (int i = 0; i < 7; ++i) net.add();
+        net.run(settle);
+        const auto opponents = net.opponents();
+        const auto target = opponents[0] < net.clients.size() ? 0u : 1u;
+        const auto viewer = static_cast<std::size_t>(
+            std::ranges::find(opponents, net.clients.size()) - opponents.begin());
+        REQUIRE(viewer < net.clients.size());
+        net.choose(viewer, ArenaChoice::watch, net.clients[target]->id());
+        net.run(30);
+        REQUIRE(net.clients[viewer]->watching() == net.clients[target]->id());
+
+        batchedPackets = 0;
+        for (Tick tick = 0; tick < 32; ++tick) {
+            std::vector<std::uint64_t> before;
+            for (const auto& client : net.clients) before.push_back(client->snapshot_count());
+            net.run(1);
+            for (std::size_t i = 0; i < net.clients.size(); ++i)
+                CHECK(net.clients[i]->snapshot_count() == before[i] + 1);
+            // The viewer gets this tick's view of the player it watches.
+            const auto& seen = net.clients[viewer]->latest();
+            const auto& source = net.clients[target]->latest();
+            CHECK(seen.tick == source.tick);
+            for (std::size_t i = 0; i < roomCapacity; ++i) {
+                CHECK(seen.players[i].movement.position.x == source.players[i].movement.position.x);
+                CHECK(seen.players[i].movement.position.z == source.players[i].movement.position.z);
+            }
+        }
+        // A snapshot and a kit packet per client per tick, plus crosshairs.
+        if (batched) CHECK(batchedPackets >= 32 * 2 * net.clients.size());
+    }
+}
+
+TEST_CASE("Arena spreads roster packets over ticks and reaches each player twice a second")
+{
+    ArenaNet net;
+    for (int i = 0; i < 8; ++i) net.add();
+    net.run(settle);
+    const auto deliver = net.send;
+    std::vector<int> pages(net.clients.size());
+    std::set<Tick> ticks;
+    net.send = [&](UdpEndpoint to, std::string_view bytes) {
+        Reader reader(bytes);
+        if (read_kind(reader) == Kind::arenaRoster) {
+            ++pages[static_cast<std::size_t>(std::ranges::find(net.endpoints, to) - net.endpoints.begin())];
+            ticks.insert(net.now);
+        }
+        deliver(to, bytes);
+    };
+    net.run(tickRate);
+    for (const int count : pages) CHECK(count == pages[0]);
+    CHECK(pages[0] >= 2);
+    CHECK(pages[0] % 2 == 0);
+    CHECK(ticks.size() > 2);
 }
 
 TEST_CASE("Arena active observer leaves the pairing pool until returning to queue")
