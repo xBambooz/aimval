@@ -72,10 +72,6 @@ struct MigrationResult {
     int history_written{};
 };
 
-nlohmann::json filter_migration_history(const nlohmann::json& incoming,
-                                        const nlohmann::json& existing,
-                                        int& skipped, std::vector<std::string>& warnings);
-
 // Writes a pre-import backup, merges settings and UI preferences, appends personal
 // playlists, and writes migration.json last. A completed marker for the same source
 // hash makes a rerun a no-op unless force is set.
