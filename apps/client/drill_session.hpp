@@ -84,6 +84,7 @@ public:
     [[nodiscard]] std::string viewmodel_weapon(int slot) const;
     [[nodiscard]] double ready_seconds() const;
     [[nodiscard]] int last_choice(bool strongest, bool skip_melee) const;
+    [[nodiscard]] int return_choice(bool strongest, bool skip_melee) const;
     // Store the live state in the active slot. An empty or current slot returns nothing.
     [[nodiscard]] std::optional<Selection> select(int slot, const av::sim::WeaponState& live);
     // Buy menu: a sidearm replaces the secondary slot, anything else the primary.
@@ -495,6 +496,7 @@ private:
     std::string agent_;
     std::string armor_kind_;
     av::sim::DrillRound round_;
+    [[nodiscard]] bool ability_busy() const;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;
     double equip_start_{}, equip_ready_{};
