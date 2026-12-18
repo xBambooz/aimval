@@ -410,6 +410,53 @@ DrillFile base_drill(double duration)
 
 }
 
+TEST_CASE("baiter spawner trigger survives scene roundtrip")
+{
+    auto file = base_drill(5);
+    const auto actor = sphere_actor("bait");
+    file.doc.actors.push_back(actor);
+    auto node = fixed_spawner("gated", actor, {0, 1, -8});
+    node.crosshairTrigger = CrosshairTrigger{};
+    node.crosshairTrigger->targets = {"bait"};
+    node.crosshairTrigger->dwell = {0.2, 0.3};
+    node.crosshairTrigger->requireSight = false;
+    file.doc.spawners.push_back(node);
+    const auto encoded = to_json(file.doc);
+    const auto decoded = parse_scene_doc(encoded, "baiter");
+    REQUIRE(decoded.spawners.size() == 1);
+    REQUIRE(decoded.spawners[0].crosshairTrigger);
+    CHECK(to_json(decoded).at("spawners")[0].at("crosshairTrigger") ==
+          encoded.at("spawners")[0].at("crosshairTrigger"));
+}
+
+TEST_CASE("baiter spawner waits for target dwell")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(5);
+    const auto bait = sphere_actor("bait");
+    const auto released = sphere_actor("released");
+    file.doc.actors = {bait, released};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+    auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+    gated.crosshairTrigger = CrosshairTrigger{};
+    gated.crosshairTrigger->targets = {"bait"};
+    gated.crosshairTrigger->dwell = {20 * tick_seconds, 20 * tick_seconds};
+    gated.crosshairTrigger->requireSight = false;
+    file.doc.spawners.push_back(gated);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 10; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    CHECK(round.bots()[0].spawnerId == "bait");
+    for (int i = 0; i < 30; ++i) round.step({});
+    REQUIRE(round.bots().size() == 2);
+    CHECK(round.bots()[1].spawnerId == "gated");
+}
+
 TEST_CASE("Drill melee uses the bot damage path")
 {
     const test::DrillResources resources;
