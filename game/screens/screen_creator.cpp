@@ -1299,15 +1299,17 @@ void PlayerScreens::update_creator()
                         row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0,
                         available ? std::format("<button action=\"workshop-watch\" place=\"{}\" class=\"es-control\">Watch</button>", rank) : std::string{});
                 }
-                const auto best = [](const nlohmann::json& board) {
-                    if (!board.contains("best") || board.at("best").is_null()) return std::string{};
+                const auto best = [this](const nlohmann::json& board) {
+                    if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id || workshop_session_->account_id->empty() || workshop_identity_.valid() || workshop_identity_stale_ || !board.contains("best") || board.at("best").is_null()) return std::string{};
                     const auto& row = board.at("best");
                     return std::format("<p>Your best: #{} | {:.0f} | {:.2f}s</p>", row.at("rank").get<int>(), row.at("score").get<double>(), row.at("seconds").get<double>());
                 };
                 std::string result = std::format("<p>Last 14 days: {} players</p>", scores.value("playerCount", 0)) + best(scores) + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span><span></span></div>" + rows);
                 if (scores.contains("season") && scores.at("season").is_object()) {
                     const auto& season = scores.at("season");
-                    result += std::format("<p>7-day season {} | Ends {} | {} players | Minimum {}</p>", season.at("index").get<int>(), markup(season.at("endsAt").get<std::string>()), season.at("playerCount").get<int>(), season.at("minPlayers").get<int>()) + best(season);
+                    const auto end = season.at("endsAt").get<std::string>();
+                    const auto end_display = end.size() >= 16 && end[10] == 'T' ? end.substr(0, 10) + " " + end.substr(11, 5) + " UTC" : "Unknown";
+                    result += std::format("<p>7-day season {} | Ends {} | {} players | Minimum {}</p>", season.at("index").get<int>() + 1, markup(end_display), season.at("playerCount").get<int>(), season.at("minPlayers").get<int>()) + best(season);
                     result += "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span></div>";
                     for (const auto& row : season.at("top"))
                         result += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span></div>", row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(), row.at("seconds").get<double>());

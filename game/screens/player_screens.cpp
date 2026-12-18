@@ -1660,6 +1660,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                     }
                 }
                 if (capture_view == "workshop-scores") {
+                    workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
                     workshop_scores_open_ = true;
                     workshop_scores_code_ = "0123456789abcdef";
                     std::promise<nlohmann::json> fixture;
