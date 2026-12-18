@@ -410,6 +410,27 @@ TEST_CASE("baiter holdShooter controls shooter updates")
     CHECK(bot.magazine >= 0);
 }
 
+TEST_CASE("baiter nonrepeatable actor remains released after initialization")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    std::array<Bot, 0> targets;
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->repeatable = false;
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    bot.crosshairSensor.fired = true;
+    initialize(bot, frame);
+    CHECK(bot.crosshairSensor.fired);
+}
+
 TEST_CASE("baiter spawner trigger survives scene roundtrip")
 {
     auto file = base_drill(5);
@@ -455,6 +476,43 @@ TEST_CASE("baiter spawner waits for target dwell")
     for (int i = 0; i < 30; ++i) round.step({});
     REQUIRE(round.bots().size() == 2);
     CHECK(round.bots()[1].spawnerId == "gated");
+}
+
+TEST_CASE("baiter nonrepeatable spawner retains release while waiting for kill and delay")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(5);
+    const auto bait = sphere_actor("bait");
+    const auto released = sphere_actor("released");
+    file.doc.actors = {bait, released};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+    auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+    gated.spawnDelay = {20 * tick_seconds, 20 * tick_seconds};
+    gated.afterKill = {"bait"};
+    gated.crosshairTrigger = CrosshairTrigger{};
+    gated.crosshairTrigger->targets = {"bait"};
+    gated.crosshairTrigger->dwell = {2 * tick_seconds, 2 * tick_seconds};
+    gated.crosshairTrigger->requireSight = false;
+    gated.crosshairTrigger->repeatable = false;
+    file.doc.spawners.push_back(gated);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 10; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    for (int i = 0; i < 100 && round.result().kills == 0; ++i) {
+        DrillInput input;
+        input.fire = i % 2 == 0;
+        round.step(input);
+    }
+    REQUIRE(round.result().kills == 1);
+    for (int i = 0; i < 40; ++i) round.step({});
+    bool spawned = false;
+    for (const auto& spawn : round.spawns()) spawned |= spawn.templateId == "released";
+    CHECK(spawned);
 }
 
 TEST_CASE("baiter spawner respects walls during dwell")
