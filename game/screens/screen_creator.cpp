@@ -1037,6 +1037,8 @@ void PlayerScreens::update_creator()
                 if (save_workshop_session(menus_.account_directory(), *session)) {
                     workshop_session_ = std::move(session);
                     workshop_account_status_.clear();
+                    set_text(document_, "workshop-results", "");
+                    request_workshop();
                 } else workshop_account_status_ = "Sign in failed.";
             }
         } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
@@ -1079,7 +1081,7 @@ void PlayerScreens::update_creator()
                     const auto likes = item.value("likes", 0);
                     results += "<div class='workshop-result'><div class='workshop-result-title'>" + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
                         markup(av::workshop::catalog_map_id(item)) + "</div><div class='workshop-result-likes'>" +
-                        std::to_string(likes) + (likes == 1 ? " like" : " likes") + "</div><div class='workshop-result-standing'>" +
+                        (workshop_session_ && item.value("liked", false) ? "Liked " : "") + std::to_string(likes) + (likes == 1 ? " like" : " likes") + "</div><div class='workshop-result-standing'>" +
                         (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
@@ -1494,9 +1496,10 @@ void PlayerScreens::request_workshop()
     const int page = workshop_page_;
     const auto sort = workshop_sort_;
     const bool ranked = workshop_ranked_;
+    const std::string token = workshop_session_ ? workshop_session_->token : std::string{};
     try {
-        workshop_catalog_ = std::async(std::launch::async, [query, map, page, sort, ranked] {
-            auto result = av::workshop::catalog(query, map, page, sort, ranked);
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, sort, ranked, token] {
+            auto result = av::workshop::catalog(query, map, page, sort, ranked, token);
             if (ranked) {
                 try { result["boards"] = av::workshop::boards().at("boards"); } catch (...) {}
             }
@@ -1532,6 +1535,10 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 auto token = std::move(workshop_session_->token);
                 workshop_session_.reset();
                 workshop_account_status_.clear();
+                if (workshop_open_) {
+                    set_text(document_, "workshop-results", "");
+                    request_workshop();
+                }
                 if (!workshop_logout_.valid())
                     workshop_logout_ = std::async(std::launch::async, [token = std::move(token)] {
                         try { av::workshop::logout(token); } catch (...) {}
