@@ -2305,7 +2305,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus->draw_loading(renderer);
                         const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto& launch = menus->drill_launch_config();
+                        const auto launch = menus->drill_launch_config();
                         const auto effective_weapon_utf8 = !launch.start_weapon.empty()
                             ? launch.start_weapon : chosen.weapon;
                         const auto map_id = std::wstring(chosen.map.begin(), chosen.map.end());
@@ -2380,7 +2380,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus->close_buy_menu();
                         const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto& launch = menus->drill_launch_config();
+                        const auto launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
                         DrillLaunchOptions session_launch{
                             launch.start_weapon,
