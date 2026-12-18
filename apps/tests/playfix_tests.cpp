@@ -2324,6 +2324,59 @@ TEST_CASE("Drill buy of every gun keeps the player able to move")
     }
 }
 
+TEST_CASE("Workshop uses authored rank unless explicitly overridden")
+{
+    DrillFile scene;
+    scene.item.shareCode = "0123456789abcdef";
+    scene.doc = parse_scene_doc(av::read_json(source / "data/drills/arena.json"), "arena");
+    for (auto& actor : scene.doc.actors) {
+        std::erase_if(actor.behaviors, [](const auto& behavior) {
+            return behavior.kind == BehaviorKind::shooter;
+        });
+    }
+    auto run = [&](DrillLaunchOptions launch) {
+        return DrillSession(source, scene, 1, CollisionWorld{}, ProjectileWorld{}, ProjectileWorld{},
+                            "jett", "valorant", std::move(launch));
+    };
+    CHECK(run({}).result().rank == "bronze");
+    DrillLaunchOptions launch;
+    launch.workshop = WorkshopOrigin{scene, "0123456789abcdef", "account"};
+    auto authored = run(launch);
+    CHECK(authored.result().rank == "off");
+    CHECK(authored.workshop_origin());
+    launch.workshop->account_id.clear();
+    CHECK(run(launch).result().rank == "off");
+    launch.workshop->account_id = "account";
+    launch.rank_id = "iron";
+    auto overridden = run(launch);
+    CHECK(overridden.result().rank == "iron");
+    CHECK_FALSE(overridden.workshop_origin());
+}
+
+TEST_CASE("Workshop agent locks control eligibility and selection")
+{
+    DrillFile scene;
+    scene.item.shareCode = "0123456789abcdef";
+    scene.doc = parse_scene_doc(av::read_json(source / "data/drills/arena.json"), "arena");
+    auto run = [&](const DrillFile& played) {
+        DrillLaunchOptions launch;
+        launch.workshop = WorkshopOrigin{played, "0123456789abcdef", "account"};
+        return DrillSession(source, played, 0, CollisionWorld{}, ProjectileWorld{}, ProjectileWorld{},
+                            "jett", "valorant", std::move(launch));
+    };
+    scene.doc.rules.extras["lockAgent"] = "reyna";
+    auto locked = run(scene);
+    CHECK(locked.workshop_origin());
+    CHECK(locked.round().ability_state().agent == AgentId::reyna);
+    scene.doc.rules.agent = "jett";
+    CHECK_FALSE(run(scene).workshop_origin());
+    scene.doc.rules.agent.reset();
+    scene.doc.rules.extras["lockAgent"] = "cypher";
+    CHECK_FALSE(run(scene).workshop_origin());
+    scene.doc.rules.extras["lockAgent"] = 42;
+    CHECK_FALSE(run(scene).workshop_origin());
+}
+
 TEST_CASE("Iso and Reyna selections reach the drill sim")
 {
     const auto prefs_path = ui_preferences_path(

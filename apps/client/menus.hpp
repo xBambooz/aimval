@@ -27,6 +27,7 @@
 
 struct ImGuiContext;
 namespace av { class D3D11Renderer; }
+namespace av::sim { struct DrillResult; }
 
 namespace aimval {
 
@@ -77,6 +78,12 @@ struct Drill {
     bool is_creator{false};
 };
 
+struct WorkshopOrigin {
+    av::sim::DrillFile published;
+    std::string code;
+    std::string account_id;
+};
+
 struct DrillLaunchConfig {
     std::string start_weapon;
     std::string secondary_weapon;
@@ -84,6 +91,13 @@ struct DrillLaunchConfig {
     std::string rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::optional<WorkshopOrigin> workshop;
+    std::optional<WorkshopOrigin> take_workshop_origin(std::string_view file) {
+        auto origin = std::move(workshop);
+        workshop.reset();
+        if (origin && file != "workshop-" + origin->code + ".json") origin.reset();
+        return origin;
+    }
 };
 
 inline constexpr std::array<std::string_view, 9> rank_ids{
@@ -221,11 +235,14 @@ public:
     [[nodiscard]] const PracticePlayback& practice_playback() const { return practice_playback_; }
     [[nodiscard]] bool replay_open() const { return replay_open_; }
     void select_drill(std::string_view file);
+    bool select_workshop_drill(WorkshopOrigin origin);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     const Drill& selected() const { return drills_.at(selected_); }
     const DrillLaunchConfig& drill_launch_config() const { return launch_config_; }
+    std::optional<WorkshopOrigin> take_workshop_origin();
     const PlayerSettings& settings() const { return settings_; }
     // The launch flag applies to this session only; it is never saved.
     [[nodiscard]] std::string movement_ruleset() const

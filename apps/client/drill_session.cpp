@@ -83,6 +83,50 @@ DrillFile apply_client_launch(DrillFile loaded, const DrillLaunchOptions& launch
     return loaded;
 }
 
+av::sim::AgentId workshop_lock(const DrillFile& drill)
+{
+    const auto& extras = drill.doc.rules.extras;
+    const auto lock = extras.find("lockAgent");
+    return lock != extras.end() && lock->is_string()
+        ? av::sim::agent_from_string(lock->get<std::string>()) : av::sim::AgentId::none;
+}
+
+std::optional<std::string> launch_rank(const DrillLaunchOptions& launch, int rank)
+{
+    if (launch.workshop && !launch.rank_id) return std::nullopt;
+    return (launch.rank_id && !launch.rank_id->empty())
+        ? *launch.rank_id : std::string(rank_ids.at(rank));
+}
+
+std::optional<WorkshopOrigin> checked_workshop_origin(const DrillFile& played,
+                                                       const DrillLaunchOptions& launch)
+{
+    if (!launch.workshop || launch.workshop->account_id.empty() || launch.tweaks ||
+        launch.aim_rush || launch.rank_id || !launch.start_weapon.empty() ||
+        !launch.secondary_weapon.empty() || !launch.primary_weapon.empty()) return std::nullopt;
+    const auto& extras = played.doc.rules.extras;
+    if (extras.contains("lockAgent")) {
+        const auto agent = workshop_lock(played);
+        if (agent == av::sim::AgentId::none ||
+            (played.doc.rules.agent && av::sim::agent_from_string(*played.doc.rules.agent) != agent))
+            return std::nullopt;
+    }
+    auto origin = *launch.workshop;
+    if (origin.code.size() != 16) return std::nullopt;
+    for (auto& ch : origin.code) {
+        if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return std::nullopt;
+    }
+    auto matches_code = [&](std::string code) {
+        for (auto& ch : code) if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        return code == origin.code;
+    };
+    if (!matches_code(played.item.shareCode) || !matches_code(origin.published.item.shareCode))
+        return std::nullopt;
+    if (av::sim::to_json(played.doc) != av::sim::to_json(origin.published.doc)) return std::nullopt;
+    return origin;
+}
+
 DrillFile prepare_client_drill(const fs::path& root, const Drill& drill,
                                const DrillLaunchOptions& launch)
 {
@@ -735,6 +779,7 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
                            std::string agent, const DrillLaunchOptions& launch)
     : rules_(std::move(init.rules)),
       drill_(std::move(init.drill)),
+      workshop_origin_(checked_workshop_origin(drill_, launch)),
       bodies_(std::move(init.bodies)),
       movement_(std::move(init.movement)),
       weapons_(std::move(init.weapons)),
@@ -748,10 +793,10 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       agent_(std::move(agent)),
       round_(drill_, rules_ / "upstream-drills.json", bodies_, movement_, weapons_,
              collision_, projectiles_,
-             {.rank = (launch.rank_id && !launch.rank_id->empty())
-                          ? *launch.rank_id : std::string(rank_ids.at(rank)),
+             {.rank = launch_rank(launch, rank),
               .botGround = &ground_,
-              .agent = av::sim::agent_from_string(agent_)}),
+              .agent = launch.workshop && workshop_lock(drill_) != av::sim::AgentId::none
+                  ? workshop_lock(drill_) : av::sim::agent_from_string(agent_)}),
       loadout_(weapons_, DrillLoadoutRules::load(rules_ / "player-loadout.json"),
                drill_.doc.rules.weapon, launch.secondary_weapon, launch.primary_weapon),
       previous_time_(round_.result().time),
