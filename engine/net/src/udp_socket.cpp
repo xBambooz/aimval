@@ -12,6 +12,9 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -171,6 +174,69 @@ bool UdpSocket::send(UdpEndpoint endpoint, std::string_view bytes) const
     const auto sent = sendto(static_cast<Socket>(handle_), bytes.data(), length, 0,
                              reinterpret_cast<const sockaddr*>(&target), sizeof(target));
     return sent >= 0 && static_cast<std::size_t>(sent) == bytes.size();
+}
+
+void UdpSocket::send(std::span<const Datagram> packets) const
+{
+#ifdef __linux__
+    // linux/udp.h values. Older C libraries do not name UDP_SEGMENT.
+    constexpr int udpLevel = 17, udpSegment = 103;
+    constexpr std::size_t batchSize = 32;
+    while (!packets.empty()) {
+        std::array<mmsghdr, batchSize> messages{};
+        std::array<sockaddr_in, batchSize> targets;
+        std::array<std::array<iovec, 2>, batchSize> parts;
+        alignas(cmsghdr) std::array<std::array<char, CMSG_SPACE(sizeof(std::uint16_t))>, batchSize> controls{};
+        std::size_t used = 0, count = 0;
+        const bool segment = segmentation_.load(std::memory_order_relaxed);
+        for (; count < batchSize && used < packets.size(); ++count) {
+            const auto& first = packets[used];
+            // Two packets for one player cross the network stack once. The kernel splits them
+            // back into the same two datagrams, which needs the second to be no longer.
+            const bool pair = segment && used + 1 < packets.size() && packets[used + 1].to == first.to
+                && !packets[used + 1].bytes.empty() && packets[used + 1].bytes.size() <= first.bytes.size();
+            const std::size_t length = pair ? 2 : 1;
+            for (std::size_t i = 0; i < length; ++i) {
+                const auto& bytes = packets[used + i].bytes;
+                parts[count][i] = {const_cast<char*>(bytes.data()), bytes.size()};
+            }
+            targets[count] = address(first.to);
+            auto& header = messages[count].msg_hdr;
+            header.msg_name = &targets[count];
+            header.msg_namelen = sizeof(sockaddr_in);
+            header.msg_iov = parts[count].data();
+            header.msg_iovlen = length;
+            if (pair) {
+                header.msg_control = controls[count].data();
+                header.msg_controllen = controls[count].size();
+                auto* control = CMSG_FIRSTHDR(&header);
+                control->cmsg_level = udpLevel;
+                control->cmsg_type = udpSegment;
+                control->cmsg_len = CMSG_LEN(sizeof(std::uint16_t));
+                const auto size = static_cast<std::uint16_t>(first.bytes.size());
+                std::memcpy(CMSG_DATA(control), &size, sizeof(size));
+            }
+            used += length;
+        }
+        const int result = sendmmsg(static_cast<Socket>(handle_), messages.data(),
+                                    static_cast<unsigned>(count), 0);
+        const int error = result < 0 ? socket_error() : 0;
+        const auto sent = static_cast<std::size_t>(std::max(result, 0));
+        std::size_t done = 0;
+        for (std::size_t i = 0; i < sent; ++i) done += messages[i].msg_hdr.msg_iovlen;
+        if (sent == 0) {
+            // The first message failed. Send its datagrams alone so one bad packet or a host
+            // without segmentation costs nothing else.
+            const auto length = messages[0].msg_hdr.msg_iovlen;
+            if (length > 1 && (error == EIO || error == EINVAL || error == ENOPROTOOPT || error == EOPNOTSUPP))
+                segmentation_.store(false, std::memory_order_relaxed);
+            for (; done < length; ++done) static_cast<void>(send(packets[done].to, packets[done].bytes));
+        }
+        packets = packets.subspan(done);
+    }
+#else
+    for (const auto& packet : packets) static_cast<void>(send(packet.to, packet.bytes));
+#endif
 }
 
 std::optional<std::string_view> UdpSocket::receive(std::span<char> buffer,
