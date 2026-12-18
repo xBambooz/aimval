@@ -2691,8 +2691,8 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
             }
             auto tpl = bot_template(bot, drill, id, item_name(drill, item), start,
                 turn_taker, random, ctx);
-            if (item.contains("crosshairTrigger") && item["crosshairTrigger"].is_object()
-                && text(item["crosshairTrigger"], "mode", "hold") == "hold") {
+            std::optional<json> spawn_ct;
+            if (item.contains("crosshairTrigger") && item["crosshairTrigger"].is_object()) {
                 const auto& ct = item["crosshairTrigger"];
                 const auto target = item_index.find(text(ct, "target"));
                 if (target != item_index.end()) {
@@ -2702,7 +2702,7 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                     }
                     const double dwell = clamp(number_in(ct, "dwell", 0.0), 0.0, 10.0);
                     const double delay = clamp(number_in(ct, "delay", 0.0), 0.0, 10.0);
-                    tpl["crosshairTrigger"] = json{{"targets", targets}, {"zone", text(ct, "zone", "any")},
+                    json compiled = json{{"targets", targets}, {"zone", text(ct, "zone", "any")},
                         {"coneDeg", r2(clamp(number_in(ct, "coneDeg", 0.0), 0.0, 90.0))},
                         {"requireSight", flag(ct, "requireSight", true)},
                         {"dwell", json::array({r2(dwell), r2(dwell)})},
@@ -2710,6 +2710,8 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                         {"resetOnLeave", flag(ct, "resetOnLeave", true)},
                         {"repeatable", flag(ct, "repeatable", true)},
                         {"holdShooter", flag(ct, "holdShooter", false)}};
+                    if (text(ct, "mode", "hold") == "hold") tpl["crosshairTrigger"] = compiled;
+                    else spawn_ct = std::move(compiled);
                 }
             }
             doc["actors"].push_back(tpl);
@@ -2777,6 +2779,7 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                         {"b", point2_json(number(item["trigger"]["b"], "x", 0.0),
                                   number(item["trigger"]["b"], "z", 0.0))}};
                 }
+                if (spawn_ct) spawner["crosshairTrigger"] = *spawn_ct;
                 doc["spawners"].push_back(spawner);
             }
         }
