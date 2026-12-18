@@ -1598,6 +1598,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator && workshop_sign_in_.valid() &&
         workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_logout_.valid() &&
+        workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator) for (auto& request : workshop_scores_)
         if (request.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
@@ -1655,7 +1657,6 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     if (escape) {
         if (screen == Screen::creator && workshop_open_) {
-            workshop_sign_in_stop_.request_stop();
             if (workshop_scores_open_) { workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
             else { workshop_sign_in_stop_.request_stop(); workshop_open_ = false; workshop_stale_ = true; }
             update_ = true;
