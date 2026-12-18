@@ -545,6 +545,35 @@ TEST_CASE("Creator take records ability events and resets")
     CHECK(raze_track["rz"].size() == 2);
 }
 
+TEST_CASE("Creator take records refilled Jett throws once")
+{
+    av::client::CreatorTake recording;
+    av::sim::PlayerState player{};
+    av::sim::AbilityState ability{};
+    av::sim::MovementInput movement{};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::jett;
+    ability.bladestormActive = true;
+    ability.blades = 5;
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    REQUIRE(recording.append(1, player, true, ability, movement, true, 5));
+    ability.bladeBurst = true;
+    REQUIRE(recording.append(2, player, false, ability, movement, true, 5));
+    REQUIRE(recording.append(3, player, false, ability, movement));
+    auto take = recording.finish();
+    CHECK(take["ticks"][1][11] == 9);
+    CHECK(take["ticks"][1][15] == 1);
+    CHECK(take["ticks"][1][16] == 0);
+    CHECK(take["ticks"][2][11] == 9);
+    CHECK(take["ticks"][2][15] == 5);
+    CHECK(take["ticks"][2][16] == 1);
+    CHECK(take["ticks"][3].size() == 11);
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    take = recording.finish();
+    CHECK(take["ticks"][0].size() == 18);
+    CHECK(take["ticks"][0][11] == 8);
+}
+
 TEST_CASE("Creator copycat recording keeps the recorded run")
 {
     // A take from the game: ticks of [x, y, z, crouch, firing, in the air],
