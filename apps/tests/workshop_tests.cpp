@@ -341,3 +341,18 @@ TEST_CASE("workshop saves drills without overwriting files")
     in.close();
     std::filesystem::remove_all(folder);
 }
+
+TEST_CASE("workshop likes validate offline")
+{
+    using namespace av::workshop;
+    CHECK(like_path("0123456789AbCdEf") == L"/aimval/workshop/v1/workshop/0123456789abcdef/like");
+    CHECK_THROWS(like_path("invalid"));
+    CHECK_THROWS(set_liked("0123456789abcdef", "bad\r\n", true));
+    CHECK_THROWS(set_liked("invalid", std::string(64, 'a'), true));
+    CHECK_THROWS(catalog({}, {}, 1, CatalogSort::newest, false, "invalid"));
+    CHECK_NOTHROW(validate_like({{"likes", 0}, {"liked", true}}));
+    CHECK_THROWS(validate_like({{"likes", -1}, {"liked", true}}));
+    CHECK_THROWS(validate_like({{"likes", 1.5}, {"liked", true}}));
+    CHECK_THROWS(validate_like({{"likes", 1}, {"liked", 1}}));
+    CHECK_THROWS(validate_like({{"likes", 1}}));
+}
