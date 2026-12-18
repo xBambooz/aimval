@@ -13,3 +13,7 @@ bytes = "1"
 hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.6"
+
+# sha2 0.10 uses the Arm SHA-256 instructions only with this feature. x86 detects its own.
+[target.'cfg(all(target_arch = "aarch64", target_os = "linux"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
