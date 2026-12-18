@@ -10,10 +10,11 @@
         <div class="brand">
             <h1 id="creator-title">Creator</h1>
         </div>
-        <div class="toolbar">
+        <div id="creator-toolbar" class="toolbar">
             <button action="creator-new" class="es-control">New</button>
             <button action="creator-save" class="es-control">Save draft</button>
             <button action="creator-import" class="es-control">Import drill</button>
+            <button action="creator-workshop" class="es-control">Workshop</button>
             <button action="creator-export" class="es-control">Export</button>
             <button action="creator-detailed" class="es-control">Detailed</button>
             <button action="creator-play" class="es-primary">3D preview</button>
@@ -21,7 +22,7 @@
             <button action="creator-back" class="es-control">Drills</button>
         </div>
     </div>
-    <div class="creator-shell">
+    <div id="creator-shell" class="creator-shell">
         <div class="creator-left es-panel">
             <h2 class="creator-heading">Place</h2>
             <div id="creator-maps" class="creator-maps"></div>
@@ -45,7 +46,41 @@
         <div class="creator-right es-panel">
             <div id="creator-props" class="creator-props"></div>
             <h2 class="creator-heading">Runs</h2>
+            <button action="creator-run-record" class="es-control">Record run</button>
             <div id="creator-runs" class="creator-runs"></div>
+        </div>
+    </div>
+    <div id="workshop-panel" class="workshop-panel es-panel is-hidden">
+        <div class="workshop-row">
+            <h2 id="workshop-title">Workshop</h2>
+            <button id="workshop-sign-in" action="workshop-sign-in" class="es-control">Sign in with Discord</button>
+            <span id="workshop-account-status" class="es-muted"></span>
+            <button id="workshop-close" action="workshop-close" class="es-control">Close</button>
+        </div>
+        <div id="workshop-catalog-controls" class="workshop-row">
+            <div class="creator-field"><label id="workshop-search-label">Search</label><input id="workshop-query" class="text" type="text"/></div>
+            <div class="creator-field"><label id="workshop-map-label">Map</label><input id="workshop-map" class="text" type="text"/></div>
+            <button id="workshop-search" action="workshop-search" class="es-control">Search</button>
+            <button id="workshop-sort" action="workshop-sort" class="es-control">Sort</button>
+            <button id="workshop-ranked" action="workshop-ranked" class="es-control">All</button>
+        </div>
+        <div id="workshop-results" class="workshop-results"></div>
+        <div id="workshop-scores" class="workshop-results is-hidden"></div>
+        <div id="workshop-pages" class="workshop-row">
+            <button id="workshop-prev" action="workshop-prev" class="es-control">Previous</button>
+            <span id="workshop-page"></span>
+            <button id="workshop-next" action="workshop-next" class="es-control">Next</button>
+        </div>
+        <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden">Back</button>
+        <span id="workshop-status" class="es-muted"></span>
+        <div class="workshop-row">
+            <button id="workshop-publish" action="workshop-publish" class="es-control">Publish draft</button>
+            <span id="workshop-publish-confirmation"></span>
+            <span id="workshop-publish-status" class="es-muted"></span>
+        </div>
+        <div id="workshop-share" class="workshop-row">
+            <div class="creator-field"><label id="workshop-share-label">Share code</label><input id="creator-share-code" class="text" type="text"/></div>
+            <button id="workshop-download" action="creator-download" class="es-control">Download</button>
         </div>
     </div>
 </body>

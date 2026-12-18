@@ -1,11 +1,15 @@
 #include "av/sim/scene_doc.hpp"
 
+#include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <utility>
@@ -906,6 +910,18 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
                 fail(drill, path + ".smokes", "expected four numbers per smoke");
             }
         }
+        if (const auto* agent = optional_member(object, "agent")) {
+            replay.agent = require_string(*agent, drill, path + ".agent");
+        }
+        if (const auto* rz = optional_member(object, "rz")) {
+            replay.rz = parse_number_array(*rz, drill, path + ".rz");
+            if (!std::all_of(replay.rz->begin(), replay.rz->end(), [](double n) { return std::isfinite(n); })) {
+                fail(drill, path + ".rz", "expected finite numbers");
+            }
+            if (replay.rz->size() % 8 != 0) {
+                fail(drill, path + ".rz", "expected eight numbers per event");
+            }
+        }
         if (const auto* live = optional_member(object, "live")) {
             const auto value = require_integer(*live, drill, path + ".live");
             if (value < 0) {
@@ -1027,13 +1043,21 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
         if (const auto* vias = optional_member(object, "vias")) {
             replay.vias = parse_points2(*vias, drill, path + ".vias");
         }
-        bool string_moves = false;
         if (const auto* moves = optional_member(object, "moves");
             moves && moves->is_array()
             && std::all_of(moves->begin(), moves->end(),
                 [](const json& item) { return item.is_string(); })) {
             replay.moves = parse_string_array(*moves, drill, path + ".moves");
-            string_moves = true;
+        } else if (moves) {
+            replay.recordedMoves = parse_number_array(*moves, drill, path + ".moves");
+            if (!std::all_of(replay.recordedMoves->begin(), replay.recordedMoves->end(),
+                    [](double n) { return std::isfinite(n); })) {
+                fail(drill, path + ".moves", "expected finite numbers");
+            }
+            if (replay.recordedMoves->size() % 4 != 0 ||
+                replay.recordedMoves->size() / 4 != replay.frames.size() / 6) {
+                fail(drill, path + ".moves", "expected four numbers per recorded sample");
+            }
         }
         if (const auto* after = optional_member(object, "after")) {
             replay.after = parse_string_array(*after, drill, path + ".after");
@@ -1049,14 +1073,11 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
         }
         replay.extras = extras_of(object,
             {"kind", "hz", "playback", "hold", "fireWhen", "randomStart", "speed", "delay",
-                "frames", "smokes", "live", "tx", "tz", "side", "depth", "lag", "reach",
+                "frames", "smokes", "agent", "rz", "live", "tx", "tz", "side", "depth", "lag", "reach",
                 "maxSpeed", "solids", "bounds", "gridKey", "hv", "hid", "runSpeed", "holdRange",
                 "closeRange", "jiggle", "fight", "leakRange", "leakBox", "peekFrom", "peekDir",
                 "peekDist", "peekA", "peekB", "jigglePeek", "pose", "jumpHeight", "stopAt",
                 "accel", "keep", "dots", "vias", "moves", "after", "fights", "chaos", "walk"});
-        if (!string_moves && object.contains("moves")) {
-            replay.extras["moves"] = object.at("moves");
-        }
         behavior.data = std::move(replay);
         break;
     }
@@ -1504,6 +1525,59 @@ DrillFile load_drill(const std::filesystem::path& path)
 {
     const auto file = read_json(path);
     return parse_drill(file, path.filename().string());
+}
+
+DrillFile load_shipped_drill(const std::filesystem::path& data_root,
+                             const std::filesystem::path& filename)
+{
+    namespace fs = std::filesystem;
+    if (filename.empty() || filename != filename.filename() || filename == "." ||
+        filename == ".." || filename.string().find_first_of("/\\") != std::string::npos) {
+        throw std::runtime_error("Invalid scenario filename: " + filename.string());
+    }
+    const auto load_stock = [&](const fs::path& candidate) {
+        const auto patch_path = data_root / "drills" / "stock-updates.json";
+        if (!fs::is_regular_file(patch_path)) return load_drill(candidate);
+        static std::mutex mutex;
+        static std::map<fs::path, json> cache;
+        json patch;
+        bool has_patch = false;
+        {
+            const std::lock_guard lock(mutex);
+            auto it = cache.find(patch_path);
+            if (it == cache.end()) it = cache.emplace(patch_path, read_json(patch_path)).first;
+            const auto found = it->second.find(filename.stem().string());
+            if (found != it->second.end()) {
+                patch = *found;
+                has_patch = true;
+            }
+        }
+        if (!has_patch) return load_drill(candidate);
+        const auto file = read_json(candidate);
+        for (const auto& op : patch) {
+            if (op.at("op") == "add" && file.contains(json::json_pointer(op.at("path").get<std::string>()))) {
+                throw std::runtime_error("Stock drill patch would overwrite an existing value: " + filename.string());
+            }
+        }
+        return parse_drill(file.patch(patch), filename.string());
+    };
+#ifdef _WIN32
+    if (const auto* upstream = _wgetenv(L"AIMVAL_UPSTREAM"); upstream && *upstream) {
+#else
+    if (const auto* upstream = std::getenv("AIMVAL_UPSTREAM"); upstream && *upstream) {
+#endif
+        const auto candidate = fs::path(upstream) / "scenarios" / filename;
+        if (fs::is_regular_file(candidate)) return load_stock(candidate);
+    }
+    for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
+        const auto candidate = dir / ".upstream" / "open-aim" / "scenarios" / filename;
+        if (fs::is_regular_file(candidate)) return load_stock(candidate);
+        if (dir == dir.root_path()) break;
+    }
+    const auto layers = av::FileLayers::upward(data_root);
+    if (auto path = layers.resolve(fs::path("scenarios") / filename)) return load_drill(*path);
+    if (auto path = layers.resolve(filename)) return load_drill(*path);
+    throw std::runtime_error("Missing scenario: " + filename.string());
 }
 
 std::vector<SceneDocWarning> validate_scene_doc(const SceneDoc& doc, std::string_view drill)

@@ -1,4 +1,6 @@
 #include "../client/drill_session.hpp"
+#include "../client/movement_feedback.hpp"
+#include "../client/preaim_summary.hpp"
 #include "../client/drill_draw.hpp"
 #include "../client/ingame_hud.hpp"
 #include "../client/map_session.hpp"
@@ -28,6 +30,106 @@ using namespace av::sim;
 
 const fs::path source = AV_TEST_SOURCE_ROOT;
 
+}
+
+TEST_CASE("Preaim summary interpolates placement and combines height")
+{
+    using av::client::summarize_preaim;
+    using json = nlohmann::json;
+    for (const auto [angle, expected] : {std::pair{0.0, 100.0}, {1.5, 100.0}, {3.0, 80.0},
+             {4.5, 65.0}, {6.0, 50.0}, {10.0, 20.0}, {14.0, 0.0}, {20.0, 0.0}}) {
+        const auto summary = summarize_preaim(json{{"encounters", {{{"totalDeg", angle}}, {{"totalDeg", angle}}}}});
+        REQUIRE(summary);
+        CHECK(*summary->placement == doctest::Approx(expected));
+        CHECK(summary->score == static_cast<int>(std::round(expected)));
+        CHECK(summary->counted == 2);
+    }
+    const auto combined = summarize_preaim(json{{"encounters", {{{"totalDeg", 3}}, {{"totalDeg", 6}}}},
+                                                  {"countedSeconds", 1}, {"ok", .505}});
+    REQUIRE(combined);
+    CHECK(*combined->placement == doctest::Approx(65));
+    CHECK(*combined->height == 51);
+    CHECK(combined->score == 61);
+}
+
+TEST_CASE("Preaim summary excludes skipped and malformed encounters and falls back")
+{
+    using av::client::summarize_preaim;
+    using json = nlohmann::json;
+    const auto result = summarize_preaim(json{{"encounters", {{{"totalDeg", 3}}, {{"totalDeg", 6}, {"skip", {{"kind", "air"}}}},
+                                                  {{"totalDeg", "bad"}}, nullptr}},
+                                             {"countedSeconds", 1}, {"ok", .8}});
+    REQUIRE(result);
+    CHECK(result->counted == 1);
+    CHECK_FALSE(result->placement);
+    CHECK(*result->height == 80);
+    CHECK(result->score == 80);
+    CHECK_FALSE(summarize_preaim(json{{"countedSeconds", .99}, {"ok", .8}}));
+    CHECK_FALSE(summarize_preaim(json{{"countedSeconds", 1}, {"ok", "bad"}}));
+    CHECK_FALSE(summarize_preaim(json{{"countedSeconds", 1}, {"ok", 2}}));
+    CHECK_FALSE(summarize_preaim(json::array()));
+}
+
+TEST_CASE("Movement feedback records edges and shot thresholds")
+{
+    MovementFeedback feedback;
+    using Side = MovementFeedback::Side;
+    feedback.shot(0, .02, false);
+    CHECK(feedback.clean_shots == 1);
+    CHECK(feedback.deadzone_shots == 0);
+    feedback.movement(Side::left, true, 1);
+    feedback.movement(Side::left, true, 1.01);
+    feedback.movement(Side::right, true, 1.1);
+    CHECK(feedback.overlaps == 1);
+    feedback.shot(1.2, .02, true);
+    feedback.shot(1.3, .021, false);
+    CHECK(feedback.deadzone_shots == 1);
+    CHECK(feedback.moving_shots == 1);
+    CHECK(feedback.crouch_shots == 1);
+    feedback.movement(Side::left, false, 1.2);
+    feedback.movement(Side::left, false, 1.21);
+    CHECK(feedback.strafes.count == 1);
+    feedback.movement(Side::right, false, 1.3);
+    feedback.movement(Side::left, true, 1.4);
+    feedback.shot(1.5, 0, false);
+    CHECK(feedback.deadzone_shots == 2);
+    feedback.fire_edge(true, 2);
+    feedback.fire_edge(true, 2.01);
+    feedback.fire_edge(false, 2.1);
+    CHECK(feedback.bursts.count == 1);
+    feedback.reset();
+    CHECK(feedback.shots == 0);
+    feedback.shot(.01, 0, false);
+    CHECK(feedback.deadzone_shots == 0);
+}
+
+TEST_CASE("Movement feedback clears transient input on resume")
+{
+    MovementFeedback feedback;
+    using Side = MovementFeedback::Side;
+    feedback.movement(Side::left, true, 1);
+    feedback.movement(Side::right, true, 1.1);
+    feedback.movement(Side::left, false, 1.15);
+    feedback.fire_edge(true, 1.15);
+    feedback.shot(1.16, 0, false);
+    feedback.clear_input();
+    feedback.shot(1.17, 0, false);
+    CHECK(feedback.shots == 2);
+    CHECK(feedback.clean_shots == 2);
+    CHECK(feedback.deadzone_shots == 1);
+    CHECK(feedback.overlaps == 1);
+    CHECK(feedback.strafes.count == 1);
+    CHECK(feedback.bursts.count == 0);
+    feedback.movement(Side::right, false, 1.2);
+    feedback.fire_edge(false, 1.2);
+    CHECK(feedback.strafes.count == 1);
+    CHECK(feedback.bursts.count == 0);
+    feedback.movement(Side::right, true, 2);
+    feedback.movement(Side::right, false, 2.1);
+    feedback.fire_edge(true, 2);
+    feedback.fire_edge(false, 2.1);
+    CHECK(feedback.strafes.count == 2);
+    CHECK(feedback.bursts.count == 1);
 }
 
 TEST_CASE("Blood impact routing follows setting for heads and bleeds on human body hits")
@@ -275,6 +377,31 @@ TEST_CASE("Drill recording requires an explicit start and stops on resume")
     CHECK_FALSE(switched.recording());
 }
 
+TEST_CASE("Iso duel suppresses recorded ability inputs")
+{
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    for (const auto* file : {"iso-ult-kill-contract.json", "arena.json"}) {
+        CAPTURE(file);
+        const bool expected = std::string(file) == "arena.json";
+        DrillSession session(source, {expected ? "aimval-arena" : "a17a0060000001c0", "", "", "", "vandal", file}, 1);
+        session.begin_recording();
+        av::InputSample input;
+        for (const auto* action : {"ability1", "ability2", "ability3", "ultimate"})
+            input.edges.push_back({player.binds.at(action).at(0).get<unsigned>(), true, 0});
+        session.apply_input(input, player, Settings{});
+        session.advance(av::sim::tick_seconds, nullptr);
+        REQUIRE(session.recording());
+        REQUIRE(session.recording()->inputs().size() == 1);
+        const auto& recorded = session.recording()->inputs().front();
+        CHECK(recorded.ability1 == expected);
+        CHECK(recorded.ability2 == expected);
+        CHECK(recorded.ability3 == expected);
+        CHECK(recorded.ultimate == expected);
+        CHECK(recorded.ability1Held == expected);
+    }
+}
+
 TEST_CASE("Drill playback uses recorded inputs and stops at EOF")
 {
     const Drill drill{"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"};
@@ -293,6 +420,8 @@ TEST_CASE("Drill playback uses recorded inputs and stops at EOF")
     av::client::DrillRecording empty(recording.seed());
     CHECK_FALSE(playback.begin_playback(empty));
     REQUIRE(playback.begin_playback(recording));
+    playback.enable_preaim_analysis();
+    CHECK(playback.round().preaim_analysis().is_null());
     CHECK(playback.playback_active());
     CHECK_FALSE(playback.buy_weapon("sheriff"));
     CHECK_FALSE(playback.buy_armor("light"));
@@ -450,6 +579,34 @@ TEST_CASE("Playfix drill loadout keeps both gun magazines across slot switches")
     CHECK(sidearm.weapon(1) == "sheriff");
     CHECK_FALSE(sidearm.select(0, equip_weapon(weapons.weapon("sheriff"))));
     CHECK(sidearm.active() == static_cast<int>(DrillWeaponSlot::secondary));
+}
+
+TEST_CASE("Playfix equip last chooses available previous weapons")
+{
+    const auto dir = source / "data/rulesets";
+    const auto weapons = WeaponRules::load(dir / "upstream-weapons.json", dir / "upstream.json");
+    const auto rules = DrillLoadoutRules::load(dir / "player-loadout.json");
+    DrillLoadout loadout(weapons, rules, "vandal");
+    CHECK(loadout.return_choice(false, false) == 0);
+    CHECK(loadout.last_choice(false, false) == 1);
+    auto state = equip_weapon(weapons.weapon("vandal"));
+    auto selected = loadout.select(2, state);
+    REQUIRE(selected);
+    CHECK(loadout.return_choice(false, false) == 2);
+    CHECK(loadout.return_choice(false, true) == 0);
+    CHECK(loadout.return_choice(true, false) == 0);
+    CHECK(loadout.last_choice(false, false) == 0);
+    selected = loadout.select(0, selected->state);
+    REQUIRE(selected);
+    CHECK(loadout.last_choice(false, false) == 2);
+    CHECK(loadout.last_choice(false, true) == 1);
+    selected = loadout.select(1, selected->state);
+    REQUIRE(selected);
+    CHECK(loadout.last_choice(true, false) == 0);
+    DrillLoadout sidearm(weapons, rules, "sheriff");
+    CHECK(sidearm.return_choice(true, false) == 1);
+    CHECK(sidearm.last_choice(false, false) == 2);
+    CHECK(sidearm.last_choice(false, true) == 1);
 }
 
 TEST_CASE("Buy menu drill purchases fill the slot and start the next run")
@@ -848,6 +1005,36 @@ TEST_CASE("Playfix presets produce distinct static crosses and a small dot")
         CHECK(rects.back().bounds == bounds[i]);
         CHECK_FALSE(profile.at("sniperCenterDot").get<bool>());
     }
+}
+
+TEST_CASE("Creator recording requires an explicit recording scene")
+{
+    Drill drill{"aimval-arena", "", "", "", "operator", "arena.json"};
+    auto scene = std::make_shared<av::sim::DrillFile>();
+    scene->item.shareCode = drill.id;
+    scene->doc = av::sim::parse_scene_doc(av::read_json(source / "data/drills/arena.json"), drill.file);
+    scene->doc.rules.extras["studioRecord"] = true;
+    DrillLaunchOptions launch;
+    launch.creator_scene = scene;
+    DrillSession recording(source, drill, 1, "jett", "valorant", launch);
+    REQUIRE(recording.is_creator_recording());
+    recording.enable_preaim_analysis();
+    CHECK(recording.round().preaim_analysis().is_null());
+    recording.advance(tick_seconds, nullptr);
+    auto take = recording.take_creator_recording();
+    REQUIRE(take.has_value());
+    CHECK(take->at("last") == 1);
+    const auto& row = take->at("ticks").at(1);
+    REQUIRE(row.size() == 11);
+    CHECK(row.at(6) == 0);
+    CHECK(row.at(7) == 1);
+    CHECK(row.at(8).get<double>() == doctest::Approx(recording.round().player().view.yaw).epsilon(0.0001));
+    CHECK(row.at(9) == row.at(8));
+    CHECK(row.at(10) == (recording.round().ability_state().enabled ? 1 : 0));
+    CHECK_FALSE(recording.take_creator_recording().has_value());
+    DrillSession normal(source, drill, 1);
+    CHECK_FALSE(normal.is_creator_recording());
+    CHECK_FALSE(normal.take_creator_recording().has_value());
 }
 
 TEST_CASE("Scope 2x binding and unbound fallback in drill input")
@@ -2367,6 +2554,62 @@ TEST_CASE("Drill buy of every gun keeps the player able to move")
     }
 }
 
+TEST_CASE("Workshop uses authored rank unless explicitly overridden")
+{
+    DrillFile scene;
+    scene.item.shareCode = "0123456789abcdef";
+    scene.doc = parse_scene_doc(av::read_json(source / "data/drills/arena.json"), "arena");
+    for (auto& actor : scene.doc.actors) {
+        std::erase_if(actor.behaviors, [](const auto& behavior) {
+            return behavior.kind == BehaviorKind::shooter;
+        });
+    }
+    auto run = [&](DrillLaunchOptions launch) {
+        return DrillSession(source, scene, 1, CollisionWorld{}, ProjectileWorld{}, ProjectileWorld{},
+                            "jett", "valorant", std::move(launch));
+    };
+    auto synthetic = run({});
+    synthetic.enable_preaim_analysis();
+    CHECK(synthetic.round().preaim_analysis().is_null());
+    CHECK(run({}).result().rank == "bronze");
+    DrillLaunchOptions launch;
+    launch.workshop = WorkshopOrigin{scene, "0123456789abcdef", "account"};
+    auto authored = run(launch);
+    CHECK(authored.result().rank == "off");
+    CHECK(authored.workshop_origin());
+    launch.workshop->account_id.clear();
+    CHECK(run(launch).result().rank == "off");
+    launch.workshop->account_id = "account";
+    launch.rank_id = "iron";
+    auto overridden = run(launch);
+    CHECK(overridden.result().rank == "iron");
+    CHECK_FALSE(overridden.workshop_origin());
+}
+
+TEST_CASE("Workshop agent locks control eligibility and selection")
+{
+    DrillFile scene;
+    scene.item.shareCode = "0123456789abcdef";
+    scene.doc = parse_scene_doc(av::read_json(source / "data/drills/arena.json"), "arena");
+    auto run = [&](const DrillFile& played) {
+        DrillLaunchOptions launch;
+        launch.workshop = WorkshopOrigin{played, "0123456789abcdef", "account"};
+        return DrillSession(source, played, 0, CollisionWorld{}, ProjectileWorld{}, ProjectileWorld{},
+                            "jett", "valorant", std::move(launch));
+    };
+    scene.doc.rules.extras["lockAgent"] = "reyna";
+    auto locked = run(scene);
+    CHECK(locked.workshop_origin());
+    CHECK(locked.round().ability_state().agent == AgentId::reyna);
+    scene.doc.rules.agent = "jett";
+    CHECK_FALSE(run(scene).workshop_origin());
+    scene.doc.rules.agent.reset();
+    scene.doc.rules.extras["lockAgent"] = "cypher";
+    CHECK_FALSE(run(scene).workshop_origin());
+    scene.doc.rules.extras["lockAgent"] = 42;
+    CHECK_FALSE(run(scene).workshop_origin());
+}
+
 TEST_CASE("Iso and Reyna selections reach the drill sim")
 {
     const auto prefs_path = ui_preferences_path(
@@ -2384,5 +2627,39 @@ TEST_CASE("Iso and Reyna selections reach the drill sim")
         DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1,
                              loaded.agent);
         CHECK(session.round().ability_state().agent == agent_from_string(agent));
+    }
+}
+
+TEST_CASE("Iso cast returns to the configured weapon")
+{
+    for (const bool strongest : {false, true}) {
+        for (const auto slot : {DrillWeaponSlot::secondary, DrillWeaponSlot::melee}) {
+            CAPTURE(strongest, slot);
+            DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1, "iso");
+            PlayerSettings player;
+            player.binds = av::read_json(source / "data/input/default-binds.json");
+            player.auto_equip_strongest = strongest;
+            player.auto_equip_skip_melee = false;
+            Settings settings{};
+            const auto press = [&](const char* action) {
+                const auto key = player.binds.at(action).at(0).get<unsigned>();
+                av::InputSample input;
+                input.edges.push_back({key, true, 0});
+                session.apply_input(input, player, settings);
+                session.advance(tick_seconds, nullptr);
+                input.edges = {{key, false, 0}};
+                session.apply_input(input, player, settings);
+                session.advance(tick_seconds, nullptr);
+            };
+            for (int i = 0; i < 80; ++i) session.advance(tick_seconds, nullptr);
+            press(slot == DrillWeaponSlot::secondary ? "equipSecondary" : "equipMelee");
+            REQUIRE(session.active_slot() == static_cast<int>(slot));
+            for (int i = 0; i < 160; ++i) session.advance(tick_seconds, nullptr);
+            press("ability3");
+            REQUIRE(session.round().abilities().isoHandsBusy);
+            for (int i = 0; i < 160; ++i) session.advance(tick_seconds, nullptr);
+            CHECK_FALSE(session.round().abilities().isoHandsBusy);
+            CHECK(session.active_slot() == static_cast<int>(strongest ? DrillWeaponSlot::primary : slot));
+        }
     }
 }

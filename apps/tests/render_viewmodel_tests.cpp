@@ -2726,11 +2726,12 @@ std::vector<std::byte> viewmodel_test_quad(float half_size, float z_cm)
 }
 
 std::filesystem::path write_viewmodel_test_pack(
-    const std::filesystem::path& dir, std::string_view id, const nlohmann::json& skin_materials)
+    const std::filesystem::path& dir, std::string_view id, const nlohmann::json& skin_materials,
+    bool buddy_socket = false)
 {
     const auto gun = viewmodel_test_quad(50.f, -50.f);
     const auto arms = viewmodel_test_quad(50.f, -100.f);
-    const nlohmann::json manifest = {
+    nlohmann::json manifest = {
         {"toViewQuat", {0.0, 0.0, 0.0, 1.0}},
         {"camera", {0.0, 0.0, 0.0}},
         {"attach", {{"bone", "R_WeaponPoint"}, {"q", {0.0, 0.0, 0.0, 1.0}}}},
@@ -2749,6 +2750,10 @@ std::filesystem::path write_viewmodel_test_pack(
                      {"arms.mesh", {gun.size(), arms.size()}}}},
         {"skinMaterials", skin_materials}
     };
+    if (buddy_socket) {
+        manifest["gun"]["skeleton"] = {{"names", {"Root", "Gun_Buddy"}}, {"parents", {-1, 0}},
+            {"t", {0, 0, 0, 0, 0, 0}}, {"q", {0, 0, 0, 1, 0, 0, 0, 1}}};
+    }
     const auto text = manifest.dump();
     av::assets::Pack pack;
     pack.blobs.push_back({"aim-viewmodel/" + std::string(id) + ".json",
@@ -2791,6 +2796,77 @@ std::array<std::uint8_t, 4> draw_viewmodel_center(ID3D11Device* gpu,
     context->Unmap(staging.Get(), 0);
     return px;
 }
+}
+
+TEST_CASE("optional gun buddy selections preserve weapon rendering")
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> gpu;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
+        ("buddy-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir / "viewmodels");
+    std::filesystem::create_directories(dir / "buddies");
+    const nlohmann::json materials = nlohmann::json::array({
+        {{"name", "solid"}, {"unlitColor", {.08f, .35f, .42f}}, {"doubleSided", false}}
+    });
+    const auto path = write_viewmodel_test_pack(dir / "viewmodels", "buddy-test", materials, true);
+    const auto quad = viewmodel_test_quad(20.f, -30.f);
+    nlohmann::json buddy = {
+        {"mesh", {{"verts", 4}, {"tris", 2}}},
+        {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
+                      {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}},
+        {"offsets", {{"mesh", {0}}}},
+        {"materials", {{{"type", "glow"}, {"tint", {1, 0, 0}}}}}
+    };
+    for (const char* id : {"immortal", "radiant"}) {
+        auto manifest = buddy;
+        if (std::string_view(id) == "radiant") manifest["offsets"]["mesh"] = {quad.size() + 1};
+        const auto json = manifest.dump();
+        const std::string stem = std::string("aim-viewmodel/gun-buddy-") + id;
+        av::assets::Pack pack;
+        pack.blobs.push_back({stem + ".json", {reinterpret_cast<const std::byte*>(json.data()),
+            reinterpret_cast<const std::byte*>(json.data() + json.size())}});
+        pack.blobs.push_back({stem + ".bin", quad});
+        av::assets::write_pack(dir / "buddies" / (std::string(id) + ".pack"), pack);
+    }
+    av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, "buddy-test");
+    av::ViewmodelInput input;
+    model.prepare(input);
+    const auto baseline = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+    CHECK((baseline[0] + baseline[1] + baseline[2]) > 0);
+    for (const char* selection : {"../radiant", "invalid", "radiant", "none", ""}) {
+        INFO(selection);
+        input.gun_buddy = selection;
+        CHECK_NOTHROW(model.prepare(input));
+        CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
+    }
+    D3D11_QUERY_DESC query_desc{D3D11_QUERY_PIPELINE_STATISTICS, 0};
+    Microsoft::WRL::ComPtr<ID3D11Query> query;
+    REQUIRE(SUCCEEDED(gpu->CreateQuery(&query_desc, &query)));
+    auto primitives = [&](const char* selection) {
+        input.gun_buddy = selection;
+        model.prepare(input);
+        context->Begin(query.Get());
+        draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
+        context->End(query.Get());
+        context->Flush();
+        D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        HRESULT result;
+        do { result = context->GetData(query.Get(), &stats, sizeof(stats), 0); }
+        while (result == S_FALSE && std::chrono::steady_clock::now() < deadline);
+        CHECK(result == S_OK);
+        return stats.IAPrimitives;
+    };
+    const auto baseline_primitives = primitives("none");
+    CHECK(primitives("immortal") > baseline_primitives);
+    CHECK(primitives("radiant") == baseline_primitives);
+    CHECK(primitives("none") == baseline_primitives);
+    CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
 }
 
 TEST_CASE("viewmodel indoor lighting uses the map probe instead of collapsing to black")

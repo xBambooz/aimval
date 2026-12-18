@@ -1,8 +1,11 @@
 #pragma once
 
 #include "av/sim/buy_menu.hpp"
+#include "av/sim/studio.hpp"
 
 #include "player_settings.hpp"
+#include "movement_feedback.hpp"
+#include "preaim_summary.hpp"
 #include "updates.hpp"
 #include "ui_preferences.hpp"
 #include "av/sim/drill_history.hpp"
@@ -28,6 +31,8 @@
 
 struct ImGuiContext;
 namespace av { class D3D11Renderer; }
+namespace av::sim { struct DrillResult; }
+namespace av::client { class DrillRecording; }
 
 namespace aimval {
 
@@ -78,6 +83,23 @@ struct Drill {
     bool is_creator{false};
 };
 
+struct WorkshopOrigin {
+    av::sim::DrillFile published;
+    std::string code;
+    std::string account_id;
+    bool ranked{};
+    bool share_replay{};
+    std::shared_ptr<av::client::DrillRecording> replay;
+};
+
+struct CreatorRecordingLaunch {
+    av::sim::DrillFile file;
+    Drill drill;
+    av::sim::StudioDrill bot;
+    av::sim::StudioDrill start;
+
+};
+
 struct DrillLaunchConfig {
     std::string start_weapon;
     std::string secondary_weapon;
@@ -85,6 +107,13 @@ struct DrillLaunchConfig {
     std::string rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::optional<WorkshopOrigin> workshop;
+    std::optional<WorkshopOrigin> take_workshop_origin(std::string_view file) {
+        auto origin = std::move(workshop);
+        workshop.reset();
+        if (origin && file != "workshop-" + origin->code + ".json") origin.reset();
+        return origin;
+    }
 };
 
 inline constexpr std::array<std::string_view, 9> rank_ids{
@@ -121,6 +150,8 @@ struct DrillResult {
     int rank{-1};
     std::optional<av::sim::DrillHistory::RunSummary> saved_run;
     bool timed_records{};
+    std::optional<MovementFeedback> movement_summary;
+    std::optional<av::client::PreaimSummary> preaim_summary;
     [[nodiscard]] std::string record_text(double value) const;
 };
 
@@ -224,11 +255,21 @@ public:
     [[nodiscard]] const PracticePlayback& practice_playback() const { return practice_playback_; }
     [[nodiscard]] bool replay_open() const { return replay_open_; }
     void select_drill(std::string_view file);
+    bool select_workshop_drill(WorkshopOrigin origin);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
-    const Drill& selected() const { return drills_.at(selected_); }
-    const DrillLaunchConfig& drill_launch_config() const { return launch_config_; }
+    void finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take);
+    [[nodiscard]] std::optional<CreatorRecordingLaunch> take_creator_launch()
+    {
+        return std::exchange(creator_launch_, std::nullopt);
+    }
+    void recording_selection(const Drill* drill) { recording_selection_ = drill ? std::optional<Drill>(*drill) : std::nullopt; }
+    const Drill& selected() const { return recording_selection_ ? *recording_selection_ : drills_.at(selected_); }
+    const DrillLaunchConfig& drill_launch_config() const { return recording_selection_ ? recording_launch_config_ : launch_config_; }
+    std::optional<WorkshopOrigin> take_workshop_origin();
+
     const PlayerSettings& settings() const { return settings_; }
     // The launch flag applies to this session only; it is never saved.
     [[nodiscard]] std::string movement_ruleset() const
@@ -294,6 +335,7 @@ public:
     // Progress bar fill from 0 to 1; negative derives it from the step.
     float loading_fill{-1};
     bool using_rml() const { return use_rml_ && bool(player_screens_); }
+    [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
     void error(std::string value) { error_ = std::move(value); }
     UpdateWatcher update_watcher;
     std::string dismissed_update;
@@ -422,6 +464,9 @@ private:
     nlohmann::json buy_data_;
     std::optional<av::sim::DuelSessionSummary> duel_summary_;
     DrillLaunchConfig launch_config_;
+    std::optional<Drill> recording_selection_;
+    DrillLaunchConfig recording_launch_config_{};
+    std::optional<CreatorRecordingLaunch> creator_launch_;
     std::unique_ptr<PlayerScreens> player_screens_;
     bool lobby_selection_dirty_{};
     bool use_rml_{};

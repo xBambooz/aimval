@@ -644,6 +644,12 @@ void Menus::open_agent_picker()
     set_screen(Screen::agent_picker);
 }
 
+void Menus::finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take)
+{
+    if (player_screens_) player_screens_->finish_creator_recording(launch, std::move(take));
+    set_screen(Screen::creator);
+}
+
 void Menus::set_screen(Screen next)
 {
     if (screen_ == Screen::results && next != Screen::results) set_practice_timeline({});
@@ -1051,6 +1057,7 @@ void Menus::results(DrillResult result)
 
 void Menus::select_drill(std::string_view file)
 {
+    launch_config_.workshop.reset();
     auto found = std::ranges::find(drills_, file, &Drill::file);
     if (found == drills_.end()) {
         const std::filesystem::path path(file);
@@ -1080,6 +1087,37 @@ void Menus::select_drill(std::string_view file)
     }
     selected_ = static_cast<std::size_t>(found - drills_.begin());
     lobby_selection_dirty_ = true;
+}
+
+void Menus::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording)
+{
+    if (player_screens_) player_screens_->submit_workshop_score(origin, result, std::move(recording));
+}
+
+bool Menus::select_workshop_drill(WorkshopOrigin origin)
+{
+    launch_config_.workshop.reset();
+    if (origin.code.size() != 16) return false;
+    for (auto& c : origin.code) {
+        if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    const auto file = "workshop-" + origin.code + ".json";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(creator_folder() / file, error) || error) return false;
+    refresh_creator_drills();
+    const auto count = std::ranges::count(drills_, file, &Drill::file);
+    const auto found = std::ranges::find(drills_, file, &Drill::file);
+    if (count != 1 || found == drills_.end() || !found->is_creator) return false;
+    select_drill(file);
+    launch_config_ = {};
+    launch_config_.workshop = std::move(origin);
+    return true;
+}
+
+std::optional<WorkshopOrigin> Menus::take_workshop_origin()
+{
+    return launch_config_.take_workshop_origin(selected().file);
 }
 
 void Menus::refresh_creator_drills()
@@ -1134,10 +1172,10 @@ void Menus::keybinds()
         {"moveRight", "Right"}, {"jump", "Jump"}, {"walk", "Walk"}, {"crouch", "Crouch"},
         {"fire", "Fire"}, {"ads", "Aim down sights"}, {"adsZoom2", "Scope 2x zoom"}, {"reload", "Reload"}, {"use", "Use"},
         {"equipPrimary", "Primary weapon"}, {"equipSecondary", "Secondary weapon"},
-        {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"inspect", "Inspect"},
+        {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"equipLast", "Last equipped weapon"}, {"inspect", "Inspect"},
         {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
         {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
-        {"allChat", "All chat (with Shift)"},
+        {"agentPicker", "Change agent"}, {"allChat", "All chat (with Shift)"},
     };
     ImGui::TextDisabled("Esc cancels. Delete clears the binding.");
     const int columns = ImGui::GetContentRegionAvail().x >= 950 ? 2 : 1;
@@ -1231,6 +1269,7 @@ MenuAction Menus::drill_list()
             ImGui::AlignTextToFramePadding();
             if (ImGui::Selectable(row.name.c_str(), i == selected_, 0, {0, 24})) {
                 selected_ = i;
+                launch_config_.workshop.reset();
             }
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
@@ -1265,6 +1304,11 @@ MenuAction Menus::drill_list()
 std::string Menus::creator_map() const
 {
     return player_screens_ ? player_screens_->creator_place() : std::string{};
+}
+
+std::string Menus::equipped_buddy(std::string_view weapon) const
+{
+    return player_screens_ ? player_screens_->equipped_buddy(weapon) : "none";
 }
 
 void Menus::duel_lobby_action(std::string_view action, const std::string& value)

@@ -6,6 +6,8 @@
 #include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
 
+#include "../../engine/sim/src/drill_preaim.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <limits>
@@ -308,6 +310,41 @@ TEST_CASE("Drill rounds honor seeded spawner picks, limits and duration")
     CHECK(round.tick() == 8);
     CHECK(round.result().time == doctest::Approx(0.0625));
     CHECK(round.bots().size() == 4);
+}
+
+TEST_CASE("Drill preaim analysis is opt in and observes advancing ticks")
+{
+    const test::DrillResources resources;
+    DrillFile file;
+    file.doc.rules.duration = 0.0625;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.fireMode = "single";
+    file.doc.rules.scoring = "clicking";
+    SceneActor actor;
+    actor.id = "sphere";
+    actor.body.shape = BodyShape::sphere;
+    file.doc.actors.push_back(actor);
+    SceneSpawner spawner;
+    spawner.id = "target";
+    spawner.actorTemplateId = actor.id;
+    spawner.kind = SpawnerKind::fixed;
+    spawner.position = {0, 1.75, -8};
+    file.doc.spawners.push_back(spawner);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound off(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                   world.collision, world.projectiles, {.seed = 42});
+    DrillRound on(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                  world.collision, world.projectiles, {.seed = 42});
+    CHECK(off.preaim_analysis().is_null());
+    on.enable_preaim_analysis();
+    while (!on.result().complete) { on.step({}); off.step({}); }
+    CHECK(off.preaim_analysis().is_null());
+    CHECK_THROWS(off.enable_preaim_analysis());
+    const auto analysis = on.preaim_analysis();
+    CHECK(analysis.is_object());
+    CHECK(analysis.at("seconds").get<double>() == doctest::Approx(0.06));
+    on.step({});
+    CHECK(on.preaim_analysis() == analysis);
 }
 
 namespace {
@@ -1183,6 +1220,51 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
     }
 }
 
+TEST_CASE("Preaim tracker counts eligible height and records encounters")
+{
+    CollisionWorld pawn;
+    ProjectileWorld sight;
+    preaim::Tracker tracker;
+    tracker.pawn = &pawn;
+    tracker.sight = &sight;
+    tracker.head = [](const DrillBot& bot) { return preaim::Head{bot.position, 0.1}; };
+    preaim::Tick tick;
+    tick.eye = {0, 1.6, 0};
+    tick.tick = 2;
+    tracker.observe(tick);
+    CHECK(tracker.result()["high"].get<double>() == doctest::Approx(1));
+    DrillBot bot;
+    bot.id = 1;
+    bot.position = {0, 1.6, -10};
+    tick.bots = std::span<const DrillBot>(&bot, 1);
+    tick.tick = 6;
+    tracker.observe(tick);
+    CHECK(tracker.result()["encounters"].size() == 1);
+    CHECK(tracker.result()["encounters"][0]["ok"] == true);
+}
+
+TEST_CASE("Preaim tracker excludes airborne blind and dead height")
+{
+    CollisionWorld pawn;
+    ProjectileWorld sight;
+    preaim::Tracker tracker;
+    tracker.pawn = &pawn;
+    tracker.sight = &sight;
+    preaim::Tick tick;
+    tick.grounded = false;
+    tick.tick = 2;
+    tracker.observe(tick);
+    tick.grounded = true;
+    tick.blind = true;
+    tick.tick = 4;
+    tracker.observe(tick);
+    tick.blind = false;
+    tick.dead = true;
+    tick.tick = 6;
+    tracker.observe(tick);
+    CHECK(tracker.result()["countedSeconds"].get<double>() == 0);
+}
+
 TEST_CASE("Drill history persists the best completed result per rank")
 {
     const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -1856,6 +1938,35 @@ TEST_CASE("Shield and heal kill refills follow refill-split-v1 rules")
     }
 }
 
+TEST_CASE("Replay movement transitions retain previous velocity")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    Frame frame{0, 0, {}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, {}, false, {}};
+    ReplayBehavior replay;
+    replay.hz = 1;
+    replay.playback = "once";
+    replay.frames = {0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0};
+    for (const int code : {2, 3, 6, 1}) {
+        replay.recordedMoves = std::vector<double>{0, 0, 0, 0, 0, 0, 0, 0, double(code), 0.4921875, 0, 0};
+        SceneActor actor;
+        actor.behaviors.push_back({BehaviorKind::replay, replay});
+        Bot bot;
+        bot.actor = &actor;
+        bot.view.alive = true;
+        bot.replayClock = 1.25;
+        update_bot(bot, frame);
+        CHECK(bot.view.position.x == doctest::Approx(code == 1 ? 2.0 : 1.25));
+        bot.replayClock = 1.75;
+        update_bot(bot, frame);
+        CHECK(bot.view.position.x == doctest::Approx(code == 1 ? 4.0 : 3.25));
+    }
+}
+
 TEST_CASE("Hunter navigation grid, BFS field, walk height and pathfinder match upstream rules")
 {
     using namespace av::sim::drill_detail;
@@ -2252,6 +2363,71 @@ TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
     CHECK(green);
     CHECK(rocket);
     CHECK(moving);
+}
+
+TEST_CASE("Counter Raze exposes recorded satchel phases")
+{
+    const test::DrillResources resources;
+    const auto path = test::upstream() / "scenarios/raze-intercept-double-satchel.json";
+    REQUIRE(std::filesystem::is_regular_file(path));
+    auto file = load_drill(path);
+    auto& runs = file.doc.rules.extras["razeIntercept"]["runs"];
+    REQUIRE(!runs.empty());
+    for (auto& run : runs) {
+        run["fireAt"] = 4.0;
+        run["events"] = nlohmann::json::array({
+            {{"t", 1.0}, {"kind", "razeSatchelThrow"}, {"position", {{"x", 2}, {"y", 3}, {"z", -4}}}},
+            {{"t", 1.5}, {"kind", "razeSatchelStick"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}},
+            {{"t", 2.95}, {"kind", "razeSatchelBoom"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}}
+        });
+    }
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                     world.collision, world.projectiles, {.seed = 3});
+    for (int i = 0; i < 8; ++i) {
+        round.step({});
+        CHECK(round.special().razeSatchels.empty());
+    }
+    bool flying = false, stuck = false, booming = false, disappeared = false;
+    std::int64_t boomTick = -1;
+    int boomSamples = 0;
+    for (int i = 0; i < 1000 && !round.result().complete; ++i) {
+        DrillInput input;
+        const auto eye = round.pose().eye;
+        const double dx = -eye.x, dz = -23.2 - eye.z;
+        input.movement.view.yaw = std::atan2(-dx, -dz);
+        input.movement.view.pitch = std::atan2(3.0 - eye.y, std::hypot(dx, dz));
+        round.step(input);
+        const auto special = round.special();
+        if (booming && special.razeSatchels.empty()) {
+            CHECK(static_cast<std::int64_t>(round.tick()) - boomTick == 40);
+            disappeared = true;
+            break;
+        }
+        for (const auto& satchel : special.razeSatchels) {
+            CHECK(satchel.index == 0);
+            CHECK_FALSE(satchel.armed);
+            if (satchel.boomTick >= 0) {
+                CHECK_FALSE(special.razeRocket);
+                if (boomTick < 0) boomTick = satchel.boomTick;
+                CHECK(satchel.boomTick == boomTick);
+                ++boomSamples;
+                booming = true;
+            } else if (satchel.stuck) {
+                stuck = true;
+                CHECK(std::abs(satchel.position.x) == doctest::Approx(5));
+                CHECK(satchel.position.y == doctest::Approx(6));
+                CHECK(satchel.position.z == doctest::Approx(-7));
+            } else {
+                flying = true;
+            }
+        }
+    }
+    CHECK(flying);
+    CHECK(stuck);
+    CHECK(booming);
+    CHECK(disappeared);
+    CHECK(boomSamples == 40);
 }
 
 TEST_CASE("practice timeline samples visible enemies and records shots")

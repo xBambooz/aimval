@@ -3,6 +3,8 @@
 #include "av/sim/studio.hpp"
 #include "av/sim/drill_shuffle.hpp"
 #include "drill_runtime.hpp"
+#include "../client/creator_take.hpp"
+#include "../../engine/sim/src/studio_internal.hpp"
 
 #include <doctest/doctest.h>
 
@@ -478,6 +480,135 @@ TEST_CASE("Creator build shapes produce collision")
     CHECK(triangles.size() > plain.size());
 }
 
+TEST_CASE("Creator take records bounded ordered player ticks")
+{
+    av::client::CreatorTake recording;
+    av::sim::PlayerState player{};
+    av::sim::AbilityState ability{};
+    av::sim::MovementInput movement{};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::neon;
+    ability.slideAt = 0;
+    ability.slideDirZ = -1;
+    CHECK_FALSE(recording.append(2, player, false, ability, movement));
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    CHECK_FALSE(recording.append(0, player, false, ability, movement));
+    for (std::uint64_t tick = 1; tick <= 128; ++tick) {
+        player.position.z = static_cast<double>(tick) / 128;
+        REQUIRE(recording.append(tick, player, tick == 64, ability, movement));
+    }
+    CHECK_FALSE(recording.append(127, player, false, ability, movement));
+    CHECK_FALSE(recording.append(30 * 128 + 1, player, false, ability, movement));
+    auto take = recording.finish();
+    CHECK(take["last"] == 128);
+    CHECK(take["ticks"][64][4] == 1);
+    auto bot = av::sim::new_bot("copycat", ScenePoint{0, 0, 0});
+    auto track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
+    CHECK(track.at("secs").get<double>() > 0);
+    CHECK_FALSE(track.at("p").empty());
+    REQUIRE(track.contains("m"));
+    CHECK(track["agent"] == "neon");
+    CHECK(track["m"][0] == 2);
+    CHECK(track["m"][1] == 0);
+    CHECK(take["ticks"][0][9] == 0);
+    CHECK(recording.append(1, player, false, ability, movement));
+}
+
+TEST_CASE("Creator take records ability events and resets")
+{
+    av::client::CreatorTake recording;
+    av::sim::PlayerState player{};
+    av::sim::AbilityState ability{};
+    av::sim::MovementInput movement{};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::jett;
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    ability.bladestormActive = true;
+    ability.cloudburst.phase = 1;
+    ability.cloudburst.since = 1;
+    REQUIRE(recording.append(1, player, false, ability, movement));
+    ability.blades = 4;
+    ability.cloudburst.zones[0].bornTick = 2;
+    ability.cloudburst.zones[0].position = {1, 2, 3};
+    player.position.z = 1;
+    REQUIRE(recording.append(2, player, false, ability, movement));
+    REQUIRE(recording.append(3, player, false, ability, movement));
+    for (std::uint64_t tick = 4; tick <= 16; ++tick)
+        REQUIRE(recording.append(tick, player, false, ability, movement));
+    auto take = recording.finish();
+    CHECK(take["ticks"][0].size() == 11);
+    CHECK(take["ticks"][1][11] == 8);
+    CHECK(take["ticks"][1][18] == 12);
+    CHECK(take["ticks"][2][11] == 9);
+    CHECK(take["ticks"][3].size() == 11);
+    CHECK(take["smokes"]["2"] == nlohmann::json::array({1, 2, 3}));
+    auto bot = av::sim::new_bot("copycat", ScenePoint{0, 0, 0});
+    const auto track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
+    REQUIRE(track.contains("rz"));
+    CHECK(track["rz"].size() == 3);
+    CHECK(track["rz"][0][1] == 8);
+    CHECK(track["rz"][1][1] == 12);
+    CHECK(track["rz"][2][1] == 9);
+    REQUIRE(track.contains("smokes"));
+    REQUIRE(track["smokes"].size() == 1);
+    CHECK(track["smokes"][0][0].get<double>() == doctest::Approx(0.02));
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    take = recording.finish();
+    CHECK(take["ticks"][0][11] == 8);
+    CHECK(take["smokes"].empty());
+    ability = {};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::raze;
+    ability.raze.throwAt = 0;
+    ability.raze.satchel.emplace();
+    ability.raze.satchel->born = 0;
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    ability.raze.satchel->stuck = true;
+    player.position.z += 1;
+    REQUIRE(recording.append(1, player, false, ability, movement));
+    REQUIRE(recording.append(2, player, false, ability, movement));
+    for (std::uint64_t tick = 3; tick <= 16; ++tick)
+        REQUIRE(recording.append(tick, player, false, ability, movement));
+    take = recording.finish();
+    CHECK(take["ticks"][0][11] == 1);
+    CHECK(take["ticks"][1][11] == 2);
+    CHECK(take["ticks"][2].size() == 11);
+    const auto raze_track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
+    REQUIRE(raze_track.contains("rz"));
+    CHECK(raze_track["rz"].size() == 2);
+    CHECK(raze_track["rz"][0][1] == 1);
+    CHECK(raze_track["rz"][1][1] == 2);
+}
+
+TEST_CASE("Creator take records refilled Jett throws once")
+{
+    av::client::CreatorTake recording;
+    av::sim::PlayerState player{};
+    av::sim::AbilityState ability{};
+    av::sim::MovementInput movement{};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::jett;
+    ability.bladestormActive = true;
+    ability.blades = 5;
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    REQUIRE(recording.append(1, player, true, ability, movement, true, 5));
+    ability.bladeBurst = true;
+    REQUIRE(recording.append(2, player, false, ability, movement, true, 5));
+    REQUIRE(recording.append(3, player, false, ability, movement));
+    auto take = recording.finish();
+    CHECK(take["ticks"][1][11] == 9);
+    CHECK(take["ticks"][1][15] == 1);
+    CHECK(take["ticks"][1][16] == 0);
+    CHECK(take["ticks"][2][11] == 9);
+    CHECK(take["ticks"][2][15] == 5);
+    CHECK(take["ticks"][2][16] == 1);
+    CHECK(take["ticks"][3].size() == 11);
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    take = recording.finish();
+    CHECK(take["ticks"][0].size() == 18);
+    CHECK(take["ticks"][0][11] == 8);
+}
+
 TEST_CASE("Creator copycat recording keeps the recorded run")
 {
     // A take from the game: ticks of [x, y, z, crouch, firing, in the air],
@@ -495,6 +626,41 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     CHECK(track.at("hz") == 30);
     CHECK(track.at("secs").get<double>() > 0);
     CHECK(track.at("p").size() % 6 == 0);
+    CHECK_FALSE(track.contains("m"));
+    CHECK_FALSE(track.contains("rz"));
+    auto modern = take;
+    for (auto& tick : modern["ticks"]) {
+        for (double value : {2.0, 0.0, 0.0, 0.0, 2.0}) tick.push_back(value);
+    }
+    const auto movement = av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10});
+    REQUIRE(movement.contains("m"));
+    CHECK(movement["m"].size() * 6 == movement["p"].size() * 4);
+    CHECK(movement["agent"] == "neon");
+    CHECK(movement["m"][0] == 2);
+    auto events_take = modern;
+    for (int kind = 1; kind <= 12; ++kind)
+        for (double value : {static_cast<double>(kind), 1.0, 2.0, 3.0, 4.0, 5.0, 6.0})
+            events_take["ticks"][2].push_back(value);
+    for (const auto& value : nlohmann::json::array({13, 1, 2, 3, 4, 5, 6, 1, nullptr, 2, 3, 4, 5, 6, 1}))
+        events_take["ticks"][2].push_back(value);
+    const auto with_events = av::sim::track_from_take(events_take, bot, ScenePoint{0, 0, 10});
+    REQUIRE(with_events.contains("rz"));
+    REQUIRE(with_events["rz"].size() == 12);
+    CHECK(with_events["rz"][0] == nlohmann::json::array({0.2, 1, -1, 2, 3, -4, 5, 6}));
+    CHECK(with_events["rz"][8] == nlohmann::json::array({0.2, 9, -1, 2, 3, 4, 5, 6}));
+    CHECK(with_events["rz"][3] == nlohmann::json::array({0.2, 4, 1, 2, 3, 4, 5, 6}));
+    modern["ticks"][2][8] = nullptr;
+    CHECK_FALSE(av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10}).contains("m"));
+    modern["ticks"][2][8] = 0;
+    modern["ticks"][2][6] = 1e100;
+    auto invalid = av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10});
+    CHECK_FALSE(invalid.contains("m"));
+    CHECK(invalid["p"] == movement["p"]);
+    modern["ticks"][2][6] = 2;
+    modern["ticks"][2][7] = -1e308;
+    invalid = av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10});
+    CHECK_FALSE(invalid.contains("m"));
+    CHECK(invalid["p"] == movement["p"]);
     bot["track"] = track;
     const auto frames = av::sim::copycat_frames(bot, ScenePoint{0, 0, 10});
     REQUIRE(frames.size() >= 6);
@@ -513,6 +679,76 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     }();
     REQUIRE(replay != nullptr);
     CHECK(replay->frames.size() >= 6);
+}
+
+TEST_CASE("Creator copycat trim preserves aligned movement")
+{
+    using nlohmann::json;
+    json track{{"hz", 2}, {"secs", 2}, {"cut", json::array({0.5, 1.5})},
+        {"p", json::array()}, {"m", json::array()}, {"agent", "neon"}};
+    for (int i = 0; i < 5; ++i) {
+        for (int j = 0; j < 6; ++j) track["p"].push_back(i * 10 + j);
+        for (int j = 0; j < 4; ++j) track["m"].push_back(i * 10 + j);
+    }
+    track["rz"] = json::array({json::array({0.49, 1, 0, 0, 0, 0, 0, 0}),
+        json::array({0.5, 1, 0, 0, 0, 0, 0, 0}), json::array({1.5, 2, 0, 0, 0, 0, 0, 0}),
+        json::array({1.51, 3, 0, 0, 0, 0, 0, 0})});
+    const auto cut = av::sim::studio_detail::cut_track(track);
+    CHECK(cut["p"] == json::array({10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35}));
+    CHECK(cut["m"] == json::array({10, 11, 12, 13, 20, 21, 22, 23, 30, 31, 32, 33}));
+    CHECK(cut["agent"] == "neon");
+    REQUIRE(cut["rz"].size() == 2);
+    CHECK(cut["rz"][0][0] == 0);
+    CHECK(cut["rz"][1][0] == 1);
+    track["p"] = json::array({0, 0, 0, 0, 0, 0});
+    track["m"] = json::array({0, 0, 0, 0});
+    CHECK(av::sim::studio_detail::cut_track(track) == track);
+    track["p"] = json::array();
+    track["m"] = json::array();
+    CHECK(av::sim::studio_detail::cut_track(track) == track);
+    track = cut;
+    track["cut"] = json::array({0.5, 1.0});
+    track["hz"] = 0;
+    CHECK(av::sim::studio_detail::cut_track(track) == track);
+}
+
+TEST_CASE("Creator copycat compile transforms trimmed metadata")
+{
+    using nlohmann::json;
+    auto drill = av::sim::new_drill();
+    drill["start"] = {{"x", 10}, {"y", 0}, {"z", 20}};
+    auto bot = av::sim::new_bot("copycat", ScenePoint{10, 2, 10});
+    bot["mirror"] = true;
+    bot["track"] = {{"hz", 2}, {"secs", 1}, {"cut", json::array({0.5, 1})},
+        {"p", json::array({0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0})},
+        {"m", json::array({0,0,0,0, 1,2,1.5707963267948966,0, 3,4,0,0})},
+        {"agent", "neon"},
+        {"rz", json::array({json::array({0,1,1,2,3,4,5,6}),
+            json::array({0.5,1,1,2,3,4,5,6}), json::array({1,9,1,2,3,4,5,6}),
+            json::array({1,4,1,2,3,4,5,6}), json::array({1,1,nullptr,2,3,4,5,6})})}};
+    drill["items"].push_back(bot);
+    const auto replay = [&]() {
+        std::string type;
+        const auto doc = av::sim::studio_detail::compile_doc_json(drill, 1, type);
+        for (const auto& behavior : doc["actors"][0]["behaviors"])
+            if (behavior.value("kind", "") == "replay") return behavior;
+        return json{};
+    };
+    auto result = replay();
+    REQUIRE(result.contains("moves"));
+    CHECK(result["agent"] == "neon");
+    CHECK(result["moves"] == json::array({1,2,-1.57,-3.14, 3,4,-3.14,-3.14}));
+    CHECK(result["rz"] == json::array({0,1,11,4,13,4,5,6, 0.5,9,1,2,3,4,5,6,
+        0.5,4,1,2,3,4,5,6}));
+    drill["items"][0]["track"].erase("m");
+    drill["items"][0]["track"].erase("rz");
+    result = replay();
+    CHECK_FALSE(result.contains("moves"));
+    CHECK_FALSE(result.contains("agent"));
+    CHECK_FALSE(result.contains("rz"));
+    drill["items"][0]["track"]["m"] = json::array({1, 2});
+    result = replay();
+    CHECK_FALSE(result.contains("moves"));
 }
 
 TEST_CASE("Creator trades compile as spawnDelay with a top-level start")
