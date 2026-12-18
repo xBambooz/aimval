@@ -781,6 +781,10 @@ void DrillSession::set_view_angles(double yaw, double pitch)
 void DrillSession::resume()
 {
     held_.reset();
+    movement_keys_ = {};
+    movement_feedback_.movement(MovementFeedback::Side::left, false, result().time);
+    movement_feedback_.movement(MovementFeedback::Side::right, false, result().time);
+    movement_feedback_.fire_edge(false, result().time);
     click_ = jump_ = reload_ = alternate_ = inspect_ = release_fire_ = false;
     click_view_.reset();
     ads_held_ = false;
@@ -874,6 +878,9 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         }
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
+        movement_feedback_.movement(MovementFeedback::Side::left, pressed("moveLeft"), result().time);
+        movement_feedback_.movement(MovementFeedback::Side::right, pressed("moveRight"), result().time);
+        movement_feedback_.fire_edge(pressed("fire"), result().time);
         if (edge.down) {
             if (bound("fire", edge.key)) {
                 // The camera as of this input event, after every earlier motion event.
@@ -1004,6 +1011,9 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     intent_.inspectHeld = pressed("inspect");
     intent_.glide = pressed("jump");
     intent_.ability1Held = pressed("ability1");
+    movement_keys_ = {pressed("moveForward"), pressed("moveLeft"), pressed("moveBack"),
+                      pressed("moveRight"), pressed("walk"), pressed("crouch"),
+                      pressed("jump"), pressed("fire"), pressed("ads")};
 }
 
 void DrillSession::advance(double elapsed, DrillAudio* audio)
@@ -1083,7 +1093,11 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
         const auto kills = result().kills;
+        const auto shot_count = result().shootingErrors.size();
         round_.step(input);
+        for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
+            movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
+                                    input.movement.crouch);
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
@@ -1791,6 +1805,8 @@ SessionPresentation DrillSession::presentation() const
         out.combat_report = combat_report_;
     }
     auto& h = out.hud;
+    h.movement_feedback = movement_feedback_;
+    h.movement_keys = movement_keys_;
     const auto errors = std::span(result().shootingErrors);
     for (const auto& shot : errors.last(std::min(errors.size(), ShotErrorGraph::capacity)))
         h.shot_errors.push(shot);
