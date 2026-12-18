@@ -4,6 +4,29 @@
 #include <windows.h>
 #include <fstream>
 
+TEST_CASE("workshop rolling boards validate responses")
+{
+    using namespace av::workshop;
+    CHECK(scores_path("0123456789abcdef") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100");
+    CHECK_THROWS(scores_path("invalid"));
+    auto empty = nlohmann::json::parse(R"({"top":[],"playerCount":0,"best":null})");
+    CHECK_NOTHROW(validate_scores(empty));
+    auto overview = nlohmann::json::parse(R"({"boards":{},"mine":{},"days":14})");
+    CHECK_NOTHROW(validate_boards(overview));
+    auto row = nlohmann::json::parse(R"({"name":"Player","score":100,"seconds":12.5,"accuracy":0.8,"killed":8,"total":10,"createdUtc":"2026-12-18","rank":1})");
+    empty["top"].push_back(row);
+    empty["best"] = row;
+    empty["playerCount"] = 1;
+    CHECK_NOTHROW(validate_scores(empty));
+    overview["boards"]["0123456789abcdef"] = {{"players", 1}, {"leader", row}};
+    overview["mine"]["0123456789abcdef"] = row;
+    CHECK_NOTHROW(validate_boards(overview));
+    empty["top"][0]["rank"] = "1";
+    CHECK_THROWS(validate_scores(empty));
+    overview["boards"]["0123456789abcdef"]["leader"]["score"] = nullptr;
+    CHECK_THROWS(validate_boards(overview));
+}
+
 TEST_CASE("workshop paths validate and encode input")
 {
     using namespace av::workshop;

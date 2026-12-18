@@ -7,6 +7,7 @@
 #include <memory>
 #include <limits>
 #include <stdexcept>
+#include <cmath>
 
 namespace av::workshop {
 namespace {
@@ -95,6 +96,57 @@ std::string catalog_map_id(const nlohmann::json& item)
 { return item.contains("mapId") && item.at("mapId").is_null() ? std::string{} : item.value("mapId", std::string{}); }
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
+
+std::wstring scores_path(std::string_view code)
+{
+    (void)download_path(code);
+    return L"/aimval/workshop/v1/workshop/" + std::wstring(code.begin(), code.end()) + L"/scores?period=rolling&limit=100";
+}
+
+namespace {
+bool positive_integer(const nlohmann::json& value)
+{
+    return value.is_number_integer() && value.get<double>() >= 1;
+}
+bool row_valid(const nlohmann::json& row, bool ranked)
+{
+    if (!row.is_object() || !row.contains("name") || !row["name"].is_string() ||
+        !row.contains("createdUtc") || !row["createdUtc"].is_string()) return false;
+    for (const auto* key : {"score", "seconds", "accuracy", "killed", "total"}) {
+        if (!row.contains(key) || !row[key].is_number() || !std::isfinite(row[key].get<double>()) || row[key].get<double>() < 0) return false;
+    }
+    return row["killed"].is_number_integer() && row["total"].is_number_integer() &&
+        (!ranked || (row.contains("rank") && positive_integer(row["rank"])));
+}
+}
+
+void validate_boards(const nlohmann::json& value)
+{
+    if (!value.is_object() || !value.contains("days") || !positive_integer(value["days"]) ||
+        !value.contains("boards") || !value["boards"].is_object() ||
+        !value.contains("mine") || !value["mine"].is_object()) throw std::runtime_error("Invalid Workshop boards");
+    for (auto it = value["boards"].begin(); it != value["boards"].end(); ++it) {
+        (void)download_path(it.key());
+        if (!it.value().is_object() || !it.value().contains("players") || !positive_integer(it.value()["players"]) ||
+            !it.value().contains("leader") || !row_valid(it.value()["leader"], false)) throw std::runtime_error("Invalid Workshop board");
+    }
+    for (auto it = value["mine"].begin(); it != value["mine"].end(); ++it) {
+        (void)download_path(it.key());
+        if (!row_valid(it.value(), true)) throw std::runtime_error("Invalid Workshop board");
+    }
+}
+
+void validate_scores(const nlohmann::json& value)
+{
+    if (!value.is_object() || !value.contains("top") || !value["top"].is_array() ||
+        value["top"].size() > 100 || !value.contains("playerCount") || !value["playerCount"].is_number_integer() ||
+        value["playerCount"].get<double>() < 0 || !value.contains("best") ||
+        (!value["best"].is_null() && !row_valid(value["best"], true))) throw std::runtime_error("Invalid Workshop scores");
+    for (const auto& row : value["top"]) if (!row_valid(row, true)) throw std::runtime_error("Invalid Workshop score");
+}
+
+nlohmann::json boards() { auto result = get(L"/aimval/workshop/v1/boards"); validate_boards(result); return result; }
+nlohmann::json scores(std::string_view code) { auto result = get(scores_path(code)); validate_scores(result); return result; }
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents)
 {
     (void)download_path(code);
