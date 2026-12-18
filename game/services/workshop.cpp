@@ -561,8 +561,21 @@ bool score_already_held(const nlohmann::json& response, const nlohmann::json& pa
     auto improves = [](double s, double t, const nlohmann::json& row) {
         return s > row["score"].get<double>() || (s == row["score"].get<double>() && t < row["seconds"].get<double>());
     };
+    const double roundedScore = std::round(score), roundedSeconds = std::round(seconds * 100) / 100;
+    if (response.contains("seasonBest") || response.contains("seasonEndsUtc")) {
+        if (!response.contains("seasonBest") || !response["seasonBest"].is_object() ||
+            !response.contains("seasonEndsUtc") || !response["seasonEndsUtc"].is_string()) return false;
+        const auto& season = response["seasonBest"];
+        for (const auto* key : {"score", "seconds"}) {
+            if (!season.contains(key) || !season[key].is_number() ||
+                !std::isfinite(season[key].get<double>()) || season[key].get<double>() < 0) return false;
+        }
+        const auto end = parse_utc(response["seasonEndsUtc"].get<std::string>());
+        if (!end || *end <= *now || *end - *now > std::chrono::hours{24 * 7} ||
+            elapsed >= *end - *now || improves(roundedScore, roundedSeconds, season)) return false;
+    }
     return !improves(score, seconds, response["best"]) &&
-        !improves(std::floor(score + 0.5), std::floor(seconds * 100 + 0.5) / 100, response["rollingBest"]);
+        !improves(roundedScore, roundedSeconds, response["rollingBest"]);
 }
 
 void validate_boards(const nlohmann::json& value)
