@@ -31,6 +31,11 @@ bool is_map_albedo_placeholder(const ImportFile& file)
 {
     return file.usage == assets::ImageUsage::color && file.name.ends_with("/Albedo_DF.ktx2");
 }
+
+bool is_map_normal_placeholder(const ImportFile& file)
+{
+    return file.usage == assets::ImageUsage::normal && file.name.ends_with("/Normal_NM.ktx2");
+}
 using nlohmann::json;
 using assets::ImageUsage;
 
@@ -884,6 +889,9 @@ std::uint64_t Inputs::key() const
     if (std::ranges::any_of(map_hires_textures, is_map_albedo_placeholder)) {
         hash ^= 0x5ba1d0f34079c28eULL;
     }
+    if (std::ranges::any_of(map_hires_textures, is_map_normal_placeholder)) {
+        hash ^= 0x914f640bfda53e23ULL;
+    }
     if (map_ao) {
         hash ^= 0x9e3779b97f4a7c15ULL * static_cast<std::uint64_t>(map_ao_version);
     }
@@ -954,6 +962,9 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
                 // The authored tint supplies the color for layers using this debug swatch.
                 pack.scene.textures.push_back({assets::TextureFormat::rgba8, true,
                                                {{1, 1, {255, 255, 255, 255}}}});
+            } else if (is_map_normal_placeholder(file)) {
+                pack.scene.textures.push_back({assets::TextureFormat::rgba8, false,
+                                               {{1, 1, {128, 128, 255, 255}}}});
             } else {
                 auto bytes = assets::read_asset_bytes(file.source.path);
                 pack.scene.textures.push_back(assets::decode_ktx2(bytes, *file.usage));
