@@ -1664,12 +1664,14 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                     workshop_scores_code_ = "0123456789abcdef";
                     std::promise<nlohmann::json> fixture;
                     workshop_scores_.emplace_back(++workshop_scores_generation_, fixture.get_future());
-                    fixture.set_value({{"playerCount", 34}, {"best", {{"rank", 34}, {"score", 700}, {"seconds", 65.0}}},
+                    nlohmann::json season = {{"index", 3}, {"endsAt", "2026-12-25T00:00:00Z"}, {"minPlayers", 30}, {"playerCount", 34},
+                        {"best", {{"rank", 34}, {"score", 700}, {"seconds", 65.0}}},
+                        {"top", {{{"rank", 1}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}}}}};
+                    nlohmann::json board = {{"playerCount", 34}, {"best", {{"rank", 34}, {"score", 700}, {"seconds", 65.0}}},
                         {"top", {{{"rank", 1}, {"run", true}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}, {"accuracy", 0.94}},
                                  {{"rank", 2}, {"run", false}, {"name", "LongerPlayerName"}, {"score", 980}, {"seconds", 53.27}, {"accuracy", 0.86}}}},
-                        {"season", {{"index", 3}, {"endsAt", "2026-12-25T00:00:00Z"}, {"minPlayers", 30}, {"playerCount", 34},
-                                    {"best", {{"rank", 34}, {"score", 700}, {"seconds", 65.0}}},
-                                    {"top", {{{"rank", 1}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}}}}}}}});
+                        {"season", season}};
+                    fixture.set_value(board);
                 }
             }
             document_->AddEventListener("dragstart", this);
