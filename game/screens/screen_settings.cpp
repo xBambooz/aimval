@@ -771,7 +771,8 @@ void PlayerScreens::update_settings()
         video_choices("Anti-Aliasing", "vid-aa", menus_.settings_.anti_aliasing,
                       std::array{"None", "FXAA", "MSAA 2x", "MSAA 4x"}, std::array{0, 1, 2, 3});
 #ifdef AIMVAL_FRAME_WARP
-        body += toggle_row("vid-frame-warp", "", "NVIDIA Reflex Frame Warp", menus_.settings_.frame_warp);
+        if (reflex_available_)
+            body += toggle_row("vid-frame-warp", "", "NVIDIA Reflex Frame Warp", menus_.settings_.frame_warp);
 #endif
         // openVaim 1.5.0 3d-render-scale-v1, Dc2Dm9E6.js:2. The labels are the
         // options' "Render N%" values; the hint carries the current render size.
@@ -905,6 +906,11 @@ void PlayerScreens::update_settings()
                     r, menus_.settings_.reflex == r ? "es-red-wash" : "", t(reflex_labels[r]));
             }
             body += "</div></div>";
+        } else {
+            // NVAPI found no NVIDIA GPU, so the driver runs without Reflex whatever is saved.
+            body += "<div class='st-row'>" + video_label("NVIDIA Reflex", "Needs an NVIDIA GPU") +
+                    "<div class='st-seg'><button class='es-control es-red-wash' disabled>" +
+                    t("Off") + "</button></div></div>";
         }
 
         body += std::format(

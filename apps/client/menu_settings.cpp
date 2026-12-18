@@ -237,7 +237,8 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
             changed |= ImGui::Checkbox("Smooth aim (adds delay)", &settings_.smooth_aim);
 #ifdef AIMVAL_FRAME_WARP
-            changed |= ImGui::Checkbox("NVIDIA Reflex Frame Warp", &settings_.frame_warp);
+            if (reflex_available)
+                changed |= ImGui::Checkbox("NVIDIA Reflex Frame Warp", &settings_.frame_warp);
 #endif
             changed |= ImGui::Checkbox("Minimap rotate", &settings_.minimap_rotates);
             changed |= slider("Minimap zoom", settings_.minimap_zoom, .5f, 2.f, "%.2f");
@@ -306,6 +307,8 @@ void Menus::settings_page(double fov, bool reflex_available)
             if (reflex_available) {
                 ImGui::SetNextItemWidth(260);
                 changed |= ImGui::Combo("Reflex", &settings_.reflex, "Off\0On\0On + boost\0");
+            } else {
+                ImGui::TextDisabled("Reflex: Off (needs an NVIDIA GPU)");
             }
             int pipeline = !settings_.threaded;
             ImGui::SetNextItemWidth(260);
