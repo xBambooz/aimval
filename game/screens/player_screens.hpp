@@ -382,6 +382,11 @@ private:
     std::string workshop_play_token_;
     std::string workshop_play_code_;
     bool workshop_open_{};
+    bool workshop_publish_confirm_{};
+    bool workshop_publish_stale_{};
+    std::string workshop_publish_token_, workshop_publish_account_, workshop_publish_status_;
+    nlohmann::json workshop_publish_draft_;
+    std::future<std::string> workshop_publish_;
     bool workshop_stale_{};
     av::workshop::CatalogSort workshop_sort_ = av::workshop::CatalogSort::newest;
     bool workshop_ranked_{};

@@ -73,6 +73,11 @@
         </div>
         <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden">Back</button>
         <span id="workshop-status" class="es-muted"></span>
+        <div class="workshop-row">
+            <button action="workshop-publish" class="es-control">Publish draft</button>
+            <span id="workshop-publish-confirmation"></span>
+            <span id="workshop-publish-status" class="es-muted"></span>
+        </div>
         <div id="workshop-share" class="workshop-row">
             <div class="creator-field"><label>Share code</label><input id="creator-share-code" class="text" type="text"/></div>
             <button action="creator-download" class="es-control">Download</button>
