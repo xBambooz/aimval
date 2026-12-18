@@ -55,6 +55,7 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <random>
 #include <stdexcept>
 #include <thread>
 
@@ -1258,6 +1259,7 @@ nlohmann::json run(Options options, const Settings& settings,
         if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
     };
     bool record_saved = false;
+    bool pending_auto_restart = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         const auto& result = run.stats;
         const auto fallback_summary = [&] {
@@ -1790,6 +1792,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 pump_loading_screen(connect_started.value_or(av::monotonic_ns()), 0, true, false);
             }
             MenuAction action = MenuAction::none;
+            const bool auto_restart = std::exchange(pending_auto_restart, false);
             // While connecting, the loop shows the waiting screen and ignores menu input.
             if (!menus->connecting) {
                 if (online_in_summary) online->poll_history(menus->settings().profile_directory);
@@ -1819,7 +1822,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     renderer.clear(bg);
                 }
                 renderer.set_width_scale(1); // The menus use the whole window.
-                action = menus->draw(renderer, settings.fov_16_9, latency.available());
+                action = auto_restart ? MenuAction::start : menus->draw(renderer, settings.fov_16_9, latency.available());
                 if (menus->take_local_start()) action = MenuAction::connect;
                 update_audio_volume();
                 if (std::exchange(duel_smoke_begin, false)) {
@@ -2389,6 +2392,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             launch.rank_id.empty() ? std::nullopt : std::optional(launch.rank_id),
                             launch.tweaks,
                             launch.aim_rush,
+                            auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
                         };
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
@@ -4052,6 +4056,10 @@ nlohmann::json run(Options options, const Settings& settings,
             stop_render_thread();
             (void)input.drain(false);
             show_results(*presentation->result);
+            if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
+                !options.capture && !options.menu_capture && !duel_smoke && !solo) {
+                pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
+            }
             if (options.smoke) {
                 break;
             }
