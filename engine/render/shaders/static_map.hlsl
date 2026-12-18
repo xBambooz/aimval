@@ -534,7 +534,7 @@ float4 shade(Pixel input, bool front, bool masked) {
             blend *= pow(saturate(layerSample.a), layerParams.z);
         }
         debugBlend = blend;
-        float3 layerRgb = ((flags.x & 524288) ? float3(1, 1, 1) : layerSample.rgb) * layerTint.rgb;
+        float3 layerRgb = layerSample.rgb * layerTint.rgb;
         if (flags.x & 65536) {
             float3 overlay = flat ? surfaceOverlay.SampleLevel(layerSampler, input.color.xy, 16).rgb
                                   : surfaceOverlay.Sample(layerSampler, input.color.xy).rgb;

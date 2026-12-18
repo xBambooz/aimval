@@ -1515,7 +1515,6 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         const auto color_idx = blend.value("layerColor", assets::no_index);
         if (color_idx < textures.size()) {
             data.flags[0] |= 64;
-            if (blend.value("flatLayerColor", false)) data.flags[0] |= 524288;
             if (blend.value("paintBlend", false)) {
                 data.flags[0] |= 16384;
                 const auto overlay = blend.value("overlayColor", assets::no_index);
@@ -1618,6 +1617,8 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     animated_cutouts |= draw.mask && (data.scroll[0][0] != 0 || data.scroll[0][1] != 0);
     draw.blend = src.name.ends_with("__aimT") ? 2 :
                  alpha == assets::AlphaMode::blend ? 1 : 0;
+    // This shadow pass has only solid and alpha-tested casters.
+    draw.cast_shadow &= draw.blend == 0;
     data.flags[1] = draw.blend;
     std::string name = src.name;
     std::ranges::transform(name, name.begin(), [](unsigned char c) {

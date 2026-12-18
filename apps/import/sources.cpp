@@ -355,7 +355,6 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 }
                 json blend = json::object();
                 blend["layerColor"] = found->second;
-                if (entry.value("flatLayerColor", false)) blend["flatLayerColor"] = true;
                 if (entry.contains("layerNormal")) {
                     const auto nfound = textures.find(entry.at("layerNormal").get<std::string>());
                     if (nfound == textures.end()) {
