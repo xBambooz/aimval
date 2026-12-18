@@ -1776,6 +1776,95 @@ TEST_CASE("Phase 04 and 06 shader library compiles production and candidate entr
     CHECK(static_cast<bool>(map_lib.get("map_ps", "ps_5_0")));
 }
 
+namespace {
+// One square per entry, facing +z, with its center at `center`.
+struct MapSquare {
+    const char* material;
+    std::array<float, 3> center;
+    float half;
+};
+
+av::map_detail::Geometry square_map(const std::vector<MapSquare>& squares)
+{
+    av::assets::Scene scene;
+    for (const auto& square : squares) {
+        const auto id = static_cast<std::uint32_t>(scene.meshes.size());
+        av::assets::Primitive primitive;
+        primitive.material = id;
+        primitive.indices = {0, 1, 2, 0, 2, 3};
+        for (const auto corner : {std::array{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}}) {
+            auto& vertex = primitive.vertices.emplace_back();
+            vertex.position = {square.center[0] + corner[0] * square.half,
+                               square.center[1] + corner[1] * square.half, square.center[2]};
+            vertex.normal = {0, 0, 1};
+        }
+        const auto name = "Floor_" + std::to_string(id);
+        scene.materials.push_back({square.material});
+        scene.meshes.push_back({name, {std::move(primitive)}});
+        constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        scene.nodes.push_back({name, id, av::assets::no_index, identity, identity, {}});
+        scene.roots.push_back(id);
+    }
+    return av::map_detail::build_geometry(scene, nullptr, nullptr, false);
+}
+
+int square_depth(const av::map_detail::Geometry& geometry, unsigned material)
+{
+    const auto batch = std::ranges::find(geometry.batches, material,
+                                         &av::map_detail::Batch::material);
+    REQUIRE(batch != geometry.batches.end());
+    return static_cast<int>(batch->depth);
+}
+}
+
+TEST_CASE("map depth order keeps the surface that stands in front on top")
+{
+    using namespace av::map_detail;
+    using av::assets::AlphaMode;
+    const auto named = [](const char* name) {
+        return static_cast<int>(depth_state(name, AlphaMode::opaque));
+    };
+    REQUIRE(named("Board_Paint_MI") > named("Paper_MI"));
+
+    // Paper 2 mm in front of a board whose name carries a higher bias.
+    auto map = square_map({{"Board_Paint_MI", {5, 5, 5}, 2}, {"Paper_MI", {5.3f, 5, 5.002f}, .1f}});
+    CHECK(square_depth(map, 1) > square_depth(map, 0));
+    // On one plane the names still decide.
+    map = square_map({{"Board_Paint_MI", {5, 5, 5}, 2}, {"Paper_MI", {5.3f, 5, 5}, .1f}});
+    CHECK(square_depth(map, 0) > square_depth(map, 1));
+    // Surfaces that never overlap keep the state of their name.
+    map = square_map({{"Board_Paint_MI", {5, 5, 5}, 2}, {"Paper_MI", {5.3f, 5, 5.5f}, .1f}});
+    CHECK(square_depth(map, 0) == named("Board_Paint_MI"));
+    CHECK(square_depth(map, 1) == named("Paper_MI"));
+    // Two papers that overlap the board in a stack stay in authored order.
+    map = square_map({{"Wall_Mural_MI", {5, 5, 5}, 2}, {"Paper_MI", {5.3f, 5, 5.002f}, .1f},
+                      {"Pin_MI", {5.3f, 5, 5.004f}, .05f}});
+    CHECK(square_depth(map, 1) > square_depth(map, 0));
+    CHECK(square_depth(map, 2) > square_depth(map, 1));
+    // Raised surfaces take no slope bias, which would pull them through nearby edges.
+    for (const auto& batch : map.batches) CHECK(batch.slope == 0);
+    // A floor decal authored just behind its floor still shows.
+    map = square_map({{"Floor_MI", {5, 5, 5.002f}, 2}, {"Decal_Arrow_MI", {5.3f, 5, 5}, .1f}});
+    CHECK(square_depth(map, 1) > square_depth(map, 0));
+}
+
+TEST_CASE("map pieces that meet at a border overlap instead of leaving a crack")
+{
+    const auto map = square_map({{"A_MI", {5, 5, 5}, 1}, {"B_MI", {7.0003f, 5, 5}, 1}});
+    float left = -100;
+    float right = 100;
+    for (const auto& batch : map.batches) {
+        for (auto i = batch.start; i < batch.start + batch.count; ++i) {
+            const auto& position = map.vertices[map.indices[i]].surface.position;
+            CHECK(position[2] == 5.f);
+            if (batch.material == 0) left = std::max(left, position[0]);
+            else right = std::min(right, position[0]);
+        }
+    }
+    CHECK(left > right);
+    CHECK(left == doctest::Approx(6.001f).epsilon(1e-5));
+}
+
 TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance vertex colors")
 {
     using namespace av::map_detail;
@@ -1896,7 +1985,7 @@ TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance v
     auto instance_geom = build_geometry(scene, nullptr, nullptr, true, instance_detail);
     CHECK(instance_geom.vertices.size() == 9);
     CHECK(std::ranges::any_of(instance_geom.vertices, [](const auto& v) {
-        return v.surface.position[0] == 5.f;
+        return std::abs(v.surface.position[0] - 5.f) < .005f;
     }));
     CHECK(std::ranges::none_of(instance_geom.vertices, [](const auto& v) {
         return v.surface.position[0] >= 12.f;
@@ -1936,12 +2025,14 @@ TEST_CASE("Map vertex paint resolves transformed points and preserves ambiguous 
             {21.f, 2.f, -10.f, 0.125f, 0.f, 0.f, 1.f},
         }}}}}},
     };
+    // Open borders move by a millimeter.
+    const auto close_to = [](float value, float place) { return std::abs(value - place) < .005f; };
     auto geom = build_geometry(scene, nullptr, nullptr, true, {}, points);
     REQUIRE(geom.vertices.size() == 6);
     for (const auto& v : geom.vertices) {
         const auto& pos = v.surface.position;
-        const float expected = pos[0] == 20.f && pos[2] == -10.f ? 0.25f
-            : pos[0] == 21.f ? 0.125f : 0.75f;
+        const float expected = close_to(pos[0], 20) && close_to(pos[2], -10) ? 0.25f
+            : close_to(pos[0], 21) ? 0.125f : 0.75f;
         CHECK(v.surface.color[0] == doctest::Approx(expected));
     }
     const json array = {{"mode", "vertex_array"}, {"colors", {
@@ -1952,8 +2043,8 @@ TEST_CASE("Map vertex paint resolves transformed points and preserves ambiguous 
     REQUIRE(geom.vertices.size() == 6);
     for (const auto& v : geom.vertices) {
         const auto& pos = v.surface.position;
-        const float expected = pos[0] == 20.f ? (pos[2] == -10.f ? 0.25f : 0.5f)
-            : pos[0] == 21.f ? 0.125f : 0.75f;
+        const float expected = close_to(pos[0], 20) ? (close_to(pos[2], -10) ? 0.25f : 0.5f)
+            : close_to(pos[0], 21) ? 0.125f : 0.75f;
         CHECK(v.surface.color[0] == doctest::Approx(expected));
     }
     scene.nodes[1].name = scene.nodes[0].name;
