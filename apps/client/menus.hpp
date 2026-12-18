@@ -232,8 +232,9 @@ public:
     {
         return std::exchange(creator_launch_, std::nullopt);
     }
-    const Drill& selected() const { return drills_.at(selected_); }
-    const DrillLaunchConfig& drill_launch_config() const { return launch_config_; }
+    void recording_selection(const Drill* drill) { recording_selection_ = drill ? std::optional<Drill>(*drill) : std::nullopt; }
+    const Drill& selected() const { return recording_selection_ ? *recording_selection_ : drills_.at(selected_); }
+    const DrillLaunchConfig& drill_launch_config() const { return recording_selection_ ? recording_launch_config_ : launch_config_; }
     const PlayerSettings& settings() const { return settings_; }
     // The launch flag applies to this session only; it is never saved.
     [[nodiscard]] std::string movement_ruleset() const
@@ -420,6 +421,8 @@ private:
     nlohmann::json buy_data_;
     std::optional<av::sim::DuelSessionSummary> duel_summary_;
     DrillLaunchConfig launch_config_;
+    std::optional<Drill> recording_selection_;
+    DrillLaunchConfig recording_launch_config_{};
     std::optional<CreatorRecordingLaunch> creator_launch_;
     std::unique_ptr<PlayerScreens> player_screens_;
     bool lobby_selection_dirty_{};
