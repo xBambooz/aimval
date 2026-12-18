@@ -511,6 +511,8 @@ private:
     unsigned kill_streak_{};
     av::ViewAngles view_;
     av::sim::DrillInput intent_;
+    MovementFeedback movement_feedback_;
+    std::array<bool, 9> movement_keys_{};
     std::bitset<257> held_;
     double tick_budget_{}, hit_feedback_{}, previous_time_{};
     av::sim::PlayerState previous_;
