@@ -7,13 +7,15 @@
 #include <cstdint>
 #include <utility>
 #include <array>
+#include <algorithm>
 
 namespace av::client {
 
 class CreatorTake {
 public:
     bool append(std::uint64_t tick, const av::sim::PlayerState& p, bool fire,
-                const av::sim::AbilityState& a, const av::sim::MovementInput& move)
+                const av::sim::AbilityState& a, const av::sim::MovementInput& move,
+                bool shot = false, int prior_blades = 0)
     {
         if (tick > 30 * 128 || (active_ ? tick <= last_ : tick > 1)) return false;
         const auto t = static_cast<std::int64_t>(tick);
@@ -85,9 +87,11 @@ public:
         if (agent == 1) {
             const bool prior = active_ && last_ + 1 == tick && last_agent_ == agent && jett_active_;
             if (a.bladestormActive && !prior) event(8);
-            if (a.bladestormActive && prior && a.blades < jett_blades_) {
+            const bool burst = shot && a.bladeBurst;
+            if (a.bladestormActive && (burst || (prior && (shot || a.blades < jett_blades_)))) {
                 const double c = std::cos(p.view.pitch);
-                event(9, -std::sin(p.view.yaw) * c, std::sin(p.view.pitch), -std::cos(p.view.yaw) * c, 1);
+                event(9, -std::sin(p.view.yaw) * c, std::sin(p.view.pitch), -std::cos(p.view.yaw) * c,
+                      burst ? std::max(1, prior_blades) : 1, burst ? 1 : 0);
             }
             if (!a.bladestormActive && prior) event(11);
             if (a.cloudburst.phase == 1 && a.cloudburst.since == t && (!active_ || last_ + 1 != tick || last_agent_ != agent || cloudburst_since_ != t)) event(12);
