@@ -2,7 +2,9 @@
 #include "av/sim/scene_doc.hpp"
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <winhttp.h>
+#include <array>
 #include <format>
 #include <memory>
 #include <limits>
@@ -13,6 +15,28 @@ namespace av::workshop {
 namespace {
 struct Close { void operator()(void* h) const { if (h) WinHttpCloseHandle(h); } };
 using Handle = std::unique_ptr<void, Close>;
+
+std::string base64url(const std::array<unsigned char, 32>& bytes)
+{
+    constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string result;
+    unsigned int bits = 0, count = 0;
+    for (auto byte : bytes) {
+        bits = (bits << 8) | byte;
+        count += 8;
+        while (count >= 6) { count -= 6; result += alphabet[(bits >> count) & 63]; }
+    }
+    if (count) result += alphabet[(bits << (6 - count)) & 63];
+    return result;
+}
+
+std::string random_token()
+{
+    std::array<unsigned char, 32> bytes{};
+    if (BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+        throw std::runtime_error("Could not generate Workshop authentication token");
+    return base64url(bytes);
+}
 
 std::string normalized_code(std::string_view code)
 {
@@ -81,6 +105,27 @@ nlohmann::json get(const std::wstring& path)
     if (!json.is_object()) throw std::runtime_error("Invalid Workshop JSON response");
     return json;
 }
+}
+
+PendingAuth make_pending_auth()
+{
+    return {random_token(), random_token()};
+}
+
+std::string pkce_challenge(std::string_view verifier)
+{
+    if (verifier.size() > (std::numeric_limits<ULONG>::max)())
+        throw std::invalid_argument("Workshop verifier is too large");
+    std::array<unsigned char, 32> digest{};
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
+        throw std::runtime_error("Could not initialize Workshop authentication hash");
+    const auto status = BCryptHash(algorithm, nullptr, 0,
+        reinterpret_cast<PUCHAR>(const_cast<char*>(verifier.data())), static_cast<ULONG>(verifier.size()),
+        digest.data(), static_cast<ULONG>(digest.size()));
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (status < 0) throw std::runtime_error("Could not hash Workshop verifier");
+    return base64url(digest);
 }
 
 std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular, bool ranked)

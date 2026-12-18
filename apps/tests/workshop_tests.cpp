@@ -4,6 +4,21 @@
 #include <windows.h>
 #include <fstream>
 
+TEST_CASE("workshop PKCE generates independent URL-safe tokens")
+{
+    using namespace av::workshop;
+    CHECK(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") ==
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    const auto first = make_pending_auth();
+    const auto second = make_pending_auth();
+    for (const auto* token : {&first.state, &first.verifier, &second.state, &second.verifier}) {
+        CHECK(token->size() == 43);
+        CHECK(token->find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos);
+    }
+    CHECK(first.state != first.verifier);
+    CHECK(first.state != second.state);
+    CHECK(first.verifier != second.verifier);
+}
 TEST_CASE("workshop rolling boards validate responses")
 {
     using namespace av::workshop;
