@@ -157,6 +157,20 @@ TEST_CASE("workshop session exchange validates offline inputs")
     auto session = parse_session(reply, now);
     CHECK(session.token == std::string(64, 'a'));
     CHECK(session.name == "Player");
+    CHECK_FALSE(session.account_id);
+    reply["user"]["id"] = "account-one";
+    const auto first = parse_session(reply, now);
+    REQUIRE(first.account_id);
+    CHECK(*first.account_id == "account-one");
+    reply["user"]["id"] = "account-two";
+    const auto second = parse_session(reply, now);
+    REQUIRE(second.account_id);
+    CHECK(first.name == second.name);
+    CHECK(*first.account_id != *second.account_id);
+    for (const auto& invalid : {nlohmann::json(""), nlohmann::json(nullptr), nlohmann::json(42), nlohmann::json::object()}) {
+        reply["user"]["id"] = invalid;
+        CHECK_FALSE(parse_session(reply, now).account_id);
+    }
     CHECK(session.expiresUtc == "2026-12-18T12:00:00.000Z");
     CHECK_THROWS(parse_session(reply, now + std::chrono::hours(12)));
     for (const auto* invalid : {"2026-02-29T12:00:00.000Z", "2026-12-18T24:00:00.000Z", "2026-12-18T12:00:00Z"}) {
