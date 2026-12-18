@@ -62,29 +62,44 @@ void PlayerScreens::update_collection()
         std::string guns;
         for (const auto* id : weapons) {
             const auto* weapon = catalog_.find_weapon(id);
-            guns += std::format("<button action='col-buddy-weapon' field='{}' class='{}'>{}</button>", id,
+            guns += std::format("<button action='col-buddy-weapon' field='{}' class='col-variant-btn {}'>{}</button>", id,
                                 collection_buddy_weapon_ == id ? "es-primary" : "es-control", weapon ? t(weapon->label) : id);
         }
         std::string tiles;
         for (int i = 0; i < 3; ++i) {
             const bool unlocked = i == 0 || (signed_in && std::any_of(workshop_session_->buddies.begin(), workshop_session_->buddies.end(),
                 [&](const auto& award) { return award.id == ids[i]; }));
-            tiles += std::format("<button action='col-pick' field='{}' class='col-tile es-control {}'><span class='col-tile-name es-text'>{}</span><span class='col-tile-tag'>{}</span></button>",
+            tiles += std::format("<button action='col-pick' field='{}' class='col-tile es-control {}'><span class='col-tile-name es-text'>{}</span><span class='col-tile-tag'>{}</span><span class='col-buddy-requirement es-muted'>{}</span></button>",
                                  ids[i], collection_preview_id_ == ids[i] ? "es-red-line es-red-wash" : "es-line", names[i],
-                                 !unlocked ? "Locked" : equipped == ids[i] ? "Equipped" : "");
+                                 !unlocked ? t("Locked") : signed_in && equipped == ids[i] ? t("Equipped") : "",
+                                 i == 1 ? "Top 10, 30 players" : i == 2 ? "First place, 30 players" : "No buddy");
         }
         const bool unlocked = collection_preview_id_ == "none" || (signed_in && std::any_of(workshop_session_->buddies.begin(), workshop_session_->buddies.end(),
             [&](const auto& award) { return award.id == collection_preview_id_; }));
         const char* name = collection_preview_id_ == "immortal" ? "Immortal" : collection_preview_id_ == "radiant" ? "Radiant" : "None";
         set_text(document_, "col-title", "Buddies");
-        set_text(document_, "col-preview", std::format("<h2 class='es-text'>{}</h2>", name));
+        std::string preview_rml;
+        if (const auto* weapon = catalog_.find_weapon(collection_buddy_weapon_)) {
+            const auto skin_id = menus_.ui_prefs_.equipped_skin(weapon->id);
+            const auto skin = std::find_if(weapon->skins.begin(), weapon->skins.end(),
+                [&](const auto& item) { return item.id == skin_id; });
+            const auto* preview = skin != weapon->skins.end() ? &*skin : weapon->skins.empty() ? nullptr : &weapon->skins.front();
+            if (preview && !preview->image_asset.empty() && ui_.has_asset(preview->image_asset.substr(1)))
+                preview_rml = std::format("<img class='col-hero' src='{}'/>", markup(preview->image_asset));
+            else if (preview)
+                preview_rml = std::format("<div class='col-fallback-card es-raised es-line'><h2 class='es-text'>{}</h2><span class='es-muted'>{}</span></div>", markup(preview->name), t(weapon->label));
+        }
+        set_text(document_, "col-preview", preview_rml);
+        const bool can_equip = signed_in && unlocked && equipped != collection_preview_id_;
+        const char* equip_label = !signed_in ? "Sign in" : !unlocked ? "Locked" : equipped == collection_preview_id_ ? "Equipped" : "Equip";
         set_text(document_, "col-info", std::format(
-            "<div class='col-variants'>{}</div><p>Immortal: finish in the top ten of a ranked season with at least 30 players. Radiant: finish first in a ranked season with at least 30 players.</p>{}"
-            "<button action='col-buddy-equip' class='col-equip es-primary' {}>Equip</button>"
-            "<button action='col-buddy-all' class='col-equip es-control' {}>Apply to all</button>",
-            guns, signed_in ? "" : "<p>Sign in through Workshop to use earned buddies.</p>",
-            signed_in && unlocked && equipped != collection_preview_id_ ? "" : "disabled",
-            signed_in && unlocked ? "" : "disabled"));
+            "<h2>{}</h2><div class='col-variants'>{}</div><p>Immortal: top 10 in a ranked season with at least 30 players.<br/>Radiant: first in a ranked season with at least 30 players.</p>{}"
+            "<button action='col-buddy-equip' class='col-equip {}' {}>{}</button>"
+            "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button>",
+            t(name), guns, signed_in ? "" : "<p>Sign in through Workshop to use earned buddies.</p>",
+            can_equip ? "es-primary" : "es-control col-buddy-disabled", can_equip ? "" : "disabled", t(equip_label),
+            signed_in && unlocked ? "" : "col-buddy-disabled",
+            signed_in && unlocked ? "" : "disabled", t("Apply to all")));
         set_text(document_, "col-tiles", tiles);
         return;
     }
