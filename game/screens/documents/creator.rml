@@ -14,6 +14,8 @@
             <button action="creator-new" class="es-control">New</button>
             <button action="creator-save" class="es-control">Save draft</button>
             <button action="creator-import" class="es-control">Import drill</button>
+            <input id="creator-share-code" class="text" type="text" placeholder="Share code"/>
+            <button action="creator-download" class="es-control">Download</button>
             <button action="creator-export" class="es-control">Export</button>
             <button action="creator-detailed" class="es-control">Detailed</button>
             <button action="creator-play" class="es-primary">3D preview</button>

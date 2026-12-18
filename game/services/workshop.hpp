@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
+#include <filesystem>
 
 namespace av::workshop {
 
@@ -10,5 +11,6 @@ std::wstring catalog_path(std::string_view search, std::string_view map, int pag
 std::wstring download_path(std::string_view code);
 nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, bool popular = false);
 nlohmann::json download(std::string_view code);
+void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents);
 
 }

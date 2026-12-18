@@ -1,4 +1,5 @@
 #include "workshop.hpp"
+#include "av/sim/scene_doc.hpp"
 
 #include <windows.h>
 #include <winhttp.h>
@@ -91,4 +92,25 @@ nlohmann::json catalog(std::string_view search, std::string_view map, int page, 
 { return get(catalog_path(search, map, page, popular)); }
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
+void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents)
+{
+    (void)download_path(code);
+    (void)av::sim::parse_drill(contents, "workshop.json");
+    const auto bytes = contents.dump(2);
+    std::string normalized(code);
+    for (auto& c : normalized) if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+    std::filesystem::create_directories(folder);
+    const auto path = folder / ("workshop-" + normalized + ".json");
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not create drill file (it may already exist)");
+    DWORD written = 0;
+    const bool ok = bytes.size() <= (std::numeric_limits<DWORD>::max)() &&
+        WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+    const bool closed = CloseHandle(file);
+    if (!ok || !closed) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        throw std::runtime_error("Could not write drill file");
+    }
+}
 }
