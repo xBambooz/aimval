@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <optional>
 #include <chrono>
+#include <functional>
+#include <stop_token>
 
 namespace av::workshop {
 
@@ -21,6 +23,7 @@ void logout(std::string_view token);
 CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::string_view host, std::string_view target,
     std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 CallbackResult handle_auth_request(std::optional<PendingAuth>& pending, std::string_view complete_request);
+CallbackResult receive_auth_callback(PendingAuth pending, std::stop_token stop, const std::function<void()>& on_ready);
 PendingAuth make_pending_auth();
 std::string pkce_challenge(std::string_view verifier);
 

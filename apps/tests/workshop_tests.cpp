@@ -4,6 +4,16 @@
 #include <windows.h>
 #include <fstream>
 
+TEST_CASE("cancelled workshop callback does not open authorization")
+{
+    std::stop_source stop;
+    stop.request_stop();
+    bool opened = false;
+    auto result = av::workshop::receive_auth_callback({}, stop.get_token(), [&] { opened = true; });
+    CHECK(result.status == av::workshop::CallbackStatus::cancelled);
+    CHECK_FALSE(opened);
+}
+
 TEST_CASE("workshop session exchange validates offline inputs")
 {
     using namespace av::workshop;

@@ -1,16 +1,19 @@
 #include "workshop.hpp"
 #include "av/sim/scene_doc.hpp"
 
+#include <winsock2.h>
 #include <windows.h>
 #include <bcrypt.h>
 #include <winhttp.h>
 #include <array>
+#include <algorithm>
 #include <format>
 #include <memory>
 #include <limits>
 #include <stdexcept>
 #include <cmath>
 #include <map>
+#include <thread>
 
 namespace av::workshop {
 namespace {
@@ -240,6 +243,57 @@ CallbackResult handle_auth_request(std::optional<PendingAuth>& pending, std::str
     }
     if (!has_host || pos != request.size() - 2) return invalid;
     return handle_auth_callback(pending, host, target);
+}
+
+CallbackResult receive_auth_callback(PendingAuth auth, std::stop_token stop, const std::function<void()>& on_ready)
+{
+    using clock = std::chrono::steady_clock;
+    using namespace std::chrono_literals;
+    auto ended = [&]() -> std::optional<CallbackResult> {
+        if (stop.stop_requested()) return CallbackResult{CallbackStatus::cancelled, {}, {}};
+        if (clock::now() < auth.started || clock::now() - auth.started >= 5min)
+            return CallbackResult{CallbackStatus::expired, {}, {}};
+        return std::nullopt;
+    };
+    if (auto result = ended()) return *result;
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("Could not initialize callback listener");
+    struct Cleanup { ~Cleanup() { WSACleanup(); } } cleanup;
+    struct Socket { SOCKET value; ~Socket() { if (value != INVALID_SOCKET) closesocket(value); } };
+    Socket listener{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
+    BOOL exclusive = TRUE;
+    u_long nonblocking = 1;
+    sockaddr_in address{};
+    address.sin_family = AF_INET; address.sin_port = htons(7420); address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (listener.value == INVALID_SOCKET || setsockopt(listener.value, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) ||
+        ioctlsocket(listener.value, FIONBIO, &nonblocking) || bind(listener.value, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener.value, SOMAXCONN))
+        throw std::runtime_error("Could not start callback listener");
+    if (auto result = ended()) return *result;
+    on_ready();
+    std::optional<PendingAuth> pending(std::move(auth));
+    for (;;) {
+        if (auto result = ended()) return *result;
+        Socket client{accept(listener.value, nullptr, nullptr)};
+        if (client.value == INVALID_SOCKET) {
+            if (WSAGetLastError() != WSAEWOULDBLOCK) throw std::runtime_error("Callback listener failed");
+            std::this_thread::sleep_for(20ms); continue;
+        }
+        if (ioctlsocket(client.value, FIONBIO, &nonblocking)) continue;
+        std::string request;
+        const auto deadline = clock::now() + 2s;
+        while (clock::now() < deadline && request.size() < 8192) {
+            if (auto result = ended()) return *result;
+            char buffer[1024];
+            int count = recv(client.value, buffer, static_cast<int>((std::min)(sizeof(buffer), 8192 - request.size())), 0);
+            if (count > 0) { request.append(buffer, count); if (request.find("\r\n\r\n") != request.npos) break; }
+            else if (count == 0 || WSAGetLastError() != WSAEWOULDBLOCK) break;
+            else std::this_thread::sleep_for(20ms);
+        }
+        auto result = handle_auth_request(pending, request);
+        constexpr char reply[] = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 31\r\nConnection: close\r\n\r\nYou may close this browser tab.\n";
+        send(client.value, reply, sizeof(reply) - 1, 0);
+        if (!pending) return result;
+    }
 }
 
 PendingAuth make_pending_auth()
