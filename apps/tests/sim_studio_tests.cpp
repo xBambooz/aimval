@@ -474,6 +474,7 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     CHECK(track.at("secs").get<double>() > 0);
     CHECK(track.at("p").size() % 6 == 0);
     CHECK_FALSE(track.contains("m"));
+    CHECK_FALSE(track.contains("rz"));
     auto modern = take;
     for (auto& tick : modern["ticks"]) {
         for (double value : {2.0, 0.0, 0.0, 0.0, 2.0}) tick.push_back(value);
@@ -483,6 +484,18 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     CHECK(movement["m"].size() * 6 == movement["p"].size() * 4);
     CHECK(movement["agent"] == "neon");
     CHECK(movement["m"][0] == 2);
+    auto events_take = modern;
+    for (int kind = 1; kind <= 12; ++kind)
+        for (double value : {static_cast<double>(kind), 1.0, 2.0, 3.0, 4.0, 5.0, 6.0})
+            events_take["ticks"][2].push_back(value);
+    for (const auto& value : nlohmann::json::array({13, 1, 2, 3, 4, 5, 6, 1, nullptr, 2, 3, 4, 5, 6, 1}))
+        events_take["ticks"][2].push_back(value);
+    const auto with_events = av::sim::track_from_take(events_take, bot, ScenePoint{0, 0, 10});
+    REQUIRE(with_events.contains("rz"));
+    REQUIRE(with_events["rz"].size() == 12);
+    CHECK(with_events["rz"][0] == nlohmann::json::array({0.2, 1, -1, 2, 3, -4, 5, 6}));
+    CHECK(with_events["rz"][8] == nlohmann::json::array({0.2, 9, -1, 2, 3, 4, 5, 6}));
+    CHECK(with_events["rz"][3] == nlohmann::json::array({0.2, 4, 1, 2, 3, 4, 5, 6}));
     modern["ticks"][2][8] = nullptr;
     CHECK_FALSE(av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10}).contains("m"));
     modern["ticks"][2][8] = 0;
@@ -524,10 +537,16 @@ TEST_CASE("Creator copycat trim preserves aligned movement")
         for (int j = 0; j < 6; ++j) track["p"].push_back(i * 10 + j);
         for (int j = 0; j < 4; ++j) track["m"].push_back(i * 10 + j);
     }
+    track["rz"] = json::array({json::array({0.49, 1, 0, 0, 0, 0, 0, 0}),
+        json::array({0.5, 1, 0, 0, 0, 0, 0, 0}), json::array({1.5, 2, 0, 0, 0, 0, 0, 0}),
+        json::array({1.51, 3, 0, 0, 0, 0, 0, 0})});
     const auto cut = av::sim::studio_detail::cut_track(track);
     CHECK(cut["p"] == json::array({10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35}));
     CHECK(cut["m"] == json::array({10, 11, 12, 13, 20, 21, 22, 23, 30, 31, 32, 33}));
     CHECK(cut["agent"] == "neon");
+    REQUIRE(cut["rz"].size() == 2);
+    CHECK(cut["rz"][0][0] == 0);
+    CHECK(cut["rz"][1][0] == 1);
     track["p"] = json::array({0, 0, 0, 0, 0, 0});
     track["m"] = json::array({0, 0, 0, 0});
     CHECK(av::sim::studio_detail::cut_track(track) == track);

@@ -78,6 +78,21 @@ json studio_detail::cut_track(const json& source)
     }
     const double start = static_cast<double>(a) / hz;
     const double end = static_cast<double>(b) / hz;
+    if (source.contains("rz") && source["rz"].is_array()) {
+        json events = json::array();
+        for (auto event : source["rz"]) {
+            if (!event.is_array() || event.size() != 8 ||
+                !std::all_of(event.begin(), event.end(), [](const json& v) {
+                    return v.is_number() && std::isfinite(v.get<double>());
+                })) continue;
+            const double time = event[0].get<double>();
+            if (time >= start && time <= end) {
+                event[0] = round2(time - start);
+                events.push_back(event);
+            }
+        }
+        if (!events.empty()) out["rz"] = events;
+    }
     if (source.contains("smokes") && source["smokes"].is_array()) {
         json smokes = json::array();
         for (const auto& smoke : source["smokes"]) {
@@ -327,6 +342,39 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
     if (!run_smokes.empty()) {
         track["smokes"] = run_smokes;
     }
+    json events = json::array();
+    const auto r3 = [](double value) { return studio_detail::js_round(value * 1000.0) / 1000.0; };
+    for (std::size_t i = 0; i < used_count; ++i) {
+        const auto& tick = *ticks[static_cast<std::size_t>(first) + i];
+        for (std::size_t j = 11; j + 7 <= tick.size(); j += 7) {
+            bool valid = true;
+            for (std::size_t k = j; k < j + 7; ++k)
+                if (!tick[k].is_number() || !std::isfinite(tick[k].get<double>())) valid = false;
+            if (!valid) continue;
+            const double kind = tick[j].get<double>();
+            const double t = r3(static_cast<double>(i) * dt);
+            if (kind < 1 || kind > 12 || t > track["secs"].get<double>()) continue;
+            double v[6];
+            for (std::size_t k = 0; k < 6; ++k) v[k] = tick[j + 1 + k].get<double>();
+            const bool point = kind == 1 || kind == 2 || kind == 3 || kind == 5 || kind == 6;
+            const bool vec = kind == 1 || kind == 2 || kind == 5;
+            if (point || kind == 9) {
+                const double x = v[0] - (point ? tick_value(origin, 0) : 0);
+                const double z = v[2] - (point ? tick_value(origin, 2) : 0);
+                v[0] = r3(x * side.x + z * side.z);
+                v[1] = r3(v[1] - (point ? tick_value(origin, 1) : 0));
+                v[2] = r3(x * toward.x + z * toward.z);
+            }
+            if (vec) {
+                const double x = v[3], z = v[5];
+                v[3] = r3(x * side.x + z * side.z);
+                v[4] = r3(v[4]);
+                v[5] = r3(x * toward.x + z * toward.z);
+            }
+            events.push_back(json::array({t, kind, v[0], v[1], v[2], v[3], v[4], v[5]}));
+        }
+    }
+    if (!events.empty()) track["rz"] = events;
     return track;
 }
 
