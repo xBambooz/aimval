@@ -22,20 +22,7 @@ namespace {
 
 json clean_buddy_selections(const json& input)
 {
-    json result = json::object();
-    if (!input.is_object()) return result;
-    for (const auto& [account, weapons] : input.items()) {
-        if (account.empty() || !weapons.is_object()) continue;
-        av::workshop::WorkshopSession session{};
-        session.account_id = account;
-        session.buddies = {{"immortal", 1, 0}, {"radiant", 1, 0}};
-        for (const auto& [weapon, id] : weapons.items()) {
-            if (id.is_string()) {
-                av::workshop::equip_buddy(session, result, weapon, id.get_ref<const std::string&>(), false);
-            }
-        }
-    }
-    return result;
+    return av::workshop::clean_buddy_selections(input);
 }
 
 std::string normalize_agent(std::string_view agent)
