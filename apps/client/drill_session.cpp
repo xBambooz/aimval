@@ -1139,14 +1139,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         for (const auto& bot : round_.bots()) {
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
-        const auto kills = result().kills;
         const bool should_return = (auto_equip_strongest_ || auto_equip_skip_melee_) &&
             !picked && !input.weaponSelect && ability_busy();
+        const auto kills = result().kills;
         round_.step(input);
-        if (should_return && !ability_busy() && !pending_slot_) {
-            const auto target = loadout_.return_choice(auto_equip_strongest_, auto_equip_skip_melee_);
-            if (target != active_slot()) pending_slot_ = target;
-        }
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
@@ -1159,6 +1155,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 {"eye_y", eye.y},
                 {"grounded", round_.player().grounded},
             }.dump() << '\n';
+        }
+        if (should_return && !ability_busy() && !pending_slot_) {
+            const auto target = loadout_.return_choice(auto_equip_strongest_, auto_equip_skip_melee_);
+            if (target != active_slot()) pending_slot_ = target;
         }
         const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
         if (!previous_.grounded && round_.player().grounded) {
