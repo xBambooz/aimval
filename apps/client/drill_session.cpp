@@ -1088,9 +1088,12 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         }
         const auto kills = result().kills;
         const auto previous_tick = round_.tick();
+        const auto previous_shot_count = result().shots;
+        const auto previous_blades = round_.ability_state().blades;
         round_.step(input);
         if (creator_take_ && round_.tick() > previous_tick)
-            creator_take_->append(round_.tick(), round_.player(), input.fire, round_.ability_state(), input.movement);
+            creator_take_->append(round_.tick(), round_.player(), input.fire, round_.ability_state(), input.movement,
+                                  result().shots > previous_shot_count, previous_blades);
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
