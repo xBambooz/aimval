@@ -14,6 +14,41 @@
 
 using namespace av::sim;
 
+TEST_CASE("Chamber practice Tour de Force cycles both zoom levels")
+{
+    DrillFile file;
+    file.doc.rules.duration = 30;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.fireMode = "hold";
+    file.doc.rules.scoring = "clicking";
+    file.doc.rules.playerMovable = true;
+    test::DrillResources resources;
+    auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const auto sharedLevels = resources.weapons.weapon("tourdeforce").levels;
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles,
+                     {.agent = AgentId::chamber});
+    DrillInput ultimate; ultimate.ultimate = true; round.step(ultimate);
+    REQUIRE(round.weapon().id == "tourdeforce");
+    REQUIRE(round.weapon().levels.size() == 2);
+    CHECK(round.weapon().levels[0].magnification == doctest::Approx(2.5));
+    CHECK(round.weapon().levels[1].magnification == doctest::Approx(5));
+    CHECK(round.weapon().levels[0].viewmodelFovDegrees == doctest::Approx(5));
+    CHECK(round.weapon().levels[1].viewmodelFovDegrees == doctest::Approx(5));
+    for (int level : {1, 2, 0}) {
+        for (int i = 0; i < 200; ++i) round.step(DrillInput{});
+        DrillInput zoom; zoom.zoom = level; round.step(zoom);
+        CHECK(round.weapon_state().zoomLevel == level);
+    }
+    const auto& after = resources.weapons.weapon("tourdeforce").levels;
+    REQUIRE(after.size() == sharedLevels.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        CHECK(after[i].magnification == sharedLevels[i].magnification);
+        CHECK(after[i].viewmodelFovDegrees == sharedLevels[i].viewmodelFovDegrees);
+        CHECK(after[i].scoped == sharedLevels[i].scoped);
+    }
+}
+
 TEST_CASE("Chamber gun swaps drop ADS")
 {
     DrillFile file;
