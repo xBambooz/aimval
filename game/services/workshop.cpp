@@ -14,6 +14,7 @@
 #include <limits>
 #include <stdexcept>
 #include <cmath>
+#include <cctype>
 #include <map>
 #include <thread>
 
@@ -514,14 +515,52 @@ std::string catalog_map_id(const nlohmann::json& item)
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
 
+static bool private_doc(const nlohmann::json& value)
+{
+    if (value.is_string()) {
+        const auto s = value.get<std::string>();
+        return s.starts_with('/') || s.starts_with('\\') ||
+            (s.size() >= 2 && std::isalpha(static_cast<unsigned char>(s[0])) && s[1] == ':') ||
+            (s.size() >= 5 && (s[0] == 'f' || s[0] == 'F') && (s[1] == 'i' || s[1] == 'I') &&
+             (s[2] == 'l' || s[2] == 'L') && (s[3] == 'e' || s[3] == 'E') && s[4] == ':');
+    }
+    if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            std::string key;
+            for (unsigned char c : it.key()) if (std::isalnum(c)) key += static_cast<char>(std::tolower(c));
+            if (key.find("token") != key.npos || key.find("password") != key.npos ||
+                key.find("secret") != key.npos || key.find("authorization") != key.npos ||
+                key.find("recording") != key.npos || private_doc(it.value())) return true;
+        }
+    } else if (value.is_array()) {
+        for (const auto& item : value) if (private_doc(item)) return true;
+    }
+    return false;
+}
+
 nlohmann::json publish_payload(std::string_view title, std::string_view description, const nlohmann::json& doc)
 {
-    if (title.empty() || title.size() > 80 || description.size() > 500 || !doc.is_object() ||
-        !doc.contains("schemaVersion") || doc["schemaVersion"] != 2 || doc.dump().size() > 100 * 1024)
+    auto trim = [](std::string_view s) {
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+        return s;
+    };
+    title = trim(title); description = trim(description);
+    auto control = [](std::string_view s, bool multiline) {
+        for (unsigned char c : s) if ((c < 32 && (!multiline || (c != 9 && c != 10 && c != 13))) || (!multiline && c == 127)) return true;
+        return false;
+    };
+    if (title.empty() || !valid_filter(title, 80) || !valid_filter(description, 500) || control(title, false) || control(description, true) || !doc.is_object() ||
+        !doc.contains("schemaVersion") || doc["schemaVersion"] != 2 || doc.dump().size() > 100 * 1024 || private_doc(doc))
         throw std::invalid_argument("Invalid Workshop drill");
     nlohmann::json map = nullptr;
+    if (doc.contains("environment") && !doc["environment"].is_object() && !doc["environment"].is_null())
+        throw std::invalid_argument("Invalid Workshop drill");
     if (doc.contains("environment") && doc["environment"].is_object() && doc["environment"].contains("map"))
         map = doc["environment"]["map"];
+    if (!map.is_null() && (!map.is_string() || map.get<std::string>().empty() || map.get<std::string>().size() > 32 ||
+        map.get<std::string>().find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos))
+        throw std::invalid_argument("Invalid Workshop map");
     nlohmann::json payload = {{"title", title}, {"description", description}, {"mapId", map}, {"doc", doc}};
     if (payload.dump().size() > 128 * 1024) throw std::invalid_argument("Workshop drill is too large");
     return payload;
