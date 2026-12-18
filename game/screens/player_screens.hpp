@@ -11,6 +11,7 @@
 #include "lobby_art.hpp"
 #include "lobby_motion.hpp"
 #include "menus.hpp"
+#include "migration.hpp"
 #include "valorant_preview.hpp"
 
 #include <RmlUi/Core/EventListener.h>
@@ -284,6 +285,9 @@ private:
     std::string sens_edit_target_;
     // Settings page motion and per-category scroll (screen_settings.cpp)
     bool settings_enter_{};
+    bool openvaim_import_open_{};
+    std::optional<MigrationPreview> openvaim_preview_;
+    std::string openvaim_status_;
     int settings_scroll_tab_{};
     std::array<float, 6> settings_scroll_{};
     // Scroll to apply after the next layout, when a rebuild changes the content height.
