@@ -779,6 +779,28 @@ TEST_CASE("Playfix presets produce distinct static crosses and a small dot")
     }
 }
 
+TEST_CASE("Creator recording requires an explicit recording scene")
+{
+    Drill drill{"aimval-arena", "", "", "", "operator", "arena.json"};
+    auto scene = std::make_shared<av::sim::DrillFile>();
+    scene->item.shareCode = drill.id;
+    scene->doc = av::sim::parse_scene_doc(av::read_json(source / "data/drills/arena.json"), drill.file);
+    scene->doc.rules.extras["studioRecord"] = true;
+    DrillLaunchOptions launch;
+    launch.creator_scene = scene;
+    DrillSession recording(source, drill, 1, "jett", "valorant", launch);
+    REQUIRE(recording.is_creator_recording());
+    recording.advance(tick_seconds, nullptr);
+    auto take = recording.take_creator_recording();
+    REQUIRE(take.has_value());
+    CHECK(take->at("last") == 1);
+    CHECK(take->at("ticks").at(1).size() == 6);
+    CHECK_FALSE(recording.take_creator_recording().has_value());
+    DrillSession normal(source, drill, 1);
+    CHECK_FALSE(normal.is_creator_recording());
+    CHECK_FALSE(normal.take_creator_recording().has_value());
+}
+
 TEST_CASE("Scope 2x binding and unbound fallback in drill input")
 {
     PlayerSettings player;
