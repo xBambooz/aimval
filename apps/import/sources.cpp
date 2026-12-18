@@ -26,6 +26,11 @@ namespace av::import {
 namespace {
 
 namespace fs = std::filesystem;
+
+bool is_map_albedo_placeholder(const ImportFile& file)
+{
+    return file.usage == assets::ImageUsage::color && file.name.ends_with("/Albedo_DF.ktx2");
+}
 using nlohmann::json;
 using assets::ImageUsage;
 
@@ -876,6 +881,9 @@ std::uint64_t Inputs::key() const
     }
     sources.insert(sources.end(), dependencies.begin(), dependencies.end());
     auto hash = assets::hash_sources(sources);
+    if (std::ranges::any_of(map_hires_textures, is_map_albedo_placeholder)) {
+        hash ^= 0x5ba1d0f34079c28eULL;
+    }
     if (map_ao) {
         hash ^= 0x9e3779b97f4a7c15ULL * static_cast<std::uint64_t>(map_ao_version);
     }
@@ -941,9 +949,15 @@ assets::Pack Inputs::build(std::uint64_t source_key) const
             if (!file.usage || !file.name.ends_with(".ktx2")) {
                 throw std::runtime_error("map hires texture must be a KTX2 image: " + file.name);
             }
-            auto bytes = assets::read_asset_bytes(file.source.path);
             textures.emplace(file.name, static_cast<std::uint32_t>(pack.scene.textures.size()));
-            pack.scene.textures.push_back(assets::decode_ktx2(bytes, *file.usage));
+            if (is_map_albedo_placeholder(file)) {
+                // The authored tint supplies the color for layers using this debug swatch.
+                pack.scene.textures.push_back({assets::TextureFormat::rgba8, true,
+                                               {{1, 1, {255, 255, 255, 255}}}});
+            } else {
+                auto bytes = assets::read_asset_bytes(file.source.path);
+                pack.scene.textures.push_back(assets::decode_ktx2(bytes, *file.usage));
+            }
         }
         apply_hires_textures(pack.scene, read_json(map_hires->path), textures);
     }
