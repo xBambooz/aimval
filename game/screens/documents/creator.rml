@@ -10,7 +10,7 @@
         <div class="brand">
             <h1 id="creator-title">Creator</h1>
         </div>
-        <div class="toolbar">
+        <div id="creator-toolbar" class="toolbar">
             <button action="creator-new" class="es-control">New</button>
             <button action="creator-save" class="es-control">Save draft</button>
             <button action="creator-import" class="es-control">Import drill</button>
@@ -22,7 +22,7 @@
             <button action="creator-back" class="es-control">Drills</button>
         </div>
     </div>
-    <div class="creator-shell">
+    <div id="creator-shell" class="creator-shell">
         <div class="creator-left es-panel">
             <h2 class="creator-heading">Place</h2>
             <div id="creator-maps" class="creator-maps"></div>
