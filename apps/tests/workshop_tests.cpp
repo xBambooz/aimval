@@ -20,8 +20,18 @@ TEST_CASE("Workshop origin follows the played scene")
     av::sim::DrillFile scene;
     scene.item.shareCode = "0123456789abcdef";
     scene.doc = av::sim::parse_scene_doc(av::read_json(root / "data/drills/arena.json"), "arena");
+    aimval::DrillLaunchConfig config;
+    config.workshop = aimval::WorkshopOrigin{scene, "0123456789abcdef", "account"};
+    const auto& preparation = config;
+    CHECK(preparation.workshop.has_value());
+    auto origin = config.take_workshop_origin("workshop-0123456789abcdef.json");
+    REQUIRE(origin);
+    CHECK_FALSE(config.take_workshop_origin("workshop-0123456789abcdef.json"));
+    config.workshop = *origin;
+    CHECK_FALSE(config.take_workshop_origin("other.json"));
+    CHECK_FALSE(config.workshop);
     aimval::DrillLaunchOptions launch;
-    launch.workshop = aimval::WorkshopOrigin{scene, "0123456789ABCDEF", "account"};
+    launch.workshop = std::move(origin);
     auto run = [&](av::sim::DrillFile played, aimval::DrillLaunchOptions options) {
         return aimval::DrillSession(root, std::move(played), 0, av::sim::CollisionWorld{},
                                     av::sim::ProjectileWorld{}, av::sim::ProjectileWorld{},

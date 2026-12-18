@@ -90,6 +90,12 @@ struct DrillLaunchConfig {
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
     std::optional<WorkshopOrigin> workshop;
+    std::optional<WorkshopOrigin> take_workshop_origin(std::string_view file) {
+        auto origin = std::move(workshop);
+        workshop.reset();
+        if (origin && file != "workshop-" + origin->code + ".json") origin.reset();
+        return origin;
+    }
 };
 
 inline constexpr std::array<std::string_view, 9> rank_ids{
@@ -229,7 +235,7 @@ public:
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     const Drill& selected() const { return drills_.at(selected_); }
     const DrillLaunchConfig& drill_launch_config() const { return launch_config_; }
-    DrillLaunchConfig take_drill_launch_config();
+    std::optional<WorkshopOrigin> take_workshop_origin();
     const PlayerSettings& settings() const { return settings_; }
     // The launch flag applies to this session only; it is never saved.
     [[nodiscard]] std::string movement_ruleset() const
