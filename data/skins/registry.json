@@ -392,6 +392,7 @@
       "family": "onimaru-kunitsuna",
       "weapon": "melee",
       "name": "Onimaru Kunitsuna",
+      "vfx": "data/skins/onimaru-kunitsuna.vfx.json",
       "variants": [
         {
           "id": "onimaru-kunitsuna-standard",
