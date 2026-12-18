@@ -35,12 +35,13 @@ av::sim::ScenePoint point(double x, double y, double z)
 
 } // namespace
 
-TEST_CASE("baiter Creator hold trigger round trips")
+TEST_CASE("baiter Creator crosshair trigger round trips")
 {
+    for (const auto* mode : {"hold", "spawn"}) {
     auto drill = av::sim::new_drill();
     auto target = av::sim::new_bot("still", point(0, 0, -4));
     auto baiter = av::sim::new_bot("still", point(2, 0, -4));
-    baiter["crosshairTrigger"] = {{"target", target["id"]}, {"mode", "hold"},
+    baiter["crosshairTrigger"] = {{"target", target["id"]}, {"mode", mode},
         {"zone", "head"}, {"coneDeg", 4.5}, {"requireSight", false},
         {"dwell", 0.4}, {"delay", 0.3}, {"resetOnLeave", false},
         {"repeatable", false}, {"holdShooter", true}};
@@ -53,6 +54,7 @@ TEST_CASE("baiter Creator hold trigger round trips")
     for (const auto* key : {"mode", "zone", "coneDeg", "requireSight", "dwell", "delay",
              "resetOnLeave", "repeatable", "holdShooter"}) {
         CHECK(trigger[key] == baiter["crosshairTrigger"][key]);
+    }
     }
 }
 

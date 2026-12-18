@@ -1405,12 +1405,15 @@ StudioDrill import_drill_impl(const DrillFile& file)
     std::vector<json> trade_waiting;
     std::vector<json> crosshair_waiting;
 
-    auto add_bot = [&](json bot, const std::vector<const SceneActor*>& members) {
-        if (const auto& ct = members.front()->crosshairTrigger) {
+    auto add_bot = [&](json bot, const std::vector<const SceneActor*>& members,
+                       const CrosshairTrigger* spawn_ct = nullptr) {
+        const auto* ct = spawn_ct ? spawn_ct : (members.front()->crosshairTrigger
+            ? &*members.front()->crosshairTrigger : nullptr);
+        if (ct) {
             const char* zone = ct->zone == CrosshairZone::head ? "head"
                 : ct->zone == CrosshairZone::body ? "body" : "any";
             crosshair_waiting.push_back(json{{"index", drill["items"].size()},
-                {"targets", ct->targets}, {"mode", "hold"}, {"zone", zone},
+                {"targets", ct->targets}, {"mode", spawn_ct ? "spawn" : "hold"}, {"zone", zone},
                 {"coneDeg", ct->coneDeg}, {"requireSight", ct->requireSight},
                 {"dwell", ct->dwell.min}, {"delay", ct->delay.min},
                 {"resetOnLeave", ct->resetOnLeave}, {"repeatable", ct->repeatable},
@@ -1473,7 +1476,8 @@ StudioDrill import_drill_impl(const DrillFile& file)
             bot["zone"] = json{{"on", true}, {"w", spawner.size.x}, {"d", spawner.size.z},
                 {"turn", 0}};
         }
-        const auto index = add_bot(std::move(bot), {actor});
+        const auto index = add_bot(std::move(bot), {actor},
+            spawner.crosshairTrigger ? &*spawner.crosshairTrigger : nullptr);
         if (!spawner.afterKill.empty()) {
             json waiting{{"index", index}, {"after", spawner.afterKill},
                 {"min", spawner.spawnDelay.min}, {"max", spawner.spawnDelay.max}};
