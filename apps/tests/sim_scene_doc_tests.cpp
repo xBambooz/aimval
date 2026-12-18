@@ -227,6 +227,28 @@ TEST_CASE("Scene doc keeps identity, ranges and every behavior kind")
     CHECK(reloaded.rules.spawnerPick->pool[0] == "spawner-1");
 }
 
+TEST_CASE("copycat replay fields round trip and reject malformed strides")
+{
+    auto file = fixture();
+    auto& replay = file["scene"]["doc"]["actors"][0]["behaviors"][5];
+    replay["moves"] = {1, 2, 3, 4};
+    replay["agent"] = "raze";
+    replay["rz"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const auto drill = av::sim::parse_drill(file, "copycat.json");
+    const auto dumped = av::sim::to_json(drill.doc);
+    const auto& output = dumped["actors"][0]["behaviors"][5];
+    CHECK(output["moves"] == replay["moves"]);
+    CHECK(output["agent"] == replay["agent"]);
+    CHECK(output["rz"] == replay["rz"]);
+    replay["moves"] = {1, 2, 3};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "four numbers");
+    replay["moves"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "four numbers");
+    replay["moves"] = {1, 2, 3, 4};
+    replay["rz"] = {1, 2, 3};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].rz", "eight numbers");
+}
+
 TEST_CASE("Scene doc round trips the agent and abilities overrides")
 {
     auto file = fixture();
