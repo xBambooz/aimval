@@ -411,6 +411,13 @@ struct Bot {
     DrillBot view;
     const SceneActor* actor = nullptr;
     Random rng;
+    struct CrosshairSensor {
+        double dwell = 0.0;
+        std::optional<double> dwellTarget;
+        std::optional<double> readyAt;
+        bool fired = false;
+        std::uint64_t born = 0;
+    } crosshairSensor;
     bool dispatch = false;
     bool snap = false;
     bool face = false;
@@ -530,6 +537,7 @@ struct Frame {
     double heldSeconds = 0.0;
     // 0 when not running a Counter Raze hold, 1 while the dot is red, 2 green.
     int holdDotState = 0;
+    const DrillBodies* bodies = nullptr;
 };
 
 void initialize(Bot& bot, const Frame& frame);

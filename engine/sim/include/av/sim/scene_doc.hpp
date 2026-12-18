@@ -417,6 +417,20 @@ struct ActorStudioCrouch {
     bool still = false;
 };
 
+enum class CrosshairZone { any, head, body };
+
+struct CrosshairTrigger {
+    std::vector<std::string> targets;
+    CrosshairZone zone = CrosshairZone::any;
+    double coneDeg = 0.0;
+    bool requireSight = true;
+    SceneRange dwell{0.0, 0.0};
+    SceneRange delay{0.0, 0.0};
+    bool resetOnLeave = true;
+    bool repeatable = true;
+    bool holdShooter = false;
+};
+
 struct SceneActor {
     std::string id;
     std::string name;
@@ -428,6 +442,7 @@ struct SceneActor {
     std::optional<double> leaveAfter;
     std::optional<bool> dotBody;
     std::optional<ActorStudioCrouch> studioCrouch;
+    std::optional<CrosshairTrigger> crosshairTrigger;
     std::vector<Behavior> behaviors;
     nlohmann::json extras = nlohmann::json::object();
 };
