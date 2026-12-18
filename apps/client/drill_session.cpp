@@ -1090,7 +1090,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         const auto previous_tick = round_.tick();
         round_.step(input);
         if (creator_take_ && round_.tick() > previous_tick)
-            creator_take_->append(round_.tick(), round_.player(), input.fire);
+            creator_take_->append(round_.tick(), round_.player(), input.fire, round_.ability_state(), input.movement);
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
