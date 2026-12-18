@@ -3664,6 +3664,50 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             context->DrawIndexed(group.count, group.first, 0);
         }
     }
+    if (buddy && !input.is_melee && buddy_socket >= 0 &&
+        static_cast<std::size_t>(buddy_socket) < gun.parents.size() &&
+        static_cast<std::size_t>(buddy_socket) < gw.size() &&
+        std::ranges::any_of(meshes, [](const Mesh& mesh) { return !mesh.arms; })) {
+        const auto& bd = *buddy;
+        const auto count = bd.rig.bind.size();
+        const int parent = gun.parents[static_cast<std::size_t>(buddy_socket)];
+        if (count > 0 && count <= cb.palette.size() && bd.rig.inverse.size() == count &&
+            bd.rig.parents.size() == count && (parent < 0 || static_cast<std::size_t>(parent) < gw.size())) {
+            const auto parent_world = parent >= 0 ? gw[static_cast<std::size_t>(parent)] : glm::mat4{1};
+            const auto origin = gun_mount * parent_world * buddy_socket_local * bd.offset;
+            auto bpose = bd.rig.bind;
+            bpose[0].rotation *= glm::angleAxis(std::sin(input.seconds * 1.6f) * .06f, glm::vec3{1, 0, 0});
+            if (count > 2) bpose[2].rotation *= glm::angleAxis(input.seconds, glm::vec3{0, 0, 1});
+            const auto world = bd.rig.world(bpose);
+            for (std::size_t i = 0; i < count; ++i) cb.palette[i] = origin * world[i] * bd.rig.inverse[i];
+            const UINT stride = sizeof(Vertex), offset = 0;
+            context->IASetVertexBuffers(0, 1, bd.mesh.vertices.GetAddressOf(), &stride, &offset);
+            context->IASetIndexBuffer(bd.mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+            context->PSSetShader(ps.Get(), nullptr, 0);
+            for (const auto& group : bd.mesh.groups) {
+                const bool transparent = group.material.transparent;
+                context->OMSetBlendState(transparent ? (group.material.additive ? alpha_additive_blend.Get() : blend.Get()) : nullptr, nullptr, UINT_MAX);
+                context->OMSetDepthStencilState(model_depth(transparent), 1);
+                cb.tint = group.material.tint;
+                cb.material = group.material.values;
+                cb.emissive = group.material.emissive;
+                cb.glow_mask = {0.f, 0.f, 0.f, 0.f};
+                cb.kuronami = {0.f, 0.f, 0.f, 0.f};
+                cb.view_time = {input.seconds, 0.f, 0.f, 0.f};
+                cb.surface = group.material.surface;
+                cb.surface.z = group.material.tracks ? 0.f : 1.f;
+                cb.iridescence = {0.f, 0.f, 0.f, 0.f};
+                cb.arm_tint = {0.f, 0.f, 0.f, 0.f};
+                cb.arm_mask_info = {0.f, 0.f, 0.f, 0.f};
+                cb.skin_mode = {0.f, 0.f, 0.f, 0.f};
+                bind_material_effects(group.material, buddy_socket);
+                context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
+                const auto& textures = input.valorant_lighting ? group.material.valorant_textures : group.material.textures;
+                context->PSSetShaderResources(0, 6, textures.data());
+                context->DrawIndexed(group.count, group.first, 0);
+            }
+        }
+    }
     // Collection sights: the device hangs off the gun's Reflex socket and folds with ADS.
     // port: app/site/next/js/DXHU7cEs.js:35,182 and device-runtime.mjs:4 @91eb5be
     if (sight && pose.sight_visible && !pose.sw.empty() &&
