@@ -3,6 +3,7 @@
 #include "av/core/json.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstdlib>
 #include <initializer_list>
@@ -869,6 +870,18 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
                 fail(drill, path + ".smokes", "expected four numbers per smoke");
             }
         }
+        if (const auto* agent = optional_member(object, "agent")) {
+            replay.agent = require_string(*agent, drill, path + ".agent");
+        }
+        if (const auto* rz = optional_member(object, "rz")) {
+            replay.rz = parse_number_array(*rz, drill, path + ".rz");
+            if (!std::all_of(replay.rz->begin(), replay.rz->end(), [](double n) { return std::isfinite(n); })) {
+                fail(drill, path + ".rz", "expected finite numbers");
+            }
+            if (replay.rz->size() % 8 != 0) {
+                fail(drill, path + ".rz", "expected eight numbers per event");
+            }
+        }
         if (const auto* live = optional_member(object, "live")) {
             const auto value = require_integer(*live, drill, path + ".live");
             if (value < 0) {
@@ -990,13 +1003,21 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
         if (const auto* vias = optional_member(object, "vias")) {
             replay.vias = parse_points2(*vias, drill, path + ".vias");
         }
-        bool string_moves = false;
         if (const auto* moves = optional_member(object, "moves");
             moves && moves->is_array()
             && std::all_of(moves->begin(), moves->end(),
                 [](const json& item) { return item.is_string(); })) {
             replay.moves = parse_string_array(*moves, drill, path + ".moves");
-            string_moves = true;
+        } else if (moves) {
+            replay.recordedMoves = parse_number_array(*moves, drill, path + ".moves");
+            if (!std::all_of(replay.recordedMoves->begin(), replay.recordedMoves->end(),
+                    [](double n) { return std::isfinite(n); })) {
+                fail(drill, path + ".moves", "expected finite numbers");
+            }
+            if (replay.recordedMoves->size() % 4 != 0 ||
+                replay.recordedMoves->size() / 4 != replay.frames.size() / 6) {
+                fail(drill, path + ".moves", "expected four numbers per recorded sample");
+            }
         }
         if (const auto* after = optional_member(object, "after")) {
             replay.after = parse_string_array(*after, drill, path + ".after");
@@ -1012,14 +1033,11 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
         }
         replay.extras = extras_of(object,
             {"kind", "hz", "playback", "hold", "fireWhen", "randomStart", "speed", "delay",
-                "frames", "smokes", "live", "tx", "tz", "side", "depth", "lag", "reach",
+                "frames", "smokes", "agent", "rz", "live", "tx", "tz", "side", "depth", "lag", "reach",
                 "maxSpeed", "solids", "bounds", "gridKey", "hv", "hid", "runSpeed", "holdRange",
                 "closeRange", "jiggle", "fight", "leakRange", "leakBox", "peekFrom", "peekDir",
                 "peekDist", "peekA", "peekB", "jigglePeek", "pose", "jumpHeight", "stopAt",
                 "accel", "keep", "dots", "vias", "moves", "after", "fights", "chaos", "walk"});
-        if (!string_moves && object.contains("moves")) {
-            replay.extras["moves"] = object.at("moves");
-        }
         behavior.data = std::move(replay);
         break;
     }

@@ -332,6 +332,9 @@ struct ReplayBehavior {
     std::optional<double> delay;
     std::vector<double> frames;
     std::vector<double> smokes;
+    std::optional<std::vector<double>> recordedMoves;
+    std::optional<std::string> agent;
+    std::optional<std::vector<double>> rz;
     std::optional<int> live;
     std::optional<double> tx;
     std::optional<double> tz;

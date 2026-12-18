@@ -14,6 +14,7 @@
 #include "av/sim/lobby_data.hpp"
 #include "av/sim/route_planner.hpp"
 #include "combat_report.hpp"
+#include "creator_take.hpp"
 #include "crosshair.hpp"
 #include "ingame_hud.hpp"
 #include "practice_timeline.hpp"
@@ -321,6 +322,7 @@ struct DrillLaunchOptions {
     std::optional<std::string> rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::shared_ptr<const av::sim::DrillFile> creator_scene;
 };
 
 class DrillSession {
@@ -351,6 +353,14 @@ public:
         auto recording = std::make_shared<const av::client::DrillRecording>(std::move(*recording_));
         recording_.reset();
         return recording;
+    }
+    bool is_creator_recording() const { return creator_take_.has_value(); }
+    std::optional<nlohmann::json> take_creator_recording() {
+        if (!creator_take_) return std::nullopt;
+        auto take = creator_take_->finish();
+        creator_take_.reset();
+        return take;
+
     }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
@@ -487,6 +497,7 @@ private:
     std::filesystem::path rules_;
     av::sim::DrillFile drill_;
     const std::optional<WorkshopOrigin> workshop_origin_;
+    std::optional<av::client::CreatorTake> creator_take_;
     av::sim::DrillBodies bodies_;
     av::sim::MovementRules movement_;
     av::sim::WeaponRules weapons_;

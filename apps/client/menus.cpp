@@ -640,6 +640,12 @@ void Menus::open_agent_picker()
     set_screen(Screen::agent_picker);
 }
 
+void Menus::finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take)
+{
+    if (player_screens_) player_screens_->finish_creator_recording(launch, std::move(take));
+    set_screen(Screen::creator);
+}
+
 void Menus::set_screen(Screen next)
 {
     if (screen_ == Screen::results && next != Screen::results) set_practice_timeline({});

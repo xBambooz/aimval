@@ -77,6 +77,7 @@ public:
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     void draw_online_hud(const av::D3D11Renderer&, const std::string&);
     [[nodiscard]] std::string creator_place() const;
+    void finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take);
     void invalidate() { update_ = true; }
     void invalidate_duel_panel() { update_duel_panel_ = true; }
     void reload_locale();
