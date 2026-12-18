@@ -931,13 +931,28 @@ test('ranked run tickets protect recordings and standings', async t => {
     const saved = await request(base, `/v1/workshop/${code}/run?place=1`);
     assert.equal(saved.status, 200);
     assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(saved.json.gz, 'base64'))), recording);
-    const board = await request(base, `/v1/workshop/${code}/scores`);
+    const board = await request(base, `/v1/workshop/${code}/scores?period=rolling`);
+    assert.equal(board.json.top[0].run, true);
     assert.doesNotMatch(board.text, /runTicket|run-ticket/);
     assert.ok(!board.text.includes(second));
     const expired = (await submit(102)).json.runTicket;
-    time += 8 * 24 * 60 * 60 * 1000;
+    assert.ok(expired);
+    const watch = () => request(base, `/v1/workshop/${code}/run?place=1`);
+    assert.equal((await watch()).status, 404);
+    const runnerUp = await request(base, `/v1/workshop/${code}/scores`, {
+        method: 'POST', token: other, body: { score: 99, seconds: 10, accuracy: 1, killed: 1, total: 1 }
+    });
+    time += 14 * 86_400_000 - 1;
+    assert.equal((await upload(other, runnerUp.json.runTicket)).status, 200);
+    const watchSecond = () => request(base, `/v1/workshop/${code}/run?place=2`);
+    assert.equal((await watchSecond()).status, 200);
+    time += 1;
+    assert.equal((await watchSecond()).status, 404);
     rejected(await upload(token, expired));
     const hidden = (await submit(103)).json.runTicket;
-    await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { status: 'hidden' } });
+    assert.ok(hidden);
+    assert.equal((await request(base, `/v1/moderation/${code}`, {
+        method: 'POST', admin: 'fixture-admin', body: { status: 'hidden' }
+    })).status, 200);
     rejected(await upload(token, hidden));
 });
