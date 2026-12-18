@@ -914,6 +914,8 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> door_constants;
     std::map<std::string, MapDoorTransform, std::less<>> door_poses;
     std::map<std::string, Float3, std::less<>> door_irradiance;
+    // Probe ambient for each batch with no lightmap, such as meshes from an extra map GLB.
+    std::vector<Float3> unbaked_irradiance;
     std::vector<MaterialTexture> textures;
     std::vector<assets::TextureFormat> texture_formats;
     std::vector<std::array<ComPtr<ID3D11ShaderResourceView>, 3>> baked_textures;
@@ -1125,6 +1127,16 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         ViewmodelLighting sample;
         if (sample_probe({center.x, center.y, center.z}, sample)) {
             door_irradiance.try_emplace(batch.door, sample.ambient_irradiance);
+        }
+    }
+    unbaked_irradiance.assign(batches.size(), Float3{});
+    for (std::size_t i = 0; i < batches.size(); ++i) {
+        const auto& batch = batches[i];
+        if (!batch.door.empty() || batch.atlas >= 0) continue;
+        const auto& center = batch.box.Center;
+        ViewmodelLighting sample;
+        if (sample_probe({center.x, center.y, center.z}, sample)) {
+            unbaked_irradiance[i] = sample.ambient_irradiance;
         }
     }
 #if !AV_COMPETITIVE_LOW_LEGACY_LIGHTING
@@ -2502,15 +2514,19 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const DoorConstants identity_door;
     context->UpdateSubresource(m.door_constants.Get(), 0, nullptr, &identity_door, 0, 0);
     std::string active_door;
+    bool active_unbaked = false;
     const auto apply_door = [&](unsigned index) {
         const auto& batch = m.batches[index];
-        if (batch.door == active_door) {
+        const Float3 unbaked = index < m.unbaked_irradiance.size() ? m.unbaked_irradiance[index] : Float3{};
+        const bool has_unbaked = batch.door.empty() && (unbaked[0] > 0 || unbaked[1] > 0 || unbaked[2] > 0);
+        if (batch.door == active_door && !has_unbaked && !active_unbaked) {
             if (batch.door.empty()) return;
             const auto same = m.door_poses.find(batch.door);
             if (same == m.door_poses.end() || same->second.rotate) return;
         }
-        const bool was_door = !active_door.empty();
+        const bool was_door = !active_door.empty() || active_unbaked;
         active_door = batch.door;
+        active_unbaked = has_unbaked;
         DoorConstants data;
         if (!batch.door.empty()) {
             if (const auto sample = m.door_irradiance.find(batch.door); sample != m.door_irradiance.end()) {
@@ -2536,6 +2552,9 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                 }
                 data.params[0] = 1;
             }
+        } else if (has_unbaked) {
+            // Same shader input as an unbaked door panel: probe ambient replaces the sky term.
+            data.params = {0, unbaked[0], unbaked[1], unbaked[2]};
         } else if (!was_door) {
             return;
         }
@@ -2615,8 +2634,9 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             apply_door(index);
             context->DrawIndexed(m.batches[index].count, m.batches[index].start, 0);
         }
-        if (!active_door.empty()) {
+        if (!active_door.empty() || active_unbaked) {
             active_door.clear();
+            active_unbaked = false;
             DoorConstants identity;
             context->UpdateSubresource(m.door_constants.Get(), 0, nullptr, &identity, 0, 0);
         }
