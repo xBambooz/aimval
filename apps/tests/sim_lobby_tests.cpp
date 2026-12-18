@@ -216,6 +216,32 @@ TEST_CASE("Lobby scores Aim Rush by points and moments by completed times only")
     CHECK_FALSE(entries[0].bestScore);
 }
 
+TEST_CASE("Lobby merges imported history without changing native runs")
+{
+    using namespace av::sim;
+    const auto file = fs::temp_directory_path() / "aimval-lobby-import-test.json";
+    std::ofstream(file) << R"([{"origin":"local","record":{"shareCode":"timed","createdAt":1704153600000,"score":100,"seconds":12,"end":"cleared"}},{"origin":"local","record":{"shareCode":"timed","createdAt":1704326400000,"score":200,"seconds":1,"end":"died"}},{"origin":"local","record":{"shareCode":"timed","createdAt":1704412800000,"score":300,"seconds":2,"end":"cleared","deletedAt":1704500000000}}])";
+    const std::vector<DrillHistory::RunSummary> native{
+        {1, "timed", "gold", 50, 20, "2024-01-01 00:00:00", "cleared"},
+        {2, "timed", "gold", 60, 15, "2024-01-03 00:00:00", "cleared"}};
+    auto display = native;
+    merge_openvaim_history(display, file);
+    LobbyDrillEntry entry;
+    entry.code = "timed";
+    entry.type = "moment";
+    entry.timeBased = true;
+    const auto runs = recent_lobby_runs(entry, display);
+    REQUIRE(runs.size() == 3);
+    CHECK(runs[0].score == 50);
+    CHECK(runs[1].score == 100);
+    CHECK(runs[1].time == 12);
+    CHECK(runs[1].rank.empty());
+    CHECK(runs[2].score == 60);
+    CHECK(native.size() == 2);
+    CHECK(native[0].playedAt == "2024-01-01 00:00:00");
+    fs::remove(file);
+}
+
 TEST_CASE("Lobby titles keep their storage when stripping type labels and pre-aim suffixes")
 {
     av::sim::LobbyDrillEntry a, b;

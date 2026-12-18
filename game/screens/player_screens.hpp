@@ -194,6 +194,7 @@ private:
     LobbyPlaylistsHook lobby_playlists_;
     std::vector<av::sim::Playlist> playlists_;
     std::vector<av::sim::DrillHistory::RunSummary> playlist_drill_runs_;
+    std::vector<av::sim::DrillHistory::RunSummary> lobby_drill_runs_;
     av::sim::PlaylistHistory playlist_runs_;
     std::string playlist_selected_;
     std::string playlist_run_id_;
