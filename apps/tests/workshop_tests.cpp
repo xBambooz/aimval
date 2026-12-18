@@ -4,6 +4,35 @@
 #include <windows.h>
 #include <fstream>
 
+TEST_CASE("workshop offline authorization callback")
+{
+    using namespace av::workshop;
+    const auto now = std::chrono::steady_clock::now();
+    std::optional<PendingAuth> pending = PendingAuth{"state", "verifier", now};
+    const std::string path = "/api/local/workshop/oauth/callback?";
+    auto call = [&](std::string_view host, std::string_view target, auto time) {
+        return handle_auth_callback(pending, host, target, time);
+    };
+    const auto host = "127.0.0.1:7420";
+    CHECK(call("localhost:7420", path + "state=state&code=abc", now).status == CallbackStatus::unrelated);
+    CHECK(call(host, "/wrong?state=state&code=abc", now).status == CallbackStatus::unrelated);
+    CHECK(call(host, path + "state=wrong&code=abc", now).status == CallbackStatus::unrelated);
+    CHECK(call(host, path + "state=state&state=state", now).status == CallbackStatus::invalid);
+    CHECK(call(host, path + "state=state&code=%zz", now).status == CallbackStatus::invalid);
+    REQUIRE(pending.has_value());
+    auto result = call(host, path + "state=st%61te&code=a%2Bb", now);
+    CHECK(result.status == CallbackStatus::success);
+    CHECK(result.code == "a+b");
+    CHECK(result.verifier == "verifier");
+    CHECK(call(host, path + "state=state&code=abc", now).status == CallbackStatus::unrelated);
+    pending = PendingAuth{"state", "verifier", now};
+    CHECK(call(host, path + "state=state&error=access_denied", now).status == CallbackStatus::cancelled);
+    CHECK_FALSE(pending.has_value());
+    pending = PendingAuth{"state", "verifier", now};
+    CHECK(call(host, path + "state=state&code=abc", now + std::chrono::minutes(5) + std::chrono::seconds(1)).status == CallbackStatus::expired);
+    CHECK_FALSE(pending.has_value());
+}
+
 TEST_CASE("workshop PKCE generates independent URL-safe tokens")
 {
     using namespace av::workshop;
