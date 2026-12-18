@@ -1171,7 +1171,7 @@ void PlayerScreens::update_creator()
                     if (item.value("ranked", false) && catalog.contains("boards")) {
                         const auto& boards = catalog.at("boards");
                         if (const auto players = av::workshop::board_player_count(catalog, code))
-                            standing = std::to_string(*players) + (*players == 1 ? " player" : " players");
+                            standing = tr("Players") == "Players" ? std::to_string(*players) + (*players == 1 ? " player" : " players") : markup(tr("Players")) + " " + std::to_string(*players);
                         if (boards.contains(code)) {
                             const auto& board = boards.at(code);
                             if (board.contains("leader") && board.at("leader").is_object()) {
@@ -1182,7 +1182,7 @@ void PlayerScreens::update_creator()
                         }
                     }
                     if (featured && item.contains("playersWeek") && item.at("playersWeek").is_number_integer() && item.at("playersWeek").get<long long>() >= 0)
-                        standing = std::to_string(item.at("playersWeek").get<long long>()) + (item.at("playersWeek").get<long long>() == 1 ? " player this week" : " players this week");
+                        standing = tr("Weekly players") == "Weekly players" ? std::to_string(item.at("playersWeek").get<long long>()) + (item.at("playersWeek").get<long long>() == 1 ? " player this week" : " players this week") : markup(tr("Weekly players")) + " " + std::to_string(item.at("playersWeek").get<long long>());
                     const auto likes = item.value("likes", 0);
                     std::string details = markup(av::workshop::catalog_map_id(item));
                     auto append_detail = [&](const std::string& value) { if (!value.empty()) { if (!details.empty()) details += " | "; details += value; } };
@@ -1192,8 +1192,8 @@ void PlayerScreens::update_creator()
                     results += std::string("<div class='workshop-result'><div class='workshop-result-title'>") + (featured ? markup(tr("Drill of the week")) + ": " : "") + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
                         details + "</div><div class='workshop-result-likes'>" +
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
-                            ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
-                            : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
+                            ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + markup(tr(item.at("liked").get<bool>() ? "Unlike" : "Like")) + " (" + std::to_string(likes) + ")</button>"
+                            : (tr("Likes") == "Likes" ? std::to_string(likes) + (likes == 1 ? " like" : " likes") : markup(tr("Likes")) + " " + std::to_string(likes))) + "</div><div class='workshop-result-standing'>" +
                         (item.value("ranked", false) ? markup(tr("Ranked")) + " " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" + (item.value("ranked", false) ? "1" : "0") + "\" class=\"es-control\">" + markup(tr("Play")) + "</button> " +
                         (item.value("ranked", false) && workshop_session_ && !workshop_session_->token.empty() && workshop_session_->account_id && !workshop_session_->account_id->empty()
                             ? "<button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"1\" share=\"1\" class=\"es-control\">" + markup(tr("Play & post replay publicly")) + "</button> " : "") +
@@ -1238,7 +1238,7 @@ void PlayerScreens::update_creator()
                     for (const auto* item : items) { if (!codes.empty()) codes += ","; codes += item->at("shareCode").get<std::string>(); }
                     auto coach_attr = markup(name);
                     for (std::size_t pos = 0; (pos = coach_attr.find('\'', pos)) != std::string::npos; pos += 5) coach_attr.replace(pos, 1, "&#39;");
-                    results += "<div class='workshop-result-title'>Coach picks: " + markup(name) + "</div><button action='workshop-coach-playlist' coach='" + coach_attr + "' codes='" + markup(codes) + "' class='es-control'>Add to playlists</button>";
+                    results += "<div class='workshop-result-title'>" + markup(tr("Coach picks")) + ": " + markup(name) + "</div><button action='workshop-coach-playlist' coach='" + coach_attr + "' codes='" + markup(codes) + "' class='es-control'>" + markup(tr("Add to playlists")) + "</button>";
                     for (const auto* item : items) {
                         auto code = item->at("shareCode").get<std::string>();
                         std::transform(code.begin(), code.end(), code.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
