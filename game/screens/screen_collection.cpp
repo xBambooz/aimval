@@ -29,6 +29,11 @@ std::string resolve_key_label(const nlohmann::json& binds, std::string_view acti
 
 void PlayerScreens::update_collection()
 {
+    const bool practice = menus_.return_to_ == Screen::pause;
+    for (const char* id : {"nav-creator", "nav-online", "nav-calibration", "nav-settings", "nav-quit"}) {
+        if (auto* nav = document_->GetElementById(id)) nav->SetClass("hidden", practice);
+    }
+    set_text(document_, "nav-lobby-l", t(practice ? "Back" : "VALORANT Training"));
     std::string tabs_rml;
     for (const auto& weapon : catalog_.weapons) {
         tabs_rml += std::format(
