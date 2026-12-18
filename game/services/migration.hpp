@@ -63,6 +63,7 @@ struct MigrationResult {
     int ui_written{};
     std::filesystem::path marker;
     int playlists_written{};
+    int runs_written{};
 };
 
 // Writes a pre-import backup, merges settings and UI preferences, appends personal
