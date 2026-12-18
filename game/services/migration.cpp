@@ -1021,4 +1021,34 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     return result;
 }
 
+MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
+{
+    if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
+    auto filtered = preview;
+    filtered.settings.erase("video");
+    filtered.settings.erase("rawInput");
+    filtered.settings.erase("reflex");
+    auto filter = [&](json& incoming, const fs::path& path, const char* nested) {
+        if (!fs::exists(path)) return;
+        const auto existing = av::read_json(path);
+        if (!existing.is_object()) throw std::runtime_error("The AimVal preferences file is not an object.");
+        for (auto it = incoming.begin(); it != incoming.end();) {
+            if (!existing.contains(it.key())) { ++it; continue; }
+            if (it.key() == nested && it->is_object() && existing.at(it.key()).is_object()) {
+                for (auto child = it->begin(); child != it->end();) {
+                    if (existing.at(it.key()).contains(child.key())) child = it->erase(child);
+                    else ++child;
+                }
+                if (!it->empty()) { ++it; continue; }
+            }
+            it = incoming.erase(it);
+        }
+    };
+    filter(filtered.settings, root / L"settings.json", "video");
+    filter(filtered.ui, root / L"settings.ui.json", "skins");
+    if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty())
+        return {false, 0, 0, migration_marker_path(root)};
+    return apply_migration(root, filtered);
+}
+
 }  // namespace aimval
