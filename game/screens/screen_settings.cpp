@@ -1095,6 +1095,7 @@ void PlayerScreens::update_settings()
             body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {} | {}: {}</span></div>", t("Settings"), p.settings.size() + p.ui.size() - (p.ui.contains("skins") ? 1 : 0), t("Skins"), skins, t("Playlists"), p.playlists.size());
             body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {}</span></div>", t("Creator recordings"), p.runs.size(), t("Skipped"), p.runs_skipped);
             body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {}</span></div>", t("Creator drafts"), p.drafts.size(), t("Skipped"), p.drafts_skipped);
+            body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {}</span></div>", t("Practice history"), p.history.size(), t("Skipped"), p.history_skipped);
         }
         body += "<div class='st-row'>";
         if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
@@ -1607,7 +1608,7 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
             if (openvaim_preview_->found) *openvaim_preview_ = preview_migration_missing(player_data_root(), *openvaim_preview_);
             if (!openvaim_preview_->found) openvaim_status_ = "OpenVAIM profile not found.";
             else if (openvaim_preview_->applied) openvaim_status_ = "This profile was already imported.";
-            else if (openvaim_preview_->settings.empty() && openvaim_preview_->ui.empty() && openvaim_preview_->playlists.empty() && openvaim_preview_->runs.empty() && openvaim_preview_->drafts.empty()) openvaim_status_ = "No eligible items to import.";
+            else if (openvaim_preview_->settings.empty() && openvaim_preview_->ui.empty() && openvaim_preview_->playlists.empty() && openvaim_preview_->runs.empty() && openvaim_preview_->drafts.empty() && openvaim_preview_->history.empty()) openvaim_status_ = "No eligible items to import.";
         } catch (const std::exception&) {
             openvaim_status_ = "Could not read the OpenVAIM profile.";
         }
