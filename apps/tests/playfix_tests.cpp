@@ -387,10 +387,14 @@ TEST_CASE("Playfix equip last chooses available previous weapons")
     const auto weapons = WeaponRules::load(dir / "upstream-weapons.json", dir / "upstream.json");
     const auto rules = DrillLoadoutRules::load(dir / "player-loadout.json");
     DrillLoadout loadout(weapons, rules, "vandal");
+    CHECK(loadout.return_choice(false, false) == 0);
     CHECK(loadout.last_choice(false, false) == 1);
     auto state = equip_weapon(weapons.weapon("vandal"));
     auto selected = loadout.select(2, state);
     REQUIRE(selected);
+    CHECK(loadout.return_choice(false, false) == 2);
+    CHECK(loadout.return_choice(false, true) == 0);
+    CHECK(loadout.return_choice(true, false) == 0);
     CHECK(loadout.last_choice(false, false) == 0);
     selected = loadout.select(0, selected->state);
     REQUIRE(selected);
@@ -400,6 +404,7 @@ TEST_CASE("Playfix equip last chooses available previous weapons")
     REQUIRE(selected);
     CHECK(loadout.last_choice(true, false) == 0);
     DrillLoadout sidearm(weapons, rules, "sheriff");
+    CHECK(sidearm.return_choice(true, false) == 1);
     CHECK(sidearm.last_choice(false, false) == 2);
     CHECK(sidearm.last_choice(false, true) == 1);
 }
