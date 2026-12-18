@@ -5223,5 +5223,6 @@
  "Could not schedule the import.": "Не удалось запланировать импорт.",
  "Cancel import": "Отменить импорт",
  "Creator recordings": "Записи редактора",
+ "Creator drafts": "Черновики редактора",
  "Skipped": "Пропущено"
 }

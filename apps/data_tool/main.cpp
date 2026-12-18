@@ -143,6 +143,8 @@ int run(std::string_view command, const Options& options)
                           {"playlistsSkipped", preview.playlists_skipped},
                           {"runsToAdd", preview.runs.size()},
                           {"runsSkipped", preview.runs_skipped},
+                          {"draftsToAdd", preview.drafts.size()},
+                          {"draftsSkipped", preview.drafts_skipped},
                           {"settings", preview.settings},
                           {"ui", preview.ui},
                           {"conflicts", preview.conflicts},
@@ -157,6 +159,7 @@ int run(std::string_view command, const Options& options)
                           {"uiWritten", result.ui_written},
                           {"playlistsWritten", result.playlists_written},
                           {"runsWritten", result.runs_written},
+                          {"draftsWritten", result.drafts_written},
                           {"marker", aimval::utf8_path(result.marker)}}.dump(2) << '\n';
         return 0;
     }
