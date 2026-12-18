@@ -126,6 +126,8 @@ struct PlayerSettings {
     int scroll_jump{0};
     // Mouse wheel cycles through the held weapon slots.
     bool scroll_cycle{false};
+    bool auto_equip_strongest{false};
+    bool auto_equip_skip_melee{false};
     bool left_handed{false};
     bool killBanner{true};
     bool minimap_rotates{false};
