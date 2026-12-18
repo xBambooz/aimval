@@ -10,6 +10,7 @@ test('bounded replay decoder validates recordings', async () => {
     const pack = value => ({ run: gzipSync(JSON.stringify(value)).toString('base64') });
     assert.deepEqual(decodeReplay(pack(recording)), recording);
     assert.throws(() => decodeReplay({ run: 'not base64!' }));
+    assert.throws(() => decodeReplay(pack({ ...recording, inputs: [] })));
     assert.throws(() => decodeReplay(pack({ ...recording, path: 'private' })));
     assert.throws(() => decodeReplay(pack({ ...recording, inputs: [{ ...row, fire: 1 }] })));
     assert.throws(() => decodeReplay(pack({ ...recording, inputs: [{ ...row, identity: 'x' }] })));
@@ -17,4 +18,22 @@ test('bounded replay decoder validates recordings', async () => {
     assert.throws(() => decodeReplay({ run: Buffer.alloc(MAX_COMPRESSED_BYTES + 1).toString('base64') }));
     assert.throws(() => decodeReplay({ run: gzipSync(Buffer.alloc(MAX_EXPANDED_BYTES + 1)).toString('base64') }));
     assert.throws(() => decodeReplay(pack({ ...recording, inputs: Array(MAX_TICKS + 1).fill(null) })));
+});
+
+test('replay request limits and malformed bodies', async () => {
+    const { Readable } = require('node:stream');
+    const { randomBytes } = require('node:crypto');
+    const { readReplay, MAX_REQUEST_BYTES } = await import('../replay.mjs');
+    const row = Object.fromEntries(['movement.jump', 'movement.crouch', 'movement.walk', 'movement.use', 'fire', 'reload', 'alternate', 'inspect', 'inspectHeld', 'naruKami', 'kuronamiMelee', 'ability1', 'ability1Held', 'ability2', 'ability3', 'ultimate', 'glide', 'weaponSelect'].map(k => [k, false]));
+    Object.assign(row, { meleeSwingCount: 0, 'movement.forward': 0, 'movement.strafe': 0, 'movement.view.yaw': 0, 'movement.view.pitch': 0, shotView: null, zoom: null });
+    const random = randomBytes(120000);
+    const recording = { version: 1, seed: 1, inputs: Array.from({ length: 30000 }, (_, i) => ({ ...row, 'movement.view.yaw': random.readUInt32LE(i * 4) })) };
+    const body = Buffer.from(JSON.stringify({ run: gzipSync(JSON.stringify(recording)).toString('base64') }));
+    assert.ok(body.length > 128 * 1024);
+    const request = (chunks, headers = {}) => Object.assign(Readable.from(chunks), { headers });
+    assert.deepEqual(await readReplay(request([body])), recording);
+    await assert.rejects(readReplay(request([], { 'content-length': String(MAX_REQUEST_BYTES + 1) })), { statusCode: 413 });
+    await assert.rejects(readReplay(request([Buffer.alloc(MAX_REQUEST_BYTES), Buffer.alloc(1)])), { statusCode: 413 });
+    await assert.rejects(readReplay(request([Buffer.from('{')])));
+    await assert.rejects(readReplay(request([Buffer.from('{"run":"bad!"}')])));
 });
