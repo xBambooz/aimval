@@ -514,6 +514,37 @@ std::string catalog_map_id(const nlohmann::json& item)
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
 
+nlohmann::json publish_payload(std::string_view title, std::string_view description, const nlohmann::json& doc)
+{
+    if (title.empty() || title.size() > 80 || description.size() > 500 || !doc.is_object() ||
+        !doc.contains("schemaVersion") || doc["schemaVersion"] != 2 || doc.dump().size() > 100 * 1024)
+        throw std::invalid_argument("Invalid Workshop drill");
+    nlohmann::json map = nullptr;
+    if (doc.contains("environment") && doc["environment"].is_object() && doc["environment"].contains("map"))
+        map = doc["environment"]["map"];
+    nlohmann::json payload = {{"title", title}, {"description", description}, {"mapId", map}, {"doc", doc}};
+    if (payload.dump().size() > 128 * 1024) throw std::invalid_argument("Workshop drill is too large");
+    return payload;
+}
+
+std::string parse_publish_response(const nlohmann::json& value)
+{
+    if (!value.is_object() || value.value("status", std::string{}) != "pending" ||
+        !value.contains("shareCode") || !value["shareCode"].is_string())
+        throw std::runtime_error("Invalid Workshop publish response");
+    const auto code = value["shareCode"].get<std::string>();
+    if (code.size() != 16 || code.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw std::runtime_error("Invalid Workshop publish response");
+    return code;
+}
+
+std::string publish_drill(const WorkshopSession& session, std::string_view title, std::string_view description, const nlohmann::json& doc)
+{
+    validate_token(session.token);
+    const auto body = publish_payload(title, description, doc).dump();
+    return parse_publish_response(get(L"/aimval/workshop/v1/workshop", &body, session.token, L"POST"));
+}
+
 void upload_run(const WorkshopSession& session, std::string_view code, std::string_view ticket, std::string_view recording)
 {
     validate_token(session.token);
