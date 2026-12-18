@@ -457,6 +457,10 @@ float3 reconstruct_albedo(float2 uv, float3 center) {
     return lerp(center, mean, weight * .75 * (1 - smoothstep(.02, .08, max(delta.r, max(delta.g, delta.b)))));
 }
 
+float material_alpha(float alpha) {
+    return emissionParams.z > 0 ? pow(saturate(alpha), emissionParams.z) : alpha;
+}
+
 float4 shade(Pixel input, bool front, bool masked) {
     bool valorant = lightingParams.x != 0;
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
@@ -471,15 +475,13 @@ float4 shade(Pixel input, bool front, bool masked) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
                               : albedo.Sample(colorSampler, uv);
-        emissionMask = sampled.a;
+        emissionMask = material_alpha(sampled.a);
         if (valorant && !flat && (flags.x & 2048)) sampled.rgb = reconstruct_albedo(uv, sampled.rgb);
         // Split overlays store layer B in the base slot. Apply its mask before vertex coverage.
         if (!(flags.x & 64) && layerParams.z > 0) {
             sampled.a = pow(saturate(sampled.a), layerParams.z);
         }
-        if (emissionParams.z > 0) {
-            sampled.a = pow(saturate(sampled.a), emissionParams.z);
-        }
+        sampled.a = material_alpha(sampled.a);
         diffuseAlpha = sampled.a;
         color *= sampled;
     }
@@ -659,7 +661,8 @@ float4 cutout_coverage_ps(Pixel input) : SV_Target {
         ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
         : baseColor * input.color;
     if (flags.x & 1) {
-        color *= albedo.Sample(colorSampler, uv_for(input, 0));
+        float alpha = albedo.Sample(colorSampler, uv_for(input, 0)).a;
+        color.a *= material_alpha(alpha);
     }
     clip(color.a - emissive.w);
     return float4(1, 1, 1, 1);
@@ -687,7 +690,8 @@ void shadow_ps(Pixel input) {
         ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
         : baseColor * input.color;
     if (flags.x & 1) {
-        color *= albedo.Sample(colorSampler, uv_for(input, 0));
+        float alpha = albedo.Sample(colorSampler, uv_for(input, 0)).a;
+        color.a *= material_alpha(alpha);
     }
     clip(color.a - emissive.w);
 }

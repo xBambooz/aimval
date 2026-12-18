@@ -329,6 +329,17 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(legacy[0] == 14);
     CHECK(std::abs(legacy[1] - 141) <= 1);
     CHECK(legacy[2] == 14);
+
+    source.emissive = {0, 1, 0};
+    auto& alpha = pack.scene.textures.front().mips.front().bytes[3];
+    alpha = 128;
+    constexpr auto glow = R"({"aimvalEmissiveFromAlpha":true})";
+    const auto raw_glow = render("", glow, true);
+    const auto powered = render("", R"({"aimvalEmissiveFromAlpha":true,"aimvalOpacityPower":2})", true);
+    alpha = 64;
+    const auto reference = render("", glow, true);
+    CHECK(powered[1] < raw_glow[1]);
+    CHECK(std::abs(powered[1] - reference[1]) <= 1);
     CHECK(render("albedo", R"({"aimvalBlend":{"layerColor":8}})") == legacy);
     source.name = "Stone_M1_RoughStoneTilesGrassBlend_MI";
     CHECK(render("layer_mask", "{}") == mask);
