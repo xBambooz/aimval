@@ -13,6 +13,7 @@
 #include "menus.hpp"
 #include "migration.hpp"
 #include "valorant_preview.hpp"
+#include "../services/workshop.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 
@@ -28,6 +29,29 @@
 namespace Rml { class ElementDocument; }
 
 namespace aimval {
+
+inline bool workshop_play_current(bool stale, bool creator, bool open, bool idle,
+                                  std::string_view request_token, std::string_view current_token) {
+    return !stale && creator && open && idle && request_token == current_token;
+}
+
+inline bool workshop_score_identity_current(const std::optional<av::workshop::WorkshopSession>& session,
+                                            std::string_view account_id) {
+    return session && !session->token.empty() && session->account_id &&
+           !session->account_id->empty() && !account_id.empty() && *session->account_id == account_id;
+}
+
+inline std::optional<std::string> consume_workshop_ticket(nlohmann::json& response) {
+    if (!response.is_object()) return std::nullopt;
+    auto it = response.find("runTicket");
+    if (it == response.end()) return std::nullopt;
+    std::optional<std::string> ticket;
+    if (it->is_string()) ticket = it->get<std::string>();
+    response.erase(it);
+    if (!ticket || ticket->size() != 64 || ticket->find_first_not_of("0123456789abcdef") != std::string::npos)
+        return std::nullopt;
+    return ticket;
+}
 
 class CreatorDetailed;
 struct CalibrationRuntime;
@@ -47,11 +71,16 @@ struct LobbyPlaylistsHook {
 class PlayerScreens final : private Rml::EventListener {
 public:
     PlayerScreens(Menus&, const av::D3D11Renderer&);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
+    void add_coach_playlist(std::string coach, std::vector<std::string> codes);
+    ~PlayerScreens();
     MenuAction draw(const av::D3D11Renderer&, Screen, bool escape, double fov,
                     bool reflex_available, float combat_report_opacity = 1);
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     void draw_online_hud(const av::D3D11Renderer&, const std::string&);
     [[nodiscard]] std::string creator_place() const;
+    [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
+    void finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take);
     [[nodiscard]] bool playlist_running() const { return playlist_running_; }
     void invalidate() { update_ = true; }
     void invalidate_duel_panel() { update_duel_panel_ = true; }
@@ -116,6 +145,8 @@ private:
     void update_calibration();
     void update_agent_picker();
     void update_creator();
+    void request_workshop();
+    void request_workshop_identity();
     void update_duel_setups();
     void update_combat_report();
     void update_duel_summary();
@@ -211,6 +242,13 @@ private:
     bool playlist_paused_{};
     bool playlist_recorded_{};
     bool playlist_history_open_{};
+    float playlist_list_scroll_{};
+    float playlist_history_scroll_{};
+    std::optional<float> playlist_pending_scroll_;
+    bool playlist_restore_scroll_{};
+    int playlist_scroll_test_step_{};
+    float playlist_scroll_test_list_{};
+    float playlist_scroll_test_history_{};
     std::optional<av::sim::PlaylistRun> playlist_summary_;
     bool playlist_auto_{};
     bool playlist_card_hidden_{};
@@ -329,6 +367,7 @@ private:
     // Collection & Agent Picker state
     std::string collection_tab_{"vandal"};
     std::string collection_preview_id_;
+    std::string collection_buddy_weapon_{"vandal"};
     int agent_focus_{};
 
     // Creator state. The draft is the upstream drill object (schema from
@@ -336,6 +375,68 @@ private:
     av::sim::StudioDrill creator_;
     CreatorMap creator_map_;
     std::string creator_status_;
+    std::future<void> creator_download_;
+    struct CoachDownload {
+        std::string coach;
+        std::vector<std::string> codes;
+        std::filesystem::path folder, profile;
+    };
+    std::optional<CoachDownload> coach_download_;
+    std::future<WorkshopOrigin> workshop_play_;
+    struct WorkshopScoreSubmission {
+        std::future<nlohmann::json> response;
+        std::chrono::steady_clock::time_point started;
+        std::string token, account, code;
+        std::uint64_t generation;
+        std::shared_ptr<const av::client::DrillRecording> recording;
+    };
+    struct WorkshopScoreCache {
+        nlohmann::json response;
+        std::chrono::steady_clock::time_point started;
+        std::string token, account, code;
+    };
+    std::vector<WorkshopScoreSubmission> workshop_submissions_;
+    std::vector<std::future<void>> workshop_uploads_;
+    std::optional<WorkshopScoreCache> workshop_score_cache_;
+    std::uint64_t workshop_score_generation_{};
+    bool workshop_play_stale_{};
+    std::string workshop_play_token_;
+    std::string workshop_play_code_;
+    bool workshop_open_{};
+    bool workshop_publish_confirm_{};
+    bool workshop_publish_stale_{};
+    std::string workshop_publish_token_, workshop_publish_account_, workshop_publish_status_;
+    nlohmann::json workshop_publish_draft_;
+    std::future<std::string> workshop_publish_;
+    void clear_workshop_publish() {
+        workshop_publish_confirm_ = false;
+        workshop_publish_stale_ = true;
+        workshop_publish_draft_ = nullptr;
+        workshop_publish_token_.clear();
+        workshop_publish_account_.clear();
+    }
+    bool workshop_stale_{};
+    av::workshop::CatalogSort workshop_sort_ = av::workshop::CatalogSort::newest;
+    bool workshop_ranked_{};
+    int workshop_page_{1};
+    int workshop_total_{};
+    int workshop_page_size_{1};
+    std::future<nlohmann::json> workshop_catalog_;
+    std::stop_source workshop_sign_in_stop_;
+    std::future<std::optional<av::workshop::WorkshopSession>> workshop_sign_in_;
+    std::optional<av::workshop::WorkshopSession> workshop_session_;
+    std::future<std::pair<std::string, nlohmann::json>> workshop_identity_;
+    bool workshop_identity_stale_{};
+    std::future<void> workshop_logout_;
+    std::future<std::pair<std::string, bool>> workshop_like_;
+    bool workshop_like_stale_{};
+    std::string workshop_account_status_;
+    bool workshop_scores_open_{};
+    unsigned workshop_scores_generation_{};
+    std::uint64_t workshop_scores_identity_generation_{};
+    std::string workshop_scores_pending_;
+    std::string workshop_scores_code_;
+    std::vector<std::pair<unsigned, std::future<nlohmann::json>>> workshop_scores_;
     bool creator_loaded_{};
     bool creator_export_ok_{};
     bool creator_detailed_{};

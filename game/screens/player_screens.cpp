@@ -1,4 +1,5 @@
 #include "player_screens.hpp"
+#include "../../apps/client/drill_recording.hpp"
 #include "duel_preview.hpp"
 #include "equipment_icons.hpp"
 #include "loading_motion.hpp"
@@ -6,6 +7,7 @@
 #include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
+#include "av/core/log.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/sim/scene_doc.hpp"
 #include "updates.hpp"
@@ -27,13 +29,37 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <format>
 #include <fstream>
 #include <stdexcept>
 #include <utility>
 
 namespace aimval {
+
+void PlayerScreens::add_coach_playlist(std::string coach, std::vector<std::string> codes)
+{
+    if (creator_download_.valid()) {
+        creator_status_ = "Please wait for the current download.";
+    } else {
+        try {
+            if (!av::sim::coach_playlist({}, coach, codes)) throw std::runtime_error("Invalid coach playlist");
+            const auto folder = creator_folder();
+            coach_download_ = CoachDownload{std::move(coach), std::move(codes), folder, lobby_data_dir()};
+            creator_download_ = std::async(std::launch::async, [folder, codes = coach_download_->codes] {
+                for (const auto& code : codes)
+                    (void)av::workshop::prepare_play_copy(code, folder, av::workshop::download(code));
+            });
+            creator_status_ = "Downloading playlist...";
+        } catch (const std::exception& error) {
+            coach_download_.reset();
+            creator_status_ = std::string("Download failed: ") + error.what();
+        }
+    }
+    update_ = true;
+}
 
 // Windows asks apps to skip non-essential motion; AIMVAL_REDUCED_MOTION overrides it.
 bool ui_reduced_motion()
@@ -384,6 +410,13 @@ void PlayerScreens::reload_locale()
 std::string PlayerScreens::creator_place() const
 {
     return creator_.value("place", std::string("range"));
+}
+
+std::string PlayerScreens::equipped_buddy(std::string_view weapon) const
+{
+    if (!workshop_session_ || workshop_session_->token.empty() || workshop_identity_.valid() || workshop_identity_stale_)
+        return "none";
+    return av::workshop::equipped_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, weapon);
 }
 
 std::string PlayerScreens::tr(std::string_view text) const
@@ -1361,6 +1394,10 @@ void PlayerScreens::update_content()
     }
     if (screen_ == Screen::creator) {
         update_creator();
+        if (auto* panel = document_->GetElementById("workshop-panel")) panel->SetClass("is-hidden", !workshop_open_);
+        if (auto* shell = document_->GetElementById("creator-shell")) shell->SetClass("is-hidden", workshop_open_);
+        if (auto* toolbar = document_->GetElementById("creator-toolbar")) toolbar->SetClass("is-hidden", workshop_open_);
+        set_text(document_, "workshop-status", markup(creator_status_));
         return;
     }
     if (screen_ == Screen::duel_setups) {
@@ -1407,7 +1444,82 @@ void PlayerScreens::update_content()
                  records.empty() ? std::format("<span class='es-muted'>{}</span>",
                                                t("No rank records yet"))
                                  : records);
+        auto movement = result.movement_summary;
+        if (Menus::lobby_capture_view() == "movement-result" || Menus::lobby_capture_view() == "preaim-result") {
+            movement.emplace();
+            movement->shots = 20;
+            movement->clean_shots = 15;
+            movement->deadzone_shots = 6;
+            movement->crouch_shots = 4;
+            movement->overlaps = 2;
+            movement->strafes = {4, 0.72};
+            movement->bursts = {3, 0.36};
+        }
+        std::string summary;
+        if (movement && movement->shots >= 3) {
+            const auto& m = *movement;
+            const auto percent = [&](std::size_t count) {
+                return std::format("{:.0f}%", 100.0 * count / m.shots);
+            };
+            const auto average = [](const MovementFeedback::Samples& samples) {
+                return samples.count
+                    ? std::format("{:.0f} ms", 1000.0 * samples.total_seconds / samples.count)
+                    : std::string("-");
+            };
+            const auto row = [&](const char* label, const std::string& value) {
+                return std::format("<span class='record-pill es-raised es-line'>{}: {}</span>",
+                                   t(label), value);
+            };
+            summary = std::format("<div class='records-section'><h2>{}</h2><div class='records-list'>", t("Movement"));
+            summary += row("Clean shots", std::format("{} ({}/{})", percent(m.clean_shots), m.clean_shots, m.shots));
+            summary += row("Deadzone shots", std::format("{} ({})", percent(m.deadzone_shots), m.deadzone_shots));
+            summary += row("Crouch shots", percent(m.crouch_shots));
+            summary += row("Average strafe", average(m.strafes));
+            summary += row("Average burst", average(m.bursts));
+            summary += row("Key overlaps", std::format("{}", m.overlaps));
+            summary += "</div></div>";
+        }
+        auto preaim = result.preaim_summary;
+        if (Menus::lobby_capture_view() == "preaim-result")
+            preaim = av::client::PreaimSummary{78, 75.0, 85, 12};
+        if (preaim) {
+            const auto row = [&](const char* label, const std::string& value) {
+                return std::format("<span class='record-pill es-raised es-line'>{}: {}</span>", t(label), value);
+            };
+            summary += std::format("<div class='records-section'><h2>{}</h2><div class='records-list'>", t("Pre-aim"));
+            summary += row("Score", std::format("{}/100", preaim->score));
+            if (preaim->placement) {
+                summary += row("First-sight placement", std::format("{:.0f}/100", *preaim->placement));
+                summary += row("Counted encounters", std::format("{}", preaim->counted));
+            }
+            if (preaim->height)
+                summary += row("Head height", std::format("{}%", *preaim->height));
+            summary += "</div></div>";
+        }
+        set_text(document_, "movement-summary", summary);
     }
+}
+
+void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording)
+{
+    if (!workshop_score_identity_current(workshop_session_, origin.account_id)) return;
+    if (workshop_submissions_.size() >= 16) {
+        av::log(av::LogLevel::warning, "Workshop score submission queue is full");
+        return;
+    }
+    auto payload = av::workshop::score_payload(result);
+    if (!payload) return;
+    if (workshop_score_cache_ && workshop_score_cache_->token == workshop_session_->token &&
+        workshop_score_cache_->account == origin.account_id && workshop_score_cache_->code == origin.code &&
+        av::workshop::score_already_held(workshop_score_cache_->response, *payload,
+            std::chrono::steady_clock::now() - workshop_score_cache_->started)) return;
+    try {
+        const auto started = std::chrono::steady_clock::now();
+        workshop_submissions_.push_back({std::async(std::launch::async,
+            [session = *workshop_session_, origin, payload = std::move(*payload)] {
+                return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload);
+            }), started, workshop_session_->token, origin.account_id, origin.code, workshop_score_generation_, std::move(recording)});
+    } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission could not start"); }
 }
 
 MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen, bool escape,
@@ -1437,6 +1549,13 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
     }
     auto& context = ui_.context();
+    if (screen_ == Screen::creator && screen != Screen::creator) {
+        clear_workshop_publish();
+        workshop_publish_status_.clear();
+        workshop_sign_in_stop_.request_stop();
+        workshop_play_stale_ = true;
+    }
+    if (screen == Screen::creator && escape) workshop_play_stale_ = true;
     if (!document_ || screen != screen_) {
         if (screen_ == Screen::drills && screen != Screen::drills) {
             lobby_motion_reset();
@@ -1507,7 +1626,74 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         document_->AddEventListener("change", this);
         document_->AddEventListener("blur", this, true);
         creator_hunter_dragging_ = false;
+        if (screen == Screen::collection) {
+            const auto& capture_view = Menus::lobby_capture_view();
+            if (capture_view == "buddies-anonymous" || capture_view == "buddies-locked" || capture_view == "buddies-earned") {
+                collection_tab_ = "buddies";
+                collection_buddy_weapon_ = "vandal";
+                collection_preview_id_ = capture_view == "buddies-earned" ? "radiant" : "none";
+                menus_.ui_prefs_.buddy_selections = nlohmann::json::object();
+                workshop_session_.reset();
+                if (capture_view != "buddies-anonymous") {
+                    workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
+                    if (capture_view == "buddies-earned") {
+                        workshop_session_->buddies = {{"immortal", 2, 1}, {"radiant", 1, 1}};
+                        av::workshop::equip_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, "vandal", "radiant", false);
+                    }
+                }
+            }
+        }
         if (screen == Screen::creator) {
+            const auto& capture_view = Menus::lobby_capture_view();
+            const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous" || capture_view == "workshop-publish";
+            if (capture_view == "workshop" || capture_view == "workshop-week" || capture_view == "workshop-scores" || ranked_fixture) {
+                if (!creator_loaded_) creator_load();
+                workshop_open_ = true;
+                creator_status_ = "Workshop failed: Offline.";
+                if (capture_view == "workshop-week") {
+                    std::promise<nlohmann::json> fixture;
+                    workshop_catalog_ = fixture.get_future();
+                    nlohmann::json item = {{"shareCode", "0123456789abcdef"}, {"title", "Weekly practice"}, {"ranked", true}, {"likes", 7}, {"playersWeek", 12}};
+                    fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 4},
+                        {"items", {item,
+                            {{"shareCode", "1111111111111111"}, {"title", "Coach practice one"}, {"authorName", "Lee & Co"}, {"mapId", "ascent"}, {"coach", true}, {"ranked", true}},
+                            {{"shareCode", "2222222222222222"}, {"title", "Coach practice two"}, {"authorName", "Lee & Co"}, {"mapId", "bind"}, {"coach", true}, {"ranked", true}},
+                            {{"shareCode", "3333333333333333"}, {"title", "Community practice"}, {"authorName", "Player"}, {"mapId", "haven"}, {"ranked", true}}}}, {"drillOfWeek", item}});
+                }
+                if (ranked_fixture) {
+                    workshop_ranked_ = true;
+                    workshop_sort_ = av::workshop::CatalogSort::weekly;
+                    if (capture_view != "workshop-anonymous")
+                        workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
+                    else
+                        workshop_session_.reset();
+                    std::promise<nlohmann::json> fixture;
+                    workshop_catalog_ = fixture.get_future();
+                    fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
+                        {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"authorName", "Lee & Co"}, {"mapId", "ascent"}, {"ranked", true}, {"coach", true}, {"liked", true}, {"likes", 7}},
+                                   {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", false}, {"liked", false}, {"likes", 0}}}},
+                        {"boards", {{"0123456789abcdef", {{"players", 12}, {"leader", {{"name", "Ace & Co"}, {"score", 1250}}}}}}}});
+                    if (capture_view == "workshop-publish") {
+                        workshop_publish_confirm_ = true;
+                        workshop_publish_draft_ = {{"item", {{"name", "Practice & Aim"}}}};
+                    }
+                }
+                if (capture_view == "workshop-scores") {
+                    workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
+                    workshop_scores_open_ = true;
+                    workshop_scores_code_ = "0123456789abcdef";
+                    std::promise<nlohmann::json> fixture;
+                    workshop_scores_.emplace_back(++workshop_scores_generation_, fixture.get_future());
+                    nlohmann::json season = {{"index", 3}, {"endsAt", "2026-12-25T00:00:00Z"}, {"minPlayers", 30}, {"playerCount", 34},
+                        {"best", {{"rank", 34}, {"score", 700}, {"seconds", 65.0}}},
+                        {"top", {{{"rank", 1}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}}}}};
+                    nlohmann::json board = {{"playerCount", 34}, {"best", {{"rank", 34}, {"score", 700}, {"seconds", 65.0}}},
+                        {"top", {{{"rank", 1}, {"run", true}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}, {"accuracy", 0.94}},
+                                 {{"rank", 2}, {"run", false}, {"name", "LongerPlayerName"}, {"score", 980}, {"seconds", 53.27}, {"accuracy", 0.86}}}},
+                        {"season", season}};
+                    fixture.set_value(board);
+                }
+            }
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("drag", this);
             document_->AddEventListener("dragend", this);
@@ -1628,6 +1814,96 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             escape = false;
         }
     }
+    if (workshop_score_cache_ && (!workshop_score_identity_current(workshop_session_, workshop_score_cache_->account) ||
+        workshop_session_->token != workshop_score_cache_->token)) workshop_score_cache_.reset();
+    for (auto it = workshop_uploads_.begin(); it != workshop_uploads_.end();) {
+        if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        try { it->get(); } catch (...) { av::log(av::LogLevel::warning, "Workshop run upload failed"); }
+        it = workshop_uploads_.erase(it);
+    }
+    for (auto it = workshop_submissions_.begin(); it != workshop_submissions_.end();) {
+        if (it->response.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        try {
+            auto response = it->response.get();
+            auto ticket = consume_workshop_ticket(response);
+            if (it->generation == workshop_score_generation_ && workshop_score_identity_current(workshop_session_, it->account) &&
+                workshop_session_->token == it->token) {
+                if (it->recording && ticket && workshop_uploads_.size() < 16) {
+                    try {
+                        workshop_uploads_.reserve(16);
+                        workshop_uploads_.push_back(std::async(std::launch::async,
+                            [session = *workshop_session_, code = it->code, ticket = std::move(*ticket), recording = it->recording] {
+                                const auto data = recording->to_json();
+                                if (!data) throw std::runtime_error("Invalid Workshop recording");
+                                av::workshop::upload_run(session, code, ticket, data->dump());
+                            }));
+                    } catch (...) { av::log(av::LogLevel::warning, "Workshop run upload could not start"); }
+                }
+                workshop_score_cache_ = WorkshopScoreCache{std::move(response), it->started, it->token, it->account, it->code};
+            }
+        } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission failed"); }
+        it = workshop_submissions_.erase(it);
+    }
+    if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const bool current = workshop_play_current(workshop_play_stale_, screen == Screen::creator, workshop_open_,
+            action_ == MenuAction::none, workshop_play_token_,
+            workshop_session_ ? workshop_session_->token : std::string{});
+        try {
+            auto origin = workshop_play_.get();
+            if (current) {
+                if (menus_.select_workshop_drill(std::move(origin))) action_ = MenuAction::start;
+                else creator_status_ = "Could not play this drill. Please try again.";
+            }
+        } catch (const std::exception& error) {
+            if (current) creator_status_ = std::string("Could not play drill: ") + error.what();
+        }
+        workshop_play_token_.clear();
+        workshop_play_code_.clear();
+        if (!current && workshop_play_stale_ && screen == Screen::creator && workshop_open_)
+            creator_status_ = "Request cancelled. Please try again.";
+        update_ = true;
+    }
+    if (creator_download_.valid() && creator_download_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            creator_download_.get();
+            menus_.refresh_creator_drills();
+            if (coach_download_) {
+                if (coach_download_->profile != lobby_data_dir() || coach_download_->folder != creator_folder())
+                    throw std::runtime_error("Profile changed during download");
+                if (!lobby_state_loaded_) lobby_load_state();
+                const auto playlist = av::sim::coach_playlist(playlists_, coach_download_->coach, coach_download_->codes);
+                if (!playlist) throw std::runtime_error("Invalid coach playlist");
+                if (std::ranges::find(playlists_, playlist->id, &av::sim::Playlist::id) == playlists_.end()) {
+                    auto updated = playlists_;
+                    updated.push_back(*playlist);
+                    av::sim::save_playlists(lobby_data_dir() / "es-playlists-v1.json", updated);
+                    playlists_ = std::move(updated);
+                    lobby_playlists_.count = static_cast<int>(playlists_.size());
+                }
+                creator_status_ = "Playlist downloaded.";
+            } else {
+                creator_status_ = "Drill downloaded.";
+            }
+        } catch (const std::exception& error) {
+            creator_status_ = std::string("Download failed: ") + error.what();
+        }
+        coach_download_.reset();
+        update_ = true;
+    }
+    if (screen == Screen::creator && workshop_open_ && workshop_catalog_.valid() &&
+        workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_sign_in_.valid() &&
+        workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_logout_.valid() &&
+        workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_identity_.valid() &&
+        workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_like_.valid() &&
+        workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_publish_.valid() &&
+        workshop_publish_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator) for (auto& request : workshop_scores_)
+        if (request.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
@@ -1719,7 +1995,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         set_text(document_, "error", markup(error_));
     }
     if (escape) {
-        if (screen == Screen::pause || screen == Screen::agent_picker) {
+        if (screen == Screen::creator && workshop_open_) {
+            if (workshop_scores_open_) { workshop_play_stale_ = true; workshop_scores_code_.clear(); workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
+            else { clear_workshop_publish(); workshop_publish_status_.clear(); workshop_sign_in_stop_.request_stop(); workshop_open_ = false; workshop_stale_ = true; }
+            update_ = true;
+        } else if (screen == Screen::pause || screen == Screen::agent_picker) {
             action_ = MenuAction::resume;
         } else if (screen == Screen::results) {
             if (!playlist_paused_) playlist_running_ = false;
@@ -1804,6 +2084,67 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     }
     ui_.render(int(renderer.width()), int(renderer.height()));
+    if (const auto scroll = std::exchange(playlist_pending_scroll_, std::nullopt)) {
+        if (screen == Screen::drills && lobby_picks_.map == "Playlists") {
+            if (auto* stage = document_->GetElementById("playlist-stage")) stage->SetScrollTop(*scroll);
+        }
+    }
+    if (const char* test = std::getenv("AIMVAL_TEST_PLAYLIST_SCROLL");
+        test && std::string_view(test) == "1" && Menus::lobby_capture_view() == "playlist-edit" &&
+        screen == Screen::drills && playlist_scroll_test_step_ < 7) {
+        auto* stage = document_->GetElementById("playlist-stage");
+        if (!stage) throw std::runtime_error("Playlist scroll test: missing stage");
+        switch (playlist_scroll_test_step_++) {
+        case 0: {
+            av::sim::Playlist playlist{"scroll-test", "Scroll test"};
+            for (int i = 0; i < 40; ++i) playlist.items.push_back({"scroll-test"});
+            playlists_ = {playlist};
+            playlist_selected_ = playlist.id;
+            playlist_runs_[playlist.id] = std::vector<av::sim::PlaylistRun>(40);
+            update_playlists();
+            break;
+        }
+        case 1:
+            stage->SetScrollTop(300);
+            playlist_scroll_test_list_ = stage->GetScrollTop();
+            if (playlist_scroll_test_list_ < 1) throw std::runtime_error("Playlist scroll test: list did not scroll");
+            update_playlists();
+            break;
+        case 2:
+            if (std::abs(stage->GetScrollTop() - playlist_scroll_test_list_) > 1)
+                throw std::runtime_error("Playlist scroll test: redraw lost list offset");
+            handle_playlist_action("pl-history", stage);
+            update_playlists();
+            break;
+        case 3: {
+            stage->SetScrollTop(150);
+            playlist_scroll_test_history_ = stage->GetScrollTop();
+            if (playlist_scroll_test_history_ < 1) throw std::runtime_error("Playlist scroll test: history did not scroll");
+            if (std::abs(playlist_scroll_test_history_ - playlist_scroll_test_list_) <= 1)
+                throw std::runtime_error("Playlist scroll test: offsets are not distinct");
+            auto* run = stage->QuerySelector("[action=pl-run]");
+            if (!run) throw std::runtime_error("Playlist scroll test: missing run");
+            handle_playlist_action("pl-run", run);
+            update_playlists();
+            break;
+        }
+        case 4:
+            leave_playlist_history();
+            update_playlists();
+            break;
+        case 5:
+            if (std::abs(stage->GetScrollTop() - playlist_scroll_test_history_) > 1)
+                throw std::runtime_error("Playlist scroll test: history offset not restored");
+            leave_playlist_history();
+            update_playlists();
+            break;
+        case 6:
+            if (std::abs(stage->GetScrollTop() - playlist_scroll_test_list_) > 1)
+                throw std::runtime_error("Playlist scroll test: list offset not restored");
+            std::fprintf(stderr, "Playlist scroll test passed\n");
+            break;
+        }
+    }
     if (std::exchange(lobby_reveal_selection_, false) && screen == Screen::drills) {
         // A newly rebuilt list has valid row offsets only after layout.
         if (auto* row = document_->GetElementById("ml-selected")) {

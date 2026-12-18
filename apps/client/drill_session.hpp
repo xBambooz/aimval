@@ -3,6 +3,7 @@
 #include "av/sim/doors.hpp"
 
 #include "client.hpp"
+#include "menus.hpp"
 #include "damage_indicator.hpp"
 #include "drill_audio.hpp"
 #include "drill_recording.hpp"
@@ -13,6 +14,7 @@
 #include "av/sim/lobby_data.hpp"
 #include "av/sim/route_planner.hpp"
 #include "combat_report.hpp"
+#include "creator_take.hpp"
 #include "crosshair.hpp"
 #include "ingame_hud.hpp"
 #include "practice_timeline.hpp"
@@ -85,6 +87,8 @@ public:
     [[nodiscard]] std::string viewmodel_weapon() const;
     [[nodiscard]] std::string viewmodel_weapon(int slot) const;
     [[nodiscard]] double ready_seconds() const;
+    [[nodiscard]] int last_choice(bool strongest, bool skip_melee) const;
+    [[nodiscard]] int return_choice(bool strongest, bool skip_melee) const;
     // Store the live state in the active slot. An empty or current slot returns nothing.
     [[nodiscard]] std::optional<Selection> select(int slot, const av::sim::WeaponState& live);
     // Buy menu: a sidearm replaces the secondary slot, anything else the primary.
@@ -100,6 +104,7 @@ private:
     DrillLoadoutRules rules_;
     std::array<Slot, 3> slots_;
     int active_ = 0;
+    int last_ = -1;
 };
 
 // Instance id of the one remote player agent in an online match.
@@ -320,6 +325,8 @@ struct DrillLaunchOptions {
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
     std::optional<std::uint32_t> seed;
+    std::optional<WorkshopOrigin> workshop;
+    std::shared_ptr<const av::sim::DrillFile> creator_scene;
 };
 
 class DrillSession {
@@ -334,15 +341,33 @@ public:
                  DrillLaunchOptions launch = {});
 
     void apply_input(const av::InputSample&, const PlayerSettings&, const Settings&);
+    [[nodiscard]] const MovementFeedback& movement_feedback() const { return movement_feedback_; }
     void set_headshot_effect(HeadshotEffect effect) { shot_effects_.set_headshot_effect(effect); }
     void set_tracer_skins(std::array<std::string, 3> skins) { tracer_skins_ = std::move(skins); }
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
     void advance(double elapsed, DrillAudio* audio);
     void begin_recording();
+    void begin_ranked_recording(bool eligible);
+    void enable_preaim_analysis();
     bool begin_playback(av::client::DrillRecording recording);
     [[nodiscard]] bool playback_active() const { return playback_.has_value() && !playback_finished(); }
     [[nodiscard]] bool playback_finished() const { return playback_ && (result().complete || round_.tick() >= playback_->inputs().size()); }
     [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
+    [[nodiscard]] std::shared_ptr<const av::client::DrillRecording> take_shared_recording() {
+        if (!workshop_origin_ || !workshop_origin_->ranked || !workshop_origin_->share_replay ||
+            !recording_ || recording_->inputs().empty()) return {};
+        auto recording = std::make_shared<const av::client::DrillRecording>(std::move(*recording_));
+        recording_.reset();
+        return recording;
+    }
+    bool is_creator_recording() const { return creator_take_.has_value(); }
+    std::optional<nlohmann::json> take_creator_recording() {
+        if (!creator_take_) return std::nullopt;
+        auto take = creator_take_->finish();
+        creator_take_.reset();
+        return take;
+
+    }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
@@ -370,6 +395,7 @@ public:
     [[nodiscard]] const av::sim::MovementRules& movement() const { return movement_; }
     [[nodiscard]] const std::string& id() const { return drill_.item.shareCode; }
     [[nodiscard]] const av::sim::DrillFile& drill_file() const { return drill_; }
+    [[nodiscard]] const std::optional<WorkshopOrigin>& workshop_origin() const { return workshop_origin_; }
     [[nodiscard]] const av::sim::DrillRound& round() const { return round_; }
     void advance_angle_aids(const PlayerSettings&, bool running = false);
     void apply_angle_aids(IngameHudData&, const av::MapCamera&, float aspect);
@@ -476,6 +502,8 @@ private:
                  std::string agent, const DrillLaunchOptions& launch);
     std::filesystem::path rules_;
     av::sim::DrillFile drill_;
+    const std::optional<WorkshopOrigin> workshop_origin_;
+    std::optional<av::client::CreatorTake> creator_take_;
     av::sim::DrillBodies bodies_;
     av::sim::MovementRules movement_;
     av::sim::WeaponRules weapons_;
@@ -500,15 +528,18 @@ private:
     std::array<double, 3> wall_lines_view_{};
     void write_minimap_markers(std::vector<MinimapMarker>& markers, bool with_order) const;
     void write_minimap_pulses(std::vector<MinimapPulse>& pulses) const;
+    [[nodiscard]] bool ability_busy() const;
     std::string agent_;
     std::string armor_kind_;
     av::sim::DrillRound round_;
     std::optional<av::client::DrillRecording> recording_;
+    std::string recording_movement_ruleset_;
     std::optional<av::client::DrillRecording> playback_;
     bool recording_started_{};
     PracticeTimeline timeline_;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;
+    bool auto_equip_strongest_{}, auto_equip_skip_melee_{};
     double equip_start_{}, equip_ready_{};
     std::optional<double> inspect_start_;
     std::array<std::string, 3> slot_keys_{"1", "2", "3"};
@@ -525,6 +556,9 @@ private:
     unsigned kill_streak_{};
     av::ViewAngles view_;
     av::sim::DrillInput intent_;
+    MovementFeedback movement_feedback_;
+    bool movement_feedback_enabled_{};
+    std::array<bool, 9> movement_keys_{};
     std::bitset<257> held_;
     double tick_budget_{}, hit_feedback_{}, previous_time_{};
     av::sim::PlayerState previous_;

@@ -152,7 +152,7 @@ private:
     void draw_raze(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
                    double seconds, std::int64_t tick, const av::sim::AbilityState&);
     // Counter Raze drill: the enemy Raze's Showstopper rocket from the special view.
-    void draw_counter_raze(std::int64_t tick, const av::sim::DrillSpecialView&);
+    void draw_counter_raze(ID3D11DeviceContext*, const float*, double, std::int64_t tick, const av::sim::DrillSpecialView&);
 
     void bind_mesh(ID3D11DeviceContext*);
     void bind_quad(ID3D11DeviceContext*);
@@ -207,6 +207,8 @@ private:
     std::int64_t rocket_boom_tick_{-1};
     std::unique_ptr<RazeVfx> raze_vfx_; // raze-vfx-v1: the web Raze particle player
     bool counter_rocket_live_{};
+    int counter_attempt_{-1};
+    std::vector<unsigned> counter_armed_, counter_booms_;
     std::array<float, 3> counter_rocket_at_{};
     double last_seconds_{-1};
     int rng_state_{777};

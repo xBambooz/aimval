@@ -55,6 +55,7 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <utility>
 #include <random>
 #include <stdexcept>
 #include <thread>
@@ -1249,6 +1250,7 @@ nlohmann::json run(Options options, const Settings& settings,
         drill->set_inspect_clips(inspect_clip_flags());
         if (audio) warm_weapon_audio();
     };
+    bool carried_loadout = false;
     if (menus) menus->try_practice_skin = [&](const std::string& key, const std::string& id) -> bool {
         if (!drill || online) return false;
         std::string weapon = key;
@@ -1281,8 +1283,10 @@ nlohmann::json run(Options options, const Settings& settings,
         }
     };
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
-        const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
-            drill->id(), drill->buy_original()));
+        const auto saved = av::sim::carried_buy(menus->settings().drill_loadouts,
+            drill->id(), drill->buy_original());
+        carried_loadout = drill->buy_allowed() && !saved.empty();
+        const bool carried = drill->apply_carry(saved);
         if (reuse_active_viewmodel && !carried && viewmodel) {
             const auto& weapon = drill->active_weapon();
             const auto it = weapon_presentations.try_emplace(weapon,
@@ -1292,8 +1296,20 @@ nlohmann::json run(Options options, const Settings& settings,
         sync_drill_weapons();
         if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
     };
+    std::optional<CreatorRecordingLaunch> active_creator_recording;
     bool record_saved = false;
+    bool workshop_score_eligible = false;
     bool pending_auto_restart = false;
+    const auto finish_creator = [&](bool save) {
+        menus->finish_creator_recording(*active_creator_recording,
+            save && drill ? drill->take_creator_recording() : std::nullopt);
+        active_creator_recording.reset();
+        menus->recording_selection(nullptr);
+        if (audio) audio->stop_ambience();
+        drill.reset();
+        workshop_score_eligible = false;
+        pending_auto_restart = false;
+    };
     const char* restart_test_env = std::getenv("AIMVAL_TEST_AUTO_RESTART");
     const bool restart_test = options.play_test && !options.smoke && restart_test_env &&
         std::string_view(restart_test_env) == "1";
@@ -1301,7 +1317,16 @@ nlohmann::json run(Options options, const Settings& settings,
     std::uint64_t restart_test_results_at = 0;
     bool retry_started = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
+        workshop_score_eligible = false;
         const auto& result = run.stats;
+        const auto show_summary = [&](DrillResult summary) {
+            if (drill && menus->settings().movement_hud != MovementHudMode::off &&
+                drill->movement_feedback().shots >= 3)
+                summary.movement_summary = drill->movement_feedback();
+            if (drill)
+                summary.preaim_summary = av::client::summarize_preaim(drill->round().preaim_analysis());
+            menus->results(summary);
+        };
         const auto fallback_summary = [&] {
             DrillResult summary{result.time, result.score, result.hit_rate()};
             summary.kills = result.kills;
@@ -1314,7 +1339,7 @@ nlohmann::json run(Options options, const Settings& settings,
         };
         try {
             if (options.menu_flow) {
-                menus->results(fallback_summary());
+                show_summary(fallback_summary());
             } else {
                 const auto history = options.play_test
                     ? options.output->parent_path() / "history" : std::filesystem::path();
@@ -1322,9 +1347,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (drill && drill->used_unranked_aids()) {
                     auto unranked = result;
                     unranked.rank = "unranked";
-                    menus->results(save_drill_result(run.id, unranked, history, timed));
+                    show_summary(save_drill_result(run.id, unranked, history, timed));
                 } else {
-                    menus->results(save_drill_result(run.id, result, history, timed));
+                    show_summary(save_drill_result(run.id, result, history, timed));
                 }
                 if (options.play_test) {
                     av::sim::DrillHistory reopened(history);
@@ -1333,7 +1358,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         } catch (const std::exception& error) {
-            menus->results(fallback_summary());
+            show_summary(fallback_summary());
             menus->error(error.what());
         }
         menus->set_practice_timeline(drill ? drill->take_timeline() : PracticeTimeline{});
@@ -1606,11 +1631,13 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (armor) {
                         bought = drill->buy_armor(item);
                         if (bought) {
+                            workshop_score_eligible = false;
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
                         }
                     } else if (item != drill->active_weapon()) {
                         bought = drill->buy_weapon(item);
                         if (bought) {
+                            workshop_score_eligible = false;
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
                             sync_drill_weapons();
                         }
@@ -1626,6 +1653,7 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             const auto request = menus->poll_match_overlay();
             const auto overlay_action = request.action;
+            if (overlay_action == MatchOverlayAction::change_map) workshop_score_eligible = false;
             if (overlay_action == MatchOverlayAction::settings) {
                 stop_render_thread();
                 menus->open_match_settings();
@@ -1658,6 +1686,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 input.drain(false);
                 continue;
             } else if (overlay_action == MatchOverlayAction::resume) {
+                workshop_score_eligible = false;
                 menus->close_match_overlay();
                 if (drill) drill->resume();
                 previous_frame_time = av::monotonic_ns();
@@ -1672,6 +1701,8 @@ nlohmann::json run(Options options, const Settings& settings,
             } else if (!online && overlay_action == MatchOverlayAction::change_map) {
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
+                    !(drill && (drill->playback_active() || drill->playback_finished())) &&
+                    !active_creator_recording &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
                     stop_render_thread();
                     menus->connecting_map = request.map;
@@ -1791,6 +1822,7 @@ nlohmann::json run(Options options, const Settings& settings,
         const bool minimized = IsIconic(window.handle());
         const bool menu_open = menus && menus->open();
         const bool match_overlay = menus && menus->match_overlay_open();
+        if (menu_open || match_overlay) workshop_score_eligible = false;
         const bool buy_menu = menus && menus->buy_menu_open();
         const bool ui_overlay = match_overlay || buy_menu;
         const bool match_chat = menus && menus->match_chat_open();
@@ -1933,7 +1965,11 @@ nlohmann::json run(Options options, const Settings& settings,
                      menus->duel_chat.lines().size() >= test_chat_wait &&
                      ++lobby_capture_settle >= 20);
                 // Let the loopback lobby respond and the opening map picker settle.
+                const char* playlist_scroll = std::getenv("AIMVAL_TEST_PLAYLIST_SCROLL");
                 const unsigned capture_frames = options.menu_capture == Screen::drills &&
+                    Menus::lobby_capture_view() == "playlist-edit" && playlist_scroll &&
+                    std::string_view(playlist_scroll) == "1" ? unsigned(options.frames) :
+                    options.menu_capture == Screen::drills &&
                     !options.online.lobby.empty() ? std::min(60u, unsigned(options.frames)) : 2u;
                 if (options.menu_capture && options.output && menu_frames + 1 >= capture_frames &&
                     lobby_capture_ready && (options.menu_capture != Screen::servers ||
@@ -2340,14 +2376,40 @@ nlohmann::json run(Options options, const Settings& settings,
                 connect_started.reset();
                 continue;
             }
+            if (drill && (drill->playback_active() || drill->playback_finished()) &&
+                (action == MenuAction::finish || action == MenuAction::leave || action == MenuAction::start)) {
+                stop_render_thread();
+                if (audio) audio->stop_ambience();
+                drill.reset();
+                workshop_score_eligible = false;
+                menus->set_screen(Screen::creator);
+                continue;
+            }
             if (action == MenuAction::finish) {
                 if (drill) {
-                    show_results({drill->id(), drill->result()});
+                    if (active_creator_recording) {
+                        finish_creator(true);
+                    } else show_results({drill->id(), drill->result()});
                 }
             } else if (action == MenuAction::leave) {
-                if (audio) audio->stop_ambience();
-                menus->set_screen(Screen::drills);
+                if (active_creator_recording) {
+                    finish_creator(false);
+                } else {
+                    if (audio) audio->stop_ambience();
+                    menus->set_screen(Screen::drills);
+                }
             } else if (action == MenuAction::start || action == MenuAction::resume) {
+                workshop_score_eligible = false;
+                bool watching = false;
+                if (action == MenuAction::start) {
+                    if (active_creator_recording) {
+                        finish_creator(false);
+                        continue;
+                    }
+                    active_creator_recording = menus->take_creator_launch();
+                    menus->recording_selection(active_creator_recording ? &active_creator_recording->drill : nullptr);
+                }
+
                 try {
                     const auto load_started = av::monotonic_ns();
                     if (action == MenuAction::start) {
@@ -2435,23 +2497,40 @@ nlohmann::json run(Options options, const Settings& settings,
                         const auto launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
                         DrillLaunchOptions session_launch{
-                            launch.start_weapon,
-                            launch.secondary_weapon,
-                            launch.primary_weapon,
-                            launch.rank_id.empty() ? std::nullopt : std::optional(launch.rank_id),
-                            launch.tweaks,
-                            launch.aim_rush,
-                            auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
+                            .start_weapon = launch.start_weapon,
+                            .secondary_weapon = launch.secondary_weapon,
+                            .primary_weapon = launch.primary_weapon,
+                            .rank_id = launch.rank_id.empty() ? std::nullopt : std::optional(launch.rank_id),
+                            .tweaks = launch.tweaks,
+                            .aim_rush = launch.aim_rush,
+                            .seed = auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
+                            .workshop = menus->take_workshop_origin(),
                         };
                         if (restart_test && auto_restart &&
                             (!session_launch.seed || chosen.id != restart_test_drill_id || !record_saved)) {
                             throw std::runtime_error("Auto restart test validation failed");
                         }
+                        auto replay = session_launch.workshop ? session_launch.workshop->replay : nullptr;
+                        watching = static_cast<bool>(replay);
+                        if (replay) {
+                            if (!session_launch.workshop->ranked || !replay->agent() || replay->agent()->empty() ||
+                                !replay->movement_ruleset() || replay->movement_ruleset()->empty())
+                                throw std::runtime_error("Invalid Workshop replay metadata");
+                            session_launch.workshop->account_id.clear();
+                        }
+                        if (active_creator_recording)
+                            session_launch.creator_scene = std::make_shared<av::sim::DrillFile>(std::move(active_creator_recording->file));
+
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
                         load_off_window_thread([&] {
-                            drill.emplace(root, chosen, rank, menus->ui_prefs().agent,
-                                          menus->movement_ruleset(), std::move(session_launch));
+                            drill.emplace(root, chosen, rank, replay ? *replay->agent() : menus->ui_prefs().agent,
+                                          replay ? *replay->movement_ruleset() : menus->movement_ruleset(), std::move(session_launch));
+                            if (replay && (av::sim::agent_name(drill->round().ability_state().agent) != *replay->agent() ||
+                                           !drill->begin_playback(std::move(*replay)))) {
+                                drill.reset();
+                                throw std::runtime_error("Invalid Workshop replay");
+                            }
                             if (restart_test && auto_restart) {
                                 retry_started = true;
                                 record_saved = false;
@@ -2459,7 +2538,8 @@ nlohmann::json run(Options options, const Settings& settings,
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
-                            start_with_carry(true);
+                            if (active_creator_recording) sync_drill_weapons();
+                            else if (!replay) start_with_carry(true);
                             active_skin = drill_skin.id;
                             if (!drill_draw) {
                                 drill_draw.emplace(renderer.device(), root);
@@ -2493,17 +2573,41 @@ nlohmann::json run(Options options, const Settings& settings,
                     menus->error({});
                     menus->set_screen(Screen::playing);
                     awaiting_escape_release = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-                    awaiting_agent_release = (GetAsyncKeyState('N') & 0x8000) != 0;
+                    awaiting_agent_release = agent_picker_down(menus->settings().binds, [](unsigned key) {
+                        return (GetAsyncKeyState(key) & 0x8000) != 0;
+                    });
                     first_game_frame = true;
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
+                    if (action == MenuAction::start) {
+                        workshop_score_eligible = !drill->playback_active() && drill->workshop_origin().has_value() &&
+                            !options.play_test && !options.smoke && !options.menu_flow &&
+                            !options.auto_walk && !options.switch_test && !options.perf_idle &&
+                            buy_script.empty() && !carried_loadout;
+                        if (!drill->playback_active()) drill->begin_ranked_recording(workshop_score_eligible);
+                        if (!online && !active_creator_recording && !options.play_test && !options.smoke &&
+                            !options.menu_flow && !options.auto_walk && !options.switch_test &&
+                            !options.perf_idle && !options.perf_sweep && buy_script.empty())
+                            drill->enable_preaim_analysis();
+                    }
                 } catch (const std::exception& error) {
+                    if (watching) {
+                        drill.reset();
+                        if (audio) audio->stop_ambience();
+                    }
+                    if (action == MenuAction::start) (void)menus->take_workshop_origin();
+                    if (active_creator_recording) {
+                        finish_creator(false);
+                        menus->error(error.what());
+                        continue;
+                    }
+
                     if (options.menu_flow || options.play_test) {
                         throw;
                     }
                     menus->loading_fill = -1;
                     // A failed launch must not reopen the previous results as a new run.
-                    if (action == MenuAction::start) menus->set_screen(Screen::drills);
+                    if (action == MenuAction::start) menus->set_screen(watching ? Screen::creator : Screen::drills);
                     menus->error(error.what());
                 }
             }
@@ -2772,7 +2876,9 @@ nlohmann::json run(Options options, const Settings& settings,
         if (awaiting_escape_release && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
             awaiting_escape_release = false;
         }
-        if (awaiting_agent_release && !(GetAsyncKeyState('N') & 0x8000)) {
+        if (awaiting_agent_release && menus && !agent_picker_down(menus->settings().binds, [](unsigned key) {
+                return (GetAsyncKeyState(key) & 0x8000) != 0;
+            })) {
             awaiting_agent_release = false;
         }
         if (match_chat && std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
@@ -2857,6 +2963,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 first_game_frame = true;
             } else {
                 menus->set_match_controls(online ? online_match_controls() : local_match_controls());
+                workshop_score_eligible = false;
                 menus->open_match_overlay();
             }
             awaiting_escape_release = true;
@@ -2864,13 +2971,14 @@ nlohmann::json run(Options options, const Settings& settings,
             continue;
         }
         if (menus && !online && !options.menu_flow && !options.play_test && !awaiting_agent_release &&
-            std::ranges::any_of(sample.edges, [](const av::KeyEdge& edge) {
-                return edge.down && edge.key == 'N';
+            std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
+                return edge.down && agent_picker_down(menus->settings().binds, [&](unsigned key) { return key == edge.key; });
             })) {
             stop_render_thread();
             if (audio) {
                 audio->mixer.stop();
             }
+            workshop_score_eligible = false;
             menus->open_agent_picker();
             input.drain(false);
             awaiting_agent_release = true;
@@ -3101,9 +3209,12 @@ nlohmann::json run(Options options, const Settings& settings,
             if (!drill->result().complete && !drill->result().playerDied) {
                 drill->advance_angle_aids(player_settings(), true);
             }
+            if (drill->angle_aids().any() || drill->used_unranked_aids())
+                workshop_score_eligible = false;
             drill->apply_angle_aids(presentation->hud, frame.map_camera,
                                     float(renderer.width()) / float(renderer.height()));
             frame.weapon = drill->weapon_view(alpha);
+            frame.weapon.gun_buddy = menus ? menus->equipped_buddy(drill->skin_key()) : "none";
 
             frame.script_target = drill->script_seeing_target();
             frame.script_shots = drill->script_shots();
@@ -3779,6 +3890,8 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
+            if (drill && !online && !drill->result().complete)
+                frame.ingame_hud.movement_hud = menus->settings().movement_hud;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
             if (online) {
                 const auto now = std::chrono::steady_clock::now();
@@ -4143,20 +4256,38 @@ nlohmann::json run(Options options, const Settings& settings,
         AV_TRACY_FRAME_MARK();
         ++id;
         if (death_captured && !options.play_test) break;
+        if (drill && drill->playback_finished() && menus) {
+            stop_render_thread();
+            (void)input.drain(false);
+            if (audio) audio->stop_ambience();
+            drill.reset();
+            workshop_score_eligible = false;
+            menus->set_screen(Screen::creator);
+            continue;
+        }
         if (presentation && presentation->result && presentation->result->stats.complete &&
             (!presentation->death_age || presentation->fade >= 1)) {
             stop_render_thread();
             (void)input.drain(false);
-            show_results(*presentation->result);
-            if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
-                !options.capture && !options.menu_capture && !duel_smoke && !solo) {
-                pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
-            }
-            if (restart_test) {
-                if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
-                if (retry_started) break;
-                restart_test_results_at = av::monotonic_ns();
-                pending_auto_restart = true;
+            if (active_creator_recording && drill) {
+                finish_creator(true);
+            } else {
+                if (std::exchange(workshop_score_eligible, false) && menus && drill &&
+                    presentation->result->id == drill->id() && drill->workshop_origin()) {
+                    menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats, drill->take_shared_recording());
+                }
+                show_results(*presentation->result);
+                if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
+                    !options.capture && !options.menu_capture && !duel_smoke && !solo &&
+                    drill && !drill->workshop_origin() && !drill->playback_active()) {
+                    pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
+                }
+                if (restart_test) {
+                    if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
+                    if (retry_started) break;
+                    restart_test_results_at = av::monotonic_ns();
+                    pending_auto_restart = true;
+                }
             }
             if (options.smoke) {
                 break;

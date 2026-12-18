@@ -24,11 +24,11 @@ using namespace av::sim;
 constexpr double radians = std::numbers::pi / 180;
 std::atomic<std::uint64_t> next_effects_epoch{1};
 
-fs::path scenario_path(const fs::path& root, const fs::path& name)
+DrillFile load_client_scenario(const fs::path& root, const fs::path& name)
 {
     std::error_code error;
     if (fs::is_regular_file(name, error)) {
-        return name;
+        return load_drill(name);
     }
     if (name.has_parent_path() || name.extension() != ".json") {
         throw std::runtime_error("Invalid scenario filename");
@@ -39,28 +39,16 @@ fs::path scenario_path(const fs::path& root, const fs::path& name)
         const auto creator = fs::path(appdata) / "AimVal" / "creator" / name;
         std::error_code error;
         if (fs::is_regular_file(creator, error)) {
-            return creator;
+            return load_drill(creator);
         }
     }
-    for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
-        const auto upstream = _wgetenv(L"AIMVAL_UPSTREAM");
-        const auto folder = upstream && *upstream ? fs::path(upstream)
-                                                   : dir / ".upstream/open-aim";
-        const auto candidate = folder / "scenarios" / name;
-        if (fs::is_regular_file(candidate)) {
-            return candidate;
-        }
-        if (dir == dir.root_path()) {
-            break;
-        }
-    }
-    throw std::runtime_error("Missing scenario: " + name.string());
+    return load_shipped_drill(root / "data", name);
 }
 
 DrillFile load_client_drill(const fs::path& root, const Drill& drill)
 {
     if (drill.id != "aimval-arena") {
-        return load_drill(scenario_path(root, drill.file));
+        return load_client_scenario(root, drill.file);
     }
     DrillFile local;
     local.item.shareCode = drill.id;
@@ -83,10 +71,56 @@ DrillFile apply_client_launch(DrillFile loaded, const DrillLaunchOptions& launch
     return loaded;
 }
 
+av::sim::AgentId workshop_lock(const DrillFile& drill)
+{
+    const auto& extras = drill.doc.rules.extras;
+    const auto lock = extras.find("lockAgent");
+    return lock != extras.end() && lock->is_string()
+        ? av::sim::agent_from_string(lock->get<std::string>()) : av::sim::AgentId::none;
+}
+
+std::optional<std::string> launch_rank(const DrillLaunchOptions& launch, int rank)
+{
+    if (launch.workshop && !launch.rank_id) return std::nullopt;
+    return (launch.rank_id && !launch.rank_id->empty())
+        ? *launch.rank_id : std::string(rank_ids.at(rank));
+}
+
+std::optional<WorkshopOrigin> checked_workshop_origin(const DrillFile& played,
+                                                       const DrillLaunchOptions& launch)
+{
+    if (!launch.workshop || launch.workshop->account_id.empty() || launch.tweaks ||
+        launch.aim_rush || launch.rank_id || !launch.start_weapon.empty() ||
+        !launch.secondary_weapon.empty() || !launch.primary_weapon.empty()) return std::nullopt;
+    const auto& extras = played.doc.rules.extras;
+    if (extras.contains("lockAgent")) {
+        const auto agent = workshop_lock(played);
+        if (agent == av::sim::AgentId::none ||
+            (played.doc.rules.agent && av::sim::agent_from_string(*played.doc.rules.agent) != agent))
+            return std::nullopt;
+    }
+    auto origin = *launch.workshop;
+    if (origin.code.size() != 16) return std::nullopt;
+    for (auto& ch : origin.code) {
+        if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return std::nullopt;
+    }
+    auto matches_code = [&](std::string code) {
+        for (auto& ch : code) if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        return code == origin.code;
+    };
+    if (!matches_code(played.item.shareCode) || !matches_code(origin.published.item.shareCode))
+        return std::nullopt;
+    if (av::sim::to_json(played.doc) != av::sim::to_json(origin.published.doc)) return std::nullopt;
+    return origin;
+}
+
 DrillFile prepare_client_drill(const fs::path& root, const Drill& drill,
                                const DrillLaunchOptions& launch)
 {
-    return apply_client_launch(load_client_drill(root, drill), launch);
+    const bool recording = launch.creator_scene &&
+        launch.creator_scene->doc.rules.extras.value("studioRecord", false);
+    return apply_client_launch(recording ? *launch.creator_scene : load_client_drill(root, drill), launch);
 }
 
 ProjectileWorld projectile_world(const fs::path& collision, std::span<const Triangle> blocks)
@@ -212,6 +246,41 @@ double DrillLoadout::ready_seconds() const
     return rules_.ready_seconds(active_, weapons_->weapon(active_weapon()));
 }
 
+int DrillLoadout::last_choice(bool strongest, bool skip_melee) const
+{
+    const auto usable = [&](int slot) {
+        return slot >= 0 && slot < 3 && slot != active_ &&
+            !(skip_melee && slot == 2) && !slots_[slot].weapon.empty();
+    };
+    if (strongest) {
+        for (int slot = 0; slot < 3; ++slot) {
+            if (!slots_[slot].weapon.empty()) {
+                if (usable(slot)) return slot;
+                break;
+            }
+        }
+    }
+    if (usable(last_)) return last_;
+    for (int slot = 0; slot < 3; ++slot) if (usable(slot)) return slot;
+    return active_;
+}
+
+int DrillLoadout::return_choice(bool strongest, bool skip_melee) const
+{
+    int choice = active_;
+    if (strongest) {
+        for (int slot = 0; slot < 3; ++slot) {
+            if (!slots_[slot].weapon.empty()) { choice = slot; break; }
+        }
+    }
+    if (skip_melee && choice == 2) {
+        for (int slot = 0; slot < 2; ++slot) {
+            if (!slots_[slot].weapon.empty()) return slot;
+        }
+    }
+    return choice;
+}
+
 std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
                                                            const WeaponState& live)
 {
@@ -222,6 +291,7 @@ std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
     if (slot == active_ || slots_[slot].weapon.empty()) {
         return std::nullopt;
     }
+    last_ = active_;
     active_ = slot;
     const auto& definition = weapons_->weapon(slots_[slot].weapon);
     return Selection{slot, slots_[slot].weapon, slots_[slot].state,
@@ -237,6 +307,7 @@ DrillLoadout::Selection DrillLoadout::buy(const std::string& weapon, const Weapo
     if (slots_[slot].weapon != weapon) {
         slots_[slot] = {weapon, equip_weapon(definition)};
     }
+    if (slot != active_) last_ = active_;
     active_ = slot;
     return {slot, weapon, slots_[slot].state, rules_.ready_seconds(slot, definition)};
 }
@@ -277,6 +348,23 @@ void DrillSession::begin_recording()
     if (playback_ || recording_started_ || round_.tick() != 0) return;
     recording_started_ = true;
     recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
+}
+
+void DrillSession::enable_preaim_analysis()
+{
+    if (round_.tick() != 0 || playback_ || creator_take_ ||
+        collision_path_.string().starts_with("synthetic:") ||
+        !drill_.doc.environment.map || drill_.doc.environment.map->empty() ||
+        !drill_.doc.rules.playerMovable) return;
+    round_.enable_preaim_analysis();
+}
+
+void DrillSession::begin_ranked_recording(bool eligible)
+{
+    if (!eligible || !workshop_origin_ || !workshop_origin_->ranked || playback_ || recording_started_ || round_.tick() != 0) return;
+    recording_started_ = true;
+    recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed),
+                       std::string(av::sim::agent_name(round_.ability_state().agent)), recording_movement_ruleset_);
 }
 
 bool DrillSession::begin_playback(av::client::DrillRecording recording)
@@ -734,6 +822,7 @@ DrillSession::DrillSession(const fs::path& root, const Drill& drill, int rank,
     : DrillSession(make_client_init_state(root, drill, movement_ruleset, launch),
                    root, rank, std::move(agent), launch)
 {
+    recording_movement_ruleset_ = std::move(movement_ruleset);
 }
 
 DrillSession::DrillSession(const fs::path& root, DrillFile drill, int rank,
@@ -745,12 +834,14 @@ DrillSession::DrillSession(const fs::path& root, DrillFile drill, int rank,
                        std::move(ground), movement_ruleset, launch),
                    root, rank, std::move(agent), launch)
 {
+    recording_movement_ruleset_ = std::move(movement_ruleset);
 }
 
 DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
                            std::string agent, const DrillLaunchOptions& launch)
     : rules_(std::move(init.rules)),
       drill_(std::move(init.drill)),
+      workshop_origin_(checked_workshop_origin(drill_, launch)),
       bodies_(std::move(init.bodies)),
       movement_(std::move(init.movement)),
       weapons_(std::move(init.weapons)),
@@ -765,16 +856,18 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       round_(drill_, rules_ / "upstream-drills.json", bodies_, movement_, weapons_,
              collision_, projectiles_,
              {.seed = launch.seed,
-              .rank = (launch.rank_id && !launch.rank_id->empty())
-                          ? *launch.rank_id : std::string(rank_ids.at(rank)),
+              .rank = launch_rank(launch, rank),
               .botGround = &ground_,
-              .agent = av::sim::agent_from_string(agent_)}),
+              .agent = launch.workshop && workshop_lock(drill_) != av::sim::AgentId::none
+                  ? workshop_lock(drill_) : av::sim::agent_from_string(agent_)}),
       loadout_(weapons_, DrillLoadoutRules::load(rules_ / "player-loadout.json"),
                drill_.doc.rules.weapon, launch.secondary_weapon, launch.primary_weapon),
       previous_time_(round_.result().time),
       previous_(round_.player()),
       previous_weapon_(round_.weapon_state())
 {
+    if (launch.creator_scene && launch.creator_scene->doc.rules.extras.value("studioRecord", false) &&
+        !collision_path_.string().starts_with("synthetic:")) creator_take_.emplace();
     if (!collision_path_.string().starts_with("synthetic:")) {
         map_doors_ = MapDoors::load(root / "data/map-doors.json",
                                    drill_.doc.environment.map.value_or(""), collision_path_);
@@ -815,6 +908,8 @@ void DrillSession::resume()
     zoom2_held_ = false;
     crouch_last_pressed_ = crouch_toggled_ = false;
     ability_edge_.fill(false);
+    movement_keys_ = {};
+    movement_feedback_.clear_input();
     pending_slot_.reset();
     // The inspect clock stays: the drill stops advancing under the overlay, so the clip
     // continues from where it paused instead of being cancelled by the menu.
@@ -827,15 +922,30 @@ void DrillSession::resume()
     last_spring_pitch_ = view_.pitch;
 }
 
+bool DrillSession::ability_busy() const
+{
+    const auto& abilities = round_.abilities();
+    return abilities.holstered || abilities.reynaHandsBusy || abilities.isoHandsBusy ||
+        abilities.razeHandsBusy || abilities.razeLauncher || weapon().id != active_weapon();
+}
+
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
     if (playback_) return;
+    auto_equip_strongest_ = player.auto_equip_strongest;
+    auto_equip_skip_melee_ = player.auto_equip_skip_melee;
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
     angle_aids_ = active_angle_aids(player);
     used_unranked_aids_ |= !drill_.source.ends_with("-easy.json") && angle_aids_.any();
+    const bool movement_enabled = player.movement_hud != MovementHudMode::off;
+    if (movement_feedback_enabled_ && !movement_enabled) {
+        movement_feedback_.clear_input();
+        movement_keys_ = {};
+    }
+    movement_feedback_enabled_ = movement_enabled;
     const auto& binds = player.binds;
     slot_keys_ = {
         hud_keybind_label(binds, "equipPrimary", "1"),
@@ -903,6 +1013,11 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         }
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
+        if (movement_feedback_enabled_) {
+            movement_feedback_.movement(MovementFeedback::Side::left, pressed("moveLeft"), result().time);
+            movement_feedback_.movement(MovementFeedback::Side::right, pressed("moveRight"), result().time);
+            movement_feedback_.fire_edge(pressed("fire"), result().time);
+        }
         if (edge.down) {
             if (bound("fire", edge.key)) {
                 // The camera as of this input event, after every earlier motion event.
@@ -937,6 +1052,16 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
                                     DrillWeaponSlot::melee}) {
                 if (bound(equip_action(slot), edge.key)) {
                     pending_slot_ = static_cast<int>(slot);
+                }
+            }
+            if (fresh_down && !pending_slot_ && binds.contains("equipLast") && bound("equipLast", edge.key)) {
+                const bool busy = ability_busy();
+                const int target = busy
+                    ? loadout_.return_choice(player.auto_equip_strongest, player.auto_equip_skip_melee)
+                    : loadout_.last_choice(player.auto_equip_strongest, player.auto_equip_skip_melee);
+                if (busy || target != active_slot()) {
+                    pending_slot_ = target;
+                    ability_edge_[4] = true;
                 }
             }
         }
@@ -1033,6 +1158,9 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     intent_.inspectHeld = pressed("inspect");
     intent_.glide = pressed("jump");
     intent_.ability1Held = pressed("ability1");
+    if (movement_feedback_enabled_) movement_keys_ = {pressed("moveForward"), pressed("moveLeft"), pressed("moveBack"),
+                      pressed("moveRight"), pressed("walk"), pressed("crouch"),
+                      pressed("jump"), pressed("fire"), pressed("ads")};
 }
 
 void DrillSession::advance(double elapsed, DrillAudio* audio)
@@ -1062,6 +1190,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         if (playback_ && round_.tick() >= playback_->inputs().size()) break;
         // port: app/site/local/weapon-loadout.mjs (select) @f74986c
         // port: app/site/next/js/CnrSARj_.js (switch request at the tick boundary) @f74986c
+        const bool picked = pending_slot_.has_value();
         if (const auto requested = std::exchange(pending_slot_, std::nullopt)) {
             recording_.reset();
             round_.cancel_ability_weapon();
@@ -1093,6 +1222,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         input.ability2 = std::exchange(ability_edge_[1], false);
         input.ability3 = std::exchange(ability_edge_[2], false);
         input.ultimate = std::exchange(ability_edge_[3], false);
+        if (round_.is_iso_duel()) {
+            input.ability1 = input.ability2 = input.ability3 = input.ultimate = input.ability1Held = false;
+        }
         input.weaponSelect = std::exchange(ability_edge_[4], false);
         input.fire = !release_fire_ && (click_ || intent_.fire);
         // Only a shot that this tick's click started aims at the click. Held fire follows the
@@ -1112,6 +1244,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         }
         if (!click_) click_view_.reset();
         if (playback_) input = playback_->inputs()[round_.tick()];
+        const auto shot_count = result().shootingErrors.size();
         previous_ = round_.player();
         previous_weapon_ = round_.weapon_state();
         previous_time_ = result().time;
@@ -1119,14 +1252,19 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         for (const auto& bot : round_.bots()) {
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
+        const bool should_return = (auto_equip_strongest_ || auto_equip_skip_melee_) &&
+            !picked && !input.weaponSelect && ability_busy();
         const auto kills = result().kills;
         const auto tick = round_.tick();
         const auto shots = result().shots;
+        const auto previous_blades = round_.ability_state().blades;
         round_.step(input);
         if (round_.tick() != tick) {
             if (recording_ && !recording_->append(tick, input)) recording_.reset();
             timeline_.record(round_.tick(), round_.player().position, round_.player().view.yaw,
                              round_.bots(), result().shots != shots);
+            if (creator_take_) creator_take_->append(round_.tick(), round_.player(), input.fire, round_.ability_state(), input.movement,
+                                                    result().shots != shots, previous_blades);
         }
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
@@ -1141,7 +1279,14 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 {"grounded", round_.player().grounded},
             }.dump() << '\n';
         }
+        if (should_return && !ability_busy() && !pending_slot_) {
+            const auto target = loadout_.return_choice(auto_equip_strongest_, auto_equip_skip_melee_);
+            if (target != active_slot()) pending_slot_ = target;
+        }
         const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
+        if (movement_feedback_enabled_) for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
+            movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
+                                    input.movement.crouch);
         if (!previous_.grounded && round_.player().grounded) {
             const auto land_speed = static_cast<float>(std::max(0.0, -previous_.velocity.y));
             land_shake_.trigger(land_speed);
@@ -1835,6 +1980,8 @@ SessionPresentation DrillSession::presentation() const
         out.combat_report = combat_report_;
     }
     auto& h = out.hud;
+    h.movement_feedback = movement_feedback_;
+    h.movement_keys = movement_keys_;
     const auto errors = std::span(result().shootingErrors);
     for (const auto& shot : errors.last(std::min(errors.size(), ShotErrorGraph::capacity)))
         h.shot_errors.push(shot);

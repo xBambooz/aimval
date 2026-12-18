@@ -1,10 +1,12 @@
 #include "drill_runtime.hpp"
+#include "drill_preaim.hpp"
 #include "weapon_model.hpp"
 
 #include <av/sim/drill_shuffle.hpp>
 
 #include <algorithm>
 #include <numbers>
+#include <stdexcept>
 #include <av/core/json.hpp>
 #include <glm/geometric.hpp>
 
@@ -128,6 +130,7 @@ struct DrillRound::State {
     AbilityRules abilityRules;
     IsoDuelConfig isoDuelConfig;
     RazeConfig razeConfig;
+    WeaponDefinition practiceAbilityWeapon;
     const WeaponDefinition* weapon;
     WeaponState gun;
     const WeaponDefinition* baseWeapon;
@@ -156,6 +159,8 @@ struct DrillRound::State {
     DrillBlind blind;
     bool nearsight = false; // agent-flash-v1
     ResolvedShot resolved;
+    std::unique_ptr<preaim::Tracker> preaimTracker;
+    DrillBodies::Shapes preaimShapes{};
     std::vector<DrillBodies::Shapes> shapes;
     std::vector<ShotTarget> targets;
     std::int64_t tick = 0, lastKill = -1, lastHurt = -1;
@@ -347,6 +352,12 @@ struct DrillRound::State {
             gun.melee = {};
         }
         gun.tick = tick;
+        gun.zoomLevel = 0;
+        gun.adsAmount = 0;
+        gun.zoomMagnification = gun.zoomFrom = gun.zoomTarget = 1;
+        gun.zoomAmount = 1;
+        gun.zoomDuration = 0;
+        gun.zoomUnlockTick = 0;
         gun.equipReadyTick = tick + static_cast<std::int64_t>(
             std::ceil(baseWeapon->equipReadySeconds * tick_rate - 1e-9));
         ++equipCount;
@@ -365,6 +376,11 @@ struct DrillRound::State {
             baseGun = gun;
         }
         weapon = &weapons.weapon(id);
+        if (id == abilityRules.chamber.tourdeforceWeapon) {
+            practiceAbilityWeapon = *weapon;
+            practiceAbilityWeapon.levels = {{2.5, 5, true}, {5, 5, true}};
+            weapon = &practiceAbilityWeapon;
+        }
         gun = equip_weapon(*weapon);
         gun.tick = tick;
         gun.equipReadyTick = tick + static_cast<std::int64_t>(
@@ -1599,7 +1615,63 @@ DrillRound::DrillRound(DrillFile file, const std::filesystem::path& drillRules,
 }
 
 DrillRound::~DrillRound() = default;
-void DrillRound::step(const DrillInput& input) { state_->step(input); }
+void DrillRound::step(const DrillInput& input)
+{
+    const auto previousTick = state_->tick;
+    const bool wasDead = state_->health <= 0;
+    state_->step(input);
+    if (!state_->preaimTracker || state_->tick == previousTick) return;
+    const auto pose = state_->movement.interpolate(state_->player, state_->player, 1);
+    preaim::Tick sample;
+    sample.tick = state_->tick;
+    sample.eye = pose.eye;
+    sample.feet = state_->player.position;
+    sample.view = {state_->player.view.yaw + state_->gun.cameraRecoil.yaw,
+                   state_->player.view.pitch + state_->gun.cameraRecoil.pitch};
+    sample.grounded = state_->player.grounded;
+    sample.dead = state_->health <= 0;
+    sample.blind = state_->blind.active(state_->tick * tick_seconds);
+    sample.died = sample.dead && !wasDead;
+    if (sample.died) {
+        for (const auto& shot : state_->enemyShots) {
+            if (shot.damage > 0 && shot.healthAfter <= 0) sample.killer = shot.id;
+        }
+    }
+    for (const auto& pellet : state_->resolved.pellets) {
+        if (pellet.first && pellet.first->actor) {
+            sample.hitActor = pellet.first->actor;
+            break;
+        }
+    }
+    sample.bots = state_->views;
+    state_->preaimTracker->observe(sample);
+}
+void DrillRound::enable_preaim_analysis()
+{
+    if (state_->tick != 0) throw std::logic_error("Pre-aim analysis must be enabled before the first tick");
+    if (state_->preaimTracker) return;
+    state_->preaimTracker = std::make_unique<preaim::Tracker>();
+    state_->preaimTracker->pawn = &state_->collision;
+    state_->preaimTracker->sight = &state_->projectiles;
+    state_->preaimTracker->head = [state = state_.get()](const DrillBot& bot) {
+        preaim::Head head{bot.position + bot.offset + Vec3{0, 1.6 * bot.scale, 0}, 0.12 * bot.scale};
+        if (!bot.body) return head;
+        const auto shapes = state->bodies.place(*bot.body, bot_pose(bot), state->preaimShapes);
+        bool found = false;
+        for (const auto& shape : shapes) {
+            if (shape.zone == HitZone::head && (!found || shape.radius > head.radius)) {
+                head = {shape.center, shape.radius};
+                found = true;
+            }
+        }
+        if (!found && !shapes.empty()) head = {shapes.front().center, shapes.front().radius};
+        return head;
+    };
+}
+nlohmann::json DrillRound::preaim_analysis() const
+{
+    return state_->preaimTracker ? state_->preaimTracker->result() : nlohmann::json(nullptr);
+}
 void DrillRound::equip(std::string_view weapon, WeaponState state, double readySeconds)
 {
     state_->equip(weapon, state, readySeconds);
@@ -1614,6 +1686,7 @@ void DrillRound::set_armor(std::string_view kind)
     state_->armorPool = state_->armorReserve = values[2];
 }
 std::uint64_t DrillRound::tick() const { return state_->tick; }
+bool DrillRound::is_iso_duel() const { return state_->isoDuelConfig.present; }
 const PlayerState& DrillRound::player() const { return state_->player; }
 const WeaponState& DrillRound::weapon_state() const { return state_->gun; }
 const WeaponDefinition& DrillRound::weapon() const { return *state_->weapon; }
@@ -1695,6 +1768,44 @@ DrillSpecialView DrillRound::special() const
         view.razeRocket = bot.raze.rocketLive;
         view.razeRocketPosition = bot.raze.rocketPosition;
         view.razeResult = bot.raze.result;
+        if (bot.raze.active && !bot.raze.holding && bot.raze.run >= 0
+            && static_cast<std::size_t>(bot.raze.run) < s.razeConfig.runs.size()) {
+            const auto& events = s.razeConfig.runs[bot.raze.run].events;
+            const RazeEvent* thrown = nullptr;
+            const RazeEvent* stuck = nullptr;
+            unsigned index = 0;
+            for (const auto& event : events) {
+                if (event.kind == "razeSatchelThrow") {
+                    thrown = &event;
+                    stuck = nullptr;
+                } else if (event.kind == "razeSatchelStick" && thrown) {
+                    if (stuck || event.t < thrown->t) thrown = nullptr;
+                    else stuck = &event;
+                } else if (event.kind == "razeSatchelBoom" && thrown) {
+                    const auto currentIndex = index++;
+                    if (event.t < thrown->t || (stuck && event.t < stuck->t)) {
+                        thrown = nullptr;
+                        continue;
+                    }
+                    const double elapsed = bot.raze.t - event.t;
+                    if (bot.raze.t >= thrown->t && elapsed < 40 * tick_seconds) {
+                        const auto& end = stuck ? *stuck : event;
+                        const double duration = std::max(0.01, end.t - thrown->t);
+                        const double u = std::clamp((bot.raze.t - thrown->t) / duration, 0.0, 1.0);
+                        auto position = thrown->position + (end.position - thrown->position) * u;
+                        position.y += 0.5 * 17.5 * duration * duration * u * (1.0 - u);
+                        if (elapsed >= 0) position = event.position;
+                        position.x *= bot.raze.mirror;
+                        view.razeSatchels.push_back({position, currentIndex,
+                            stuck && std::min(bot.raze.t, event.t) >= stuck->t + 1.5,
+                            stuck && bot.raze.t >= stuck->t,
+                            elapsed >= 0 ? s.tick - static_cast<std::int64_t>(std::floor(elapsed * tick_rate + 1e-9)) : -1});
+                    }
+                    thrown = nullptr;
+                    stuck = nullptr;
+                }
+            }
+        }
         break;
     }
     view.holdDotState = view.razeIntercept ? (view.razeGreen ? 2 : 1) : 0;

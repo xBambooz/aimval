@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -227,6 +228,41 @@ TEST_CASE("Scene doc keeps identity, ranges and every behavior kind")
     CHECK(reloaded.rules.spawnerPick->pool[0] == "spawner-1");
 }
 
+TEST_CASE("copycat replay fields round trip and reject malformed strides")
+{
+    auto file = fixture();
+    auto& replay = file["scene"]["doc"]["actors"][0]["behaviors"][5];
+    replay["moves"] = {1, 2, 3, 4};
+    replay["agent"] = "raze";
+    replay["rz"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const auto drill = av::sim::parse_drill(file, "copycat.json");
+    const auto dumped = av::sim::to_json(drill.doc);
+    const auto& output = dumped["actors"][0]["behaviors"][5];
+    CHECK(output["moves"] == replay["moves"]);
+    CHECK(output["agent"] == replay["agent"]);
+    CHECK(output["rz"] == replay["rz"]);
+    replay["moves"] = {"left", "right"};
+    const auto legacy = av::sim::parse_drill(file, "copycat.json");
+    CHECK(av::sim::to_json(legacy.doc)["actors"][0]["behaviors"][5]["moves"] == replay["moves"]);
+    replay["moves"] = {1, "left", 3, 4};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves[1]", "number");
+    for (double value : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        replay["moves"] = {1, 2, value, 4};
+        check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "finite numbers");
+        replay["moves"] = {1, 2, 3, 4};
+        replay["rz"] = {1, 2, 3, value, 5, 6, 7, 8};
+        check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].rz", "finite numbers");
+        replay["rz"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    }
+    replay["moves"] = {1, 2, 3};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "four numbers");
+    replay["moves"] = {1, 2, 3, 4, 5, 6, 7, 8};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].moves", "four numbers");
+    replay["moves"] = {1, 2, 3, 4};
+    replay["rz"] = {1, 2, 3};
+    check_error(file, "copycat.json", "scene.doc.actors[0].behaviors[5].rz", "eight numbers");
+}
+
 TEST_CASE("Scene doc round trips the agent and abilities overrides")
 {
     auto file = fixture();
@@ -273,6 +309,115 @@ TEST_CASE("Scene doc may be stored as a JSON string")
     const auto drill = av::sim::parse_drill(file, "string-doc.json");
     CHECK(drill.doc.actors.size() == 1);
     CHECK(drill.doc.rules.duration == doctest::Approx(60.0));
+}
+
+TEST_CASE("Shipped scenario lookup falls back to content layers")
+{
+    const auto root = scratch / "shipped-lookup";
+    const auto name = "aimval-test-shipped-lookup-unique.json";
+    const auto upstream = root / ".upstream/open-aim/scenarios" / name;
+    const auto layered = root / "data/overrides/scenarios" / name;
+    fs::create_directories(upstream.parent_path());
+    fs::create_directories(layered.parent_path());
+    fs::remove(upstream);
+    auto value = fixture();
+    value["item"]["name"] = "Layered";
+    std::ofstream(layered) << value.dump();
+    CHECK(av::sim::load_shipped_drill(root / "data", name).item.name == "Layered");
+    value["item"]["name"] = "Upstream";
+    std::ofstream(upstream) << value.dump();
+    CHECK(av::sim::load_shipped_drill(root / "data", name).item.name == "Upstream");
+    fs::remove(upstream);
+    fs::remove(layered);
+    CHECK_THROWS_WITH(av::sim::load_shipped_drill(root / "data", name),
+                      "Missing scenario: aimval-test-shipped-lookup-unique.json");
+}
+
+TEST_CASE("Shipped stock updates are guarded and exclude custom paths")
+{
+    const auto root = scratch / "stock-updates";
+    const auto data = root / "data";
+    const auto upstream = root / ".upstream/open-aim/scenarios";
+    const auto custom = data / "overrides/scenarios";
+    const auto name = "aimval-test-stock-update-unique.json";
+    auto value = fixture();
+    write_fixture(upstream / name, value.dump());
+    write_fixture(custom / name, value.dump());
+    const json patches = {{"aimval-test-stock-update-unique", json::array({
+        {{"op", "test"}, {"path", "/item/name"}, {"value", "Fixture drill"}},
+        {{"op", "replace"}, {"path", "/item/name"}, {"value", "Updated"}},
+        {{"op", "test"}, {"path", "/item/status"}, {"value", 1}},
+        {{"op", "replace"}, {"path", "/item/status"}, {"value", 2}},
+        {{"op", "add"}, {"path", "/item/newField"}, {"value", true}}
+    })}};
+    write_fixture(data / "drills/stock-updates.json", patches.dump());
+    {
+        const auto installed_data = root / "installed/versions/slot/data";
+        const auto installed_upstream = root / "installed/content/upstream";
+        const auto source = installed_upstream / "scenarios" / name;
+        write_fixture(installed_data / "drills/stock-updates.json", patches.dump());
+        write_fixture(source, value.dump());
+        struct RestoreUpstream {
+            std::string previous;
+            bool existed;
+            RestoreUpstream() : existed(std::getenv("AIMVAL_UPSTREAM") != nullptr) {
+                if (existed) previous = std::getenv("AIMVAL_UPSTREAM");
+            }
+            ~RestoreUpstream() {
+#ifdef _WIN32
+                _putenv_s("AIMVAL_UPSTREAM", existed ? previous.c_str() : "");
+#else
+                if (existed) setenv("AIMVAL_UPSTREAM", previous.c_str(), 1);
+                else unsetenv("AIMVAL_UPSTREAM");
+#endif
+            }
+        } restore;
+#ifdef _WIN32
+        REQUIRE(_putenv_s("AIMVAL_UPSTREAM", installed_upstream.string().c_str()) == 0);
+#else
+        REQUIRE(setenv("AIMVAL_UPSTREAM", installed_upstream.string().c_str(), 1) == 0);
+#endif
+        CHECK(av::sim::load_shipped_drill(installed_data, name).item.name == "Updated");
+        CHECK(av::read_json(source) == value);
+    }
+    CHECK(av::sim::load_shipped_drill(data, name).item.name == "Updated");
+    CHECK(av::sim::load_drill(custom / name).item.name == "Fixture drill");
+    value["item"]["status"] = 0;
+    write_fixture(upstream / name, value.dump());
+    CHECK_THROWS(av::sim::load_shipped_drill(data, name));
+    CHECK(av::read_json(upstream / name)["item"]["name"] == "Fixture drill");
+    value["item"]["status"] = 1;
+    value["item"]["newField"] = false;
+    write_fixture(upstream / name, value.dump());
+    CHECK_THROWS(av::sim::load_shipped_drill(data, name));
+    fs::remove(upstream / name);
+    CHECK(av::sim::load_shipped_drill(data, name).item.name == "Fixture drill");
+    CHECK_THROWS(av::sim::load_shipped_drill(data, "../other.json"));
+}
+
+TEST_CASE("All shipped stock updates load against upstream")
+{
+    if (!fs::is_directory(upstream_scenarios())) {
+        std::cout << "skipped: upstream clone not found" << std::endl;
+        return;
+    }
+    const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
+    const auto patches = av::read_json(data / "drills/stock-updates.json");
+    REQUIRE(patches.size() == 42);
+    size_t completed = 0;
+    for (auto it = patches.begin(); it != patches.end(); ++it) {
+        CAPTURE(it.key());
+        const auto filename = it.key() + ".json";
+        const auto loaded = av::sim::load_shipped_drill(data, filename);
+        const auto expected = av::sim::parse_drill(av::read_json(upstream_scenarios() / filename).patch(it.value()), filename);
+        CHECK(av::sim::to_json(loaded.doc) == av::sim::to_json(expected.doc));
+        if (it.key() == "abyss-mid-to-b-pre-aim-easy") {
+            REQUIRE(loaded.doc.spawners.size() > 9);
+            CHECK(loaded.doc.spawners[9].position.x == doctest::Approx(-2.44));
+        }
+        ++completed;
+    }
+    std::cout << "completed stock updates: " << completed << std::endl;
 }
 
 TEST_CASE("Workshop downloads use the same file contract as Creator imports")

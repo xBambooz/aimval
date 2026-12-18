@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <format>
 #include <stdexcept>
+#include <tuple>
 
 namespace aimval {
 namespace {
@@ -28,15 +29,15 @@ constexpr std::array<const char*, 6> settings_tabs{
 // Rail order of openVaim 1.5.1; values index settings_tabs.
 constexpr std::array<int, 6> settings_tab_order{0, 2, 1, 3, 4, 5};
 
-constexpr std::array<std::pair<const char*, const char*>, 29> keybind_actions{{
+constexpr std::array<std::pair<const char*, const char*>, 31> keybind_actions{{
     {"moveForward", "Forward"}, {"moveBack", "Backward"}, {"moveLeft", "Left"},
     {"moveRight", "Right"}, {"jump", "Jump"}, {"walk", "Walk"}, {"crouch", "Crouch"},
     {"fire", "Fire"}, {"ads", "Aim down sights"}, {"adsZoom2", "Scope 2x zoom"}, {"reload", "Reload"}, {"use", "Use"},
     {"equipPrimary", "Primary weapon"}, {"equipSecondary", "Secondary weapon"},
-    {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"inspect", "Inspect"},
+    {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"equipLast", "Last equipped weapon"}, {"inspect", "Inspect"},
     {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
     {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
-    {"allChat", "All chat (with Shift)"},
+    {"agentPicker", "Change agent"}, {"allChat", "All chat (with Shift)"},
     {"flagStuck", "Flag stuck spawn"}, {"flagSeen", "Flag seen at spawn"},
     {"flagAngle", "Flag unfair angle"}, {"flagOther", "Flag other"},
     {"skipVote", "Skip scene vote"},
@@ -650,6 +651,16 @@ void PlayerScreens::update_settings()
             t("Scroll weapon cycle"),
             menus_.settings_.scroll_cycle ? "es-red-wash" : "", t("On"),
             !menus_.settings_.scroll_cycle ? "es-red-wash" : "", t("Off"));
+        for (const auto& [action, label, enabled, on, off] : {
+                 std::tuple{"auto-equip-strongest", "Auto-equip prioritizes", menus_.settings_.auto_equip_strongest, "Strongest", "Most recently equipped"},
+                 std::tuple{"auto-equip-skip-melee", "Don't auto-equip melee", menus_.settings_.auto_equip_skip_melee, "On", "Off"}}) {
+            body += std::format(
+                "<div class='st-row'><span class='st-row-label es-text'>{}</span><div class='st-seg'>"
+                "<button action='{}' index='1' class='es-control {}'>{}</button>"
+                "<button action='{}' index='0' class='es-control {}'>{}</button></div></div>",
+                t(label), action, enabled ? "es-red-wash" : "", t(on),
+                action, !enabled ? "es-red-wash" : "", t(off));
+        }
         body += std::format(
             "<div class='st-row'>"
             "<span class='st-row-label es-muted'>{}</span></div><div class='kb-grid'>",
@@ -1013,6 +1024,8 @@ void PlayerScreens::update_settings()
         body += toggle_row("vid-packet-loss", "", "Packet loss", menus_.settings_.show_packet_loss);
         video_choices("Shooting error graph", "vid-shot-graph", int(menus_.settings_.shot_graph),
                       std::array{"Off", "Graph", "Graph + numbers"}, std::array{0, 1, 2});
+        video_choices("Movement HUD", "vid-movement-hud", int(menus_.settings_.movement_hud),
+                      std::array{"Off", "HUD", "HUD + Pacer"}, std::array{0, 1, 2});
         body += "<h2 class='st-section-title st-section-gap'>" + t("Pre-aim aids") + "</h2>";
         body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Preset") + "</span><div class='st-seg'>";
@@ -1139,6 +1152,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
                     : action == "aid-height" ? aids.height_tick
                     : aids.next_bot_xray;
         value = !value;
+        menus_.save();
+        return true;
+    }
+    if (action == "vid-movement-hud" && index >= 0 && index < int(movement_hud_mode_names.size())) {
+        s.movement_hud = static_cast<MovementHudMode>(index);
         menus_.save();
         return true;
     }
@@ -1269,6 +1287,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "scroll-cycle" && (index == 0 || index == 1)) {
         s.scroll_cycle = (index == 1);
+        menus_.save();
+        return true;
+    }
+    if ((action == "auto-equip-strongest" || action == "auto-equip-skip-melee") && (index == 0 || index == 1)) {
+        (action == "auto-equip-strongest" ? s.auto_equip_strongest : s.auto_equip_skip_melee) = (index == 1);
         menus_.save();
         return true;
     }
