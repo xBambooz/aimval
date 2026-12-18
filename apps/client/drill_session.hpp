@@ -3,6 +3,7 @@
 #include "av/sim/doors.hpp"
 
 #include "client.hpp"
+#include "menus.hpp"
 #include "damage_indicator.hpp"
 #include "drill_audio.hpp"
 #include "av/input/raw_input.hpp"
@@ -308,12 +309,6 @@ struct SessionPresentation {
     std::optional<double> death_age;
     double fade{};
     std::uint32_t killer_id{};
-};
-
-struct WorkshopOrigin {
-    av::sim::DrillFile published;
-    std::string code;
-    std::string account_id;
 };
 
 struct DrillLaunchOptions {
