@@ -30,11 +30,13 @@ TEST_CASE("workshop paths validate and encode input")
 
 TEST_CASE("workshop saves drills without overwriting files")
 {
-    const auto folder = std::filesystem::temp_directory_path() / ("aimval-workshop-" + std::to_string(GetCurrentProcessId()));
-    std::filesystem::create_directories(folder);
+    const auto folder = std::filesystem::temp_directory_path() / ("aimval-workshop-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    REQUIRE(std::filesystem::create_directory(folder));
     const auto draft = folder / "draft.json";
     { std::ofstream out(draft); out << "draft"; }
-    const auto drill = av::sim::export_scenario(av::sim::new_drill());
+    auto source = av::sim::new_drill();
+    source["items"].push_back(av::sim::new_bot("still", {0, 0, -2}));
+    const auto drill = av::sim::export_scenario(source);
     av::workshop::save_drill("0123456789abcdef", folder, drill);
     CHECK(std::filesystem::exists(folder / "workshop-0123456789abcdef.json"));
     CHECK_THROWS(av::workshop::save_drill("0123456789ABCDEF", folder, drill));
@@ -42,5 +44,6 @@ TEST_CASE("workshop saves drills without overwriting files")
     std::string text;
     in >> text;
     CHECK(text == "draft");
+    in.close();
     std::filesystem::remove_all(folder);
 }
