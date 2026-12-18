@@ -327,6 +327,13 @@ private:
     CreatorMap creator_map_;
     std::string creator_status_;
     std::future<void> creator_download_;
+    bool workshop_open_{};
+    bool workshop_stale_{};
+    bool workshop_popular_{};
+    int workshop_page_{1};
+    int workshop_total_{};
+    int workshop_page_size_{1};
+    std::future<nlohmann::json> workshop_catalog_;
     bool creator_loaded_{};
     bool creator_export_ok_{};
     bool creator_detailed_{};
