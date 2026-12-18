@@ -1691,7 +1691,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                         workshop_uploads_.reserve(16);
                         workshop_uploads_.push_back(std::async(std::launch::async,
                             [session = *workshop_session_, code = it->code, ticket = std::move(*ticket), recording = it->recording] {
-                                av::workshop::upload_run(session, code, ticket, recording->to_json().dump());
+                                const auto data = recording->to_json();
+                                if (!data) throw std::runtime_error("Invalid Workshop recording");
+                                av::workshop::upload_run(session, code, ticket, data->dump());
                             }));
                     } catch (...) { av::log(av::LogLevel::warning, "Workshop run upload could not start"); }
                 }
