@@ -878,8 +878,8 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
         } else {
             write(ready, inputs);
         }
-    } else if (need_build) {
-        // Upgrade existing installs even when the imported content has not changed.
+    } else {
+        // A self-update can restart into an already current slot with uncompressed packs.
         InstalledFilesLock guard;
         guard.acquire();
         const wchar_t* client = options.client_watch.empty() ? L"aimval.exe" : options.client_watch.c_str();
