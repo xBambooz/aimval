@@ -1,5 +1,7 @@
 #include "map_data.hpp"
 
+#include "map_overlap.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -383,7 +385,8 @@ InstanceVColors parse_instance_vcolors(const json& data)
 }
 
 void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
-                     const InstanceVColors& vcolors, bool apply_vcolors = true)
+                     const InstanceVColors& vcolors, bool apply_vcolors,
+                     const OpenEdges* open_edges)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
@@ -422,6 +425,9 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
         const auto& lm = instance.lightmap;
         output.vertices.push_back({vertex, {vertex.uv1[0] * lm.scale[0] + lm.offset[0],
                                             vertex.uv1[1] * lm.scale[1] + lm.offset[1]}});
+    }
+    if (open_edges) {
+        extend_open_edges(std::span(output.vertices).subspan(base), *open_edges);
     }
     const auto old_end = output.indices.size();
     for (const auto index : primitive.indices) {
@@ -1182,6 +1188,13 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     }
 
     Geometry result;
+    std::unordered_map<const assets::Primitive*, OpenEdges> open_edges;
+    for (const auto& mesh : scene.meshes) {
+        auto found = find_open_edges(mesh);
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            open_edges.emplace(&mesh.primitives[i], std::move(found[i]));
+        }
+    }
     for (auto& [key, draw] : draws) {
         const auto [material, atlas, x, y, z, bits, foliage] = key;
         const auto& instances = draw.instances;
@@ -1207,11 +1220,15 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         const bool apply_vcolors = material >= scene.materials.size() ||
             scene.materials[material].name.find("__vc") == std::string::npos;
+        const bool opaque = material >= scene.materials.size() ||
+            scene.materials[material].alpha_mode == assets::AlphaMode::opaque;
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance, vcolors, apply_vcolors);
+            append_geometry(result, batch, *instance, vcolors, apply_vcolors,
+                            opaque ? &open_edges.at(instance->primitive) : nullptr);
         }
         result.batches.push_back(std::move(batch));
     }
+    order_overlaps(result, scene);
     result.pvs_total = pvs_batch_count;
     std::set<std::string> baked_only;
     std::set<std::string> group_only;

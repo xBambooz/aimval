@@ -28,6 +28,8 @@ inline constexpr unsigned depth_layer_count = 6;
 inline constexpr unsigned decal_depth_layer = depth_layer_count - 1;
 inline constexpr unsigned depth_sub_count = 12;
 inline constexpr unsigned depth_state_count = depth_layer_count * depth_sub_count;
+// Map overlaps can move a surface to another state without the slope of that layer.
+inline constexpr unsigned depth_raster_count = depth_layer_count * depth_state_count;
 inline constexpr int depth_bias_per_layer = depth_sub_count;
 inline constexpr int depth_bias_per_sub = 1;
 inline constexpr float depth_slope_per_layer = 1.5f;
