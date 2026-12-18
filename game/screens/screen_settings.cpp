@@ -27,7 +27,7 @@ constexpr std::array<const char*, 6> settings_tabs{
 // Rail order of openVaim 1.5.1; values index settings_tabs.
 constexpr std::array<int, 6> settings_tab_order{0, 2, 1, 3, 4, 5};
 
-constexpr std::array<std::pair<const char*, const char*>, 29> keybind_actions{{
+constexpr std::array<std::pair<const char*, const char*>, 30> keybind_actions{{
     {"moveForward", "Forward"}, {"moveBack", "Backward"}, {"moveLeft", "Left"},
     {"moveRight", "Right"}, {"jump", "Jump"}, {"walk", "Walk"}, {"crouch", "Crouch"},
     {"fire", "Fire"}, {"ads", "Aim down sights"}, {"adsZoom2", "Scope 2x zoom"}, {"reload", "Reload"}, {"use", "Use"},
@@ -35,7 +35,7 @@ constexpr std::array<std::pair<const char*, const char*>, 29> keybind_actions{{
     {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"inspect", "Inspect"},
     {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
     {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
-    {"allChat", "All chat (with Shift)"},
+    {"agentPicker", "Change agent"}, {"allChat", "All chat (with Shift)"},
     {"flagStuck", "Flag stuck spawn"}, {"flagSeen", "Flag seen at spawn"},
     {"flagAngle", "Flag unfair angle"}, {"flagOther", "Flag other"},
     {"skipVote", "Skip scene vote"},
