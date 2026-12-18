@@ -360,6 +360,29 @@ test('catalog filters and popularity apply before paging, including the oldest d
     assert.equal(JSON.stringify(weekly).includes('discord-'), false);
 });
 
+test('catalog searches descriptions and explicit code prefixes within filters', async t => {
+    const { base, workshop } = await start(t);
+    await login(base);
+    const seed = workshop.database.prepare(
+        'INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, ' +
+        'doc_sha256, status, ranked, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const stamp = '2026-01-01T00:00:00.000Z';
+    for (const [code, map, status, ranked] of [
+        ['5bdf310000000001', 'ascent', 'approved', 1],
+        ['5bdf310000000002', 'bonsai', 'approved', 0],
+        ['5bdf310000000003', 'ascent', 'pending', 1]
+    ]) seed.run(code, 'discord-1', 'Training', 'Aim 100%_precise', map,
+        JSON.stringify(doc), 'fixture', status, ranked, stamp, stamp);
+    const search = async query => (await request(base, '/v1/workshop?' + query)).json;
+    assert.equal((await search('q=NO.5BDF31&pageSize=1')).total, 2);
+    assert.equal((await search('q=no.5bdf31&ranked=1&map=ascent')).total, 1);
+    assert.equal((await search('q=no.5bdf31&map=bonsai')).total, 1);
+    assert.equal((await search('q=no.5bd')).total, 0);
+    assert.equal((await search('q=no.5bdf31!')).total, 0);
+    assert.equal((await search('q=%25_PRECISE')).total, 2);
+    assert.equal((await search('q=5BDF310000000001')).total, 1);
+});
+
 test('bad page values never reach SQLite in the catalog or moderation queue', async t => {
     const { base } = await start(t);
     for (const path of ['/v1/workshop', '/v1/moderation/pending']) {
