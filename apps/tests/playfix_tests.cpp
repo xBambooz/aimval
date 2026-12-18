@@ -345,7 +345,7 @@ TEST_CASE("Iso duel suppresses recorded ability inputs")
     for (const auto* file : {"iso-ult-kill-contract.json", "arena.json"}) {
         CAPTURE(file);
         const bool expected = std::string(file) == "arena.json";
-        DrillSession session(source, {expected ? "aimval-arena" : "kill-contract", "", "", "", "vandal", file}, 1);
+        DrillSession session(source, {expected ? "aimval-arena" : "a17a0060000001c0", "", "", "", "vandal", file}, 1);
         session.begin_recording();
         av::InputSample input;
         for (const auto* action : {"ability1", "ability2", "ability3", "ultimate"})
