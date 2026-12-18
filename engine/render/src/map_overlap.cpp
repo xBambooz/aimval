@@ -1,3 +1,7 @@
+// Millions of small steps per map. Unoptimized, they add over a minute to a Debug map load.
+#pragma runtime_checks("", off)
+#pragma optimize("gt", on)
+
 #include "map_overlap.hpp"
 
 #include "map_depth_layer.hpp"
@@ -112,7 +116,10 @@ Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector
             }
         }
     }
-    std::sort(std::execution::par, entries.begin(), entries.end());
+    // Plain pointers skip the checked iterators of a Debug build.
+    const auto* const first = entries.data();
+    const auto* const last = first + entries.size();
+    std::sort(std::execution::par, entries.data(), entries.data() + entries.size());
 
     constexpr std::size_t chunk = 4096;
     std::vector<std::size_t> starts;
@@ -141,9 +148,8 @@ Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector
                     for (int y = bins[1][0]; y <= bins[1][1]; ++y) {
                         for (int z = bins[2][0]; z <= bins[2][1]; ++z) {
                             const auto key = cell_key(cell, {x, y, z});
-                            for (auto it = std::lower_bound(entries.begin(), entries.end(),
-                                                            CellEntry{key, 0});
-                                 it != entries.end() && it->key == key; ++it) {
+                            for (auto it = std::lower_bound(first, last, CellEntry{key, 0});
+                                 it != last && it->key == key; ++it) {
                                 const auto& other = triangles[it->triangle];
                                 if (other.batch == t.batch ||
                                     dot(other.normal, t.normal) < 0.9998f) continue;
@@ -219,7 +225,7 @@ std::vector<OpenEdges> find_open_edges(const assets::Mesh& mesh)
         places[p].resize(vertices.size());
         result[p].weld.resize(vertices.size());
     }
-    std::ranges::sort(points);
+    std::sort(points.data(), points.data() + points.size());
     unsigned place = 0;
     for (std::size_t i = 0; i < points.size(); ++i) {
         const auto& at = points[i];
@@ -244,7 +250,8 @@ std::vector<OpenEdges> find_open_edges(const assets::Mesh& mesh)
             }
         }
     }
-    std::ranges::sort(edges, {}, &Edge::key);
+    std::sort(edges.data(), edges.data() + edges.size(),
+              [](const Edge& a, const Edge& b) { return a.key < b.key; });
     for (std::size_t i = 0; i < edges.size();) {
         auto next = i + 1;
         while (next < edges.size() && edges[next].key == edges[i].key) ++next;
