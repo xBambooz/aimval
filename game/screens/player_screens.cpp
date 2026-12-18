@@ -1546,10 +1546,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                 }
                 if (capture_view == "workshop-scores") {
                     workshop_scores_open_ = true;
+                    workshop_scores_code_ = "0123456789abcdef";
                     std::promise<nlohmann::json> fixture;
                     workshop_scores_.emplace_back(++workshop_scores_generation_, fixture.get_future());
-                    fixture.set_value({{"top", {{{"rank", 1}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}, {"accuracy", 0.94}},
-                                                {{"rank", 2}, {"name", "LongerPlayerName"}, {"score", 980}, {"seconds", 53.27}, {"accuracy", 0.86}}}}});
+                    fixture.set_value({{"top", {{{"rank", 1}, {"run", true}, {"name", "Ace"}, {"score", 1250}, {"seconds", 42.15}, {"accuracy", 0.94}},
+                                                {{"rank", 2}, {"run", false}, {"name", "LongerPlayerName"}, {"score", 980}, {"seconds", 53.27}, {"accuracy", 0.86}}}}});
                 }
             }
             document_->AddEventListener("dragstart", this);
@@ -1831,7 +1832,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     if (escape) {
         if (screen == Screen::creator && workshop_open_) {
-            if (workshop_scores_open_) { workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
+            if (workshop_scores_open_) { workshop_play_stale_ = true; workshop_scores_code_.clear(); workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
             else { workshop_sign_in_stop_.request_stop(); workshop_open_ = false; workshop_stale_ = true; }
             update_ = true;
         } else if (screen == Screen::pause || screen == Screen::agent_picker) {
