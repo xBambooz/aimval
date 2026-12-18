@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
+#include "../../game/services/workshop_replay.hpp"
 #include "../../game/screens/player_screens.hpp"
 #include "../client/workshop_session.hpp"
 #include "../client/drill_session.hpp"
@@ -16,6 +17,17 @@
 #include <cstdlib>
 #include <thread>
 #include <limits>
+
+TEST_CASE("Workshop replay codec roundtrip and invalid input")
+{
+    const std::string input("{\"run\":1}\0bytes", 15);
+    const auto encoded = av::workshop::encode_run(input);
+    CHECK(av::workshop::decode_run(encoded) == input);
+    CHECK(av::workshop::decode_run(av::workshop::encode_run("")) == "");
+    CHECK_THROWS(av::workshop::decode_run("bad!"));
+    CHECK_THROWS(av::workshop::decode_run(encoded + "AAAA"));
+    CHECK_THROWS(av::workshop::decode_run("YQ=="));
+}
 
 TEST_CASE("Workshop carried purchases filter the original loadout")
 {
