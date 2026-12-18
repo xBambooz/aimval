@@ -1403,8 +1403,22 @@ StudioDrill import_drill_impl(const DrillFile& file)
     std::map<std::string, std::string> actor_bot;
     std::map<std::string, std::size_t> wave_bots;
     std::vector<json> trade_waiting;
+    std::vector<json> crosshair_waiting;
 
-    auto add_bot = [&](json bot, const std::vector<const SceneActor*>& members) {
+    auto add_bot = [&](json bot, const std::vector<const SceneActor*>& members,
+                       const CrosshairTrigger* spawn_ct = nullptr) {
+        const auto* ct = spawn_ct ? spawn_ct : (members.front()->crosshairTrigger
+            ? &*members.front()->crosshairTrigger : nullptr);
+        if (ct) {
+            const char* zone = ct->zone == CrosshairZone::head ? "head"
+                : ct->zone == CrosshairZone::body ? "body" : "any";
+            crosshair_waiting.push_back(json{{"index", drill["items"].size()},
+                {"targets", ct->targets}, {"mode", spawn_ct ? "spawn" : "hold"}, {"zone", zone},
+                {"coneDeg", ct->coneDeg}, {"requireSight", ct->requireSight},
+                {"dwell", ct->dwell.min}, {"delay", ct->delay.min},
+                {"resetOnLeave", ct->resetOnLeave}, {"repeatable", ct->repeatable},
+                {"holdShooter", ct->holdShooter}});
+        }
         actor_bot[members.front()->id] = bot["id"].get<std::string>();
         for (const auto* member : members) {
             actor_bot[member->id] = bot["id"].get<std::string>();
@@ -1462,7 +1476,8 @@ StudioDrill import_drill_impl(const DrillFile& file)
             bot["zone"] = json{{"on", true}, {"w", spawner.size.x}, {"d", spawner.size.z},
                 {"turn", 0}};
         }
-        const auto index = add_bot(std::move(bot), {actor});
+        const auto index = add_bot(std::move(bot), {actor},
+            spawner.crosshairTrigger ? &*spawner.crosshairTrigger : nullptr);
         if (!spawner.afterKill.empty()) {
             json waiting{{"index", index}, {"after", spawner.afterKill},
                 {"min", spawner.spawnDelay.min}, {"max", spawner.spawnDelay.max}};
@@ -1798,6 +1813,21 @@ StudioDrill import_drill_impl(const DrillFile& file)
                 item["tradeStartMin"] = first[0];
                 item["tradeStartMax"] = first[1];
             }
+        }
+    }
+
+    for (const auto& waiting : crosshair_waiting) {
+        std::set<std::string> targets;
+        for (const auto& id : waiting["targets"]) {
+            const auto found = actor_bot.find(id.get<std::string>());
+            if (found != actor_bot.end()) targets.insert(found->second);
+        }
+        auto& item = drill["items"][waiting["index"].get<std::size_t>()];
+        if (targets.size() == 1 && *targets.begin() != item["id"].get<std::string>()) {
+            item["crosshairTrigger"] = waiting;
+            item["crosshairTrigger"].erase("index");
+            item["crosshairTrigger"].erase("targets");
+            item["crosshairTrigger"]["target"] = *targets.begin();
         }
     }
 

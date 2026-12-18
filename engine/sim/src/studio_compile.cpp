@@ -2689,8 +2689,31 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                 ++turn_bots;
                 continue;
             }
-            const auto tpl = bot_template(bot, drill, id, item_name(drill, item), start,
+            auto tpl = bot_template(bot, drill, id, item_name(drill, item), start,
                 turn_taker, random, ctx);
+            std::optional<json> spawn_ct;
+            if (item.contains("crosshairTrigger") && item["crosshairTrigger"].is_object()) {
+                const auto& ct = item["crosshairTrigger"];
+                const auto target = item_index.find(text(ct, "target"));
+                if (target != item_index.end()) {
+                    json targets = json::array({"actor-" + std::to_string(target->second)});
+                    for (int v = 2; v <= 64; ++v) {
+                        targets.push_back("actor-" + std::to_string(target->second) + "-spot" + std::to_string(v));
+                    }
+                    const double dwell = clamp(number_in(ct, "dwell", 0.0), 0.0, 10.0);
+                    const double delay = clamp(number_in(ct, "delay", 0.0), 0.0, 10.0);
+                    json compiled = json{{"targets", targets}, {"zone", text(ct, "zone", "any")},
+                        {"coneDeg", r2(clamp(number_in(ct, "coneDeg", 0.0), 0.0, 90.0))},
+                        {"requireSight", flag(ct, "requireSight", true)},
+                        {"dwell", json::array({r2(dwell), r2(dwell)})},
+                        {"delay", json::array({r2(delay), r2(delay)})},
+                        {"resetOnLeave", flag(ct, "resetOnLeave", true)},
+                        {"repeatable", flag(ct, "repeatable", true)},
+                        {"holdShooter", flag(ct, "holdShooter", false)}};
+                    if (text(ct, "mode", "hold") == "hold") tpl["crosshairTrigger"] = compiled;
+                    else spawn_ct = std::move(compiled);
+                }
+            }
             doc["actors"].push_back(tpl);
             json first;
             for (const auto& behavior : tpl["behaviors"]) {
@@ -2756,6 +2779,7 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                         {"b", point2_json(number(item["trigger"]["b"], "x", 0.0),
                                   number(item["trigger"]["b"], "z", 0.0))}};
                 }
+                if (spawn_ct) spawner["crosshairTrigger"] = *spawn_ct;
                 doc["spawners"].push_back(spawner);
             }
         }
