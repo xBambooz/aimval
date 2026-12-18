@@ -8,7 +8,9 @@
 .workshop-row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .workshop-row h2 { flex-grow: 1; }
 .workshop-row .creator-field { width: 260px; margin-bottom: 0; }
-.workshop-row button { height: 30px; padding: 0 9px; font-size: 12px; }
+.workshop-row input.text { background-color: #090b0f; border-width: 1px; border-color: #343b4a; color: #f4f5f7; padding: 0 8px; }
+.workshop-row input.text:focus { border-color: #ff4655; }
+.workshop-row button { height: 30px; line-height: 28px; padding: 0 9px; font-size: 12px; }
 .workshop-results { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .creator-shell {
     display: flex;
