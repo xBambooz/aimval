@@ -1,4 +1,4 @@
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 export const MAX_COMPRESSED_BYTES = 4 * 1024 * 1024;
 export const MAX_REQUEST_BYTES = 4 * Math.ceil(MAX_COMPRESSED_BYTES / 3) + 1024;
@@ -12,6 +12,14 @@ const exact = (value, keys) => value !== null && typeof value === 'object' && !A
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
+
+export function encodeReplay(recording, expandedLimit = MAX_EXPANDED_BYTES, compressedLimit = MAX_COMPRESSED_BYTES) {
+    const json = JSON.stringify(recording);
+    if (Buffer.byteLength(json) > expandedLimit) throw Object.assign(new Error('Replay payload too large'), { statusCode: 413 });
+    const compressed = gzipSync(json);
+    if (compressed.length > compressedLimit) throw Object.assign(new Error('Replay payload too large'), { statusCode: 413 });
+    return compressed.toString('base64');
+}
 
 export function decodeReplay(payload) {
     if (!exact(payload, ['run']) || typeof payload.run !== 'string' ||

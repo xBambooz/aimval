@@ -2,6 +2,16 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { gzipSync } = require('node:zlib');
 
+test('encoded replay respects both output limits', async () => {
+    const { encodeReplay } = await import('../replay.mjs');
+    const recording = { text: 'hello' };
+    const json = JSON.stringify(recording);
+    const compressed = gzipSync(json);
+    assert.equal(encodeReplay(recording, Buffer.byteLength(json), compressed.length), compressed.toString('base64'));
+    assert.throws(() => encodeReplay(recording, Buffer.byteLength(json) - 1, compressed.length), { statusCode: 413 });
+    assert.throws(() => encodeReplay(recording, Buffer.byteLength(json), compressed.length - 1), { statusCode: 413 });
+});
+
 test('bounded replay decoder validates recordings', async () => {
     const { decodeReplay, MAX_COMPRESSED_BYTES, MAX_EXPANDED_BYTES, MAX_TICKS } = await import('../replay.mjs');
     const row = Object.fromEntries(['movement.jump', 'movement.crouch', 'movement.walk', 'movement.use', 'fire', 'reload', 'alternate', 'inspect', 'inspectHeld', 'naruKami', 'kuronamiMelee', 'ability1', 'ability1Held', 'ability2', 'ability3', 'ultimate', 'glide', 'weaponSelect'].map(k => [k, false]));

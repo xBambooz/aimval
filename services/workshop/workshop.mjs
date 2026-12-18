@@ -5,8 +5,7 @@ import { isIP } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { createCatalog, creatorDownload, publicItem } from './catalog.mjs';
 import { browseCatalog, browseDrill } from './browse.mjs';
-import { readReplay } from './replay.mjs';
-import { gzipSync } from 'node:zlib';
+import { encodeReplay, readReplay } from './replay.mjs';
 
 const bodyLimit = 128 * 1024;
 const docLimit = 100 * 1024;
@@ -617,7 +616,11 @@ export function createWorkshop({
             const current = user(request);
             if (!current || current.id !== account.id || current.banned || !visible(segments[2])?.ranked ||
                 !eligible() || !sameSecret(ticket, stored())) throw new RequestError(403, 'Invalid run ticket');
-            const gz = gzipSync(JSON.stringify(recording)).toString('base64');
+            let gz;
+            try { gz = encodeReplay(recording); } catch (error) {
+                if (error.statusCode === 413) throw new RequestError(413, error.message);
+                throw error;
+            }
             database.prepare('UPDATE rolling_scores SET run = ?, run_ticket = NULL WHERE drill_id = ? AND user_id = ?').run(gz, row.id, account.id);
             return reply(response, 200, { kept: true });
         }
