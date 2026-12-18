@@ -496,6 +496,8 @@ struct DrillFile {
 
 // Reads and parses one scenarios/*.json file.
 [[nodiscard]] DrillFile load_drill(const std::filesystem::path& path);
+[[nodiscard]] DrillFile load_shipped_drill(const std::filesystem::path& data_root,
+                                           const std::filesystem::path& filename);
 
 // Checks map ids, duplicate ids and spawner template references. A spawner pick
 // pool entry with no matching spawner is reported as a warning, not an error,
