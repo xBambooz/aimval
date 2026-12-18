@@ -579,7 +579,7 @@ struct SpawnGate {
 };
 
 bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& state,
-                           Random& rng, std::span<const Bot> bots, const Frame& frame, bool consume);
+                           Random& rng, std::span<const Bot> bots, const Frame& frame);
 
 struct Spawner {
     const SceneSpawner* node;

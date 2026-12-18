@@ -73,7 +73,7 @@ bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
         if (std::ranges::any_of(bots, [&](const Bot& b) {
                 return b.view.spawnerId == id && b.view.alive;
             })) return false;
-        if (!step_crosshair_sensor(*gate.crosshairTrigger, gate.crosshairSensor, rng, bots, frame, false)) return false;
+        if (!step_crosshair_sensor(*gate.crosshairTrigger, gate.crosshairSensor, rng, bots, frame)) return false;
         if (gate.afterKill.empty()) {
             nextAt = frame.elapsed;
             return gate.ready = true;
@@ -112,7 +112,8 @@ bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
     }
     gate.killWait.reset();
     nextAt = frame.elapsed;
-    return gate.ready = true;
+    if (gate.crosshairTrigger) gate.ready = true;
+    return true;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 6992-7011, 47656-47666, 47761-47790) @f74986c
