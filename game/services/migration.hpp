@@ -44,6 +44,8 @@ struct MigrationPreview {
     // Additions only. Existing native playlist IDs always win, including with --force.
     nlohmann::json playlists = nlohmann::json::array();
     int playlists_skipped{};
+    nlohmann::json runs = nlohmann::json::array();
+    int runs_skipped{};
     // AimVal values that an import would replace, one {field, current, incoming} per field.
     nlohmann::json conflicts = nlohmann::json::array();
     std::vector<std::string> warnings;
