@@ -48,6 +48,8 @@ struct MigrationPreview {
     int runs_skipped{};
     nlohmann::json drafts = nlohmann::json::array();
     int drafts_skipped{};
+    nlohmann::json history = nlohmann::json::array();
+    int history_skipped{};
     // AimVal values that an import would replace, one {field, current, incoming} per field.
     nlohmann::json conflicts = nlohmann::json::array();
     std::vector<std::string> warnings;
@@ -67,7 +69,12 @@ struct MigrationResult {
     int playlists_written{};
     int runs_written{};
     int drafts_written{};
+    int history_written{};
 };
+
+nlohmann::json filter_migration_history(const nlohmann::json& incoming,
+                                        const nlohmann::json& existing,
+                                        int& skipped, std::vector<std::string>& warnings);
 
 // Writes a pre-import backup, merges settings and UI preferences, appends personal
 // playlists, and writes migration.json last. A completed marker for the same source
