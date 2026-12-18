@@ -7,6 +7,17 @@
 
 namespace aimval {
 
+inline bool agent_picker_down(const nlohmann::json& binds, auto down)
+{
+    const auto it = binds.find("agentPicker");
+    if (it == binds.end()) return down('N');
+    return it->is_array() && std::ranges::any_of(*it, [&](const auto& code) {
+        if (!code.is_number_integer()) return false;
+        const auto key = code.template get<int>();
+        return key > 0 && key < 256 && down(static_cast<unsigned>(key));
+    });
+}
+
 inline bool matches_buy_bind(const nlohmann::json& binds, unsigned key)
 {
     const auto it = binds.find("buyMenu");

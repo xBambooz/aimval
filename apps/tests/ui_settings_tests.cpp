@@ -1,5 +1,6 @@
 #include "match_overlay.hpp"
 #include "buy_menu_input.hpp"
+
 #include "player_settings.hpp"
 #include "crouch_toggle.hpp"
 #include "scroll_input.hpp"
@@ -15,6 +16,17 @@
 
 namespace fs = std::filesystem;
 using namespace aimval;
+
+TEST_CASE("Agent picker uses configured bindings")
+{
+    const auto pressed = [](unsigned key) { return key == 'N'; };
+    CHECK(agent_picker_down(nlohmann::json::object(), pressed));
+    CHECK(agent_picker_down(nlohmann::json{{"agentPicker", {'N'}}}, pressed));
+    CHECK_FALSE(agent_picker_down(nlohmann::json{{"agentPicker", {0}}}, pressed));
+    const nlohmann::json rebound{{"agentPicker", {'B', 'P'}}};
+    CHECK_FALSE(agent_picker_down(rebound, pressed));
+    CHECK(agent_picker_down(rebound, [](unsigned key) { return key == 'P'; }));
+}
 
 TEST_CASE("Minimap settings default persist and reject invalid zoom")
 {
