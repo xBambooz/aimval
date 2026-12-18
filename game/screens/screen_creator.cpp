@@ -1415,6 +1415,7 @@ void PlayerScreens::request_workshop()
         creator_status_ = "Loading workshop...";
         return;
     }
+    workshop_stale_ = false;
     auto* query_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-query"));
     auto* map_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-map"));
     const std::string query = query_field ? query_field->GetValue() : std::string{};
@@ -1441,11 +1442,11 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         workshop_stale_ = true;
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-prev" || action == "workshop-next") {
         workshop_open_ = true;
-            if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
-            if (action == "workshop-sort") { workshop_popular_ = !workshop_popular_; workshop_page_ = 1; }
-            if (action == "workshop-prev") workshop_page_ = std::max(1, workshop_page_ - 1);
-            if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
-            request_workshop();
+        if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
+        if (action == "workshop-sort") { workshop_popular_ = !workshop_popular_; workshop_page_ = 1; }
+        if (action == "workshop-prev") workshop_page_ = std::max(1, workshop_page_ - 1);
+        if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
+        request_workshop();
     } else if (action == "creator-new") {
         creator_new();
     } else if (action == "creator-save") {
