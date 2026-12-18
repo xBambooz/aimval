@@ -30,6 +30,11 @@ std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result)
         {"accuracy", result.hit_rate()}, {"killed", result.kills}, {"total", *result.targetsTotal}};
 }
 namespace {
+bool js_whitespace(wchar_t c)
+{
+    return c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+        c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+}
 struct Close { void operator()(void* h) const { if (h) WinHttpCloseHandle(h); } };
 using Handle = std::unique_ptr<void, Close>;
 
@@ -436,16 +441,12 @@ CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::st
         if (!length) return {CallbackStatus::invalid, {}, {}};
         std::wstring wide(length, L'\0');
         MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), wide.data(), length);
-        auto whitespace = [](wchar_t c) {
-            return c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
-                c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
-        };
         size_t first = 0;
-        while (first < wide.size() && whitespace(wide[first])) ++first;
+        while (first < wide.size() && js_whitespace(wide[first])) ++first;
         if (first == wide.size()) value.clear();
         else {
             size_t last = wide.size();
-            while (last > first && whitespace(wide[last - 1])) --last;
+            while (last > first && js_whitespace(wide[last - 1])) --last;
             int start = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(first), nullptr, 0, nullptr, nullptr);
             int count = WideCharToMultiByte(CP_UTF8, 0, wide.data() + first, static_cast<int>(last - first), nullptr, 0, nullptr, nullptr);
             value = value.substr(start, count);
@@ -530,7 +531,7 @@ static bool private_doc(const nlohmann::json& value)
             for (unsigned char c : it.key()) if (std::isalnum(c)) key += static_cast<char>(std::tolower(c));
             if (key.find("token") != key.npos || key.find("password") != key.npos ||
                 key.find("secret") != key.npos || key.find("authorization") != key.npos ||
-                key.find("recording") != key.npos || private_doc(it.value())) return true;
+                key.find("recording") != key.npos || key == "recorddir" || key == "collisionpath" || private_doc(it.value())) return true;
         }
     } else if (value.is_array()) {
         for (const auto& item : value) if (private_doc(item)) return true;
@@ -541,8 +542,18 @@ static bool private_doc(const nlohmann::json& value)
 nlohmann::json publish_payload(std::string_view title, std::string_view description, const nlohmann::json& doc)
 {
     auto trim = [](std::string_view s) {
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+        if (s.empty() || s.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return s;
+        int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        if (!length) return s;
+        std::wstring wide(length, L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), wide.data(), length);
+        auto space = [](wchar_t c) { return js_whitespace(c) || (c >= 9 && c <= 13); };
+        size_t first = 0, last = wide.size();
+        while (first < last && space(wide[first])) ++first;
+        while (last > first && space(wide[last - 1])) --last;
+        int start = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(first), nullptr, 0, nullptr, nullptr);
+        int count = WideCharToMultiByte(CP_UTF8, 0, wide.data() + first, static_cast<int>(last - first), nullptr, 0, nullptr, nullptr);
+        s = s.substr(start, count);
         return s;
     };
     title = trim(title); description = trim(description);
