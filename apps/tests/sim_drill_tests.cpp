@@ -2365,6 +2365,66 @@ TEST_CASE("Counter Raze hold dot turns green and the showstopper fires")
     CHECK(moving);
 }
 
+TEST_CASE("Counter Raze exposes recorded satchel phases")
+{
+    const test::DrillResources resources;
+    const auto path = test::upstream() / "scenarios/raze-intercept-double-satchel.json";
+    REQUIRE(std::filesystem::is_regular_file(path));
+    auto file = load_drill(path);
+    auto& runs = file.doc.rules.extras["razeIntercept"]["runs"];
+    REQUIRE(!runs.empty());
+    for (auto& run : runs) {
+        run["fireAt"] = 4.0;
+        run["events"] = nlohmann::json::array({
+            {{"t", 1.0}, {"kind", "razeSatchelThrow"}, {"position", {{"x", 2}, {"y", 3}, {"z", -4}}}},
+            {{"t", 1.5}, {"kind", "razeSatchelStick"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}},
+            {{"t", 2.0}, {"kind", "razeSatchelBoom"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}}
+        });
+    }
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                     world.collision, world.projectiles, {.seed = 3});
+    for (int i = 0; i < 8; ++i) {
+        round.step({});
+        CHECK(round.special().razeSatchels.empty());
+    }
+    bool flying = false, stuck = false, booming = false;
+    std::int64_t boomTick = -1;
+    int boomSamples = 0;
+    for (int i = 0; i < 1000 && !round.result().complete; ++i) {
+        DrillInput input;
+        const auto eye = round.pose().eye;
+        const double dx = -eye.x, dz = -23.2 - eye.z;
+        input.movement.view.yaw = std::atan2(-dx, -dz);
+        input.movement.view.pitch = std::atan2(3.0 - eye.y, std::hypot(dx, dz));
+        round.step(input);
+        const auto special = round.special();
+        if (booming && special.razeSatchels.empty()) break;
+        for (const auto& satchel : special.razeSatchels) {
+            CHECK(satchel.index == 0);
+            if (satchel.boomTick >= 0) {
+                CHECK_FALSE(special.razeRocket);
+                if (boomTick < 0) boomTick = satchel.boomTick;
+                CHECK(satchel.boomTick == boomTick);
+                ++boomSamples;
+                booming = true;
+            } else if (satchel.stuck) {
+                stuck = true;
+                CHECK(std::abs(satchel.position.x) == doctest::Approx(5));
+                CHECK(satchel.position.y == doctest::Approx(6));
+                CHECK(satchel.position.z == doctest::Approx(-7));
+            } else {
+                flying = true;
+            }
+        }
+    }
+    CHECK(flying);
+    CHECK(stuck);
+    CHECK(booming);
+    CHECK(boomSamples > 1);
+    CHECK(boomSamples < 40);
+}
+
 TEST_CASE("practice timeline samples visible enemies and records shots")
 {
     aimval::PracticeTimeline timeline;
