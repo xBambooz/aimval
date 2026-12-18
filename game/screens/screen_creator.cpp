@@ -1034,12 +1034,17 @@ void PlayerScreens::update_creator()
         try {
             auto session = workshop_sign_in_.get();
             if (session && !workshop_sign_in_stop_.stop_requested() && workshop_open_) {
-                workshop_account_status_ = save_workshop_session(menus_.account_directory(), *session) ? session->name : "Sign in failed.";
+                if (save_workshop_session(menus_.account_directory(), *session)) {
+                    workshop_session_ = std::move(session);
+                    workshop_account_status_.clear();
+                } else workshop_account_status_ = "Sign in failed.";
             }
         } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
     }
-    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() && !workshop_sign_in_stop_.stop_requested() ? "Cancel" : "Sign in with Discord");
-    set_text(document_, "workshop-account-status", markup(workshop_account_status_));
+    if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        workshop_logout_.get();
+    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() ? (workshop_sign_in_stop_.stop_requested() ? "Cancelling" : "Cancel") : (workshop_session_ ? "Sign out" : (workshop_logout_.valid() ? "Signing out" : "Sign in with Discord")));
+    set_text(document_, "workshop-account-status", markup(workshop_account_status_.empty() && workshop_session_ ? workshop_session_->name : workshop_account_status_));
     if (!creator_loaded_) {
         creator_load();
     }
@@ -1520,7 +1525,19 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     } else if (action == "workshop-sign-in") {
         if (workshop_sign_in_.valid()) {
             workshop_sign_in_stop_.request_stop();
-        } else {
+        } else if (workshop_session_) {
+            if (!remove_workshop_session(menus_.account_directory())) {
+                workshop_account_status_ = "Sign out failed.";
+            } else {
+                auto token = std::move(workshop_session_->token);
+                workshop_session_.reset();
+                workshop_account_status_.clear();
+                if (!workshop_logout_.valid())
+                    workshop_logout_ = std::async(std::launch::async, [token = std::move(token)] {
+                        try { av::workshop::logout(token); } catch (...) {}
+                    });
+            }
+        } else if (!workshop_logout_.valid()) {
             workshop_sign_in_stop_ = std::stop_source{};
             workshop_account_status_.clear();
             const auto stop = workshop_sign_in_stop_.get_token();
@@ -1545,6 +1562,10 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         workshop_scores_pending_ = code;
         creator_status_ = "Loading scores...";
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-ranked" || action == "workshop-prev" || action == "workshop-next") {
+        if (action == "creator-workshop") {
+            workshop_session_ = load_workshop_session(menus_.account_directory());
+            workshop_account_status_.clear();
+        }
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
         if (action == "workshop-sort") { workshop_popular_ = !workshop_popular_; workshop_page_ = 1; }
