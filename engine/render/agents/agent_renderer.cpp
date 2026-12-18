@@ -1,4 +1,5 @@
 #include "agent_renderer.hpp"
+#include "av/render/height_fog.hpp"
 #include "av/render/upload_context.hpp"
 #include "av/render/scene_target.hpp"
 #include "agent_data.hpp"
@@ -44,6 +45,7 @@ map_detail::Lighting default_lighting()
 struct SceneConstants {
     XMFLOAT4X4 view_projection;
     XMFLOAT4 eye, direction, sun, sky, ground, environment_sky, environment_sun;
+    HeightFogConstants fog;
 };
 
 struct ActorConstants {
@@ -276,6 +278,7 @@ struct Renderer::Data {
     // Optional custom third-person body (look "tung"). A client without the pack draws the default agent.
     fs::path local_tung_pack;
     map_detail::Lighting light = default_lighting();
+    std::optional<HeightFog> fog;
     std::optional<KayoTintTable> tints;
     std::optional<KayoFaceConfig> face_config;
     bool yellow_outline_hdr{};
@@ -593,9 +596,11 @@ void Renderer::set_map(std::string_view id)
         return;
     }
     data_->light = default_lighting();
+    data_->fog.reset();
     if (id.empty()) {
         return;
     }
+    data_->fog = read_map_height_fog(data_->root, id);
     const auto relative = fs::path("aim-maps") / (std::string(id) + ".lights.json");
     for (auto dir = data_->root; !dir.empty(); dir = dir.parent_path()) {
         if (const auto file = FileLayers::from_content(dir).resolve(relative)) {
@@ -650,7 +655,8 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
     SceneConstants scene{{}, {camera.eye[0], camera.eye[1], camera.eye[2], 1},
         rgba(light.sun.direction, 1, 0), rgba(light.sun.color, sun_gain, gain),
         rgba(light.sky.color, hemi, mapped ? .32f : 1.15f), {},
-        rgba(light.sky.color, 1, mapped ? 1.f : 0.f), rgba(light.sun.color, 1, map_shadows_bound ? 1.f : 0.f)};
+        rgba(light.sky.color, 1, mapped ? 1.f : 0.f), rgba(light.sun.color, 1, map_shadows_bound ? 1.f : 0.f),
+        height_fog_constants(mapped ? d.fog : std::nullopt, environment.fog)};
     XMStoreFloat4x4(&scene.view_projection, view * projection);
     context->UpdateSubresource(d.scene_cb.Get(), 0, nullptr, &scene, 0, 0);
 

@@ -143,7 +143,7 @@ fs::path map_collision_path(const fs::path& root, std::string_view map)
 
 av::MapSky map_sky(const fs::path& root, std::wstring_view map)
 {
-    av::MapSky::HeightFog fog;
+    std::optional<av::HeightFog> fog;
     if (!map.empty()) {
         validate_id(map);
         if (const auto manifest_path = find_sky_manifest(root)) {
@@ -153,15 +153,7 @@ av::MapSky map_sky(const fs::path& root, std::wstring_view map)
                 if (const auto entry_it = maps_it->find(id); entry_it != maps_it->end() && entry_it->is_object()) {
                     const auto& entry = *entry_it;
                     if (const auto it = entry.find("fog"); it != entry.end()) {
-                        const auto& f = *it;
-                        fog = {f.at("density").get<float>(), f.at("heightFalloff").get<float>(),
-                               f.at("height").get<float>(),
-                               f.at("inscattering").get<std::array<float, 3>>(),
-                               f.at("directional").get<std::array<float, 3>>(),
-                               f.at("directionalExponent").get<float>(),
-                               f.at("directionalStart").get<float>(),
-                               f.at("maxOpacity").get<float>(), f.at("start").get<float>(),
-                               f.at("cutoff").get<float>()};
+                        fog = av::height_fog_from_ue(*it);
                     }
                     const auto rel = entry.value("texture", std::string{});
                     if (!rel.empty()) {
