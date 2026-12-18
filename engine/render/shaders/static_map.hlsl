@@ -466,14 +466,19 @@ float4 shade(Pixel input, bool front, bool masked) {
         ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
         : baseColor * input.color;
     float diffuseAlpha = 1;
+    float emissionMask = 0;
     if (flags.x & 1) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
                               : albedo.Sample(colorSampler, uv);
+        emissionMask = sampled.a;
         if (valorant && !flat && (flags.x & 2048)) sampled.rgb = reconstruct_albedo(uv, sampled.rgb);
         // Split overlays store layer B in the base slot. Apply its mask before vertex coverage.
         if (!(flags.x & 64) && layerParams.z > 0) {
             sampled.a = pow(saturate(sampled.a), layerParams.z);
+        }
+        if (emissionParams.z > 0) {
+            sampled.a = pow(saturate(sampled.a), emissionParams.z);
         }
         diffuseAlpha = sampled.a;
         color *= sampled;
@@ -603,6 +608,14 @@ float4 shade(Pixel input, bool front, bool masked) {
     } else if (lightmap.x <= 0) {
         glow = emissive.rgb * ((flags.x & 1) ?
             albedo.Sample(colorSampler, uv_for(input, 0)).rgb : float3(1, 1, 1));
+    }
+    if (flags.x & 131072) {
+        // Unlit source materials output their colour as emission only.
+        rgb = 0;
+        glow = color.rgb * emissive.rgb;
+    }
+    if (flags.x & 262144) {
+        glow = emissionMask * emissive.rgb;
     }
     float visibility = agent_ground_visibility(input.world, geometric, agentShadows);
     rgb *= visibility;

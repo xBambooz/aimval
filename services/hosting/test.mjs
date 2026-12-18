@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -238,4 +238,38 @@ test('a lost acknowledgement survives restart under the original issuer and code
     assert.equal(wrong,0);
     assert.deepEqual(calls,Array(2).fill({op:'results',...scene,code:'ABC123'}));
     assert.deepEqual(files(),[]);
+});
+
+test('the Linux updater installs only a signed release with a matching checksum', async t => {
+    const dir = fixture(t);
+    const { generateKeyPairSync, createHash, sign } = await import('node:crypto');
+    const { update } = await import('./update.mjs');
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const key = Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('hex');
+    const release = join(dir,'release'), staged = join(dir,'staged');
+    for (const [root,version] of [[release,'0.1.4'],[staged,'0.1.5']]) {
+        mkdirSync(join(root,'services/hosting'),{recursive:true});
+        writeFileSync(join(root,'services/hosting/main.mjs'),'');
+        writeFileSync(join(root,'catalog.json'),JSON.stringify({version}));
+    }
+    const archive = join(dir,'server.tar.gz');
+    assert.equal(spawnSync('tar',['-czf','server.tar.gz','-C','staged','.'],{cwd:dir}).status,0);
+    const bytes = readFileSync(archive);
+    const url = 'https://github.com/xBambooz/aimval/releases/download/v0.1.5/AimVal-Server-Linux-arm64.tar.gz';
+    const feed = (doc, signer = privateKey) => {
+        const body = Buffer.from(JSON.stringify(doc));
+        return Buffer.concat([Buffer.from(sign(null,body,signer).toString('hex') + '\n'),body]);
+    };
+    const doc = sha256 => ({product:'server-linux',version:'0.1.5',packages:{'linux-arm64':{url,sha256}}});
+    const good = createHash('sha256').update(bytes).digest('hex');
+    const run = envelope => update(release,{key,arch:'arm64',get:async u => u === url ? bytes : envelope});
+    const version = () => JSON.parse(readFileSync(join(release,'catalog.json'),'utf8')).version;
+    await assert.rejects(run(feed(doc(good),generateKeyPairSync('ed25519').privateKey)),/signature/);
+    await assert.rejects(run(feed(doc('0'.repeat(64)))),/checksum/);
+    assert.equal(version(),'0.1.4');
+    assert.equal(await run(feed(doc(good))),true);
+    assert.equal(version(),'0.1.5');
+    assert.equal(JSON.parse(readFileSync(join(dir,'release.previous/catalog.json'),'utf8')).version,'0.1.4');
+    assert.equal(await run(feed(doc(good))),false);
+    assert.deepEqual(readdirSync(dir).sort(),['release','release.previous','server.tar.gz','staged']);
 });
