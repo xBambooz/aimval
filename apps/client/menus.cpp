@@ -629,6 +629,7 @@ void Menus::open_agent_picker()
 
 void Menus::set_screen(Screen next)
 {
+    if (screen_ == Screen::results && next != Screen::results) practice_timeline_ = {};
     if (screen_ == Screen::servers && next != screen_) {
         cancel_login();
         account_.page = DuelAccount::Page::servers;

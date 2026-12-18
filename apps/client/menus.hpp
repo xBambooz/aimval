@@ -13,6 +13,7 @@
 #include "duel_directory.hpp"
 #include "account_profile.hpp"
 #include "match_overlay.hpp"
+#include "practice_timeline.hpp"
 
 #include <array>
 #include <atomic>
@@ -215,6 +216,7 @@ public:
     void draw_buy_menu(const av::D3D11Renderer&, double fov, bool reflex_available);
     void set_language(std::string_view code);
     void results(DrillResult value);
+    void set_practice_timeline(PracticeTimeline value) { practice_timeline_ = std::move(value); }
     void select_drill(std::string_view file);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
@@ -383,6 +385,7 @@ private:
     void resolve_room_loadout(RoomRequest& request) const;
     std::string error_;
     DrillResult result_;
+    PracticeTimeline practice_timeline_;
     CombatReport combat_report_;
     MatchOverlayState match_overlay_;
     std::atomic_bool match_overlay_open_{};

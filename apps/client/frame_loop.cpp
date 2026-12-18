@@ -1290,6 +1290,7 @@ nlohmann::json run(Options options, const Settings& settings,
             menus->results(fallback_summary());
             menus->error(error.what());
         }
+        menus->set_practice_timeline(drill ? drill->take_timeline() : PracticeTimeline{});
         if (audio) audio->stop_ambience();
     };
     bool awaiting_escape_release = false;
