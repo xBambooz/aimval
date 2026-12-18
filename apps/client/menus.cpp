@@ -1077,13 +1077,9 @@ bool Menus::select_workshop_drill(WorkshopOrigin origin)
     return true;
 }
 
-DrillLaunchConfig Menus::take_drill_launch_config()
+std::optional<WorkshopOrigin> Menus::take_workshop_origin()
 {
-    auto result = launch_config_;
-    launch_config_.workshop.reset();
-    if (result.workshop && selected().file != "workshop-" + result.workshop->code + ".json")
-        result.workshop.reset();
-    return result;
+    return launch_config_.take_workshop_origin(selected().file);
 }
 
 void Menus::refresh_creator_drills()
