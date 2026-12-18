@@ -270,6 +270,7 @@ export function createWorkshop({
             'INSERT INTO season_scores(season, drill_id, user_id, score, seconds, created_at) VALUES(?, ?, ?, ?, ?, ?) ' +
             'ON CONFLICT(season, drill_id, user_id) DO UPDATE SET score=excluded.score, seconds=excluded.seconds, created_at=excluded.created_at ' +
             'WHERE excluded.score > season_scores.score OR (excluded.score = season_scores.score AND excluded.seconds < season_scores.seconds)'),
+        seasonBest: database.prepare('SELECT score, seconds FROM season_scores WHERE season = ? AND drill_id = ? AND user_id = ?'),
         seasonPlaces: database.prepare(
             'WITH ranked AS (SELECT season, user_id, ROW_NUMBER() OVER (PARTITION BY season, drill_id ' +
             'ORDER BY score DESC, seconds ASC, created_at ASC, id ASC) AS place, ' +
@@ -449,11 +450,11 @@ export function createWorkshop({
             if (!account) throw new RequestError(401, 'Sign in required');
             if (account.banned) throw new RequestError(403, 'This account is banned');
             const result = { user: { id: account.id, name: account.name } };
-            const index = seasonIndex(now());
-            if (seasonEpoch !== null && index >= 0) {
+            const index = Math.max(-1, seasonIndex(now()));
+            if (seasonEpoch !== null) {
                 const places = statements.seasonPlaces.all(index, account.id);
                 const current = places.find(entry => entry.season === index);
-                result.user.season = { index, startsAt: new Date(seasonEpoch + index * 604800000).toISOString(),
+                result.user.season = { index, startsAt: new Date(seasonEpoch + Math.max(0, index) * 604800000).toISOString(),
                     endsAt: new Date(seasonEpoch + (index + 1) * 604800000).toISOString(), minPlayers: 30,
                     best: current ? { place: current.place, players: current.players } : null };
                 result.user.buddies = [];
@@ -642,7 +643,12 @@ export function createWorkshop({
                 best: leaderboardRow(statements.best.get(row.id, account.id)),
                 top: statements.top.all(row.id).map(leaderboardRow),
                 rollingBest: leaderboardRow(statements.rollingBest.get(row.id, account.id)),
-                serverUtc: stamp.toISOString()
+                serverUtc: stamp.toISOString(),
+                ...(seasonEpoch === null ? {} : {
+                    seasonBest: seasonIndex(stamp) >= 0 && row.status === 'approved' && row.ranked
+                        ? statements.seasonBest.get(seasonIndex(stamp), row.id, account.id) ?? null : null,
+                    seasonEndsUtc: new Date(seasonEpoch + Math.max(0, seasonIndex(stamp) + 1) * 604800000).toISOString()
+                })
             });
         }
         if (request.method === 'GET' && segments[0] === 'v1' &&
