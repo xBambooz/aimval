@@ -1914,6 +1914,20 @@ struct Viewmodel::Impl {
     std::optional<EvaluatedPose> prepared_;
     std::optional<std::array<float, 3>> muzzle_view_pos_;
     std::vector<std::array<float, 3>> gun_bone_view_positions_;
+    struct GunBuddy {
+        Rig rig;
+        Mesh mesh;
+        ViewTextures textures;
+        glm::mat4 offset{1};
+    };
+    int buddy_socket{-1};
+    glm::mat4 buddy_socket_local{1};
+    std::string buddy_weapon;
+    std::vector<glm::vec3> buddy_gun_positions;
+    std::vector<std::filesystem::path> buddy_pack_dirs;
+    std::string buddy_id;
+    std::optional<GunBuddy> buddy;
+    void load_buddy(const std::string& id);
     Rig arms;
     Rig gun;
     ArmIkRig ik;
@@ -2040,6 +2054,41 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     const auto& gun_spec = manifest.at("gun");
     arms = read_rig(manifest.at("arms").at("skeleton"));
     gun = read_rig(gun_spec.at("skeleton"));
+    if (const int socket = gun.index("Gun_Buddy"); socket >= 0) {
+        buddy_socket = socket;
+        const auto& b = gun.bind[static_cast<std::size_t>(socket)];
+        buddy_socket_local = glm::translate(glm::mat4{1}, b.position) * glm::mat4_cast(b.rotation) *
+            glm::scale(glm::mat4{1}, b.scale);
+        // gun-buddy.mjs weaponOf: family from the gun texture or the skin id.
+        auto lower = [](std::string text) {
+            std::ranges::transform(text, text.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return text;
+        };
+        const auto texture_name = lower(gun_spec.value("texture", std::string{}));
+        const auto skin_name = lower(manifest.contains("skin") && manifest.at("skin").is_object()
+            ? manifest.at("skin").value("id", std::string{}) : std::string{});
+        for (const auto* family : {"classic", "ghost", "bandit", "warden", "stinger", "spectre",
+                 "bucky", "judge", "bulldog", "guardian", "phantom", "marshal", "outlaw", "ares",
+                 "odin", "vandal", "sheriff", "operator", "shorty"}) {
+            if (texture_name.find(family) != std::string::npos ||
+                skin_name.find(family) != std::string::npos) {
+                buddy_weapon = family;
+                break;
+            }
+        }
+        try {
+            const auto& offsets = manifest.at("offsets");
+            auto gun_data = section(manifest, payload,
+                offsets.contains("gun.mesh") ? "gun.mesh" : "gun");
+            buddy_gun_positions = take<glm::vec3>(gun_data, gun_spec.at("verts").get<std::size_t>());
+        } catch (const std::exception&) {
+            buddy_gun_positions.clear();
+        }
+        buddy_pack_dirs = {file.parent_path().parent_path() / "buddies",
+            pack_root(root) / "buddies", root / "content" / "buddies",
+            root / "content-src" / "packs" / "buddies"};
+    }
     ik = find_arm_ik_rig(arms);
     const auto& attach = manifest.at("attach");
     attach_bone = arms.index(attach.at("bone").get<std::string>());
@@ -2786,8 +2835,126 @@ void Viewmodel::Impl::resize(unsigned w, unsigned h, unsigned aa)
     samples = aa;
 }
 
+void Viewmodel::Impl::load_buddy(const std::string& id)
+{
+    buddy_id = id;
+    buddy.reset();
+    if ((id != "immortal" && id != "radiant") || buddy_socket < 0) {
+        return;
+    }
+    try {
+        std::optional<assets::Pack> pack;
+        std::error_code error;
+        for (const auto& dir : buddy_pack_dirs) {
+            const auto candidate = dir / (id + ".pack");
+            if (std::filesystem::is_regular_file(candidate, error)) {
+                pack = assets::read_pack(candidate);
+                break;
+            }
+        }
+        if (!pack) {
+            av::log(LogLevel::warning, "Gun buddy pack missing: " + id);
+            return;
+        }
+        const auto stem = "aim-viewmodel/gun-buddy-" + id;
+        auto data = parse(blob(*pack, stem + ".json"));
+        const auto& bin = blob(*pack, stem + ".bin").bytes;
+        // The buddy export lists only the mesh start ("mesh": [0]); section() needs [start, size].
+        if (auto& range = data.at("offsets").at("mesh"); range.size() == 1) {
+            const auto start = range.at(0).get<std::size_t>();
+            if (start > bin.size()) throw std::runtime_error("Gun buddy mesh offset outside payload");
+            range.push_back(bin.size() - start);
+        }
+        data.at("offsets")["mesh.mesh"] = data.at("offsets").at("mesh");
+        // Material slots: pbr body, additive glow ring, masked coin decal (gun-buddy.mjs build).
+        json overrides = json::array();
+        for (const auto& slot : data.at("materials")) {
+            const auto type = slot.value("type", std::string{"pbr"});
+            const auto tint = slot.contains("tint") ? slot.at("tint") : json::array({1, 1, 1});
+            const json color = json::array({tint.at(0), tint.at(1), tint.at(2), 1});
+            if (type == "glow") {
+                overrides.push_back({{"name", "buddy:glow"}, {"unlitColor", tint}, {"additive", true}});
+            } else if (type == "decal") {
+                const auto map = slot.value("color", std::string{});
+                overrides.push_back({{"name", "buddy:decal"}, {"colorMap", map},
+                    {"materialMaps", {{"alphaMap", map}}}, {"alphaCutoff", .4f},
+                    {"baseColorFactor", color}, {"roughness", .4f}, {"metalness", .6f}});
+            } else {
+                // The MRS texture packs metal/rough/spec, so web binds it only as rough/metal maps.
+                overrides.push_back({{"name", "buddy:body"}, {"colorMap", slot.value("color", std::string{})},
+                    {"normalMap", slot.value("normal", std::string{})},
+                    {"ormMap", slot.value("orm", std::string{})}, {"baseColorFactor", color},
+                    {"roughness", .3f}, {"metalness", .3f}, {"envMapIntensity", 1.5f}});
+            }
+        }
+        auto& b = buddy.emplace();
+        b.rig = read_rig(data.at("skeleton"));
+        const auto mats = materials_from(device.Get(), b.textures, *pack, json::object(), overrides);
+        b.mesh = mesh(device.Get(), data, bin, "mesh", b.rig, false, mats);
+
+        // ATTACH: 90 degree twist around the socket's vertical axis so the coin faces the camera.
+        const glm::quat attach_q = quaternion({0.f, 0.f, -0.70710678f, 0.70710678f});
+        static const std::unordered_map<std::string_view, glm::vec3> weapon_offsets{
+            {"classic", {1, 0, 0}}, {"bandit", {1, 0, 0}}, {"ghost", {0, 1, 0}},
+            {"stinger", {0, .5f, 0}}, {"spectre", {0, .5f, 0}}, {"bucky", {0, 1, 0}},
+            {"judge", {0, 1.5f, 0}}, {"bulldog", {0, 1, 0}}, {"guardian", {0, 1.5f, 0}},
+            {"phantom", {0, .5f, 0}}, {"marshal", {0, 1, 0}}, {"outlaw", {0, 1.5f, 0}},
+            {"ares", {0, .5f, 0}}, {"odin", {0, 1.5f, 0}}};
+        const auto woff_it = weapon_offsets.find(buddy_weapon);
+        const glm::vec3 woff = woff_it == weapon_offsets.end() ? glm::vec3{0} : woff_it->second;
+
+        // clearanceOffset: push the charm out of skins whose body is wider than the base gun.
+        glm::vec3 extra{0};
+        auto buddy_data = section(data, bin, "mesh");
+        const auto buddy_positions =
+            take<glm::vec3>(buddy_data, data.at("mesh").at("verts").get<std::size_t>());
+        if (!buddy_gun_positions.empty()) {
+            const auto socket_world = gun.world(gun.bind)[static_cast<std::size_t>(buddy_socket)];
+            const glm::vec3 sp{socket_world[3]};
+            const glm::quat sq = glm::normalize(glm::quat_cast(glm::mat3(socket_world)));
+            const glm::vec3 off_pos = sp + sq * woff;
+            const glm::quat off_q = sq * attach_q;
+            glm::vec3 bmn{std::numeric_limits<float>::max()}, bmx{-std::numeric_limits<float>::max()};
+            for (const auto& v : buddy_positions) {
+                const auto w = off_pos + off_q * v;
+                bmn = glm::min(bmn, w);
+                bmx = glm::max(bmx, w);
+            }
+            float lmin = std::numeric_limits<float>::max(), lmax = -lmin;
+            for (const auto& g : buddy_gun_positions) {
+                const float dx = g.x - sp.x, dz = g.z - sp.z;
+                if (dx * dx + dz * dz > 36.f) continue;
+                lmin = std::min(lmin, g.y);
+                lmax = std::max(lmax, g.y);
+            }
+            const float sign = lmin <= lmax ? (sp.y >= (lmin + lmax) * .5f ? 1.f : -1.f) : 1.f;
+            const float pad = .5f;
+            float surf = sign > 0 ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+            bool found = false;
+            for (const auto& g : buddy_gun_positions) {
+                if (g.x < bmn.x - pad || g.x > bmx.x + pad || g.z < bmn.z - pad || g.z > bmx.z + pad) continue;
+                if (sign > 0 ? g.y > surf : g.y < surf) surf = g.y;
+                found = true;
+            }
+            if (found) {
+                const float margin = .6f;
+                const float inner = sign > 0 ? bmn.y : bmx.y;
+                const float push = sign > 0 ? surf + margin - inner : inner - (surf - margin);
+                if (push > .0001f) {
+                    extra = glm::inverse(sq) * glm::vec3{0, sign, 0} * push;
+                }
+            }
+        }
+        b.offset = glm::translate(glm::mat4{1}, woff + extra) * glm::mat4_cast(attach_q);
+    } catch (const std::exception& exception) {
+        buddy.reset();
+        av::log(LogLevel::warning, "Gun buddy " + id + " unavailable: " + exception.what());
+    }
+}
+
 void Viewmodel::Impl::prepare(const ViewmodelInput& input)
 {
+    if (input.gun_buddy != buddy_id) load_buddy(input.gun_buddy);
     Pose a = arms.bind;
     Pose g = gun.bind;
     const auto sample = [&](const char* key, float time, bool loop, Pose& out) {
