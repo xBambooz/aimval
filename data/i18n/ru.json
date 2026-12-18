@@ -5248,6 +5248,11 @@
  "Ends": "Окончание",
  "Counted encounters": "Учтённые столкновения",
  "Weekly players": "Игроков за неделю",
- "Unlike": "Убрать отметку «Нравится»",
- "Add to playlists": "Добавить в плейлисты"
+ "Unlike": "Снять лайк",
+ "Add to playlists": "Добавить в плейлисты",
+ "Publish draft": "Опубликовать черновик",
+ "Cancelling": "Отмена",
+ "Signing out": "Выход",
+ "Popular": "Популярное",
+ "Weekly": "За неделю"
 }

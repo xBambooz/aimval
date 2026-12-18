@@ -1148,7 +1148,7 @@ void PlayerScreens::update_creator()
             else creator_status_ = "Could not update like.";
         }
     }
-    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() ? (workshop_sign_in_stop_.stop_requested() ? "Cancelling" : "Cancel") : (workshop_session_ ? "Sign out" : (workshop_logout_.valid() ? "Signing out" : "Sign in with Discord")));
+    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() ? (workshop_sign_in_stop_.stop_requested() ? tr("Cancelling") : tr("Cancel")) : (workshop_session_ ? tr("Sign out") : (workshop_logout_.valid() ? tr("Signing out") : tr("Sign in with Discord"))));
     set_text(document_, "workshop-account-status", markup(workshop_account_status_.empty() && workshop_session_ ? workshop_session_->name : workshop_account_status_));
     if (!creator_loaded_) {
         creator_load();
@@ -1333,9 +1333,20 @@ void PlayerScreens::update_creator()
         if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", workshop_scores_open_);
     for (const auto* id : {"workshop-scores", "workshop-scores-back"})
         if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", !workshop_scores_open_);
+    set_text(document_, "workshop-title", tr("Workshop"));
+    set_text(document_, "workshop-close", tr("Close"));
+    set_text(document_, "workshop-search-label", tr("Search"));
+    set_text(document_, "workshop-map-label", tr("Map"));
+    set_text(document_, "workshop-search", tr("Search"));
+    set_text(document_, "workshop-publish", tr("Publish draft"));
+    set_text(document_, "workshop-share-label", tr("Share code"));
+    set_text(document_, "workshop-download", tr("Download"));
+    set_text(document_, "workshop-prev", tr("Previous"));
+    set_text(document_, "workshop-next", tr("Next"));
+    set_text(document_, "workshop-scores-back", tr("Back"));
     set_text(document_, "workshop-page", std::to_string(workshop_page_));
-    set_text(document_, "workshop-sort", workshop_sort_ == av::workshop::CatalogSort::popular ? "Popular" : workshop_sort_ == av::workshop::CatalogSort::weekly ? "Weekly" : "Latest");
-    set_text(document_, "workshop-ranked", workshop_ranked_ ? "Ranked" : "All");
+    set_text(document_, "workshop-sort", tr(workshop_sort_ == av::workshop::CatalogSort::popular ? "Popular" : workshop_sort_ == av::workshop::CatalogSort::weekly ? "Weekly" : "Latest"));
+    set_text(document_, "workshop-ranked", tr(workshop_ranked_ ? "Ranked" : "All"));
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
         creator_map_ = load_creator_map(data_, place);
