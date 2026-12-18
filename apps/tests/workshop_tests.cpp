@@ -700,6 +700,30 @@ TEST_CASE("workshop catalog accepts mapless drills")
     CHECK((maps == std::vector<std::string>{"ascent", "", "bind"}));
 }
 
+TEST_CASE("workshop publish validates compiled documents offline")
+{
+    using namespace av::workshop;
+    auto source = av::sim::new_drill();
+    source["items"].push_back(av::sim::new_bot("still", {0, 0, -2}));
+    auto exported = av::sim::export_scenario(source);
+    auto doc = exported.at("doc");
+    CHECK_NOTHROW(publish_payload("Drill", "", doc));
+    CHECK_THROWS(publish_payload("   ", "", doc));
+    CHECK_NOTHROW(publish_payload(std::string(40, 'a') + "\xc3\xa9", "", doc));
+    auto bad = doc;
+    bad["nested"] = nlohmann::json::array({{{"accessToken", "secret"}}});
+    CHECK_THROWS(publish_payload("Drill", "", bad));
+    bad = doc; bad["nested"] = "C:\\private\\file";
+    CHECK_THROWS(publish_payload("Drill", "", bad));
+    bad = doc; bad["environment"]["map"] = nlohmann::json::array();
+    CHECK_THROWS(publish_payload("Drill", "", bad));
+    bad = doc; bad["padding"] = std::string(101 * 1024, 'x');
+    CHECK_THROWS(publish_payload("Drill", "", bad));
+    CHECK(parse_publish_response({{"status", "pending"}, {"shareCode", "0123456789abcdef"}}) == "0123456789abcdef");
+    CHECK_THROWS(parse_publish_response({{"status", "approved"}, {"shareCode", "0123456789abcdef"}}));
+    CHECK_THROWS(parse_publish_response({{"status", "pending"}, {"shareCode", "invalid"}}));
+}
+
 TEST_CASE("workshop saves drills without overwriting files")
 {
     const auto folder = std::filesystem::temp_directory_path() / ("aimval-workshop-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
