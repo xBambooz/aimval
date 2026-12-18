@@ -483,10 +483,17 @@ test('coach status follows the author and requires moderation', async t => {
     assert.equal(items.find(item => item.shareCode === code).coach, true);
     assert.equal(items.find(item => item.shareCode === 'abcdef12').coach, true);
     assert.equal(items.find(item => item.shareCode === 'abcdef13').coach, false);
+    assert.equal(items.find(item => item.shareCode === code).authorName, 'Fixture Player');
+    assert.equal(items.find(item => item.shareCode === 'abcdef12').authorName, 'Fixture Player');
+    assert.equal('authorName' in items.find(item => item.shareCode === 'abcdef13'), false);
+    assert.equal(JSON.stringify(items).includes('discord-1'), false);
+    assert.equal(JSON.stringify(items).includes('Other'), false);
     assert.equal((await request(base, `/v1/scenes/${code}`)).json.item.coach, true);
     assert.equal((await moderate('uncoach')).json.coach, false);
     items = (await request(base, '/v1/workshop')).json.items;
     assert.equal(items.find(item => item.shareCode === 'abcdef12').coach, false);
+    assert.equal('authorName' in items.find(item => item.shareCode === code), false);
+    assert.equal('authorName' in items.find(item => item.shareCode === 'abcdef12'), false);
 });
 
 test('existing databases migrate ranked eligibility and retain it across restarts', async t => {

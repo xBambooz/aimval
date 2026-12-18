@@ -12,6 +12,7 @@ export function publicItem(row, likes) {
         status: row.status,
         ranked: Boolean(row.ranked),
         coach: Boolean(row.coach),
+        ...(row.coach && row.author_name ? { authorName: row.author_name } : {}),
         likes,
         ...(row.liked === undefined ? {} : { liked: Boolean(row.liked) }),
         ...(row.week_likes === undefined ? {} : { weekLikeCount: row.week_likes }),
@@ -68,7 +69,7 @@ export function createCatalog(database, now) {
                        OR ($code <> '' AND instr(lower(d.share_code), $code) = 1))`;
     const count = database.prepare('SELECT count(*) AS total ' + filters);
     const select = `
-        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, u.coach, d.created_at,
+        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, u.coach, u.name AS author_name, d.created_at,
                d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes,
                EXISTS(SELECT 1 FROM likes WHERE drill_id = d.id AND user_id = $userId) AS liked,
                (SELECT count(*) FROM likes WHERE drill_id = d.id AND created_at > $cutoff AND created_at <= $now) AS week_likes
@@ -103,7 +104,6 @@ export function createCatalog(database, now) {
             $cutoff: new Date(stamp.getTime() - 7 * 86_400_000).toISOString(), $now: stamp.toISOString(), $userId: userId
         }) : null;
         return { page, pageSize, total, items: rows.map(row => publicItem(row, row.likes)),
-            ...(top ? { drillOfWeek: { ...publicItem(top, top.likes), playersWeek: top.players_week,
-                ...(top.coach ? { authorName: top.author_name } : {}) } } : {}) };
+            ...(top ? { drillOfWeek: { ...publicItem(top, top.likes), playersWeek: top.players_week } } : {}) };
     };
 }
