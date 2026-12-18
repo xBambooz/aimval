@@ -43,6 +43,23 @@ TEST_CASE("workshop offline authorization callback")
     CHECK(call(host, path + "state=state&code=abcd", now + std::chrono::minutes(5)).status == CallbackStatus::success);
     pending = PendingAuth{"state", verifier, now};
     CHECK(call(host, path + "state=state&code=%FFabc", now).status == CallbackStatus::invalid);
+    for (const auto* code : {"%C2%A0abc", "%C2%A0%EF%BB%BF", "%C3abcd", "ab%00cd"}) {
+        pending = PendingAuth{"state", verifier, now};
+        CHECK(call(host, path + "state=state&code=" + code, now).status == CallbackStatus::invalid);
+    }
+    pending = PendingAuth{"state", verifier, now};
+    result = call(host, path + "state=state&code=%C2%A0%EF%BB%BFabcd%EF%BB%BF%C2%A0", now);
+    CHECK(result.status == CallbackStatus::success);
+    CHECK(result.code == "abcd");
+    pending = PendingAuth{"state", verifier, now};
+    result = call(host, path + "state=state&code=ab%C2%A0cd", now);
+    CHECK(result.status == CallbackStatus::success);
+    CHECK(result.code == "ab\xC2\xA0" "cd");
+    for (auto length : {42, 43, 128, 129}) {
+        pending = PendingAuth{"state", std::string(length, 'v'), now};
+        CHECK(call(host, path + "state=state&code=abcd", now).status ==
+            (length >= 43 && length <= 128 ? CallbackStatus::success : CallbackStatus::invalid));
+    }
 }
 
 TEST_CASE("workshop PKCE generates independent URL-safe tokens")
