@@ -128,6 +128,7 @@ struct DrillRound::State {
     AbilityRules abilityRules;
     IsoDuelConfig isoDuelConfig;
     RazeConfig razeConfig;
+    WeaponDefinition practiceAbilityWeapon;
     const WeaponDefinition* weapon;
     WeaponState gun;
     const WeaponDefinition* baseWeapon;
@@ -347,6 +348,12 @@ struct DrillRound::State {
             gun.melee = {};
         }
         gun.tick = tick;
+        gun.zoomLevel = 0;
+        gun.adsAmount = 0;
+        gun.zoomMagnification = gun.zoomFrom = gun.zoomTarget = 1;
+        gun.zoomAmount = 1;
+        gun.zoomDuration = 0;
+        gun.zoomUnlockTick = 0;
         gun.equipReadyTick = tick + static_cast<std::int64_t>(
             std::ceil(baseWeapon->equipReadySeconds * tick_rate - 1e-9));
         ++equipCount;
@@ -365,6 +372,11 @@ struct DrillRound::State {
             baseGun = gun;
         }
         weapon = &weapons.weapon(id);
+        if (id == abilityRules.chamber.tourdeforceWeapon) {
+            practiceAbilityWeapon = *weapon;
+            practiceAbilityWeapon.levels = {{2.5, 5, true}, {5, 5, true}};
+            weapon = &practiceAbilityWeapon;
+        }
         gun = equip_weapon(*weapon);
         gun.tick = tick;
         gun.equipReadyTick = tick + static_cast<std::int64_t>(
