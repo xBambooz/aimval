@@ -1,12 +1,52 @@
 #include <winsock2.h>
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
+#include "../client/workshop_session.hpp"
 #include "av/sim/studio.hpp"
 #include <windows.h>
 #include <fstream>
 #include <condition_variable>
 #include <cstdlib>
 #include <thread>
+
+TEST_CASE("workshop session persists encrypted and isolated from account")
+{
+    const auto root = std::filesystem::temp_directory_path() /
+        ("aimval-workshop-token-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root);
+    const auto account = root / "account.token";
+    { std::ofstream out(account, std::ios::binary); out << "dummy account"; }
+    const auto now = std::chrono::sys_days{std::chrono::year{2026}/12/18};
+    const av::workshop::WorkshopSession session{std::string(64, 'a'), "Player", "2026-12-18T12:00:00.000Z"};
+    CHECK_FALSE(aimval::save_workshop_session({}, session, now));
+    CHECK_FALSE(aimval::load_workshop_session({}, now));
+    CHECK_FALSE(aimval::remove_workshop_session({}));
+    REQUIRE(aimval::save_workshop_session(root, session, now));
+    const auto loaded = aimval::load_workshop_session(root, now);
+    REQUIRE(loaded);
+    CHECK(loaded->token == session.token);
+    CHECK(loaded->name == session.name);
+    CHECK(loaded->expiresUtc == session.expiresUtc);
+    std::ifstream raw(root / "workshop.token", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(raw)), {});
+    raw.close();
+    CHECK(bytes.find(session.token) == std::string::npos);
+    CHECK(bytes.find(session.name) == std::string::npos);
+    CHECK_FALSE(aimval::load_workshop_session(root, now + std::chrono::hours(12)));
+    CHECK_FALSE(aimval::save_workshop_session(root, session, now + std::chrono::hours(12)));
+    { std::ofstream out(root / "workshop.token", std::ios::binary | std::ios::trunc); out << "corrupt"; }
+    CHECK_FALSE(aimval::load_workshop_session(root, now));
+    REQUIRE(aimval::TokenStore::save(root / "workshop.token", "{}"));
+    CHECK_FALSE(aimval::load_workshop_session(root, now));
+    CHECK(aimval::remove_workshop_session(root));
+    CHECK_FALSE(std::filesystem::exists(root / "workshop.token"));
+    std::ifstream account_in(account, std::ios::binary);
+    const std::string account_bytes((std::istreambuf_iterator<char>(account_in)), {});
+    CHECK(account_bytes == "dummy account");
+    account_in.close();
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
 
 TEST_CASE("workshop loopback authorization callback")
 {
