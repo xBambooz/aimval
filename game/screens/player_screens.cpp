@@ -1567,6 +1567,20 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         // RmlUi still has the previous render timestamp during content preparation.
         update_lobby_motion(av::monotonic_ns() / 1e9);
     }
+    if (screen == Screen::results) {
+        const auto now = av::monotonic_ns();
+        if (menus_.replay_open_ && menus_.replay_last_ns_ && now >= menus_.replay_last_ns_)
+            menus_.practice_playback_.advance(menus_.practice_timeline_, (now - menus_.replay_last_ns_) / 1e9, menus_.replay_speed_);
+        menus_.replay_last_ns_ = now;
+        const auto& playback = menus_.practice_playback_;
+        document_->GetElementById("replay-panel")->SetClass("is-hidden", !menus_.replay_open_);
+        set_text(document_, "replay-play", playback.playing() ? "Pause" : "Play");
+        set_text(document_, "replay-speed", std::format("{}x", menus_.replay_speed_));
+        const auto seconds = static_cast<int>(playback.elapsed());
+        set_text(document_, "replay-time", std::format("{}:{:02}", seconds / 60, seconds % 60));
+        auto* seek = static_cast<Rml::ElementFormControl*>(document_->GetElementById("replay-seek"));
+        seek->SetValue(std::format("{:.0f}", playback.progress(menus_.practice_timeline_) * 1000));
+    }
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
     if (!import_startup_done_ && screen == Screen::drills &&
@@ -1772,6 +1786,10 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         return;
     }
     if (event.GetId() == Rml::EventId::Change) {
+        if (screen_ == Screen::results && event.GetTargetElement() && event.GetTargetElement()->GetId() == "replay-seek") {
+            menus_.practice_playback_.seek(menus_.practice_timeline_, event.GetParameter<float>("value", 0));
+            return;
+        }
         const bool linebreak = event.GetParameter<bool>("linebreak", false);
         auto* target = event.GetTargetElement();
         if (screen_ == Screen::drills && target && target->GetId().starts_with("panel-")) {
@@ -1975,6 +1993,19 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
 {
     const auto action = element->GetAttribute<Rml::String>("action", {});
     const int index = element->GetAttribute<int>("index", -1);
+    if (screen_ == Screen::results && action.starts_with("replay-")) {
+        if (action == "replay-open") { menus_.replay_open_ = true; menus_.replay_last_ns_ = 0; }
+        else if (action == "replay-close") { menus_.replay_open_ = false; menus_.practice_playback_.pause(); }
+        else if (action == "replay-play") {
+            if (menus_.practice_playback_.playing()) menus_.practice_playback_.pause();
+            else {
+                if (menus_.practice_playback_.progress(menus_.practice_timeline_) >= 1) menus_.practice_playback_.seek(menus_.practice_timeline_, 0);
+                menus_.practice_playback_.play();
+            }
+            menus_.replay_last_ns_ = 0;
+        } else if (action == "replay-speed") menus_.replay_speed_ = menus_.replay_speed_ == 1 ? 2 : menus_.replay_speed_ == 2 ? 0.5 : 1;
+        return;
+    }
     if (screen_ == Screen::drills && (action.starts_with("account-") ||
         action == "profile-open" || action == "profile-close")) {
         if (action == "account-save-name") {
