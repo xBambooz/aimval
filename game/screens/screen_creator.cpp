@@ -1315,7 +1315,7 @@ void PlayerScreens::update_creator()
             i, PlayerScreens::markup(utf8_path(creator_run_files_[i].stem())));
     }
     if (runs.empty()) {
-        runs = "<span class='es-muted'>No runs yet. Import a take JSON.</span>";
+        runs = "<span class='es-muted'>No runs yet. Record a run or import a take JSON.</span>";
     }
     set_text(document_, "creator-runs", runs);
     set_text(document_, "creator-status", PlayerScreens::markup(creator_status_));
