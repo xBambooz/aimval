@@ -838,10 +838,10 @@ test('ranked seasons keep independent bests across the seven day boundary', asyn
     await approve(base, code);
     const score = { score: 100.4, seconds: 42.004, accuracy: 0.75, killed: 30, total: 40 };
     const submit = (who, value = score) => request(base, `/v1/workshop/${code}/scores`, { method: 'POST', token: who, body: value });
-    await submit(token);
+    assert.equal((await submit(token)).json.seasonBest, null);
     assert.equal(workshop.database.prepare('SELECT COUNT(*) AS n FROM season_scores').get().n, 0);
     await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { action: 'rank' } });
-    await submit(token);
+    assert.deepEqual((await submit(token)).json.seasonBest, { score: 100, seconds: 42 });
     await submit(other, { ...score, score: 99 });
     await submit(token, { ...score, score: 99 });
     let session = (await request(base, '/v1/auth/session', { token })).json.user;
@@ -852,7 +852,45 @@ test('ranked seasons keep independent bests across the seven day boundary', asyn
     assert.equal(session.season.index, 1);
     assert.equal(session.season.best, null);
     assert.deepEqual(session.buddies, []);
+    assert.deepEqual((await submit(token, { ...score, score: 90 })).json.seasonBest, { score: 90, seconds: 42 });
     await submit(other);
-    assert.equal((await request(base, '/v1/auth/session', { token })).json.user.season.best, null);
-    assert.deepEqual((await request(base, '/v1/auth/session', { token: other })).json.user.season.best, { place: 1, players: 1 });
+    assert.deepEqual((await request(base, '/v1/auth/session', { token })).json.user.season.best, { place: 2, players: 2 });
+    assert.deepEqual((await request(base, '/v1/auth/session', { token: other })).json.user.season.best, { place: 1, players: 2 });
+});
+
+test('season awards are private and persist after the boundary', async t => {
+    let time = Date.parse('2025-12-31T00:00:00Z');
+    let nextUser = 0;
+    const { base } = await start(t, { seasonStart: '2026-01-01T00:00:00Z', now: () => new Date(time),
+        exchange: async () => ({ id: `private-${++nextUser}`, name: `Player ${nextUser}` }) });
+    const tokens = [];
+    for (let i = 0; i < 30; i++) tokens.push(await login(base));
+    const code = await published(base, tokens[0]);
+    await approve(base, code);
+    await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { action: 'rank' } });
+    const submit = (token, score) => request(base, `/v1/workshop/${code}/scores`, {
+        method: 'POST', token, body: { score, seconds: 10, accuracy: 1, killed: 1, total: 1 }
+    });
+    const pre = await submit(tokens[0], 1000);
+    assert.equal(pre.json.seasonBest, null);
+    assert.equal(pre.json.seasonEndsUtc, '2026-01-01T00:00:00.000Z');
+    const before = (await request(base, '/v1/auth/session', { token: tokens[0] })).json.user.season;
+    assert.equal(before.index, -1);
+    assert.equal(before.startsAt, '2026-01-01T00:00:00.000Z');
+    time = Date.parse('2026-01-01T00:00:00Z');
+    for (let i = 0; i < 30; i++) {
+        const result = await submit(tokens[i], 100 - i);
+        assert.deepEqual(result.json.seasonBest, { score: 100 - i, seconds: 10 });
+        assert.equal(result.json.seasonEndsUtc, '2026-01-08T00:00:00.000Z');
+        assert.doesNotMatch(result.text, /private-/);
+    }
+    const session = async i => (await request(base, '/v1/auth/session', { token: tokens[i] })).json.user;
+    assert.deepEqual((await session(0)).buddies, []);
+    time += 604800000;
+    assert.deepEqual((await session(0)).buddies.map(b => b.id).sort(), ['immortal', 'radiant']);
+    assert.deepEqual((await session(9)).buddies.map(b => b.id), ['immortal']);
+    assert.deepEqual((await session(10)).buddies, []);
+    time += 604800000;
+    assert.deepEqual((await session(0)).buddies.map(b => b.id).sort(), ['immortal', 'radiant']);
+    assert.deepEqual((await session(10)).buddies, []);
 });
