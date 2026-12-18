@@ -1279,6 +1279,15 @@ void PlayerScreens::update_duel_panel()
 
 void PlayerScreens::update_content()
 {
+    if (creator_download_.valid() && creator_download_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            creator_download_.get();
+            menus_.refresh_creator_drills();
+            creator_status_ = "Drill downloaded.";
+        } catch (const std::exception& error) {
+            creator_status_ = std::string("Download failed: ") + error.what();
+        }
+    }
     if (document_) {
         apply_motion_classes(document_, menus_.settings_.interface_mode == InterfaceMode::performance);
     }
