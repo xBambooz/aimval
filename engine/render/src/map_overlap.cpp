@@ -31,7 +31,7 @@ Float3 cross(const Float3& a, const Float3& b)
 constexpr float min_area = 1e-4f;
 // Surfaces further apart than this never lose the depth test to a bias at a playable distance.
 constexpr float max_gap = 0.02f;
-// Closer surfaces count as one plane, where only the material names can pick a winner.
+// Closer surfaces count as one plane, where only layers and material names can pick a winner.
 constexpr float tie_gap = 0.0002f;
 constexpr float cell_size = 1.0f;
 constexpr float normal_bins = 4.0f;
@@ -40,11 +40,14 @@ constexpr float normal_slack = 0.02f;
 constexpr int front_steps = 2;
 // One whole layer, with its slope bias, is enough to separate two surfaces on one plane.
 constexpr int tie_steps = depth_sub_count;
+// Coplanar pieces that only their layer separates.
+constexpr int layer_steps = 4;
 
 struct Triangle {
     Float3 a, ab, ac, normal;
     float area{};
     unsigned batch{};
+    unsigned layer{};
 };
 
 struct CellEntry {
@@ -70,6 +73,9 @@ struct Vote {
     float a_front;
     float b_front;
     float tie;
+    // Part of the tie area where one side is on a higher layer.
+    float a_layer;
+    float b_layer;
 };
 
 // The front batch must draw at least `steps` depth states above the back batch.
@@ -162,12 +168,15 @@ Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector
                                 const float v = dot(cross(other.ab, offset), normal) * scale;
                                 if (u < 0 || v < 0 || u + v > 1) continue;
                                 const auto [a, b] = std::minmax(t.batch, other.batch);
-                                auto& vote = votes.try_emplace({a, b}, a, b, 0.f, 0.f, 0.f)
-                                                 .first->second;
+                                auto& vote = votes.try_emplace({a, b}, Vote{a, b}).first->second;
                                 const float area = std::min(t.area / 4, other.area);
                                 (std::abs(height) < tie_gap ? vote.tie
                                  : (height > 0) == (t.batch == a) ? vote.a_front
                                                                   : vote.b_front) += area;
+                                if (std::abs(height) < tie_gap && t.layer != other.layer) {
+                                    ((t.layer > other.layer) == (t.batch == a)
+                                         ? vote.a_layer : vote.b_layer) += area;
+                                }
                                 covered |= height <= -tie_gap && layer(other) < layer(t);
                             }
                         }
@@ -182,11 +191,12 @@ Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector
     std::map<std::pair<unsigned, unsigned>, Vote> merged;
     for (const auto& part : parts) {
         for (const auto& vote : part) {
-            auto& total = merged.try_emplace({vote.a, vote.b}, vote.a, vote.b, 0.f, 0.f, 0.f)
-                              .first->second;
+            auto& total = merged.try_emplace({vote.a, vote.b}, Vote{vote.a, vote.b}).first->second;
             total.a_front += vote.a_front;
             total.b_front += vote.b_front;
             total.tie += vote.tie;
+            total.a_layer += vote.a_layer;
+            total.b_layer += vote.b_layer;
         }
     }
     Overlaps result;
@@ -310,7 +320,8 @@ void order_overlaps(Geometry& geometry, const assets::Scene& scene)
             const auto corner = [&](unsigned c) {
                 return geometry.vertices[geometry.indices[i + c]].surface.position;
             };
-            Triangle t{corner(0), sub(corner(1), corner(0)), sub(corner(2), corner(0)), {}, 0, id};
+            Triangle t{corner(0), sub(corner(1), corner(0)), sub(corner(2), corner(0)), {}, 0, id,
+                       geometry.layers[geometry.indices[i]]};
             const auto normal = cross(t.ab, t.ac);
             const float length = std::sqrt(dot(normal, normal));
             t.area = length / 2;
@@ -341,6 +352,12 @@ void order_overlaps(Geometry& geometry, const assets::Scene& scene)
         } else if (gap_area > 0 && (named >= 0 || gap_area >= vote.tie)) {
             orders.push_back({back, front, vote.tie > 0 ? std::clamp(named, front_steps, tie_steps)
                                                         : front_steps, gap_area});
+        } else if (vote.a_layer != vote.b_layer) {
+            const bool a_above = vote.a_layer > vote.b_layer;
+            back = a_above ? vote.b : vote.a;
+            front = a_above ? vote.a : vote.b;
+            orders.push_back({back, front, std::clamp(states[front] - states[back], layer_steps,
+                                                      tie_steps), vote.tie});
         } else if (vote.tie > 0 && named != 0) {
             if (named < 0) std::swap(back, front);
             orders.push_back({back, front, std::min(std::abs(named), tie_steps), vote.tie});

@@ -24,7 +24,7 @@ void extend_open_edges(std::span<Geometry::Vertex> vertices, const OpenEdges& op
 
 // Picks Batch::depth. Material names alone can lift a board over the paper pinned to it once
 // the bias outgrows the gap between them, so the surface that stands in front always wins here.
-// Names still decide between surfaces that share a plane.
+// Between surfaces that share a plane, Geometry::layers decides first and names second.
 void order_overlaps(Geometry& geometry, const assets::Scene& scene);
 
 }
