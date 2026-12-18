@@ -212,6 +212,25 @@ double DrillLoadout::ready_seconds() const
     return rules_.ready_seconds(active_, weapons_->weapon(active_weapon()));
 }
 
+int DrillLoadout::last_choice(bool strongest, bool skip_melee) const
+{
+    const auto usable = [&](int slot) {
+        return slot >= 0 && slot < 3 && slot != active_ &&
+            !(skip_melee && slot == 2) && !slots_[slot].weapon.empty();
+    };
+    if (strongest) {
+        for (int slot = 0; slot < 3; ++slot) {
+            if (!slots_[slot].weapon.empty()) {
+                if (usable(slot)) return slot;
+                break;
+            }
+        }
+    }
+    if (usable(last_)) return last_;
+    for (int slot = 0; slot < 3; ++slot) if (usable(slot)) return slot;
+    return active_;
+}
+
 std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
                                                            const WeaponState& live)
 {
@@ -222,6 +241,7 @@ std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
     if (slot == active_ || slots_[slot].weapon.empty()) {
         return std::nullopt;
     }
+    last_ = active_;
     active_ = slot;
     const auto& definition = weapons_->weapon(slots_[slot].weapon);
     return Selection{slot, slots_[slot].weapon, slots_[slot].state,
@@ -237,6 +257,7 @@ DrillLoadout::Selection DrillLoadout::buy(const std::string& weapon, const Weapo
     if (slots_[slot].weapon != weapon) {
         slots_[slot] = {weapon, equip_weapon(definition)};
     }
+    if (slot != active_) last_ = active_;
     active_ = slot;
     return {slot, weapon, slots_[slot].state, rules_.ready_seconds(slot, definition)};
 }
@@ -908,6 +929,14 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
                                     DrillWeaponSlot::melee}) {
                 if (bound(equip_action(slot), edge.key)) {
                     pending_slot_ = static_cast<int>(slot);
+                }
+            }
+            if (fresh_down && !pending_slot_ && binds.contains("equipLast") && bound("equipLast", edge.key)) {
+                const int target = loadout_.last_choice(player.auto_equip_strongest,
+                                                        player.auto_equip_skip_melee);
+                if (target != active_slot()) {
+                    pending_slot_ = target;
+                    ability_edge_[4] = true;
                 }
             }
         }
