@@ -804,16 +804,17 @@ void DrillSession::resume()
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
-    movement_feedback_enabled_ = player.movement_hud != MovementHudMode::off;
-    if (!movement_feedback_enabled_) {
-        movement_feedback_.clear_input();
-        movement_keys_ = {};
-    }
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
     angle_aids_ = active_angle_aids(player);
     used_unranked_aids_ |= !drill_.source.ends_with("-easy.json") && angle_aids_.any();
+    const bool movement_enabled = player.movement_hud != MovementHudMode::off;
+    if (movement_feedback_enabled_ && !movement_enabled) {
+        movement_feedback_.clear_input();
+        movement_keys_ = {};
+    }
+    movement_feedback_enabled_ = movement_enabled;
     const auto& binds = player.binds;
     slot_keys_ = {
         hud_keybind_label(binds, "equipPrimary", "1"),
