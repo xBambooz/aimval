@@ -371,6 +371,26 @@ TEST_CASE("Workshop identity applies only valid current responses")
     REQUIRE(apply_identity(session, "token", response));
     CHECK(session.name == "New");
     CHECK(session.account_id == "new-id");
+    response["user"]["buddies"] = nlohmann::json::array({
+        {{"id", "radiant"}, {"place", 1}, {"season", 2}},
+        {{"id", "immortal"}, {"place", 11}, {"season", 0}},
+        {{"id", "unknown"}, {"place", 1}, {"season", 0}},
+        {{"id", "immortal"}, {"place", "1"}, {"season", 0}}});
+    REQUIRE(apply_identity(session, "token", response));
+    REQUIRE(session.buddies.size() == 1);
+    CHECK(session.buddies[0].id == "radiant");
+    CHECK(session.buddies[0].place == 1);
+    CHECK(session.buddies[0].season == 2);
+    response["user"]["id"] = "another-id";
+    response["user"]["buddies"] = nullptr;
+    CHECK_FALSE(apply_identity(session, "stale", response));
+    CHECK(session.buddies.size() == 1);
+    REQUIRE(apply_identity(session, "token", response));
+    CHECK(session.account_id == "another-id");
+    CHECK(session.buddies.empty());
+    response["user"].erase("buddies");
+    REQUIRE(apply_identity(session, "token", response));
+    CHECK(session.buddies.empty());
     CHECK_THROWS(fetch_identity(""));
 }
 
