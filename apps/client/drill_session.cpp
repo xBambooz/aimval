@@ -91,6 +91,13 @@ av::sim::AgentId workshop_lock(const DrillFile& drill)
         ? av::sim::agent_from_string(lock->get<std::string>()) : av::sim::AgentId::none;
 }
 
+std::optional<std::string> launch_rank(const DrillLaunchOptions& launch, int rank)
+{
+    if (launch.workshop && !launch.rank_id) return std::nullopt;
+    return (launch.rank_id && !launch.rank_id->empty())
+        ? *launch.rank_id : std::string(rank_ids.at(rank));
+}
+
 std::optional<WorkshopOrigin> checked_workshop_origin(const DrillFile& played,
                                                        const DrillLaunchOptions& launch)
 {
@@ -776,10 +783,7 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
       agent_(std::move(agent)),
       round_(drill_, rules_ / "upstream-drills.json", bodies_, movement_, weapons_,
              collision_, projectiles_,
-             {.rank = (launch.workshop && !launch.rank_id)
-                          ? std::optional<std::string>{}
-                          : std::optional<std::string>{(launch.rank_id && !launch.rank_id->empty())
-                                ? *launch.rank_id : std::string(rank_ids.at(rank))},
+             {.rank = launch_rank(launch, rank),
               .botGround = &ground_,
               .agent = launch.workshop && workshop_lock(drill_) != av::sim::AgentId::none
                   ? workshop_lock(drill_) : av::sim::agent_from_string(agent_)}),
