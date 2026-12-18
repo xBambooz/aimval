@@ -1278,6 +1278,14 @@ void PlayerScreens::update_duel_panel()
     }
 }
 
+void PlayerScreens::close_replay()
+{
+    if (!menus_.replay_open_) return;
+    playlist_deadline_ += std::chrono::steady_clock::now() - replay_opened_;
+    menus_.replay_open_ = false;
+    menus_.practice_playback_.pause();
+}
+
 void PlayerScreens::update_content()
 {
     if (document_) {
@@ -1533,8 +1541,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
     }
     if (escape && screen == Screen::results && menus_.replay_open_) {
-        menus_.replay_open_ = false;
-        menus_.practice_playback_.pause();
+        close_replay();
         escape = false;
     }
     if (escape && import_.document) {
@@ -2019,8 +2026,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     const auto action = element->GetAttribute<Rml::String>("action", {});
     const int index = element->GetAttribute<int>("index", -1);
     if (screen_ == Screen::results && action.starts_with("replay-")) {
-        if (action == "replay-open") { menus_.replay_open_ = true; menus_.replay_last_ns_ = 0; }
-        else if (action == "replay-close") { menus_.replay_open_ = false; menus_.practice_playback_.pause(); }
+        if (action == "replay-open" && !menus_.replay_open_) { replay_opened_ = std::chrono::steady_clock::now(); menus_.replay_open_ = true; menus_.replay_last_ns_ = 0; }
+        else if (action == "replay-close") close_replay();
         else if (action == "replay-play") {
             if (menus_.practice_playback_.playing()) menus_.practice_playback_.pause();
             else {

@@ -454,7 +454,7 @@ void PlayerScreens::update_playlist_results()
         playlist_deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     }
     const double seconds = Menus::lobby_capture_view() == "playlist-result" ? 2.5 :
-        std::chrono::duration<double>(playlist_deadline_ - std::chrono::steady_clock::now()).count();
+        std::chrono::duration<double>(playlist_deadline_ - (menus_.replay_open_ ? replay_opened_ : std::chrono::steady_clock::now())).count();
     const auto remaining = std::max(0, static_cast<int>(std::ceil(seconds)));
     const double progress = playlist_auto_ ? av::sim::playlist_countdown_progress(seconds) : 1.0;
 
