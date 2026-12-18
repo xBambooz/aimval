@@ -622,3 +622,17 @@ TEST_CASE("workshop likes validate offline")
     CHECK_THROWS(validate_like({{"likes", 1}, {"liked", 1}}));
     CHECK_THROWS(validate_like({{"likes", 1}}));
 }
+
+TEST_CASE("workshop runs reject invalid inputs offline")
+{
+    using namespace av::workshop;
+    WorkshopSession session{std::string(64, 'a'), "Player", "", {}};
+    for (const auto& ticket : {std::string{}, std::string(64, 'A'), std::string(63, 'a'), std::string(64, 'g')})
+        CHECK_THROWS(upload_run(session, "0123456789abcdef", ticket, "{}"));
+    CHECK_THROWS(upload_run(session, "invalid", std::string(64, 'a'), "{}"));
+    session.token.clear();
+    CHECK_THROWS(upload_run(session, "0123456789abcdef", std::string(64, 'a'), "{}"));
+    CHECK_THROWS(download_run("invalid", 1));
+    CHECK_THROWS(download_run("0123456789abcdef", 0));
+    CHECK_THROWS(download_run("0123456789abcdef", 11));
+}
