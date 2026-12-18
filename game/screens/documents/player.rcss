@@ -304,6 +304,31 @@ button:disabled { opacity: 0.45; cursor: default; }
     font-size: 12px;
     font-weight: bold;
 }
+.replay-panel {
+    margin-bottom: 12px;
+}
+.replay-arena {
+    position: relative;
+    overflow: hidden;
+    height: 150px;
+    border-width: 1px;
+}
+.replay-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+.replay-controls button {
+    height: 32px;
+    line-height: 30px;
+}
+.replay-controls input {
+    flex: 1;
+}
+.replay-panel.is-hidden, .recap-actions button.is-hidden {
+    display: none;
+}
 .recap-actions {
     display: flex;
     gap: 10px;
