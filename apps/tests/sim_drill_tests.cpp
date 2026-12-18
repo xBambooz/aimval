@@ -2,6 +2,7 @@
 #include "av/sim/drill_history.hpp"
 #include "av/sim/studio.hpp"
 #include "drill_runtime.hpp"
+#include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
 
 #include <algorithm>
@@ -13,6 +14,36 @@
 #include <doctest/doctest.h>
 
 using namespace av::sim;
+
+TEST_CASE("practice timeline samples visible enemies and records shots")
+{
+    aimval::PracticeTimeline timeline;
+    std::array<DrillBot, 3> bots{};
+    bots[0].id = 7;
+    bots[0].position = {2, 3, 4};
+    bots[1].visible = false;
+    bots[2].alive = false;
+    timeline.record(10, {1, 2, 3}, 0.5, bots, false);
+    timeline.record(11, {}, 0, bots, true);
+    timeline.record(22, {}, 0, bots, false);
+    timeline.record(23, {}, 0, bots, true);
+    REQUIRE(timeline.samples().size() == 2);
+    CHECK(timeline.samples()[0].tick == 10);
+    CHECK(timeline.samples()[1].tick == 23);
+    CHECK(timeline.samples()[0].x == 1);
+    CHECK(timeline.samples()[0].z == 3);
+    CHECK(timeline.samples()[0].yaw == 0.5);
+    REQUIRE(timeline.samples()[0].enemies.size() == 1);
+    CHECK(timeline.samples()[0].enemies[0].id == 7);
+    CHECK(timeline.samples()[0].enemies[0].x == 2);
+    CHECK(timeline.samples()[0].enemies[0].z == 4);
+    REQUIRE(timeline.shots().size() == 2);
+    CHECK(timeline.shots()[0] == 11);
+    CHECK(timeline.shots()[1] == 23);
+    timeline = {};
+    CHECK(timeline.samples().empty());
+    CHECK(timeline.shots().empty());
+}
 
 TEST_CASE("Bot hit slow recovers during replay and jump but pauses for path and cross air")
 {
