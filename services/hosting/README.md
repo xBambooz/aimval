@@ -16,7 +16,7 @@ Extract the entire folder. Run start.bat and accept the terms in your browser. C
 
 Install curl and ca-certificates on the host or in the panel runtime image.
 
-Use the archive for your CPU, a compatible glibc system and Node 24. Run `sh start.sh --accept-terms` only if you agree. Later use `sh start.sh`. Console commands are start, stop, restart, status and quit. Stop keeps the manager online. Quit exits. Edit settings.json while the manager is closed. Use the settings object, including visibility, map and capacity. Default capacity is 8. Check performance before raising it.
+Use the archive for your CPU, a compatible glibc system and Node 24. Run `sh start.sh --accept-terms` only if you agree. Later use `sh start.sh`. Console commands are start, stop, restart, status and quit. Stop keeps the manager online. Quit exits. Edit settings.json while the manager is closed. Use the settings object, including visibility, map and capacity. Default capacity is 8. Up to 64 players need 1 vCPU, 1 GB memory and 1 GB disk. Check performance before raising capacity.
 
 ## Networking
 

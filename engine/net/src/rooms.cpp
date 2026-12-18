@@ -780,7 +780,11 @@ struct Rooms::State {
 
     void send_roster(Tick now, const SendPacket& send)
     {
-        if (now % (tickRate / 2) != 0) return;
+        // Each player gets the whole roster twice a second. Eight groups take turns to avoid a burst.
+        constexpr Tick groups = 8, interval = tickRate / 2 / groups;
+        if (now % interval != 0) return;
+        const auto due = [&](const auto& entry) { return (now / interval + entry.first) % groups == 0; };
+        if (std::ranges::none_of(arena->seats, due)) return;
         Writer page;
         std::uint8_t index = 0;
         for (const auto& [session, seat] : arena->seats) {
@@ -807,7 +811,9 @@ struct Rooms::State {
             page.data += row.name;
             ++index;
             if (index % arenaPageSize && index != arena->seats.size()) continue;
-            for (const auto& [id, info] : arena->seats) {
+            for (const auto& entry : arena->seats) {
+                if (!due(entry)) continue;
+                const auto id = entry.first;
                 const auto* recipient = sessions.at(id).second;
                 send(recipient->endpoint, seal(Kind::arenaRoster, {id, now, 0}, page.data,
                                                 recipient->key, recipient->protocol));
@@ -1485,7 +1491,7 @@ void Rooms::admin(UdpEndpoint from, std::string_view packet, Tick now, const Sen
     send(from, reply.data);
 }
 
-std::size_t Rooms::step(Tick now, const SendPacket& send)
+std::size_t Rooms::step(Tick now, const SendPacket& send, const SendBatch& batch)
 {
     auto& state = *state_;
     std::size_t activeRooms = 0;
@@ -1497,6 +1503,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         std::array<ShotViews, roomCapacity> views{};
         std::uint32_t previousRound = 0, previousMapGeneration = 0;
         PlayerStates players{};
+        std::vector<Datagram> packets{};
     };
     std::vector<Job> jobs;
     jobs.reserve(state.rooms.size());
@@ -1593,10 +1600,6 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         const auto& players = job.players;
         const auto previousRound = job.previousRound;
         const auto previousMapGeneration = job.previousMapGeneration;
-        const SendPacket sendPeer = [&](UdpEndpoint to, std::string_view packet) {
-            if (to == soloEndpoint && room.botClient) room.botClient->receive(packet, now);
-            else send(to, packet);
-        };
         room.record_controls(now);
         const auto round = room.simulation->round();
         const auto* afterDuel = room.simulation->duel_state();
@@ -1652,7 +1655,6 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
         room.record_controls(now);
         while (!room.events.empty() && now - room.events.front().tick >= eventRetention)
             room.events.pop_front();
-        const auto retiredThrough = room.events.empty() ? room.lastEvent : room.events.front().id - 1;
         room.hitboxes.save(now, current);
         const bool firstResult = room.arenaPod && !room.arenaSolo && room.results.empty();
         room.record_result(id, state.history);
@@ -1683,6 +1685,16 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 }
             }
         }
+    }
+    // Reads shared state and writes only its own room, so rooms encode and send in parallel.
+    const auto send_snapshots = [&](Job& job) {
+        auto& room = *job.room;
+        const auto& players = job.players;
+        const auto sendPeer = [&](UdpEndpoint to, std::string packet) {
+            if (to == soloEndpoint && room.botClient) room.botClient->receive(packet, now);
+            else job.packets.push_back({to, std::move(packet)});
+        };
+        const auto retiredThrough = room.events.empty() ? room.lastEvent : room.events.front().id - 1;
         for (std::size_t i = 0; i < room.players.size(); ++i) {
             auto& peer = room.players[i];
             if (peer.session == 0) {
@@ -1734,6 +1746,21 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                 }
             }
         }
+        if (batch) batch(job.packets);
+    };
+    const auto watches = [](const Job& job) { return job.room->watching != 0; };
+    state.pool.run(jobs.size(), [&](std::size_t i) {
+        if (!watches(jobs[i])) send_snapshots(jobs[i]);
+    });
+    // Watchers copy the newest snapshot of the room they watch, so that room must be done.
+    if (std::ranges::any_of(jobs, watches)) {
+        state.pool.run(jobs.size(), [&](std::size_t i) {
+            if (watches(jobs[i])) send_snapshots(jobs[i]);
+        });
+    }
+    if (!batch) {
+        for (const auto& job : jobs)
+            for (const auto& packet : job.packets) send(packet.to, packet.bytes);
     }
     if (state.arena) state.send_roster(now, send);
     while (!state.closedSessions.empty() && state.closedSessions.front().expires <= now)

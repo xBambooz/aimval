@@ -99,7 +99,8 @@ public:
     // Scene assembly (and tests) may inject ropes before the world is used for movement.
     void add_rope(MapRope rope) { ropes_.push_back(std::move(rope)); }
     [[nodiscard]] std::size_t triangle_count() const;
-    [[nodiscard]] std::span<const Triangle> terrain_triangles() const { return terrain_->triangles; }
+    // Terrain triangles in their source order.
+    [[nodiscard]] std::vector<Triangle> terrain_triangles() const;
     // Moving geometry (doors) that replaces the dynamic BVH used by every query.
     void set_dynamic_triangles(std::vector<Triangle> triangles);
     [[nodiscard]] bool has_dynamic_triangles() const noexcept { return !dynamic_.triangles.empty(); }
@@ -128,9 +129,9 @@ private:
     struct Tree {
         explicit Tree(std::vector<Triangle> source);
         std::size_t build(std::size_t first, std::size_t end, std::span<const Vec3> centroids);
-        template<class Visit>
-        bool traverse(const Visit& overlaps, auto&& visit) const;
+        bool traverse(const auto& overlaps, auto&& visit) const;
 
+        // Stored in leaf order so a leaf reads adjacent memory. order holds the source indices.
         std::vector<Triangle> triangles;
         std::vector<std::uint32_t> order;
         std::vector<Node> nodes;
@@ -149,14 +150,36 @@ private:
         bool atFoot;
     };
 
+    // Triangles near a move, gathered once and reused by each capsule probe inside the box.
+    struct Nearby {
+        struct Item {
+            Bounds bounds;
+            const Triangle* triangle;
+        };
+        Vec3 min, max;
+        std::array<Item, 256> items;
+        std::size_t count = 0;
+        const Triangle* lastHit = nullptr;
+        bool usable = false;
+
+        bool contains(Vec3 low, Vec3 high) const
+        {
+            return usable && low.x >= min.x && low.y >= min.y && low.z >= min.z
+                && high.x <= max.x && high.y <= max.y && high.z <= max.z;
+        }
+    };
+    // Gathers the triangles around a box unless nearby already covers it.
+    void cover(Vec3 min, Vec3 max, Nearby& nearby) const;
+
     static constexpr std::size_t contactLimit = 32;
     using Contacts = std::array<Contact, contactLimit>;
 
     bool query_capsule(Vec3 center, double radius, double halfSegment,
-                       Contacts* contacts, std::size_t& count) const;
+                       Contacts* contacts, std::size_t& count, Nearby* nearby = nullptr) const;
     double floor_hit(Vec3 origin, double reach, double minNormal) const;
-    CollisionResult depenetrate(Vec3 center, const Capsule& capsule) const;
-    CollisionResult snap_down(Vec3 center, const Capsule& capsule, double reach) const;
+    CollisionResult depenetrate(Vec3 center, const Capsule& capsule,
+                                Nearby* nearby = nullptr) const;
+    CollisionResult snap_down(Vec3 center, const Capsule& capsule, double reach, Nearby& nearby) const;
 
     // Copies share the static trees; a room's door world only owns its dynamic tree.
     std::shared_ptr<const Tree> blocks_;
