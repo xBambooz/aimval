@@ -538,10 +538,7 @@ bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b)
 {
     const auto delta = b - a;
     const auto distance = glm::length(delta);
-    return distance == 0 || std::ranges::all_of(world.crossings(a, delta / distance, distance),
-        [](const auto& hit) {
-            return hit.surface <= sim::ShotSurface::glass;
-        });
+    return distance == 0 || !world.opaque_crossing(a, delta / distance, distance);
 }
 
 std::vector<SmokeInstance> smoke_instances(std::span<const DuelSmokeState> wire)

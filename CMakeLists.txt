@@ -172,6 +172,7 @@ aimval_module(net engine/net av_core)
 add_subdirectory(apps/server)
 add_subdirectory(apps/netbot)
 add_subdirectory(apps/bot)
+add_subdirectory(apps/loadbot)
 
 if(NOT AIMVAL_HEADLESS)
     aimval_module(platform engine/platform av_core)
