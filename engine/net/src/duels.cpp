@@ -198,11 +198,12 @@ public:
         }
         if (state_.phase == DuelPhase::fight) {
             for (std::size_t i = 0; i < roomCapacity; ++i) {
-                const bool visible = duel_can_see(&projectiles(), movement_,
-                                                  players_[i].movement, players_[1 - i].movement,
-                                                  defaultSightConfig, smoke_spheres(now));
-                visible_[i] = visible;
-                if (visible && !firstSight_[i]) firstSight_[i] = now;
+                // Only the reaction time of the first shot uses first sight.
+                if (firstSight_[i] || shotStats_[i].fired) continue;
+                if (duel_can_see(&projectiles(), movement_, players_[i].movement,
+                                 players_[1 - i].movement, defaultSightConfig, smoke_spheres(now),
+                                 &sightBlockers_[i]))
+                    firstSight_[i] = now;
             }
         }
         return players_;
@@ -1315,10 +1316,11 @@ private:
     std::array<std::vector<PendingHit>, roomCapacity> pendingHits_;
     std::vector<EventPayload> events_;
     std::vector<DuelFlag> pendingFlags_;
-    std::array<bool, roomCapacity> visible_{}, fired_{};
+    std::array<bool, roomCapacity> fired_{};
     std::vector<SmokeInstance> smokes_;
     std::array<std::array<std::int32_t, 2>, roomCapacity> enemyPulse_{};
     std::array<std::optional<Tick>, roomCapacity> firstSight_;
+    std::array<SightBlockers, roomCapacity> sightBlockers_{};
     std::array<std::optional<std::uint32_t>, roomCapacity> reaction_;
 };
 

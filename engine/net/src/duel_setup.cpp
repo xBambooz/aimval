@@ -534,11 +534,11 @@ std::shared_ptr<DuelSceneLists> load_duel_scene_lists(
     return lists;
 }
 
-bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b)
+bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b, std::uint32_t* blocker)
 {
     const auto delta = b - a;
     const auto distance = glm::length(delta);
-    return distance == 0 || !world.opaque_crossing(a, delta / distance, distance);
+    return distance == 0 || !world.opaque_crossing(a, delta / distance, distance, blocker);
 }
 
 std::vector<SmokeInstance> smoke_instances(std::span<const DuelSmokeState> wire)
@@ -564,7 +564,8 @@ bool duel_can_see(const sim::ProjectileWorld* world,
                   const sim::PlayerState& viewer,
                   const sim::PlayerState& target,
                   const SightConfig& config,
-                  std::span<const SmokeSphere> smokes)
+                  std::span<const SmokeSphere> smokes,
+                  SightBlockers* blockers)
 {
     const auto viewerEye = rules.interpolate(viewer, viewer, 1).eye;
     const auto targetHead = rules.interpolate(target, target, 1).eye;
@@ -576,14 +577,17 @@ bool duel_can_see(const sim::ProjectileWorld* world,
         std::sin(viewer.view.pitch),
         -std::cos(viewer.view.yaw) * cosPitch};
     const double cosHalfAngle = std::cos(config.coneHalfAngleRadians);
-    for (const auto& point : {targetHead, targetChest, targetFeet}) {
+    const std::array points{targetHead, targetChest, targetFeet};
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto& point = points[i];
         const auto delta = point - viewerEye;
         const double distance = glm::length(delta);
         if (distance == 0) return true;
         if (distance > config.maxRangeMeters) continue;
         if (glm::dot(delta / distance, forward) < cosHalfAngle) continue;
         if (!smokes.empty() && smoke_occludes(smokes, viewerEye, point)) continue;
-        if (!world || duel_visible(*world, viewerEye, point)) return true;
+        if (!world || duel_visible(*world, viewerEye, point, blockers ? &(*blockers)[i] : nullptr))
+            return true;
     }
     return false;
 }
