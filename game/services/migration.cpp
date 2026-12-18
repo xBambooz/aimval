@@ -1021,6 +1021,16 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     return result;
 }
 
+bool pending_migration_exists(const fs::path& root)
+{
+    return fs::exists(root / L"pending-migration.json");
+}
+
+void cancel_pending_migration(const fs::path& root)
+{
+    fs::remove(root / L"pending-migration.json");
+}
+
 void queue_pending_migration(const fs::path& root, const MigrationPreview& preview)
 {
     if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
@@ -1046,7 +1056,7 @@ MigrationResult consume_pending_migration(const fs::path& root, const fs::path& 
     return apply_migration_missing(root, preview);
 }
 
-MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
+MigrationPreview preview_migration_missing(const fs::path& root, const MigrationPreview& preview)
 {
     if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
     auto filtered = preview;
@@ -1076,6 +1086,12 @@ MigrationResult apply_migration_missing(const fs::path& root, const MigrationPre
     };
     filter(filtered.settings, root / L"settings.json", nullptr);
     filter(filtered.ui, root / L"settings.ui.json", "skins");
+    return filtered;
+}
+
+MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
+{
+    const auto filtered = preview_migration_missing(root, preview);
     if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty())
         return {false, 0, 0, migration_marker_path(root)};
     return apply_migration(root, filtered);
