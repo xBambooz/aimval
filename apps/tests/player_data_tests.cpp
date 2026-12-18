@@ -867,8 +867,10 @@ TEST_CASE("Missing-only migration preserves current preferences")
     aimval::MigrationPreview preview;
     preview.found = true;
     preview.settings = {{"sensitivity", 0.3}, {"dpi", 1600}, {"video", {{"vsync", true}}},
-                        {"rawInput", true}, {"reflex", 2}};
-    preview.ui = {{"language", "ko"}, {"skins", {{"Vandal", "new"}, {"Ghost", "other"}}}};
+                        {"rawInput", true}, {"reflex", 2}, {"aim-sky-background-v1", "autumn"},
+                        {"unexpected", true}};
+    preview.ui = {{"language", "ko"}, {"agent", "test"}, {"unexpected", true},
+                  {"skins", {{"Vandal", "new"}, {"Ghost", "other"}}}};
     write_text(root / "settings.json", R"({"sensitivity":0.7})");
     write_text(root / "settings.ui.json", R"({"skins":{"Vandal":"existing"}})");
     const auto result = aimval::apply_migration_missing(root, preview);
@@ -879,11 +881,24 @@ TEST_CASE("Missing-only migration preserves current preferences")
     CHECK(!settings.contains("video"));
     CHECK(!settings.contains("rawInput"));
     CHECK(!settings.contains("reflex"));
+    CHECK(!settings.contains("aim-sky-background-v1"));
+    CHECK(!settings.contains("unexpected"));
     const auto ui = json::parse(read_text(root / "settings.ui.json"));
     CHECK(ui.at("skins").at("Vandal") == "existing");
     CHECK(ui.at("skins").at("Ghost") == "other");
     CHECK(ui.at("language") == "ko");
+    CHECK(ui.at("agent") == "test");
+    CHECK(!ui.contains("unexpected"));
     CHECK(!aimval::apply_migration_missing(root, preview).imported);
+
+    const auto protected_root = scratch("migration-protected-only");
+    aimval::MigrationPreview protected_preview;
+    protected_preview.found = true;
+    protected_preview.settings = {{"aim-sky-background-v1", "autumn"}, {"unexpected", true}};
+    protected_preview.ui = {{"unexpected", true}};
+    const auto protected_result = aimval::apply_migration_missing(protected_root, protected_preview);
+    CHECK(!protected_result.imported);
+    CHECK(!fs::exists(protected_result.marker));
 }
 
 TEST_CASE("Migration preview reports conflicts and unsupported shell settings")
