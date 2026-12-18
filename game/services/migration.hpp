@@ -72,6 +72,10 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
 MigrationResult apply_migration_missing(const std::filesystem::path& aimval_root,
                                         const MigrationPreview& preview);
 
+void queue_pending_migration(const std::filesystem::path& root, const MigrationPreview& preview);
+MigrationResult consume_pending_migration(const std::filesystem::path& root,
+                                          const std::filesystem::path& profile);
+
 std::filesystem::path migration_marker_path(const std::filesystem::path& aimval_root);
 
 }  // namespace aimval

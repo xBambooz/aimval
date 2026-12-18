@@ -1021,6 +1021,31 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     return result;
 }
 
+void queue_pending_migration(const fs::path& root, const MigrationPreview& preview)
+{
+    if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
+    save_player_json(root / L"pending-migration.json", json{{"source_hash", preview.source_hash}});
+}
+
+MigrationResult consume_pending_migration(const fs::path& root, const fs::path& profile)
+{
+    const auto path = root / L"pending-migration.json";
+    if (!fs::exists(path)) return {};
+    json pending;
+    try {
+        pending = av::read_json(path);
+    } catch (...) {
+        fs::remove(path);
+        throw;
+    }
+    fs::remove(path);
+    const auto hash = pending.at("source_hash").get<std::uint64_t>();
+    const auto preview = preview_upstream_profile(profile, root);
+    if (!preview.found || preview.source_hash != hash)
+        throw std::runtime_error("The openVaim profile changed since import was confirmed.");
+    return apply_migration_missing(root, preview);
+}
+
 MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
 {
     if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
