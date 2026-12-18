@@ -2,6 +2,7 @@
 #include "av/sim/studio.hpp"
 #include "collision_math.hpp"
 
+#include <glm/common.hpp>
 #include <glm/vec2.hpp>
 
 #include <limits>
@@ -27,6 +28,29 @@ constexpr double stepWallNormal = 0.05;
 constexpr double maxSlopeContactRadius = 0.75;
 constexpr int depenetrationAttempts = 4;
 constexpr int snapAttempts = 10;
+// Room for the depenetration pushes after a ground snap. A probe outside the box searches the tree.
+constexpr double nearbyPadding = 0.03;
+// Far above rounding error, so the triangle box test never rejects a contact.
+constexpr double cullMargin = 1e-6;
+
+// The float box that accepts exactly the stored float bounds that the double box accepts.
+struct FloatBox {
+    glm::vec3 min, max;
+
+    FloatBox(Vec3 low, Vec3 high) : min(low), max(high)
+    {
+        constexpr float infinity = std::numeric_limits<float>::infinity();
+        for (int axis = 0; axis < 3; ++axis) {
+            if (min[axis] < low[axis]) min[axis] = std::nextafter(min[axis], infinity);
+            if (max[axis] > high[axis]) max[axis] = std::nextafter(max[axis], -infinity);
+        }
+    }
+    bool operator()(const auto& b) const
+    {
+        return b.min.x <= max.x && b.max.x >= min.x && b.min.y <= max.y
+            && b.max.y >= min.y && b.min.z <= max.z && b.max.z >= min.z;
+    }
+};
 
 }
 
@@ -53,6 +77,10 @@ CollisionWorld::Tree::Tree(std::vector<Triangle> source) : triangles(std::move(s
         centroids.push_back((Vec3(tri[0]) + Vec3(tri[1]) + Vec3(tri[2])) / 3.0);
     }
     build(0, triangles.size(), centroids);
+    std::vector<Triangle> sorted;
+    sorted.reserve(triangles.size());
+    for (const auto i : order) sorted.push_back(triangles[i]);
+    triangles = std::move(sorted);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3579-3634) @f74986c
@@ -98,8 +126,7 @@ std::size_t CollisionWorld::Tree::build(std::size_t first, std::size_t end,
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3698-3790, 4410-4479) @f74986c
-template<class Visit>
-bool CollisionWorld::Tree::traverse(const Visit& overlaps, auto&& visit) const
+bool CollisionWorld::Tree::traverse(const auto& overlaps, auto&& visit) const
 {
     if (nodes.empty()) {
         return false;
@@ -122,7 +149,7 @@ bool CollisionWorld::Tree::traverse(const Visit& overlaps, auto&& visit) const
             continue;
         }
         for (auto j = node.first; j < node.end; ++j) {
-            if (visit(triangles[order[j]])) {
+            if (visit(triangles[j])) {
                 return true;
             }
         }
@@ -145,6 +172,38 @@ void CollisionWorld::set_dynamic_triangles(std::vector<Triangle> triangles)
 std::size_t CollisionWorld::triangle_count() const
 {
     return blocks_->triangles.size() + terrain_->triangles.size() + dynamic_.triangles.size();
+}
+
+std::vector<Triangle> CollisionWorld::terrain_triangles() const
+{
+    std::vector<Triangle> source(terrain_->triangles.size());
+    for (std::size_t i = 0; i < source.size(); ++i) source[terrain_->order[i]] = terrain_->triangles[i];
+    return source;
+}
+
+void CollisionWorld::cover(Vec3 min, Vec3 max, Nearby& nearby) const
+{
+    if (nearby.contains(min, max)) return;
+    nearby.min = min - nearbyPadding;
+    nearby.max = max + nearbyPadding;
+    nearby.count = 0;
+    nearby.lastHit = nullptr;
+    const FloatBox overlaps(nearby.min, nearby.max);
+    const FloatBox touches(nearby.min - cullMargin, nearby.max + cullMargin);
+    nearby.usable = true;
+    for (const auto* tree : {blocks_.get(), terrain_.get(), &dynamic_}) {
+        if (tree->traverse(overlaps, [&](const Triangle& tri) {
+                const Bounds bounds{glm::min(glm::min(tri[0], tri[1]), tri[2]),
+                                    glm::max(glm::max(tri[0], tri[1]), tri[2])};
+                if (!touches(bounds)) return false;
+                if (nearby.count == nearby.items.size()) return true;
+                nearby.items[nearby.count++] = {bounds, &tri};
+                return false;
+            })) {
+            nearby.usable = false;
+            return;
+        }
+    }
 }
 
 // Port: app/studio/map-data.js:54-70, 90-104, 396-439, 518-548, 574-576 @91eb5be.
@@ -260,23 +319,22 @@ StudioLevels CollisionWorld::studio_levels(std::vector<Triangle> walls,
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 4306-4481) @f74986c
 bool CollisionWorld::query_capsule(Vec3 center, double radius, double halfSegment,
-                                    Contacts* contacts, std::size_t& count) const
+                                    Contacts* contacts, std::size_t& count,
+                                    Nearby* nearby) const
 {
     const Vec3 bottom = center - up * halfSegment;
     const Vec3 top = center + up * halfSegment;
     const Vec3 min = bottom - Vec3(radius);
     const Vec3 max = top + Vec3(radius);
-    const auto overlaps = [&](const Bounds& b) {
-        return b.min.x <= max.x && b.max.x >= min.x && b.min.y <= max.y
-            && b.max.y >= min.y && b.min.z <= max.z && b.max.z >= min.z;
-    };
+    const FloatBox overlaps(min, max);
     const auto visit = [&](const Triangle& tri) {
         const Vec3 a(tri[0]);
         const Vec3 face = cross(Vec3(tri[1]) - a, Vec3(tri[2]) - a);
         if (collision_math::outside_plane(bottom, top, radius, a, face)) {
             return false;
         }
-        const auto closest = collision_math::closest_segment_triangle(bottom, top, tri);
+        const auto closest = collision_math::closest_segment_triangle(
+            bottom, top, tri, contacts ? 0 : radius * radius);
         if (closest.squared >= radius * radius) {
             return false;
         }
@@ -297,6 +355,17 @@ bool CollisionWorld::query_capsule(Vec3 center, double radius, double halfSegmen
         };
         return count == contacts->size();
     };
+    if (nearby && nearby->contains(min, max)) {
+        // Overlap probes of one snap mostly hit the same floor triangle.
+        if (!contacts && nearby->lastHit && visit(*nearby->lastHit)) return true;
+        const FloatBox touches(min - cullMargin, max + cullMargin);
+        for (const auto& item : std::span(nearby->items).first(nearby->count)) {
+            if (!touches(item.bounds) || !visit(*item.triangle)) continue;
+            nearby->lastHit = item.triangle;
+            return true;
+        }
+        return false;
+    }
     return blocks_->traverse(overlaps, visit) || terrain_->traverse(overlaps, visit) ||
         dynamic_.traverse(overlaps, visit);
 }
@@ -431,14 +500,15 @@ bool CollisionWorld::overlaps_capsule(Vec3 center, double radius, double halfSeg
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 4523-4569) @f74986c
-CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule) const
+CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule,
+                                            Nearby* nearby) const
 {
     CollisionResult result{center};
     Contacts contacts;
     for (int i = 0; i < depenetrationAttempts; ++i) {
         std::size_t count = 0;
         query_capsule(result.center, capsule.radius, capsule.halfHeight - capsule.radius,
-                      &contacts, count);
+                      &contacts, count, nearby);
         const Contact* deepest = nullptr;
         for (const auto& c : std::span(contacts).first(count)) {
             result.grounded |= c.faceY >= capsule.walkableNormal && c.atFoot && c.normal.y > 0;
@@ -471,12 +541,15 @@ CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule)
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 4570-4584) @f74986c
-CollisionResult CollisionWorld::snap_down(Vec3 center, const Capsule& capsule, double reach) const
+CollisionResult CollisionWorld::snap_down(Vec3 center, const Capsule& capsule, double reach,
+                                          Nearby& nearby) const
 {
+    const Vec3 extent(capsule.radius, capsule.halfHeight, capsule.radius);
+    cover(center - up * reach - extent, center + extent, nearby);
     const auto overlaps = [&](double drop) {
         std::size_t unused = 0;
         return query_capsule(center - up * drop, capsule.radius,
-                             capsule.halfHeight - capsule.radius, nullptr, unused);
+                             capsule.halfHeight - capsule.radius, nullptr, unused, &nearby);
     };
     double bottom = reach;
     if (overlaps(bottom)) {
@@ -490,16 +563,21 @@ CollisionResult CollisionWorld::snap_down(Vec3 center, const Capsule& capsule, d
             }
         }
     }
-    return depenetrate(center - up * bottom, capsule);
+    return depenetrate(center - up * bottom, capsule, &nearby);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 4607-4691) @f74986c
 CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsule& capsule,
                                      bool snapToGround) const
 {
-    auto result = depenetrate(center + displacement, capsule);
-    const auto initial = result;
     const bool rising = displacement.y > 0;
+    const Vec3 extent(capsule.radius, capsule.halfHeight, capsule.radius);
+    const Vec3 target = center + displacement;
+    Nearby nearby;
+    cover(target - extent - up * (snapToGround && !rising ? capsule.stepHeight : 0.0),
+          target + extent, nearby);
+    auto result = depenetrate(target, capsule, &nearby);
+    const auto initial = result;
     const Vec3 horizontal(displacement.x, 0, displacement.z);
     const double distance = std::sqrt(square_length(horizontal));
     const auto floor_ahead = [&] {
@@ -520,7 +598,7 @@ CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsu
         if (!lifted.hitWall) {
             const auto advanced = depenetrate(lifted.center + horizontal, capsule);
             const auto landed = snap_down(advanced.center, capsule,
-                                           capsule.stepHeight + std::max(0.0, -displacement.y));
+                                           capsule.stepHeight + std::max(0.0, -displacement.y), nearby);
             if (landed.grounded && dot(landed.center - center, horizontal)
                     > dot(result.center - center, horizontal)) {
                 result = landed;
@@ -529,7 +607,7 @@ CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsu
         }
     }
     if (!result.grounded && snapToGround && !rising) {
-        const auto snapped = snap_down(result.center, capsule, capsule.stepHeight);
+        const auto snapped = snap_down(result.center, capsule, capsule.stepHeight, nearby);
         if (snapped.grounded) {
             result = snapped;
         }
@@ -540,7 +618,7 @@ CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsu
         Contacts contacts;
         std::size_t count = 0;
         query_capsule(result.center, capsule.radius + supportPadding,
-                      capsule.halfHeight - capsule.radius, &contacts, count);
+                      capsule.halfHeight - capsule.radius, &contacts, count, &nearby);
         for (const auto& c : std::span(contacts).first(count)) {
             result.grounded |= c.faceY >= capsule.walkableNormal && c.atFoot && c.normal.y > 0;
         }

@@ -386,9 +386,12 @@ StepSurface ProjectileWorld::material_at(Vec3 point, Vec3 normal) const
     return unknown_step_surface;
 }
 
-bool ProjectileWorld::opaque_crossing(Vec3 origin, Vec3 direction, double limit) const
+bool ProjectileWorld::opaque_crossing(Vec3 origin, Vec3 direction, double limit,
+                                      std::uint32_t* blocker) const
 {
     const auto& [triangles_, order_, nodes_] = *bvh_;
+    if (blocker && *blocker < triangles_.size() && triangles_[*blocker].surface > ShotSurface::glass
+        && intersect_triangle(origin, direction, limit, triangles_[*blocker], *blocker)) return true;
     if (dynamic_ && dynamic_->opaque_crossing(origin, direction, limit)) return true;
     if (nodes_.empty()) return false;
     std::array<std::uint32_t, 128> pending;
@@ -410,7 +413,9 @@ bool ProjectileWorld::opaque_crossing(Vec3 origin, Vec3 direction, double limit)
             for (auto i = node.first; i < node.last; ++i) {
                 const auto id = order_[i];
                 if (triangles_[id].surface <= ShotSurface::glass) continue;
-                if (intersect_triangle(origin, direction, limit, triangles_[id], id)) return true;
+                if (!intersect_triangle(origin, direction, limit, triangles_[id], id)) continue;
+                if (blocker) *blocker = id;
+                return true;
             }
         }
     }

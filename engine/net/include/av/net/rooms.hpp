@@ -13,6 +13,9 @@ using DuelHistory = std::function<void(const Tag&, std::string_view map, std::st
                                        const DuelState&)>;
 using DuelFlagSink = std::function<bool(const Tag&, std::string_view map, const DuelFlag&)>;
 
+// Sends packets in order. Worker threads call it at the same time for different rooms.
+using SendBatch = std::function<void(std::span<const Datagram>)>;
+
 struct DuelStorage {
     std::size_t pvp = 0;
     std::size_t solo = 0;
@@ -121,7 +124,9 @@ public:
     void receive(UdpEndpoint from, std::string_view packet, Tick now, std::uint64_t unixSeconds,
                  const SendPacket& send);
     void admin(UdpEndpoint from, std::string_view packet, Tick now, const SendPacket& send);
-    std::size_t step(Tick now, const SendPacket& send);
+    // With batch, worker threads send their own rooms' packets. Without it, send gets every packet
+    // on the calling thread.
+    std::size_t step(Tick now, const SendPacket& send, const SendBatch& batch = {});
     [[nodiscard]] std::size_t room_count() const;
     [[nodiscard]] std::size_t peer_count() const;
     [[nodiscard]] std::uint64_t hit_count() const;
