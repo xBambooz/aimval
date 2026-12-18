@@ -149,6 +149,39 @@ float3 env_brdf_approx(float3 f0, float roughness, float ndv) {
     return max(0, f0 * ab.x + ab.y);
 }
 
+// Valorant lights 1P weapons and arms with its own reflection capture: every map's
+// AresWorldSettings.AresAmbientReflection is AresCapture_WeaponsCharacter, a specified cubemap of
+// Ares_HDRI_FirstPerson at Brightness 1.6 (Ascent SourceCubemapAngle 180, Duality 90). These are
+// its L2 radiance SH in renderer world space (Y up) with Ascent's angle and the brightness applied.
+// The HDRI sun (half the capture's energy in 0.004 sr) is clamped to luminance 50 before the
+// projection: L2 SH would smear it over the whole sky, and the map sun already lights the gun.
+// shortcut: L2 SH blurs mirror-like metal and bakes Ascent's yaw; ship the prefiltered cube and a
+// per-map angle when glossy skins or more maps need it.
+static const float3 first_person_sh[9] = {
+    float3(2.54292, 2.07712, 2.17318), float3(1.31147, 1.13312, 1.45360),
+    float3(0.86300, 0.61032, 0.49404), float3(-0.92556, -0.42798, -0.05801),
+    float3(-0.80195, -0.37651, 0.07689), float3(0.39011, 0.33635, 0.31326),
+    float3(-0.99093, -0.73966, -0.41325), float3(-0.97211, -1.08447, -1.29651),
+    float3(0.71197, 0.64257, 0.60581),
+};
+// Average luminance of the whole capture, sun included and before Brightness, as UE mixes with.
+static const float first_person_capture_average = .75568;
+
+// Radiance around world direction d, widened from the L2 lobe toward the cosine lobe as
+// roughness rises.
+float3 first_person_reflection(float3 d, float roughness) {
+    float w1 = lerp(1, 2.0 / 3, roughness);
+    float w2 = lerp(1, .25, roughness);
+    float3 c = first_person_sh[0] * .282095;
+    c += w1 * .488603 * (first_person_sh[1] * d.y + first_person_sh[2] * d.z +
+                         first_person_sh[3] * d.x);
+    c += w2 * (1.092548 * (first_person_sh[4] * d.x * d.y + first_person_sh[5] * d.y * d.z +
+                           first_person_sh[7] * d.x * d.z) +
+               .315392 * first_person_sh[6] * (3 * d.y * d.y - 1) +
+               .546274 * first_person_sh[8] * (d.x * d.x - d.z * d.z));
+    return max(c, 0);
+}
+
 #include "phase06_lighting.hlsli"
 float3 ggx_light(float3 normal, float3 view, float3 direction, float ndv,
                  float roughness, float3 f0, float3 diffuseColor, bool candidate) {
@@ -510,24 +543,14 @@ float4 weapon_body(Pixel i, bool candidate) {
             rgb += ggx_light(n, v, direction, ndv, roughness, f0, diffuseColor, candidate) *
                    local.color.rgb * attenuation;
         }
-        float3 reflection = reflect(-v, n);
-        float reflY = dot(reflection, skyUp.xyz);
-        float sky = lerp(.55, 1, saturate(reflY));
-        float ground = lerp(.55, .24, saturate(-reflY));
-        float sunCosine = saturate(dot(reflection, sunDirection.xyz));
-        float sunRefl = candidate ? phase06_sun_lobe(sunCosine, roughness)
-                                  : pow(sunCosine, lerp(16, 2, roughness));
-        float3 specSky = skyLight.rgb * max(1.0, .65 / skyLum);
-        float3 envLight = specSky * (reflY >= 0 ? sky : ground) +
-                          sunColor.rgb * (.10 * sunRefl * shadow);
-        if (ambientIrradiance.w > .5) {
-            // Indoor probes replace the unoccluded sky so metals do not go dark inside rooms.
-            envLight = (bakedAmbient / pi) * (reflY >= 0 ? 1.0 : .55) +
-                       sunColor.rgb * (.10 * sunRefl * shadow);
-        }
-        float bounce = clamp(dot(ambientLight / pi + sunColor.rgb * (shadow * .15), luminance),
-                             .22, 1);
-        rgb += envLight * bounce * orm.r * env_brdf_approx(f0, roughness, ndv);
+        float3 reflection = normalize(mul(float4(reflect(-v, n), 0), viewToWorld).xyz);
+        float3 envLight = first_person_reflection(reflection, roughness);
+        // UE ComputeMixingWeight with default cvars (mixing roughness .1 to .3, largest weight
+        // 10000): rough reflections follow the local indirect diffuse brightness over the
+        // capture's own average, so only near-mirror surfaces see the HDRI at full strength.
+        float mixing = lerp(1, dot(ambientLight / pi, luminance) / first_person_capture_average,
+                            smoothstep(0, 1, saturate(roughness * 5 - .5)));
+        rgb += envLight * mixing * orm.r * env_brdf_approx(f0, roughness, ndv);
         if (surface.z < .5) {
             if (iridescence.w > 1.5) {
                 glow *= blend_iridescence_grad(n, i.p);
