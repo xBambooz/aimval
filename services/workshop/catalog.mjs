@@ -12,6 +12,7 @@ export function publicItem(row, likes) {
         status: row.status,
         ranked: Boolean(row.ranked),
         likes,
+        ...(row.liked === undefined ? {} : { liked: Boolean(row.liked) }),
         ...(row.week_likes === undefined ? {} : { weekLikeCount: row.week_likes }),
         playCount: 0,
         createTime: row.created_at,
@@ -68,6 +69,7 @@ export function createCatalog(database, now) {
     const select = `
         SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, d.created_at,
                d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes,
+               EXISTS(SELECT 1 FROM likes WHERE drill_id = d.id AND user_id = $userId) AS liked,
                (SELECT count(*) FROM likes WHERE drill_id = d.id AND created_at > $cutoff AND created_at <= $now) AS week_likes
         ${filters}`;
     const newest = 'd.updated_at DESC, d.id DESC LIMIT $limit OFFSET $offset';
@@ -75,7 +77,7 @@ export function createCatalog(database, now) {
     const popular = database.prepare(select + ' ORDER BY likes DESC, ' + newest);
     const weekly = database.prepare(select + ' ORDER BY week_likes DESC, likes DESC, ' + newest);
 
-    return ({ q, map, sort, page, pageSize, ranked }) => {
+    return ({ q, map, sort, page, pageSize, ranked, userId = null }) => {
         const code = /^(?:no\.)?([0-9a-f]{4,})$/i.exec(q);
         const params = { $q: q, $code: code ? code[1].toLowerCase() : '', $map: map, $ranked: Number(ranked ?? 0) };
         const { total } = count.get(params);
@@ -83,7 +85,7 @@ export function createCatalog(database, now) {
         const query = sort === 'popular' ? popular : sort === 'weekly' ? weekly : recent;
         const stamp = now();
         const rows = offset >= total ? [] : query.all({ ...params, $limit: pageSize, $offset: offset,
-            $cutoff: new Date(stamp.getTime() - 7 * 86_400_000).toISOString(), $now: stamp.toISOString() });
+            $cutoff: new Date(stamp.getTime() - 7 * 86_400_000).toISOString(), $now: stamp.toISOString(), $userId: userId });
         return { page, pageSize, total, items: rows.map(row => publicItem(row, row.likes)) };
     };
 }

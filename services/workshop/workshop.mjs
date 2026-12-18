@@ -441,7 +441,7 @@ export function createWorkshop({
                 const file = row && creatorDownload(row, { doc: JSON.parse(row.doc_json) });
                 return browseDrill(response, row, file, filters, mapNames);
             }
-            const results = catalog({ ...filters, pageSize });
+            const results = catalog({ ...filters, pageSize, userId: user(request)?.id ?? null });
             if (url.pathname === '/browse') {
                 return browseCatalog(response, results, filters, allowedMaps, mapNames);
             }
