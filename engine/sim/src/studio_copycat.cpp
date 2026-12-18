@@ -60,6 +60,15 @@ json cut_track(const json& source)
          i < (b + 1) * static_cast<std::size_t>(track_stride) && i < points.size(); ++i) {
         out["p"].push_back(points[i]);
     }
+    if (source.contains("m") && source["m"].is_array()
+        && points.size() % 6 == 0 && source["m"].size() == count * 4
+        && std::all_of(source["m"].begin(), source["m"].end(), [](const json& v) {
+            return v.is_number() && std::isfinite(v.get<double>());
+        })) {
+        out["m"] = json::array();
+        for (std::size_t i = a * 4; i < (b + 1) * 4; ++i) out["m"].push_back(source["m"][i]);
+    }
+    if (source.contains("agent")) out["agent"] = source["agent"];
     if (source.contains("name")) {
         out["name"] = source["name"];
     }
@@ -224,6 +233,19 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
     const auto [toward, side] = track_axes(bot, start);
     const long window = static_cast<long>(studio_detail::js_round(0.12 / dt));
     json points = json::array();
+    json moves = json::array();
+    bool valid_moves = true;
+    for (std::size_t i = 0; i < used_count; ++i) {
+        const auto& tick = *ticks[static_cast<std::size_t>(first) + i];
+        if (tick.size() < 11) { valid_moves = false; break; }
+        for (std::size_t field = 6; field <= 10; ++field) {
+            if (!tick[field].is_number() || !std::isfinite(tick[field].get<double>())) valid_moves = false;
+        }
+    }
+    const auto relative = [&](double yaw) {
+        const double x = -std::sin(yaw), z = -std::cos(yaw);
+        return round2(std::atan2(x * side.x + z * side.z, x * toward.x + z * toward.z));
+    };
     for (long j = 0; j < n; ++j) {
         const double k = static_cast<double>(j) / track_hz / dt;
         const long a = std::min(last_used, static_cast<long>(std::floor(k)));
@@ -254,9 +276,25 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
                             5)
                 ? 1
                 : 0);
+        if (valid_moves) {
+            const auto& ta = *ticks[static_cast<std::size_t>(first + a)];
+            const auto& tb = *ticks[static_cast<std::size_t>(first + b)];
+            const double yaw = tick_value(ta, 8);
+            const double delta = tick_value(tb, 8) - yaw;
+            moves.push_back(static_cast<int>(tick_value(ta, 6)));
+            moves.push_back(studio_detail::js_round(std::max(0.0, (static_cast<double>(tick_of[static_cast<std::size_t>(first + a)]) + w - tick_value(ta, 7)) * dt) * 1000.0) / 1000.0);
+            moves.push_back(relative(yaw + std::atan2(std::sin(delta), std::cos(delta)) * w));
+            moves.push_back(relative(tick_value(ta, 9)));
+        }
     }
     json track{{"hz", track_hz},
         {"secs", round2(static_cast<double>(n - 1) / track_hz)}, {"p", points}};
+    if (valid_moves) {
+        track["m"] = moves;
+        const double code = tick_value(*ticks[static_cast<std::size_t>(first)], 10);
+        static const char* agents[] = {"", "jett", "neon", "raze", "reyna", "iso", "chamber"};
+        if (code >= 1 && code <= 6 && std::floor(code) == code) track["agent"] = agents[static_cast<int>(code)];
+    }
     json run_smokes = json::array();
     for (const auto& smoke : smokes) {
         const long index = smoke[0].get<long>();

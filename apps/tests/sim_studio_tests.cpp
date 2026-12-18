@@ -472,6 +472,18 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     CHECK(track.at("hz") == 30);
     CHECK(track.at("secs").get<double>() > 0);
     CHECK(track.at("p").size() % 6 == 0);
+    CHECK_FALSE(track.contains("m"));
+    auto modern = take;
+    for (auto& tick : modern["ticks"]) {
+        for (double value : {2.0, 0.0, 0.0, 0.0, 2.0}) tick.push_back(value);
+    }
+    const auto movement = av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10});
+    REQUIRE(movement.contains("m"));
+    CHECK(movement["m"].size() * 6 == movement["p"].size() * 4);
+    CHECK(movement["agent"] == "neon");
+    CHECK(movement["m"][0] == 2);
+    modern["ticks"][0][8] = nullptr;
+    CHECK_FALSE(av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10}).contains("m"));
     bot["track"] = track;
     const auto frames = av::sim::copycat_frames(bot, ScenePoint{0, 0, 10});
     REQUIRE(frames.size() >= 6);
