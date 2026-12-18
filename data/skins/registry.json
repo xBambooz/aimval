@@ -387,6 +387,19 @@
           "chroma": "green"
         }
       ]
+    },
+    {
+      "family": "onimaru-kunitsuna",
+      "weapon": "melee",
+      "name": "Onimaru Kunitsuna",
+      "variants": [
+        {
+          "id": "onimaru-kunitsuna-standard",
+          "label": "Standard",
+          "swatch": "#ffe87b",
+          "chroma": "standard"
+        }
+      ]
     }
   ]
 }
