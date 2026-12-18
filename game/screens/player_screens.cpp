@@ -1453,6 +1453,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             preview.playlists.push_back(nlohmann::json::object());
             preview.runs.push_back(nlohmann::json::object());
             preview.runs_skipped = 2;
+            preview.drafts.push_back(nlohmann::json::object());
+            preview.drafts.push_back(nlohmann::json::object());
+            preview.drafts_skipped = 1;
         }
         if (screen == Screen::drills) {
             lobby_update_runs_cache_ = true;
