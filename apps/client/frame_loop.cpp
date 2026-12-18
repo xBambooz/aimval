@@ -1266,6 +1266,16 @@ nlohmann::json run(Options options, const Settings& settings,
     bool record_saved = false;
     bool workshop_score_eligible = false;
     bool pending_auto_restart = false;
+    const auto finish_creator = [&](bool save) {
+        menus->finish_creator_recording(*active_creator_recording,
+            save && drill ? drill->take_creator_recording() : std::nullopt);
+        active_creator_recording.reset();
+        menus->recording_selection(nullptr);
+        if (audio) audio->stop_ambience();
+        drill.reset();
+        workshop_score_eligible = false;
+        pending_auto_restart = false;
+    };
     const char* restart_test_env = std::getenv("AIMVAL_TEST_AUTO_RESTART");
     const bool restart_test = options.play_test && !options.smoke && restart_test_env &&
         std::string_view(restart_test_env) == "1";
@@ -2330,30 +2340,22 @@ nlohmann::json run(Options options, const Settings& settings,
             if (action == MenuAction::finish) {
                 if (drill) {
                     if (active_creator_recording) {
-                        menus->finish_creator_recording(*active_creator_recording, drill->take_creator_recording());
-                        active_creator_recording.reset();
-                        menus->recording_selection(nullptr);
-                        if (audio) audio->stop_ambience();
-                        drill.reset();
+                        finish_creator(true);
                     } else show_results({drill->id(), drill->result()});
                 }
             } else if (action == MenuAction::leave) {
-                if (audio) audio->stop_ambience();
                 if (active_creator_recording) {
-                    menus->finish_creator_recording(*active_creator_recording, std::nullopt);
-                    active_creator_recording.reset();
-                    menus->recording_selection(nullptr);
-                    drill.reset();
-                } else menus->set_screen(Screen::drills);
+                    finish_creator(false);
+                } else {
+                    if (audio) audio->stop_ambience();
+                    menus->set_screen(Screen::drills);
+                }
             } else if (action == MenuAction::start || action == MenuAction::resume) {
                 workshop_score_eligible = false;
                 bool watching = false;
                 if (action == MenuAction::start) {
                     if (active_creator_recording) {
-                        menus->finish_creator_recording(*active_creator_recording, std::nullopt);
-                        active_creator_recording.reset();
-                        menus->recording_selection(nullptr);
-                        drill.reset();
+                        finish_creator(false);
                         continue;
                     }
                     active_creator_recording = menus->take_creator_launch();
@@ -2541,11 +2543,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     if (action == MenuAction::start) (void)menus->take_workshop_origin();
                     if (active_creator_recording) {
-                        if (audio) audio->stop_ambience();
-                        menus->finish_creator_recording(*active_creator_recording, std::nullopt);
-                        active_creator_recording.reset();
-                        menus->recording_selection(nullptr);
-                        drill.reset();
+                        finish_creator(false);
                         menus->error(error.what());
                         continue;
                     }
@@ -4178,28 +4176,24 @@ nlohmann::json run(Options options, const Settings& settings,
             stop_render_thread();
             (void)input.drain(false);
             if (active_creator_recording && drill) {
-                menus->finish_creator_recording(*active_creator_recording, drill->take_creator_recording());
-                active_creator_recording.reset();
-                menus->recording_selection(nullptr);
-                if (audio) audio->stop_ambience();
-                drill.reset();
+                finish_creator(true);
             } else {
-            if (std::exchange(workshop_score_eligible, false) && menus && drill &&
-                presentation->result->id == drill->id() && drill->workshop_origin()) {
-                menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats, drill->take_shared_recording());
-            }
-            show_results(*presentation->result);
-            if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
-                !options.capture && !options.menu_capture && !duel_smoke && !solo &&
-                drill && !drill->workshop_origin() && !drill->playback_active()) {
-                pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
-            }
-            if (restart_test) {
-                if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
-                if (retry_started) break;
-                restart_test_results_at = av::monotonic_ns();
-                pending_auto_restart = true;
-            }
+                if (std::exchange(workshop_score_eligible, false) && menus && drill &&
+                    presentation->result->id == drill->id() && drill->workshop_origin()) {
+                    menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats, drill->take_shared_recording());
+                }
+                show_results(*presentation->result);
+                if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
+                    !options.capture && !options.menu_capture && !duel_smoke && !solo &&
+                    drill && !drill->workshop_origin() && !drill->playback_active()) {
+                    pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
+                }
+                if (restart_test) {
+                    if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
+                    if (retry_started) break;
+                    restart_test_results_at = av::monotonic_ns();
+                    pending_auto_restart = true;
+                }
             }
             if (options.smoke) {
                 break;
