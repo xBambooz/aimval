@@ -1451,6 +1451,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             preview.settings["dpi"] = 800;
             preview.ui["skins"]["Vandal"] = "Default";
             preview.playlists.push_back(nlohmann::json::object());
+            preview.runs.push_back(nlohmann::json::object());
+            preview.runs_skipped = 2;
         }
         if (screen == Screen::drills) {
             lobby_update_runs_cache_ = true;

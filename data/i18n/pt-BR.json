@@ -4452,5 +4452,7 @@
  "Could not cancel the import.": "Não foi possível cancelar a importação.",
  "Could not schedule the import.": "Não foi possível agendar a importação.",
  "Cancel import": "Cancelar importação",
- "Skins": "Skins"
+ "Skins": "Skins",
+ "Creator recordings": "Gravações do Criador",
+ "Skipped": "Ignoradas"
 }
