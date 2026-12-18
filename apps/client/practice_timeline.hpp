@@ -3,6 +3,8 @@
 #include "av/sim/drill_round.hpp"
 
 #include <cstdint>
+#include <algorithm>
+#include <cmath>
 #include <span>
 #include <utility>
 #include <vector>
@@ -41,6 +43,45 @@ public:
 private:
     std::vector<Sample> samples_;
     std::vector<std::uint64_t> shots_;
+};
+
+class PracticePlayback {
+public:
+    void reset() { tick_ = 0; playing_ = false; }
+    void play() { playing_ = true; }
+    void pause() { playing_ = false; }
+    [[nodiscard]] bool playing() const { return playing_; }
+
+    void seek(const PracticeTimeline& timeline, double value)
+    {
+        const auto& samples = timeline.samples();
+        if (samples.empty() || !std::isfinite(value)) { tick_ = 0; return; }
+        tick_ = (samples.back().tick - samples.front().tick) * std::clamp(value, 0.0, 1000.0) / 1000.0;
+    }
+
+    void advance(const PracticeTimeline& timeline, double seconds, double speed)
+    {
+        const auto& samples = timeline.samples();
+        if (samples.empty()) { reset(); return; }
+        const double end = static_cast<double>(samples.back().tick - samples.front().tick);
+        if (playing_ && std::isfinite(seconds) && std::isfinite(speed) && seconds > 0 && speed > 0)
+            tick_ = std::min(end, tick_ + seconds * speed * av::sim::tick_rate);
+        if (tick_ >= end) { tick_ = end; playing_ = false; }
+    }
+
+    [[nodiscard]] const PracticeTimeline::Sample* current_sample(const PracticeTimeline& timeline) const
+    {
+        const auto& samples = timeline.samples();
+        if (samples.empty()) return nullptr;
+        const double tick = static_cast<double>(samples.front().tick) + tick_;
+        const auto it = std::upper_bound(samples.begin(), samples.end(), tick,
+            [](double value, const auto& sample) { return value < static_cast<double>(sample.tick); });
+        return &*(it == samples.begin() ? it : it - 1);
+    }
+
+private:
+    double tick_ = 0;
+    bool playing_ = false;
 };
 
 }
