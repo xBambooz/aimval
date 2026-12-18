@@ -170,6 +170,15 @@ json behavior_json(const Behavior& behavior)
         if (!replay.smokes.empty()) {
             object["smokes"] = replay.smokes;
         }
+        if (replay.recordedMoves) {
+            object["moves"] = *replay.recordedMoves;
+        }
+        if (replay.agent) {
+            object["agent"] = *replay.agent;
+        }
+        if (replay.rz) {
+            object["rz"] = *replay.rz;
+        }
         if (replay.live) {
             object["live"] = *replay.live;
         }
