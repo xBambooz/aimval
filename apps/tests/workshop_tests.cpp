@@ -4,6 +4,27 @@
 #include <windows.h>
 #include <fstream>
 
+TEST_CASE("workshop session exchange validates offline inputs")
+{
+    using namespace av::workshop;
+    CHECK_THROWS(exchange({CallbackStatus::invalid, "", ""}));
+    nlohmann::json reply = {{"token", std::string(64, 'a')}, {"user", {{"name", "Player"}}},
+        {"expiresUtc", "2026-12-18T12:00:00.000Z"}};
+    auto session = parse_session(reply);
+    CHECK(session.token == std::string(64, 'a'));
+    CHECK(session.name == "Player");
+    CHECK(session.expiresUtc == "2026-12-18T12:00:00.000Z");
+    reply["token"] = std::string(64, 'A');
+    CHECK_THROWS(parse_session(reply));
+    reply["token"] = std::string(64, 'a');
+    reply["user"]["name"] = "";
+    CHECK_THROWS(parse_session(reply));
+    reply["user"]["name"] = "Player";
+    reply["expiresUtc"] = nullptr;
+    CHECK_THROWS(parse_session(reply));
+    CHECK_THROWS(logout("invalid"));
+}
+
 TEST_CASE("workshop offline authorization callback")
 {
     using namespace av::workshop;

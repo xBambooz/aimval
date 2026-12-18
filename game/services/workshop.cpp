@@ -69,18 +69,23 @@ std::wstring encode(std::string_view value)
     return result;
 }
 
-nlohmann::json get(const std::wstring& path)
+nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {})
 {
     Handle session(WinHttpOpen(L"AimVal", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 30000))
         throw std::runtime_error("Could not initialize Workshop connection");
     Handle connection(WinHttpConnect(session.get(), L"bambooz.dev", INTERNET_DEFAULT_HTTPS_PORT, 0));
-    Handle request(connection ? WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr,
+    Handle request(connection ? WinHttpOpenRequest(connection.get(), payload ? L"POST" : L"GET", path.c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr);
     DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+    std::wstring headers;
+    if (payload) headers = L"Content-Type: application/json\r\n";
+    if (!token.empty()) headers += L"Authorization: Bearer " + std::wstring(token.begin(), token.end()) + L"\r\n";
     if (!request || !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
-        !WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) ||
+        !WinHttpSendRequest(request.get(), headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
+            headers.empty() ? 0 : static_cast<DWORD>(-1), payload ? const_cast<char*>(payload->data()) : nullptr,
+            payload ? static_cast<DWORD>(payload->size()) : 0, payload ? static_cast<DWORD>(payload->size()) : 0, 0) ||
         !WinHttpReceiveResponse(request.get(), nullptr))
         throw std::runtime_error(std::format("Workshop connection failed (WinHTTP {})", GetLastError()));
     DWORD status = 0, size = sizeof(status);
@@ -106,6 +111,38 @@ nlohmann::json get(const std::wstring& path)
     if (!json.is_object()) throw std::runtime_error("Invalid Workshop JSON response");
     return json;
 }
+}
+
+WorkshopSession parse_session(const nlohmann::json& value)
+{
+    if (!value.is_object() || !value.contains("token") || !value["token"].is_string() ||
+        !value.contains("user") || !value["user"].is_object() || !value["user"].contains("name") ||
+        !value["user"]["name"].is_string() || !value.contains("expiresUtc") || !value["expiresUtc"].is_string())
+        throw std::runtime_error("Workshop authentication failed");
+    WorkshopSession result{value["token"].get<std::string>(), value["user"]["name"].get<std::string>(), value["expiresUtc"].get<std::string>()};
+    if (result.token.size() != 64 || result.token.find_first_not_of("0123456789abcdef") != std::string::npos ||
+        result.name.empty() || result.expiresUtc.empty()) throw std::runtime_error("Workshop authentication failed");
+    return result;
+}
+
+WorkshopSession exchange(const CallbackResult& callback)
+{
+    if (callback.status != CallbackStatus::success || callback.code.empty() || callback.verifier.empty())
+        throw std::runtime_error("Workshop authentication failed");
+    try {
+        const auto payload = nlohmann::json{{"code", callback.code}, {"verifier", callback.verifier}}.dump();
+        return parse_session(get(L"/aimval/workshop/v1/auth/discord/exchange", &payload));
+    } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
+}
+
+void logout(std::string_view token)
+{
+    if (token.size() != 64 || token.find_first_not_of("0123456789abcdef") != token.npos)
+        throw std::runtime_error("Workshop authentication failed");
+    try {
+        const std::string payload = "{}";
+        (void)get(L"/aimval/workshop/v1/auth/logout", &payload, token);
+    } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
 PendingAuth make_pending_auth()
