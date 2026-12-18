@@ -1738,6 +1738,7 @@ TEST_CASE("Chalk wall decals stay above every wall overlay variant")
     }
     // Wall finishes keep their paint and variant ordering below the decal layer.
     CHECK(depth_layer("floor_Paint__VB", AlphaMode::opaque) == 4);
+    CHECK(depth_layer("floor__A", AlphaMode::opaque) == depth_layer("floor", AlphaMode::opaque));
     CHECK(depth_layer("Village_BricksToPlasterSaltOverlay_M0_BlendA_Overlay_MI__VB",
                       AlphaMode::opaque) == 4);
     CHECK(depth_layer("floor_decal_dirt", AlphaMode::opaque) == 5);
@@ -2088,6 +2089,12 @@ TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance v
     };
     const auto filtered = build_geometry(scene, nullptr, nullptr, true, detail, vcolors);
     CHECK(filtered.vertices.size() == 6);
+    auto with_hidden = detail;
+    with_hidden["version"] = 2;
+    with_hidden["instances"] = {{"Floor_Garden#3", "hidden"}};
+    const auto full_detail = build_geometry(scene, nullptr, nullptr, false);
+    const auto hidden_at_full_detail = build_geometry(scene, nullptr, nullptr, false, with_hidden);
+    CHECK(hidden_at_full_detail.vertices.size() + 3 == full_detail.vertices.size());
     bool found_painted = false;
     for (const auto& v : filtered.vertices) {
         if (std::abs(v.surface.position[0] - 10.f) < 0.01f &&

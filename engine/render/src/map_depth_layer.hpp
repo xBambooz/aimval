@@ -22,7 +22,7 @@ namespace av::map_detail {
 //   finishes (paint, tape and overlay names, including vertex blend variants up to layer 4).
 //   Wall decals and murals sit on layer 5, above every wall finish and variant, so a decal
 //   always passes against the wall surface it stands 1 to 2 mm in front of at any view angle.
-//   A vertex blend variant (__VB) adds 2 and the other __A, __VA, __MIX variants add 1; the
+//   A vertex blend variant (__VB) adds 2 and the other overlay variants add 1; the
 //   finish layers stop below the decal layer so a variant can never outrank a decal.
 inline constexpr unsigned depth_layer_count = 6;
 inline constexpr unsigned decal_depth_layer = depth_layer_count - 1;
@@ -94,7 +94,8 @@ inline constexpr float depth_slope_per_layer = 1.5f;
     if (tail == "vb") {
         return 2;
     }
-    return tail == "va" || tail == "a" || tail == "mix" || tail == "layerb" ? 1 : 0;
+    // __A is the base of a split material and shares the base surface's depth layer.
+    return tail == "va" || tail == "mix" || tail == "layerb" ? 1 : 0;
 }
 
 // Old map exports label painted second layers as cutouts despite graded vertex opacity.

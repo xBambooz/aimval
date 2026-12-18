@@ -1515,6 +1515,7 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         const auto color_idx = blend.value("layerColor", assets::no_index);
         if (color_idx < textures.size()) {
             data.flags[0] |= 64;
+            if (blend.value("flatLayerColor", false)) data.flags[0] |= 524288;
             if (blend.value("paintBlend", false)) {
                 data.flags[0] |= 16384;
                 const auto overlay = blend.value("overlayColor", assets::no_index);

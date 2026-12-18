@@ -338,7 +338,10 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                     ? assets::TextureSlot{} : material.base_color_texture;
                 slot.texture = found->second;
                 material.normal_texture = slot;
-                material.normal_scale = 1;
+                material.normal_scale = entry.value("normalStrength", 1.f);
+                if (!std::isfinite(material.normal_scale) || material.normal_scale < 0) {
+                    throw std::runtime_error("Invalid map hires normalStrength: " + name);
+                }
             }
             if (entry.contains("layerColor")) {
                 const auto found = textures.find(entry.at("layerColor").get<std::string>());
@@ -352,6 +355,7 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 }
                 json blend = json::object();
                 blend["layerColor"] = found->second;
+                if (entry.value("flatLayerColor", false)) blend["flatLayerColor"] = true;
                 if (entry.contains("layerNormal")) {
                     const auto nfound = textures.find(entry.at("layerNormal").get<std::string>());
                     if (nfound == textures.end()) {
