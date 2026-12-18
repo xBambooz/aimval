@@ -1636,18 +1636,23 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_import();
     } else if (action == "workshop-play") {
         if (workshop_open_) {
+            const auto code = element->GetAttribute<Rml::String>("code", "");
             if (workshop_play_.valid()) {
-                workshop_play_stale_ = true;
+                if (code != workshop_play_code_ || workshop_play_stale_) {
+                    workshop_play_stale_ = true;
+                    creator_status_ = "Please wait for the current request, then try again.";
+                }
             } else {
-                const auto code = element->GetAttribute<Rml::String>("code", "");
                 try {
                     const auto folder = creator_folder();
                     const auto account_id = workshop_session_ ? workshop_session_->account_id.value_or("") : std::string{};
                     workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
                     workshop_play_stale_ = false;
+                    workshop_play_code_ = code;
                     workshop_play_ = std::async(std::launch::async, [code, folder, account_id] {
                         return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, av::workshop::download(code)), code, account_id};
                     });
+                    creator_status_ = "Preparing drill...";
                 } catch (const std::exception& error) {
                     creator_status_ = std::string("Play failed: ") + error.what();
                 }

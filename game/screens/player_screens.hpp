@@ -29,6 +29,11 @@ namespace Rml { class ElementDocument; }
 
 namespace aimval {
 
+inline bool workshop_play_current(bool stale, bool creator, bool open, bool idle,
+                                  std::string_view request_token, std::string_view current_token) {
+    return !stale && creator && open && idle && request_token == current_token;
+}
+
 class CreatorDetailed;
 struct CalibrationRuntime;
 void register_creator_detail_element();
@@ -333,6 +338,7 @@ private:
     std::future<WorkshopOrigin> workshop_play_;
     bool workshop_play_stale_{};
     std::string workshop_play_token_;
+    std::string workshop_play_code_;
     bool workshop_open_{};
     bool workshop_stale_{};
     av::workshop::CatalogSort workshop_sort_ = av::workshop::CatalogSort::newest;
