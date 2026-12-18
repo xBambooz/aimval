@@ -14,6 +14,8 @@
 .workshop-results { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .workshop-panel .is-hidden { display: none; }
 .workshop-score-row { display: flex; gap: 16px; padding: 6px 0; }
+.workshop-score-row span { width: 14%; }
+.workshop-score-row span:nth-child(2) { width: 36%; }
 .creator-shell {
     display: flex;
     flex-direction: row;
