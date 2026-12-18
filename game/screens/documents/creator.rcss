@@ -16,6 +16,13 @@
 .workshop-score-row { display: flex; gap: 16px; padding: 6px 0; }
 .workshop-score-row span { width: 14%; }
 .workshop-score-row span:nth-child(2) { width: 36%; }
+.workshop-result { display: flex; align-items: center; gap: 16px; padding: 6px 0; }
+.workshop-result-title { width: 24%; overflow: hidden; }
+.workshop-result-map { width: 14%; overflow: hidden; }
+.workshop-result-likes { width: 10%; }
+.workshop-result-standing { flex-grow: 1; overflow: hidden; }
+.workshop-result-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.workshop-result-actions button { height: 30px; line-height: 28px; padding: 0 9px; font-size: 12px; }
 .creator-shell {
     display: flex;
     flex-direction: row;
