@@ -1,4 +1,5 @@
 #include "player_screens.hpp"
+#include "../../apps/client/drill_recording.hpp"
 #include "duel_preview.hpp"
 #include "equipment_icons.hpp"
 #include "loading_motion.hpp"
@@ -1673,13 +1674,29 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     if (workshop_score_cache_ && (!workshop_score_identity_current(workshop_session_, workshop_score_cache_->account) ||
         workshop_session_->token != workshop_score_cache_->token)) workshop_score_cache_.reset();
+    for (auto it = workshop_uploads_.begin(); it != workshop_uploads_.end();) {
+        if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        try { it->get(); } catch (...) { av::log(av::LogLevel::warning, "Workshop run upload failed"); }
+        it = workshop_uploads_.erase(it);
+    }
     for (auto it = workshop_submissions_.begin(); it != workshop_submissions_.end();) {
         if (it->response.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
         try {
             auto response = it->response.get();
+            auto ticket = consume_workshop_ticket(response);
             if (it->generation == workshop_score_generation_ && workshop_score_identity_current(workshop_session_, it->account) &&
-                workshop_session_->token == it->token)
+                workshop_session_->token == it->token) {
+                if (it->recording && ticket && workshop_uploads_.size() < 16) {
+                    try {
+                        workshop_uploads_.reserve(16);
+                        workshop_uploads_.push_back(std::async(std::launch::async,
+                            [session = *workshop_session_, code = it->code, ticket = std::move(*ticket), recording = it->recording] {
+                                av::workshop::upload_run(session, code, ticket, recording->to_json().dump());
+                            }));
+                    } catch (...) { av::log(av::LogLevel::warning, "Workshop run upload could not start"); }
+                }
                 workshop_score_cache_ = WorkshopScoreCache{std::move(response), it->started, it->token, it->account, it->code};
+            }
         } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission failed"); }
         it = workshop_submissions_.erase(it);
     }

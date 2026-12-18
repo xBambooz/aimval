@@ -18,6 +18,19 @@
 #include <thread>
 #include <limits>
 
+TEST_CASE("Workshop run tickets are consumed and validated")
+{
+    nlohmann::json response = {{"runTicket", std::string(64, 'a')}, {"score", 1}};
+    CHECK(aimval::consume_workshop_ticket(response) == std::string(64, 'a'));
+    CHECK_FALSE(response.contains("runTicket"));
+    CHECK_FALSE(aimval::consume_workshop_ticket(response));
+    for (const auto& value : {nlohmann::json(std::string(64, 'A')), nlohmann::json("short"), nlohmann::json(42)}) {
+        response["runTicket"] = value;
+        CHECK_FALSE(aimval::consume_workshop_ticket(response));
+        CHECK_FALSE(response.contains("runTicket"));
+    }
+}
+
 TEST_CASE("Workshop replay codec roundtrip and invalid input")
 {
     const std::string input("{\"run\":1}\0bytes", 15);
