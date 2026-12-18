@@ -10,6 +10,7 @@ export function publicItem(row, likes) {
         type: 'aim',
         sceneKey: `set-${row.share_code}`,
         status: row.status,
+        ranked: Boolean(row.ranked),
         likes,
         playCount: 0,
         createTime: row.created_at,
@@ -61,7 +62,7 @@ export function createCatalog(database) {
                        OR instr(d.share_code, lower($q)))`;
     const count = database.prepare('SELECT count(*) AS total ' + filters);
     const select = `
-        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.created_at,
+        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, d.created_at,
                d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes
         ${filters}`;
     const newest = 'd.updated_at DESC, d.id DESC LIMIT $limit OFFSET $offset';

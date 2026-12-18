@@ -153,6 +153,7 @@ export function createWorkshop({
             doc_json TEXT NOT NULL,
             doc_sha256 TEXT NOT NULL,
             status TEXT NOT NULL,
+            ranked INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             moderator_id TEXT,
@@ -181,6 +182,9 @@ export function createWorkshop({
         );
         CREATE INDEX IF NOT EXISTS scores_board ON scores(drill_id, score DESC, seconds ASC);
     `);
+    if (!database.prepare('PRAGMA table_info(drills)').all().some(column => column.name === 'ranked')) {
+        database.exec('ALTER TABLE drills ADD COLUMN ranked INTEGER NOT NULL DEFAULT 0');
+    }
 
     const allowedMaps = new Set(maps);
     const addresses = new Map();
@@ -225,6 +229,7 @@ export function createWorkshop({
         moderate: database.prepare(
             'UPDATE drills SET status = ?, moderator_id = ?, moderation_note = ?, updated_at = ? ' +
             'WHERE share_code = ?'),
+        setRanked: database.prepare('UPDATE drills SET ranked = ? WHERE share_code = ?'),
         scoreUpsert: database.prepare(
             'INSERT INTO scores(drill_id, user_id, score, seconds, accuracy, killed, total, created_at) ' +
             'VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(drill_id, user_id) DO UPDATE SET ' +
@@ -552,6 +557,12 @@ export function createWorkshop({
             segments.length === 3) {
             if (!admin(request)) throw new RequestError(403, 'Moderator token required');
             const body = await readJson(request);
+            if (body.action === 'rank' || body.action === 'unrank') {
+                const ranked = body.action === 'rank';
+                const result = statements.setRanked.run(Number(ranked), segments[2]);
+                if (result.changes === 0) throw new RequestError(404, 'Drill not found');
+                return reply(response, 200, { shareCode: segments[2], ranked });
+            }
             if (!statuses.has(body.status) || body.status === 'pending') {
                 throw new RequestError(400, 'Invalid moderation status');
             }
