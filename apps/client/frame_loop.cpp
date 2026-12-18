@@ -2561,7 +2561,9 @@ nlohmann::json run(Options options, const Settings& settings,
                     menus->error({});
                     menus->set_screen(Screen::playing);
                     awaiting_escape_release = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-                    awaiting_agent_release = (GetAsyncKeyState('N') & 0x8000) != 0;
+                    awaiting_agent_release = agent_picker_down(menus->settings().binds, [](unsigned key) {
+                        return (GetAsyncKeyState(key) & 0x8000) != 0;
+                    });
                     first_game_frame = true;
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
@@ -2858,7 +2860,9 @@ nlohmann::json run(Options options, const Settings& settings,
         if (awaiting_escape_release && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
             awaiting_escape_release = false;
         }
-        if (awaiting_agent_release && !(GetAsyncKeyState('N') & 0x8000)) {
+        if (awaiting_agent_release && menus && !agent_picker_down(menus->settings().binds, [](unsigned key) {
+                return (GetAsyncKeyState(key) & 0x8000) != 0;
+            })) {
             awaiting_agent_release = false;
         }
         if (match_chat && std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
@@ -2951,8 +2955,8 @@ nlohmann::json run(Options options, const Settings& settings,
             continue;
         }
         if (menus && !online && !options.menu_flow && !options.play_test && !awaiting_agent_release &&
-            std::ranges::any_of(sample.edges, [](const av::KeyEdge& edge) {
-                return edge.down && edge.key == 'N';
+            std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
+                return edge.down && agent_picker_down(menus->settings().binds, [&](unsigned key) { return key == edge.key; });
             })) {
             stop_render_thread();
             if (audio) {
