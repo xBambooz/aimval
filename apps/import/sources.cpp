@@ -274,6 +274,15 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                                          " must be a string: " + name);
             }
         }
+        // The source material's blend mode. The upstream GLB drops it for many glass, puddle and decal materials.
+        const auto alpha_mode = entry.value("alphaMode", std::string{});
+        if (!alpha_mode.empty() && alpha_mode != "MASK" && alpha_mode != "BLEND") {
+            throw std::runtime_error("map hires alphaMode must be MASK or BLEND: " + name);
+        }
+        const float alpha_cutoff = entry.value("alphaCutoff", 0.5f);
+        if (!std::isfinite(alpha_cutoff) || alpha_cutoff < 0 || alpha_cutoff > 1) {
+            throw std::runtime_error("Invalid map hires alphaCutoff: " + name);
+        }
         const bool use_alpha = entry.value("useLayerAlpha", false);
         const float power = entry.value("maskPower", 1.f);
         if (use_alpha && (!std::isfinite(power) || power <= 0)) {
@@ -282,6 +291,12 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
         for (auto& material : scene.materials) {
             if (material.name != name) {
                 continue;
+            }
+            if (alpha_mode == "BLEND") {
+                material.alpha_mode = assets::AlphaMode::blend;
+            } else if (alpha_mode == "MASK" && material.alpha_mode == assets::AlphaMode::opaque) {
+                material.alpha_mode = assets::AlphaMode::mask;
+                material.alpha_cutoff = alpha_cutoff;
             }
             if (use_alpha && name.ends_with("__VB") && !entry.contains("layerColor")) {
                 auto extras = json::parse(material.extras, nullptr, false);
@@ -371,6 +386,35 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                     blend["maskPower"] = power;
                 }
                 extras["aimvalBlend"] = std::move(blend);
+                material.extras = extras.dump();
+            }
+            if (entry.contains("emissive")) {
+                const auto& glow = entry.at("emissive");
+                if (!glow.is_array() || glow.size() != 3) {
+                    throw std::runtime_error("map hires emissive must hold three numbers: " + name);
+                }
+                for (int i = 0; i < 3; ++i) {
+                    const float value = glow[i].get<float>();
+                    if (!std::isfinite(value) || value < 0) {
+                        throw std::runtime_error("Invalid map hires emissive: " + name);
+                    }
+                    material.emissive[i] = value;
+                }
+            }
+            const float opacity_power = entry.value("opacityPower", 0.f);
+            const bool unlit = entry.value("unlit", false);
+            const bool emissive_from_alpha = entry.value("emissiveFromAlpha", false);
+            if (!std::isfinite(opacity_power) || opacity_power < 0) {
+                throw std::runtime_error("Invalid map hires opacityPower: " + name);
+            }
+            if (unlit || emissive_from_alpha || opacity_power > 0) {
+                auto extras = json::parse(material.extras, nullptr, false);
+                if (!extras.is_object()) {
+                    extras = json::object();
+                }
+                if (unlit) extras["aimvalUnlit"] = true;
+                if (emissive_from_alpha) extras["aimvalEmissiveFromAlpha"] = true;
+                if (opacity_power > 0) extras["aimvalOpacityPower"] = opacity_power;
                 material.extras = extras.dump();
             }
             if (entry.value("ignoreVertexColor", false)) {
