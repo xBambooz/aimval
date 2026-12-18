@@ -2107,6 +2107,8 @@ ID3D11Texture2D* StaticMap::world_depth() const
     return impl_->target.depth.Get();
 }
 
+bool StaticMap::has_lightmaps() const { return !impl_->baked_textures.empty(); }
+
 unsigned StaticMap::pvs_batch_names() const { return impl_->pvs_names; }
 
 unsigned StaticMap::pvs_unmatched_names() const { return impl_->pvs_missing; }

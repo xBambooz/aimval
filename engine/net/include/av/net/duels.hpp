@@ -95,7 +95,8 @@ struct DuelRules {
                                                     std::string_view map, bool drafts);
 [[nodiscard]] std::vector<DuelSetup> parse_duel_setups(const nlohmann::json& doc,
                                                      std::string_view map);
-[[nodiscard]] bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b);
+[[nodiscard]] bool duel_visible(const sim::ProjectileWorld& world, sim::Vec3 a, sim::Vec3 b,
+                                std::uint32_t* blocker = nullptr);
 
 // The smokes of a snapshot's duel state as instances, and the ones blocking sight at now.
 [[nodiscard]] std::vector<SmokeInstance> smoke_instances(std::span<const DuelSmokeState> wire);
@@ -110,12 +111,16 @@ struct SightConfig {
 
 inline constexpr SightConfig defaultSightConfig{};
 
+// The triangles that last hid the target's head, chest and feet, kept between ticks for speed only.
+using SightBlockers = std::array<std::uint32_t, 3>;
+
 [[nodiscard]] bool duel_can_see(const sim::ProjectileWorld* world,
                                 const sim::MovementRules& rules,
                                 const sim::PlayerState& viewer,
                                 const sim::PlayerState& target,
                                 const SightConfig& config = defaultSightConfig,
-                                std::span<const SmokeSphere> smokes = {});
+                                std::span<const SmokeSphere> smokes = {},
+                                SightBlockers* blockers = nullptr);
 
 class SightTracker {
 public:

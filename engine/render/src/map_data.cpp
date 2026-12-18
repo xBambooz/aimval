@@ -565,6 +565,11 @@ assets::Texture prefilter_lightmap_charts(const assets::Texture& source, const j
                                           int atlas, bool srgb, int max_radius)
 {
     assets::Texture result = source;
+    // Full resolution charts already have padded edges and authored penumbrae.
+    if (metadata.contains("toneSlope") && metadata.at("toneSlope").is_number() &&
+        metadata.at("toneSlope") > 0) {
+        return result;
+    }
     if (result.format != assets::TextureFormat::rgba8 || result.mips.empty()) {
         return result;
     }

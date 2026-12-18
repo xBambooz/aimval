@@ -669,6 +669,10 @@ nlohmann::json run(Options options, const Settings& settings,
             if (map) {
                 const bool use_pvs = (menus && !legacy_video_controls_enabled)
                     ? true : (options.pvs && video.map_culling);
+                // Training arenas have no lightmap. Their fixed shadow maps are cached after the first draw.
+                if (menus && !legacy_video_controls_enabled && !map->has_lightmaps()) {
+                    video.shadows = options.map_video.shadows;
+                }
                 if (drill) map->set_doors(map_door_transforms(drill->map_doors()));
                 else if (online) map->set_doors(map_door_transforms(online->map_doors()));
                 map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);

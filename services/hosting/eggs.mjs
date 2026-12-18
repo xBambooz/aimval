@@ -29,7 +29,7 @@ export function egg(pelican) {
     }));
     return {_comment:'AimVal community server',meta:{version:pelican ? 'PLCN_v3' : 'PTDL_v2',update_url:null},
         exported_at:'2026-12-12T00:00:00Z',name:'AimVal Duels',author:'hosting@bambooz.dev',
-        description:'Linux x64 or ARM64. Install the matching release archive.',features:[],file_denylist:['state/host.key'],
+        description:'Linux x64 or ARM64. Install the matching release archive. Up to 64 players need 1 vCPU, 1 GB memory and 1 GB disk.',features:[],file_denylist:['state/host.key'],
         docker_images:{'Node 24':'ghcr.io/parkervcp/yolks:nodejs_24'},
         ...(pelican ? {uuid:'acbdc103-5b0f-43ee-b512-7826f39c87bc',tags:[],icon:null,startup_commands:{Default:startup}} : {startup}),
         config:{files:'{}',startup:JSON.stringify({done:'AimVal manager ready'}),logs:'{}',stop:'quit'},
