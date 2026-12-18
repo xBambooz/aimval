@@ -30,9 +30,11 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cwchar>
+#include <iterator>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -1184,8 +1186,13 @@ void PlayerScreens::update_creator()
                     if (featured && item.contains("playersWeek") && item.at("playersWeek").is_number_integer() && item.at("playersWeek").get<long long>() >= 0)
                         standing = std::to_string(item.at("playersWeek").get<long long>()) + (item.at("playersWeek").get<long long>() == 1 ? " player this week" : " players this week");
                     const auto likes = item.value("likes", 0);
+                    std::string details = markup(av::workshop::catalog_map_id(item));
+                    auto append_detail = [&](const std::string& value) { if (!value.empty()) { if (!details.empty()) details += " | "; details += value; } };
+                    const bool coach = item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>();
+                    if (featured && coach && item.contains("authorName") && item.at("authorName").is_string()) append_detail(markup(item.at("authorName").get<std::string>()));
+                    if (coach) append_detail("Verified coach");
                     results += std::string("<div class='workshop-result'><div class='workshop-result-title'>") + (featured ? "Drill of the week: " : "") + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
-                        markup(av::workshop::catalog_map_id(item)) + (featured && item.value("coach", false) && item.contains("authorName") && item.at("authorName").is_string() ? " | " + markup(item.at("authorName").get<std::string>()) : "") + (item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>() ? " | Verified coach" : "") + "</div><div class='workshop-result-likes'>" +
+                        details + "</div><div class='workshop-result-likes'>" +
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
@@ -1205,10 +1212,50 @@ void PlayerScreens::update_creator()
                         av::workshop::download_path(code);
                         render_item(featured, true);
                         featured_code = code;
+                        std::transform(featured_code.begin(), featured_code.end(), featured_code.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                     } catch (const std::exception&) {}
                 }
+                auto* query_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-query"));
+                auto* map_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-map"));
+                const bool grouped = !workshop_ranked_ && (!query_field || query_field->GetValue().empty()) && (!map_field || map_field->GetValue().empty());
+                std::vector<std::pair<std::string, std::vector<const nlohmann::json*>>> groups;
+                std::vector<std::string> seen;
                 for (const auto& item : catalog.at("items")) {
-                    if (!featured_code.empty() && item.is_object() && item.contains("shareCode") && item.at("shareCode").is_string() && item.at("shareCode") == featured_code) continue;
+                    if (!item.is_object() || !item.contains("shareCode") || !item.at("shareCode").is_string()) continue;
+                    const auto code = item.at("shareCode").get<std::string>();
+                    try { av::workshop::download_path(code); } catch (const std::exception&) { continue; }
+                    auto key = code;
+                    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+                    seen.push_back(key);
+                    if (grouped && item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>() && item.contains("authorName") && item.at("authorName").is_string() && !item.at("authorName").get<std::string>().empty()) {
+                        const auto name = item.at("authorName").get<std::string>();
+                        auto group = std::find_if(groups.begin(), groups.end(), [&](const auto& entry) { return entry.first == name; });
+                        if (group == groups.end()) { groups.emplace_back(name, std::vector<const nlohmann::json*>{}); group = std::prev(groups.end()); }
+                        group->second.push_back(&item);
+                    }
+                }
+                for (const auto& [name, items] : groups) {
+                    std::string codes;
+                    for (const auto* item : items) { if (!codes.empty()) codes += ","; codes += item->at("shareCode").get<std::string>(); }
+                    auto coach_attr = markup(name);
+                    for (std::size_t pos = 0; (pos = coach_attr.find('\'', pos)) != std::string::npos; pos += 5) coach_attr.replace(pos, 1, "&#39;");
+                    results += "<div class='workshop-result-title'>Coach picks: " + markup(name) + "</div><button action='workshop-coach-playlist' coach='" + coach_attr + "' codes='" + markup(codes) + "' class='es-control'>Add to playlists</button>";
+                    for (const auto* item : items) {
+                        auto code = item->at("shareCode").get<std::string>();
+                        std::transform(code.begin(), code.end(), code.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (code != featured_code) render_item(*item, false);
+                    }
+                }
+                seen.clear();
+                for (const auto& item : catalog.at("items")) {
+                    if (!item.is_object() || !item.contains("shareCode") || !item.at("shareCode").is_string()) continue;
+                    auto code = item.at("shareCode").get<std::string>();
+                    std::transform(code.begin(), code.end(), code.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (std::find(seen.begin(), seen.end(), code) != seen.end()) continue;
+                    seen.push_back(code);
+                    if (code == featured_code) continue;
+                    if (grouped && item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>() && item.contains("authorName") && item.at("authorName").is_string() && !item.at("authorName").get<std::string>().empty()) continue;
                     render_item(item, false);
                 }
                 set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
@@ -1730,6 +1777,23 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         workshop_publish_confirm_ = false;
         workshop_publish_draft_ = nullptr;
         if (!workshop_publish_.valid()) clear_workshop_publish();
+    } else if (action == "workshop-coach-playlist") {
+        if (workshop_open_) {
+            const auto coach = element->GetAttribute<Rml::String>("coach", "");
+            const auto codes = element->GetAttribute<Rml::String>("codes", "");
+            std::vector<std::string> list;
+            try {
+                for (std::size_t start = 0; start < codes.size();) {
+                    const auto end = codes.find(',', start);
+                    auto code = codes.substr(start, end == std::string::npos ? end : end - start);
+                    av::workshop::download_path(code);
+                    list.push_back(std::move(code));
+                    if (end == std::string::npos) break;
+                    start = end + 1;
+                }
+                if (!coach.empty() && !list.empty()) add_coach_playlist(coach, std::move(list));
+            } catch (const std::exception&) { creator_status_ = "Could not add coach playlist."; }
+        }
     } else if (action == "workshop-like") {
         if (workshop_open_ && workshop_session_ && !workshop_like_.valid()) {
             const auto code = element->GetAttribute<Rml::String>("code", "");
