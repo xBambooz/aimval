@@ -77,6 +77,18 @@ export function createCatalog(database, now) {
     const recent = database.prepare(select + ' ORDER BY ' + newest);
     const popular = database.prepare(select + ' ORDER BY likes DESC, ' + newest);
     const weekly = database.prepare(select + ' ORDER BY week_likes DESC, likes DESC, ' + newest);
+    const winner = database.prepare(`
+        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, u.coach,
+               u.name AS author_name, d.created_at, d.updated_at,
+               (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes,
+               EXISTS(SELECT 1 FROM likes WHERE drill_id = d.id AND user_id = $userId) AS liked,
+               (SELECT count(*) FROM likes WHERE drill_id = d.id AND created_at > $cutoff AND created_at <= $now) AS week_likes,
+               count(*) AS players_week
+        FROM scores s JOIN users player ON player.discord_id = s.user_id AND player.banned_at IS NULL
+        JOIN drills d ON d.id = s.drill_id AND d.status = 'approved'
+        JOIN users u ON u.discord_id = d.owner_id
+        WHERE coalesce(s.last_played, s.created_at) > $cutoff AND coalesce(s.last_played, s.created_at) <= $now
+        GROUP BY d.id ORDER BY players_week DESC, likes DESC, d.updated_at DESC, d.id DESC LIMIT 1`);
 
     return ({ q, map, sort, page, pageSize, ranked, userId = null }) => {
         const code = /^(?:no\.)?([0-9a-f]{4,})$/i.exec(q);
@@ -87,6 +99,11 @@ export function createCatalog(database, now) {
         const stamp = now();
         const rows = offset >= total ? [] : query.all({ ...params, $limit: pageSize, $offset: offset,
             $cutoff: new Date(stamp.getTime() - 7 * 86_400_000).toISOString(), $now: stamp.toISOString(), $userId: userId });
-        return { page, pageSize, total, items: rows.map(row => publicItem(row, row.likes)) };
+        const top = page === 1 && !q && !map && !Number(ranked) ? winner.get({
+            $cutoff: new Date(stamp.getTime() - 7 * 86_400_000).toISOString(), $now: stamp.toISOString(), $userId: userId
+        }) : null;
+        return { page, pageSize, total, items: rows.map(row => publicItem(row, row.likes)),
+            ...(top ? { drillOfWeek: { ...publicItem(top, top.likes), playersWeek: top.players_week,
+                ...(top.coach ? { authorName: top.author_name } : {}) } } : {}) };
     };
 }

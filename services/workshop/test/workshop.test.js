@@ -516,6 +516,43 @@ test('existing databases migrate ranked eligibility and retain it across restart
     await workshop.close();
 });
 
+test('drill of the week counts recent distinct unbanned players and breaks ties by likes', async t => {
+    let time = new Date('2026-01-01T00:00:00.000Z');
+    const { base, workshop } = await start(t, { now: () => time });
+    const token = await login(base);
+    const first = await published(base, token);
+    const second = await published(base, token);
+    await approve(base, first);
+    await approve(base, second);
+    const score = { score: 100, seconds: 42, accuracy: 0.75, killed: 30, total: 40 };
+    const submit = (code, body) => request(base, `/v1/workshop/${code}/scores`, { method: 'POST', token, body });
+    await submit(first, score);
+    time = new Date('2026-01-08T00:00:00.000Z');
+    await submit(first, { ...score, score: 50 });
+    await submit(second, score);
+    const db = workshop.database;
+    db.prepare('INSERT INTO likes(user_id, drill_id, created_at) SELECT ?, id, ? FROM drills WHERE share_code = ?')
+        .run('discord-1', time.toISOString(), second);
+    db.prepare('UPDATE users SET coach = 1 WHERE discord_id = ?').run('discord-1');
+    const catalog = async (query = '') => (await request(base, `/v1/workshop${query}`)).json;
+    let result = await catalog();
+    assert.equal(result.drillOfWeek.shareCode, second);
+    assert.equal(result.drillOfWeek.playersWeek, 1);
+    assert.equal(result.drillOfWeek.authorName, 'Fixture Player');
+    assert.equal((await catalog('?q=Test')).drillOfWeek, undefined);
+    assert.equal((await catalog('?page=2')).drillOfWeek, undefined);
+    await request(base, `/v1/moderation/${second}`, { method: 'POST', admin: 'fixture-admin', body: { status: 'hidden' } });
+    result = await catalog();
+    assert.equal(result.drillOfWeek.shareCode, first);
+    assert.equal(result.drillOfWeek.playersWeek, 1);
+    assert.equal((await request(base, `/v1/workshop/${first}/scores`, { token })).json.best.score, 100);
+    db.prepare('UPDATE users SET banned_at = ? WHERE discord_id = ?').run(time.toISOString(), 'discord-1');
+    assert.equal((await catalog()).drillOfWeek, undefined);
+    db.prepare('UPDATE users SET banned_at = NULL WHERE discord_id = ?').run('discord-1');
+    time = new Date('2026-01-15T00:00:00.000Z');
+    assert.equal((await catalog()).drillOfWeek, undefined);
+});
+
 test('leaderboards keep the best score and reject invalid values', async t => {
     const { base } = await start(t);
     const token = await login(base);
