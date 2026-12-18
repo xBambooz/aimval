@@ -1443,6 +1443,15 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             document_->Close();
         }
         screen_ = screen;
+        if (screen == Screen::settings && Menus::lobby_capture_view() == "openvaim-import") {
+            openvaim_import_open_ = true;
+            auto& preview = openvaim_preview_.emplace();
+            preview.found = true;
+            preview.settings["sensitivity"] = 0.35;
+            preview.settings["dpi"] = 800;
+            preview.ui["skins"]["Vandal"] = "Default";
+            preview.playlists.push_back(nlohmann::json::object());
+        }
         if (screen == Screen::drills) {
             lobby_update_runs_cache_ = true;
             if (playlist_running_ && !playlist_paused_) {

@@ -1098,7 +1098,7 @@ void PlayerScreens::update_settings()
         if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
             body += "<button action='ov-confirm' class='es-control'>" + t("Import") + "</button>";
         }
-        if (pending_migration_exists(player_data_root())) body += "<button action='ov-remove' class='es-control'>" + t("Cancel import") + "</button>";
+        if (Menus::lobby_capture_view() != "openvaim-import" && pending_migration_exists(player_data_root())) body += "<button action='ov-remove' class='es-control'>" + t("Cancel import") + "</button>";
         body += "<button action='ov-cancel' class='es-control'>" + t("Close") + "</button></div>";
     }
     set_text(document_, "st-body",
