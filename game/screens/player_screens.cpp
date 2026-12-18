@@ -1598,10 +1598,16 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         if (screen == Screen::creator) {
             const auto& capture_view = Menus::lobby_capture_view();
             const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous" || capture_view == "workshop-publish";
-            if (capture_view == "workshop" || capture_view == "workshop-scores" || ranked_fixture) {
+            if (capture_view == "workshop" || capture_view == "workshop-week" || capture_view == "workshop-scores" || ranked_fixture) {
                 if (!creator_loaded_) creator_load();
                 workshop_open_ = true;
                 creator_status_ = "Workshop failed: Offline.";
+                if (capture_view == "workshop-week") {
+                    std::promise<nlohmann::json> fixture;
+                    workshop_catalog_ = fixture.get_future();
+                    nlohmann::json item = {{"shareCode", "0123456789abcdef"}, {"title", "Weekly practice"}, {"ranked", true}, {"likes", 7}, {"playersWeek", 12}};
+                    fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 1}, {"items", {item}}, {"drillOfWeek", item}});
+                }
                 if (ranked_fixture) {
                     workshop_ranked_ = true;
                     workshop_sort_ = av::workshop::CatalogSort::weekly;
