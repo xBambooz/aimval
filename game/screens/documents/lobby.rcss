@@ -25,7 +25,8 @@
 }
 
 .lobby-screen .tb-brand { width: 126px; }
-.lobby-screen button.tb-tab { padding: 0 9px; }
+.lobby-screen .tb-tabs { min-width: 0; overflow-x: auto; }
+.lobby-screen button.tb-tab { padding: 0 9px; flex-shrink: 0; }
 
 .ml-bar-right {
     display: flex;
@@ -551,6 +552,10 @@
     flex: 1 1 100%;
     min-width: 0;
 }
+
+#playlist-foot { flex-wrap: wrap; }
+#playlist-foot .ml-who { flex: 1 0 250px; }
+#playlist-foot .ml-act { flex-shrink: 1; }
 
 .ml-who {
     flex: 1 1 0;
