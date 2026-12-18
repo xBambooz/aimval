@@ -2378,7 +2378,7 @@ TEST_CASE("Counter Raze exposes recorded satchel phases")
         run["events"] = nlohmann::json::array({
             {{"t", 1.0}, {"kind", "razeSatchelThrow"}, {"position", {{"x", 2}, {"y", 3}, {"z", -4}}}},
             {{"t", 1.5}, {"kind", "razeSatchelStick"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}},
-            {{"t", 2.0}, {"kind", "razeSatchelBoom"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}}
+            {{"t", 2.95}, {"kind", "razeSatchelBoom"}, {"position", {{"x", 5}, {"y", 6}, {"z", -7}}}}
         });
     }
     const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
@@ -2388,7 +2388,7 @@ TEST_CASE("Counter Raze exposes recorded satchel phases")
         round.step({});
         CHECK(round.special().razeSatchels.empty());
     }
-    bool flying = false, stuck = false, booming = false;
+    bool flying = false, stuck = false, booming = false, disappeared = false;
     std::int64_t boomTick = -1;
     int boomSamples = 0;
     for (int i = 0; i < 1000 && !round.result().complete; ++i) {
@@ -2399,9 +2399,14 @@ TEST_CASE("Counter Raze exposes recorded satchel phases")
         input.movement.view.pitch = std::atan2(3.0 - eye.y, std::hypot(dx, dz));
         round.step(input);
         const auto special = round.special();
-        if (booming && special.razeSatchels.empty()) break;
+        if (booming && special.razeSatchels.empty()) {
+            CHECK(static_cast<std::int64_t>(round.tick()) - boomTick == 40);
+            disappeared = true;
+            break;
+        }
         for (const auto& satchel : special.razeSatchels) {
             CHECK(satchel.index == 0);
+            CHECK_FALSE(satchel.armed);
             if (satchel.boomTick >= 0) {
                 CHECK_FALSE(special.razeRocket);
                 if (boomTick < 0) boomTick = satchel.boomTick;
@@ -2421,8 +2426,8 @@ TEST_CASE("Counter Raze exposes recorded satchel phases")
     CHECK(flying);
     CHECK(stuck);
     CHECK(booming);
-    CHECK(boomSamples > 1);
-    CHECK(boomSamples < 40);
+    CHECK(disappeared);
+    CHECK(boomSamples == 40);
 }
 
 TEST_CASE("practice timeline samples visible enemies and records shots")
