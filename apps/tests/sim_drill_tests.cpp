@@ -457,6 +457,40 @@ TEST_CASE("baiter spawner waits for target dwell")
     CHECK(round.bots()[1].spawnerId == "gated");
 }
 
+TEST_CASE("baiter spawner respects walls during dwell")
+{
+    const test::DrillResources resources;
+    for (const bool blocked : {false, true}) {
+        auto file = base_drill(5);
+        const auto bait = sphere_actor("bait");
+        const auto released = sphere_actor("released");
+        file.doc.actors = {bait, released};
+        if (blocked) {
+            SceneBlock wall;
+            wall.id = "wall";
+            wall.position = {0, 1, -4};
+            wall.size = {10, 10, 0.2};
+            wall.bulletCollidable = true;
+            file.doc.blocks.push_back(wall);
+        }
+        const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+        const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                               resources.weapons, world.collision, world.projectiles);
+        const auto eye = probe.pose().eye;
+        file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+        auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+        gated.crosshairTrigger = CrosshairTrigger{};
+        gated.crosshairTrigger->targets = {"bait"};
+        gated.crosshairTrigger->dwell = {20 * tick_seconds, 20 * tick_seconds};
+        gated.crosshairTrigger->requireSight = true;
+        file.doc.spawners.push_back(gated);
+        DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                         resources.weapons, world.collision, world.projectiles, {.seed = 42});
+        for (int i = 0; i < 40; ++i) round.step({});
+        CHECK(round.bots().size() == (blocked ? 1 : 2));
+    }
+}
+
 TEST_CASE("Drill melee uses the bot damage path")
 {
     const test::DrillResources resources;

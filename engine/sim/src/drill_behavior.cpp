@@ -744,6 +744,7 @@ bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& st
     const double cp = std::cos(frame.playerPitch);
     const Vec3 dir{-std::sin(frame.playerYaw) * cp, std::sin(frame.playerPitch),
                    -std::cos(frame.playerYaw) * cp};
+    std::optional<double> wallDist;
     bool hit = false;
     if (frame.bodies) {
         DrillBodies::Shapes shapes;
@@ -754,6 +755,7 @@ bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& st
                 if ((cfg.zone == CrosshairZone::head && shape.zone != HitZone::head) ||
                     (cfg.zone == CrosshairZone::body && shape.zone == HitZone::head)) continue;
                 Vec3 point;
+                bool sightClear = true;
                 if (cfg.coneDeg > 0.0) {
                     const Vec3 delta = shape.center - frame.eye;
                     const double dist = glm::length(delta);
@@ -763,8 +765,15 @@ bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& st
                     const auto distance = ray_hit_shape(frame.eye, dir, shape);
                     if (!distance || *distance < 0.0) continue;
                     point = frame.eye + dir * *distance;
+                    if (cfg.requireSight) {
+                        if (!wallDist) {
+                            const auto wall = frame.projectiles.raycast_solid(frame.eye, dir);
+                            wallDist = wall ? wall->distance : std::numeric_limits<double>::infinity();
+                        }
+                        sightClear = *distance <= *wallDist + 1e-4;
+                    }
                 }
-                if (cfg.requireSight && (!frame.projectiles.sight_clear(frame.eye, point, 0.0) || smoke_blocks(frame.eye, point, frame))) continue;
+                if (cfg.requireSight && (!sightClear || (cfg.coneDeg > 0.0 && !frame.projectiles.sight_clear(frame.eye, point)) || smoke_blocks(frame.eye, point, frame))) continue;
                 hit = true;
                 break;
             }
