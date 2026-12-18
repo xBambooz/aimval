@@ -419,6 +419,12 @@ export function createWorkshop({
             if (row?.banned_at) throw new RequestError(403, 'This account is banned');
             return reply(response, 200, issue(account.id, row.name));
         }
+        if (request.method === 'GET' && url.pathname === '/v1/auth/session') {
+            const account = user(request);
+            if (!account) throw new RequestError(401, 'Sign in required');
+            if (account.banned) throw new RequestError(403, 'This account is banned');
+            return reply(response, 200, { user: { id: account.id, name: account.name } });
+        }
         if (request.method === 'POST' && url.pathname === '/v1/auth/logout') {
             const header = request.headers.authorization;
             if (typeof header === 'string' && header.startsWith('Bearer ')) {
