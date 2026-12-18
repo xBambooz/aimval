@@ -4,12 +4,22 @@
 #include <winhttp.h>
 #include <format>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 
 namespace av::workshop {
 namespace {
 struct Close { void operator()(void* h) const { if (h) WinHttpCloseHandle(h); } };
 using Handle = std::unique_ptr<void, Close>;
+
+bool valid_filter(std::string_view value, int limit)
+{
+    if (value.empty()) return true;
+    if (value.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+        static_cast<int>(value.size()), nullptr, 0);
+    return length > 0 && length <= limit;
+}
 
 std::wstring encode(std::string_view value)
 {
@@ -64,7 +74,8 @@ nlohmann::json get(const std::wstring& path)
 
 std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular)
 {
-    if (page < 1 || search.size() > 128) throw std::invalid_argument("Invalid Workshop search");
+    if (page < 1 || !valid_filter(search, 128) || !valid_filter(map, 32))
+        throw std::invalid_argument("Invalid Workshop search");
     return L"/aimval/workshop/v1/workshop?page=" + std::to_wstring(page) + L"&q=" + encode(search) +
         L"&map=" + encode(map) + L"&sort=" + (popular ? L"popular" : L"newest");
 }
