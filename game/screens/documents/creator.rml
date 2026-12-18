@@ -55,8 +55,8 @@
             <button action="workshop-close" class="es-control">Close</button>
         </div>
         <div class="workshop-row">
-            <input id="workshop-query" class="text" type="text" placeholder="Search"/>
-            <input id="workshop-map" class="text" type="text" placeholder="Map"/>
+            <div class="creator-field"><label>Search</label><input id="workshop-query" class="text" type="text"/></div>
+            <div class="creator-field"><label>Map</label><input id="workshop-map" class="text" type="text"/></div>
             <button action="workshop-search" class="es-control">Search</button>
             <button id="workshop-sort" action="workshop-sort" class="es-control">Sort</button>
         </div>
@@ -68,7 +68,7 @@
             <span id="workshop-status" class="es-muted"></span>
         </div>
         <div class="workshop-row">
-            <input id="creator-share-code" class="text" type="text" placeholder="Share code"/>
+            <div class="creator-field"><label>Share code</label><input id="creator-share-code" class="text" type="text"/></div>
             <button action="creator-download" class="es-control">Download</button>
         </div>
     </div>
