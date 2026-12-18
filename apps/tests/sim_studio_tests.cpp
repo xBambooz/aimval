@@ -491,6 +491,60 @@ TEST_CASE("Creator take records bounded ordered player ticks")
     CHECK(recording.append(1, player, false, ability, movement));
 }
 
+TEST_CASE("Creator take records ability events and resets")
+{
+    av::client::CreatorTake recording;
+    av::sim::PlayerState player{};
+    av::sim::AbilityState ability{};
+    av::sim::MovementInput movement{};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::jett;
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    ability.bladestormActive = true;
+    ability.cloudburst.phase = 1;
+    ability.cloudburst.since = 1;
+    REQUIRE(recording.append(1, player, false, ability, movement));
+    ability.blades = 4;
+    ability.cloudburst.zones[0].bornTick = 2;
+    ability.cloudburst.zones[0].position = {1, 2, 3};
+    player.position.z = 1;
+    REQUIRE(recording.append(2, player, false, ability, movement));
+    REQUIRE(recording.append(3, player, false, ability, movement));
+    auto take = recording.finish();
+    CHECK(take["ticks"][0].size() == 11);
+    CHECK(take["ticks"][1][11] == 8);
+    CHECK(take["ticks"][1][18] == 12);
+    CHECK(take["ticks"][2][11] == 9);
+    CHECK(take["ticks"][3].size() == 11);
+    CHECK(take["smokes"]["2"] == nlohmann::json::array({1, 2, 3}));
+    auto bot = av::sim::new_bot("copycat", ScenePoint{0, 0, 0});
+    const auto track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
+    REQUIRE(track.contains("rz"));
+    CHECK(track["rz"].size() == 3);
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    take = recording.finish();
+    CHECK(take["ticks"][0][11] == 8);
+    CHECK(take["smokes"].empty());
+    ability = {};
+    ability.enabled = true;
+    ability.agent = av::sim::AgentId::raze;
+    ability.raze.throwAt = 0;
+    ability.raze.satchel.emplace();
+    ability.raze.satchel->born = 0;
+    REQUIRE(recording.append(0, player, false, ability, movement));
+    ability.raze.satchel->stuck = true;
+    player.position.z += 1;
+    REQUIRE(recording.append(1, player, false, ability, movement));
+    REQUIRE(recording.append(2, player, false, ability, movement));
+    take = recording.finish();
+    CHECK(take["ticks"][0][11] == 1);
+    CHECK(take["ticks"][1][11] == 2);
+    CHECK(take["ticks"][2].size() == 11);
+    const auto raze_track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
+    REQUIRE(raze_track.contains("rz"));
+    CHECK(raze_track["rz"].size() == 2);
+}
+
 TEST_CASE("Creator copycat recording keeps the recorded run")
 {
     // A take from the game: ticks of [x, y, z, crouch, firing, in the air],
