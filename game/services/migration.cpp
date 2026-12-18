@@ -980,7 +980,7 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     if (playlists_existed) playlists = av::read_json(playlist_path);
     // Recheck IDs in case the user edited the target between preview and apply.
     const auto additions = playlist_additions(preview.playlists, playlists);
-    if (preview.settings.empty() && preview.ui.empty() && additions.empty() && preview.runs.empty()) {
+    if (preview.settings.empty() && preview.ui.empty() && additions.empty() && preview.runs.empty() && preview.drafts.empty()) {
         if (!preview.playlists.empty() || preview.playlists_skipped)
             return {false, 0, 0, migration_marker_path(aimval_root)};
         throw std::runtime_error("The openVaim profile has no supported values to import.");
@@ -1064,21 +1064,25 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
             result.playlists_written = static_cast<int>(additions.size());
         }
 
-        if (!preview.runs.empty()) {
-            created_runs.reserve(preview.runs.size());
+        if (!preview.runs.empty() || !preview.drafts.empty()) {
+            created_runs.reserve(preview.runs.size() + preview.drafts.size());
             const auto creator = aimval_root / L"creator";
-            const auto runs = creator / L"runs";
-            for (const auto& directory : {creator, runs}) {
+            for (const auto& directory : {aimval_root, creator}) {
                 if (!fs::exists(directory)) fs::create_directory(directory);
                 if (!plain_path(directory) || !fs::is_directory(directory))
                     throw std::runtime_error("Invalid run directory");
             }
-            for (const auto& run : preview.runs) {
-                const auto id = run.at("id").get<std::string>();
+            auto write_items = [&](const auto& items, const fs::path& directory, bool drafts) {
+              if (items.empty()) return;
+              if (!fs::exists(directory)) fs::create_directory(directory);
+              if (!plain_path(directory) || !fs::is_directory(directory))
+                  throw std::runtime_error("Invalid run directory");
+              for (const auto& run : items) {
+                const auto id = drafts ? run.at("drill").at("code").get<std::string>() : run.at("id").get<std::string>();
                 if (id.size() != 16 || !std::all_of(id.begin(), id.end(), [](char c) {
                     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-                })) throw std::runtime_error("Invalid run ID");
-                auto path = runs / (id + ".json");
+                }) || (drafts && run.at("item").at("shareCode") != id)) throw std::runtime_error("Invalid run ID");
+                auto path = directory / (id + ".json");
                 const auto bytes = run.dump();
                 HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (file == INVALID_HANDLE_VALUE) {
@@ -1095,8 +1099,12 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                     throw std::runtime_error("Could not write run file");
                 }
                 created_runs.push_back(std::move(path));
-                ++result.runs_written;
-            }
+                if (drafts) ++result.drafts_written;
+                else ++result.runs_written;
+              }
+            };
+            write_items(preview.runs, creator / L"runs", false);
+            write_items(preview.drafts, creator / L"drafts", true);
         }
 
         json marker{
@@ -1112,6 +1120,7 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
         if (!preview.ui.empty()) marker["sections"].push_back("ui");
         if (wrote_playlists) marker["sections"].push_back("playlists");
         if (result.runs_written) marker["sections"].push_back("runs");
+        if (result.drafts_written) marker["sections"].push_back("drafts");
         save_player_json(result.marker, marker);
     } catch (const std::exception& problem) {
         std::string rollback_errors;
@@ -1212,7 +1221,7 @@ MigrationPreview preview_migration_missing(const fs::path& root, const Migration
 MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
 {
     const auto filtered = preview_migration_missing(root, preview);
-    if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty() && filtered.runs.empty())
+    if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty() && filtered.runs.empty() && filtered.drafts.empty())
         return {false, 0, 0, migration_marker_path(root)};
     return apply_migration(root, filtered);
 }
