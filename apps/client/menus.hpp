@@ -3,6 +3,7 @@
 #include "av/sim/buy_menu.hpp"
 
 #include "player_settings.hpp"
+#include "movement_feedback.hpp"
 #include "updates.hpp"
 #include "ui_preferences.hpp"
 #include "av/sim/drill_history.hpp"
@@ -13,7 +14,6 @@
 #include "duel_directory.hpp"
 #include "account_profile.hpp"
 #include "match_overlay.hpp"
-#include "movement_feedback.hpp"
 
 #include <array>
 #include <atomic>
