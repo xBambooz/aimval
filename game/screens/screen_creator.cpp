@@ -1044,19 +1044,24 @@ void PlayerScreens::update_creator()
                         const auto& boards = catalog.at("boards");
                         if (boards.contains(code)) {
                             const auto& board = boards.at(code);
-                            const auto& leader = board.at("leader");
-                            standing = " <span>" + std::to_string(board.at("players").get<int>()) + " players</span> <span>" +
-                                markup(leader.at("name").get<std::string>()) + " " + markup(leader.at("score").dump()) + "</span>";
-                        } else {
-                            standing = " <span>0 players</span>";
+                            if (board.contains("players") && board.at("players").is_number_integer()) {
+                                const auto players = board.at("players").get<int>();
+                                standing = std::to_string(players) + (players == 1 ? " player" : " players");
+                            }
+                            if (board.contains("leader") && board.at("leader").is_object()) {
+                                const auto& leader = board.at("leader");
+                                if (leader.contains("name") && leader.at("name").is_string() && leader.contains("score") && leader.at("score").is_number())
+                                    standing += " " + markup(leader.at("name").get<std::string>()) + " " + markup(leader.at("score").dump());
+                            }
                         }
                     }
-                    results += "<div><span>" + markup(item.value("title", std::string{})) + "</span> <span>" +
-                        markup(av::workshop::catalog_map_id(item)) + "</span> <span>" +
-                        std::to_string(item.value("likes", 0)) + "</span> <button action=\"creator-download\" code=\"" +
+                    const auto likes = item.value("likes", 0);
+                    results += "<div class='workshop-result'><div class='workshop-result-title'>" + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
+                        markup(av::workshop::catalog_map_id(item)) + "</div><div class='workshop-result-likes'>" +
+                        std::to_string(likes) + (likes == 1 ? " like" : " likes") + "</div><div class='workshop-result-standing'>" +
+                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
-                        markup(code) + "\" class=\"es-control\">Scores</button>" +
-                        (item.value("ranked", false) ? " <span>Ranked</span>" : "") + standing + "</div>";
+                        markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
                 }
                 set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
                 creator_status_.clear();
