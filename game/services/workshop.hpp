@@ -55,6 +55,8 @@ std::wstring like_path(std::string_view code);
 void validate_like(const nlohmann::json& value);
 nlohmann::json set_liked(std::string_view code, std::string_view token, bool liked);
 nlohmann::json download(std::string_view code);
+void upload_run(const WorkshopSession& session, std::string_view code, std::string_view ticket, std::string_view recording);
+std::string download_run(std::string_view code, int place);
 bool score_eligible(std::string_view expected_account_id, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& identity, const nlohmann::json& current);
 nlohmann::json submit_verified_score(const WorkshopSession& session, std::string_view expected_account_id, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& payload);
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents);

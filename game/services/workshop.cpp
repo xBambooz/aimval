@@ -1,4 +1,5 @@
 #include "workshop.hpp"
+#include "workshop_replay.hpp"
 #include "av/sim/scene_doc.hpp"
 #include "av/sim/drill_round.hpp"
 
@@ -89,9 +90,13 @@ void validate_token(std::string_view token)
         throw std::runtime_error("Workshop authentication failed");
 }
 
-nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {}, const wchar_t* method = L"GET")
+nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {}, const wchar_t* method = L"GET", std::string_view ticket = {})
 {
     if (!token.empty()) validate_token(token);
+    if (!ticket.empty()) {
+        validate_token(ticket);
+        if (token.empty() || std::wstring_view(method) != L"POST") throw std::invalid_argument("Invalid Workshop run request");
+    }
     Handle session(WinHttpOpen(L"AimVal", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 30000))
@@ -103,6 +108,7 @@ nlohmann::json get(const std::wstring& path, const std::string* payload = nullpt
     std::wstring headers;
     if (payload) headers = L"Content-Type: application/json\r\n";
     if (!token.empty()) headers += L"Authorization: Bearer " + std::wstring(token.begin(), token.end()) + L"\r\n";
+    if (!ticket.empty()) headers += L"X-Run-Ticket: " + std::wstring(ticket.begin(), ticket.end()) + L"\r\n";
     if (!request || !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
         !WinHttpSendRequest(request.get(), headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
             headers.empty() ? 0 : static_cast<DWORD>(-1), payload ? const_cast<char*>(payload->data()) : nullptr,
@@ -494,6 +500,23 @@ std::string catalog_map_id(const nlohmann::json& item)
 { return item.contains("mapId") && item.at("mapId").is_null() ? std::string{} : item.value("mapId", std::string{}); }
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
+
+void upload_run(const WorkshopSession& session, std::string_view code, std::string_view ticket, std::string_view recording)
+{
+    validate_token(session.token);
+    validate_token(ticket);
+    const auto path = L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/run";
+    const auto body = nlohmann::json{{"run", encode_run(recording)}}.dump();
+    if (get(path, &body, session.token, L"POST", ticket).value("kept", false) != true)
+        throw std::runtime_error("Workshop run was not kept");
+}
+
+std::string download_run(std::string_view code, int place)
+{
+    if (place < 1 || place > 10) throw std::invalid_argument("Invalid Workshop run place");
+    const auto path = L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/run?place=" + std::to_wstring(place);
+    return decode_run(get(path).at("gz").get<std::string>());
+}
 
 bool score_eligible(std::string_view account, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& identity, const nlohmann::json& current)
 {
