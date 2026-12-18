@@ -1797,7 +1797,7 @@ DrillSpecialView DrillRound::special() const
                         if (elapsed >= 0) position = event.position;
                         position.x *= bot.raze.mirror;
                         view.razeSatchels.push_back({position, currentIndex,
-                            stuck && bot.raze.t >= stuck->t + 1.5,
+                            stuck && std::min(bot.raze.t, event.t) >= stuck->t + 1.5,
                             stuck && bot.raze.t >= stuck->t,
                             elapsed >= 0 ? s.tick - static_cast<std::int64_t>(std::floor(elapsed * tick_rate + 1e-9)) : -1});
                     }
