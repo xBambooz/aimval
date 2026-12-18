@@ -1279,15 +1279,6 @@ void PlayerScreens::update_duel_panel()
 
 void PlayerScreens::update_content()
 {
-    if (creator_download_.valid() && creator_download_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        try {
-            creator_download_.get();
-            menus_.refresh_creator_drills();
-            creator_status_ = "Drill downloaded.";
-        } catch (const std::exception& error) {
-            creator_status_ = std::string("Download failed: ") + error.what();
-        }
-    }
     if (document_) {
         apply_motion_classes(document_, menus_.settings_.interface_mode == InterfaceMode::performance);
     }
@@ -1360,6 +1351,10 @@ void PlayerScreens::update_content()
     }
     if (screen_ == Screen::creator) {
         update_creator();
+        if (auto* panel = document_->GetElementById("workshop-panel")) panel->SetClass("is-hidden", !workshop_open_);
+        if (auto* shell = document_->GetElementById("creator-shell")) shell->SetClass("is-hidden", workshop_open_);
+        if (auto* toolbar = document_->GetElementById("creator-toolbar")) toolbar->SetClass("is-hidden", workshop_open_);
+        set_text(document_, "workshop-status", markup(creator_status_));
         return;
     }
     if (screen_ == Screen::duel_setups) {
@@ -1566,6 +1561,18 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             escape = false;
         }
     }
+    if (creator_download_.valid() && creator_download_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            creator_download_.get();
+            menus_.refresh_creator_drills();
+            creator_status_ = "Drill downloaded.";
+        } catch (const std::exception& error) {
+            creator_status_ = std::string("Download failed: ") + error.what();
+        }
+        update_ = true;
+    }
+    if (screen == Screen::creator && workshop_open_ && workshop_catalog_.valid() &&
+        workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
@@ -1620,7 +1627,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         set_text(document_, "error", markup(error_));
     }
     if (escape) {
-        if (screen == Screen::pause || screen == Screen::agent_picker) {
+        if (screen == Screen::creator && workshop_open_) {
+            workshop_open_ = false;
+            update_ = true;
+        } else if (screen == Screen::pause || screen == Screen::agent_picker) {
             action_ = MenuAction::resume;
         } else if (screen == Screen::results) {
             if (!playlist_paused_) playlist_running_ = false;
