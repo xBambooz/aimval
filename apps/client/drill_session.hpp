@@ -515,6 +515,7 @@ private:
     std::string armor_kind_;
     av::sim::DrillRound round_;
     std::optional<av::client::DrillRecording> recording_;
+    std::string recording_movement_ruleset_;
     std::optional<av::client::DrillRecording> playback_;
     bool recording_started_{};
     PracticeTimeline timeline_;

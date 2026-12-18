@@ -325,7 +325,10 @@ void DrillSession::begin_recording()
 
 void DrillSession::begin_ranked_recording(bool eligible)
 {
-    if (eligible && workshop_origin_ && workshop_origin_->ranked) begin_recording();
+    if (!eligible || !workshop_origin_ || !workshop_origin_->ranked || playback_ || recording_started_ || round_.tick() != 0) return;
+    recording_started_ = true;
+    recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed),
+                       std::string(av::sim::agent_name(round_.ability_state().agent)), recording_movement_ruleset_);
 }
 
 bool DrillSession::begin_playback(av::client::DrillRecording recording)
@@ -783,6 +786,7 @@ DrillSession::DrillSession(const fs::path& root, const Drill& drill, int rank,
     : DrillSession(make_client_init_state(root, drill, movement_ruleset, launch),
                    root, rank, std::move(agent), launch)
 {
+    recording_movement_ruleset_ = std::move(movement_ruleset);
 }
 
 DrillSession::DrillSession(const fs::path& root, DrillFile drill, int rank,
@@ -794,6 +798,7 @@ DrillSession::DrillSession(const fs::path& root, DrillFile drill, int rank,
                        std::move(ground), movement_ruleset, launch),
                    root, rank, std::move(agent), launch)
 {
+    recording_movement_ruleset_ = std::move(movement_ruleset);
 }
 
 DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
