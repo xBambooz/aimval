@@ -91,6 +91,9 @@ std::wstring download_path(std::string_view code)
 nlohmann::json catalog(std::string_view search, std::string_view map, int page, bool popular)
 { return get(catalog_path(search, map, page, popular)); }
 
+std::string catalog_map_id(const nlohmann::json& item)
+{ return item.contains("mapId") && item.at("mapId").is_null() ? std::string{} : item.value("mapId", std::string{}); }
+
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents)
 {
