@@ -19,6 +19,20 @@ test('bounded replay decoder validates recordings', async () => {
     const recording = { version: 1, seed: 123, inputs: [row] };
     const pack = value => ({ run: gzipSync(JSON.stringify(value)).toString('base64') });
     assert.deepEqual(decodeReplay(pack(recording)), recording);
+    const v2 = { ...recording, version: 2, agent: 'jett', movementRuleset: 'valorant' };
+    for (const agent of ['none', 'jett', 'neon', 'chamber', 'reyna', 'iso', 'raze']) {
+        for (const movementRuleset of ['valorant', 'upstream']) {
+            const value = { ...v2, agent, movementRuleset };
+            assert.deepEqual(decodeReplay(pack(value)), value);
+        }
+    }
+    for (const value of [
+        { ...v2, agent: 'Jett' }, { ...v2, agent: '../jett' }, { ...v2, agent: 'unknown' },
+        { ...v2, movementRuleset: 'unknown' }, { ...v2, movementRuleset: '../valorant' },
+        { ...v2, agent: undefined }, { ...v2, movementRuleset: undefined }, { ...v2, path: 'private' },
+        { ...v2, inputs: [{ ...row, fire: 1 }] }, { ...recording, agent: 'jett' },
+        { ...v2, version: 3 },
+    ]) assert.throws(() => decodeReplay(pack(value)));
     assert.throws(() => decodeReplay({ run: 'not base64!' }));
     assert.throws(() => decodeReplay(pack({ ...recording, inputs: [] })));
     assert.throws(() => decodeReplay(pack({ ...recording, path: 'private' })));
