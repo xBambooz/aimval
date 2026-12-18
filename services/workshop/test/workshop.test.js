@@ -247,6 +247,21 @@ test('the browser keeps the search on page changes and never offers an incomplet
     assert.doesNotMatch(last, /rel="next"/);
     assert.match(last, /rel="prev"/);
     assert.match(last, /Page 2 of 2/);
+    workshop.database.prepare('UPDATE drills SET ranked = 1').run();
+    const rankedFirst = await (await fetch(base + '/browse?' + query + '&ranked=1')).text();
+    assert.match(rankedFirst, /name="ranked" value="1"/);
+    const rankedNext = rankedFirst.match(/rel="next" href="([^"]+)"/)[1].replaceAll('&amp;', '&');
+    const rankedUrl = new URL(rankedNext, base + '/browse');
+    assert.equal(rankedUrl.searchParams.get('ranked'), '1');
+    assert.equal(rankedUrl.searchParams.get('page'), '2');
+    assert.match(await (await fetch(rankedUrl)).text(), /Page 2 of 2/);
+    const detailUrl = rankedFirst.match(/class="row" href="([^"]+)"/)[1].replaceAll('&amp;', '&');
+    const rankedDetail = await (await fetch(new URL(detailUrl, base + '/browse'))).text();
+    assert.match(rankedDetail, /ranked=1/);
+    workshop.database.prepare('UPDATE drills SET ranked = 0 WHERE share_code = ?').run(code);
+    const filtered = await (await fetch(base + '/browse?' + query + '&ranked=1')).text();
+    assert.match(filtered, /50 drills/);
+    assert.doesNotMatch(filtered, new RegExp('drill=' + code));
 });
 
 test('incomplete old uploads stay readable but are not offered as playable downloads', async t => {

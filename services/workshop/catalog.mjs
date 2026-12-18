@@ -71,7 +71,7 @@ export function createCatalog(database) {
     const popular = database.prepare(select + ' ORDER BY likes DESC, ' + newest);
 
     return ({ q, map, sort, page, pageSize, ranked }) => {
-        const params = { $q: q, $map: map, $ranked: Number(ranked) };
+        const params = { $q: q, $map: map, $ranked: Number(ranked ?? 0) };
         const { total } = count.get(params);
         const offset = (page - 1) * pageSize;
         const query = sort === 'popular' ? popular : recent;
