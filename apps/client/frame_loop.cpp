@@ -3683,6 +3683,8 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
                 frame.ingame_hud.shot_graph_mode = menus->settings().shot_graph;
+            if (drill && !online && !drill->result().complete)
+                frame.ingame_hud.movement_hud = menus->settings().movement_hud;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
             if (online) {
                 const auto now = std::chrono::steady_clock::now();
