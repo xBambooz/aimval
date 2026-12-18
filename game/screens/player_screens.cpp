@@ -1502,6 +1502,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     auto& context = ui_.context();
     if (screen_ == Screen::creator && screen != Screen::creator) {
+        clear_workshop_publish();
+        workshop_publish_status_.clear();
         workshop_sign_in_stop_.request_stop();
         workshop_play_stale_ = true;
     }
@@ -1595,7 +1597,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
         if (screen == Screen::creator) {
             const auto& capture_view = Menus::lobby_capture_view();
-            const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous";
+            const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous" || capture_view == "workshop-publish";
             if (capture_view == "workshop" || capture_view == "workshop-scores" || ranked_fixture) {
                 if (!creator_loaded_) creator_load();
                 workshop_open_ = true;
@@ -1603,16 +1605,20 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                 if (ranked_fixture) {
                     workshop_ranked_ = true;
                     workshop_sort_ = av::workshop::CatalogSort::weekly;
-                    if (capture_view == "workshop-ranked")
+                    if (capture_view != "workshop-anonymous")
                         workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
                     else
                         workshop_session_.reset();
                     std::promise<nlohmann::json> fixture;
                     workshop_catalog_ = fixture.get_future();
                     fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
-                        {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"ranked", true}, {"liked", true}, {"likes", 7}},
+                        {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"ranked", true}, {"coach", true}, {"liked", true}, {"likes", 7}},
                                    {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", false}, {"liked", false}, {"likes", 0}}}},
                         {"boards", {{"0123456789abcdef", {{"players", 12}, {"leader", {{"name", "Ace & Co"}, {"score", 1250}}}}}}}});
+                    if (capture_view == "workshop-publish") {
+                        workshop_publish_confirm_ = true;
+                        workshop_publish_draft_ = {{"item", {{"name", "Practice & Aim"}}}};
+                    }
                 }
                 if (capture_view == "workshop-scores") {
                     workshop_scores_open_ = true;
@@ -1812,6 +1818,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator && workshop_like_.valid() &&
         workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_publish_.valid() &&
+        workshop_publish_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator) for (auto& request : workshop_scores_)
         if (request.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
@@ -1907,7 +1915,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (escape) {
         if (screen == Screen::creator && workshop_open_) {
             if (workshop_scores_open_) { workshop_play_stale_ = true; workshop_scores_code_.clear(); workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
-            else { workshop_sign_in_stop_.request_stop(); workshop_open_ = false; workshop_stale_ = true; }
+            else { clear_workshop_publish(); workshop_publish_status_.clear(); workshop_sign_in_stop_.request_stop(); workshop_open_ = false; workshop_stale_ = true; }
             update_ = true;
         } else if (screen == Screen::pause || screen == Screen::agent_picker) {
             action_ = MenuAction::resume;

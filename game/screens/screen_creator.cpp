@@ -1093,10 +1093,11 @@ void PlayerScreens::update_creator()
             const auto code = workshop_publish_.get();
             if (!workshop_publish_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_)
                 workshop_publish_status_ = "Pending review: " + code;
-        } catch (const std::exception& error) {
+        } catch (...) {
             if (!workshop_publish_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_)
-                workshop_publish_status_ = std::string("Publish failed: ") + error.what();
+                workshop_publish_status_ = "Publish failed.";
         }
+        clear_workshop_publish();
     }
     set_text(document_, "workshop-publish-confirmation", workshop_publish_confirm_ ? "Submit " + markup(workshop_publish_draft_.at("item").at("name").get<std::string>()) + " for public review? <button action='workshop-publish-confirm' class='es-control'>Submit for review</button> <button action='workshop-publish-cancel' class='es-control'>Cancel</button>" : "");
     set_text(document_, "workshop-publish-status", markup(workshop_publish_status_));
@@ -1126,6 +1127,7 @@ void PlayerScreens::update_creator()
                 const auto previous_account = workshop_session_->account_id;
                 if (av::workshop::apply_identity(*workshop_session_, token, response)) {
                     if (previous_account != workshop_session_->account_id) {
+                        clear_workshop_publish();
                         if (previous_account) {
                             workshop_score_cache_.reset();
                             ++workshop_score_generation_;
@@ -1627,11 +1629,11 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     if (!action.starts_with("creator-") && !action.starts_with("workshop-")) {
         return false;
     }
+    if (Menus::lobby_capture_view() == "workshop-publish") return true;
     if (action == "creator-play" || action == "creator-download" || action == "creator-back")
         workshop_play_stale_ = true;
     if (action == "workshop-close") {
-        workshop_publish_confirm_ = false;
-        workshop_publish_stale_ = true;
+        clear_workshop_publish();
         workshop_publish_status_.clear();
         workshop_play_stale_ = true;
         workshop_sign_in_stop_.request_stop();
@@ -1641,8 +1643,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         workshop_scores_open_ = false;
         ++workshop_scores_generation_;
     } else if (action == "workshop-sign-in") {
-        workshop_publish_confirm_ = false;
-        workshop_publish_stale_ = true;
+        clear_workshop_publish();
         workshop_publish_status_.clear();
         if (workshop_sign_in_.valid()) {
             workshop_sign_in_stop_.request_stop();
@@ -1680,9 +1681,9 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             });
         }
     } else if (action == "workshop-publish-cancel") {
-        workshop_publish_confirm_ = false;
+        clear_workshop_publish();
     } else if (action == "workshop-publish") {
-        if (workshop_open_ && !workshop_publish_.valid()) {
+        if (Menus::lobby_capture_view().empty() && workshop_open_ && !workshop_publish_.valid()) {
             if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id || workshop_session_->account_id->empty() || workshop_identity_.valid() || workshop_identity_stale_) {
                 workshop_publish_status_ = "Sign in and confirm your Workshop account first.";
             } else try {
@@ -1697,7 +1698,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             } catch (const std::exception& error) { workshop_publish_status_ = std::string("Export failed: ") + error.what(); }
         }
     } else if (action == "workshop-publish-confirm") {
-        if (workshop_open_ && workshop_publish_confirm_ && !workshop_publish_.valid() && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_ && !workshop_identity_.valid() && !workshop_identity_stale_) {
+        if (Menus::lobby_capture_view().empty() && workshop_open_ && workshop_publish_confirm_ && !workshop_publish_.valid() && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_ && !workshop_identity_.valid() && !workshop_identity_stale_) {
             try {
                 const auto session = *workshop_session_;
                 const auto item = workshop_publish_draft_.at("item");
@@ -1707,9 +1708,11 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 workshop_publish_stale_ = false;
                 workshop_publish_ = std::async(std::launch::async, [session, title, description, doc] { return av::workshop::publish_drill(session, title, description, doc); });
                 workshop_publish_status_ = "Submitting for review...";
-            } catch (const std::exception& error) { workshop_publish_status_ = std::string("Publish failed: ") + error.what(); }
+            } catch (...) { workshop_publish_status_ = "Publish failed."; }
         }
         workshop_publish_confirm_ = false;
+        workshop_publish_draft_ = nullptr;
+        if (!workshop_publish_.valid()) clear_workshop_publish();
     } else if (action == "workshop-like") {
         if (workshop_open_ && workshop_session_ && !workshop_like_.valid()) {
             const auto code = element->GetAttribute<Rml::String>("code", "");
@@ -1747,6 +1750,8 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             if (session && workshop_session_ && session->token == workshop_session_->token) {
                 session->account_id = workshop_session_->account_id;
             } else {
+                clear_workshop_publish();
+                workshop_publish_status_.clear();
                 workshop_score_cache_.reset();
                 ++workshop_score_generation_;
                 workshop_identity_stale_ = true;
