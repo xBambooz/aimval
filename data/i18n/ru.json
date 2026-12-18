@@ -1,4 +1,10 @@
 {
+  "ADS multiplier": "Множитель прицеливания",
+  "Scope multiplier": "Множитель оптики",
+  "ADS mode": "Режим прицеливания",
+  "Horizontal FOV": "Горизонтальный угол обзора",
+  "Movement rules": "Правила движения",
+  "Discord activity": "Активность в Discord",
  "! Default: 1.25× with no gun, 1× with a gun in hand.": "! По умолчанию: 1,25× без оружия, 1× с оружием в руках.",
  "\" behavior": "» - поведение",
  "\" page in the game's settings": "» в настройках игры",
