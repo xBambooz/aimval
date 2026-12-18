@@ -267,7 +267,7 @@ Options parse(int argc, wchar_t** argv)
                        value == L"audio" || value == L"language" || value == L"import" ||
                        value == L"import-preview") {
                 result.menu_capture = Screen::settings;
-            } else if (value == L"collection") {
+            } else if (value == L"collection" || value == L"buddies-anonymous" || value == L"buddies-locked" || value == L"buddies-earned") {
                 result.menu_capture = Screen::collection;
             } else if (value == L"calibration" || value == L"calibration-dashboard") {
                 result.menu_capture = Screen::calibration;
@@ -631,6 +631,8 @@ Options parse(int argc, wchar_t** argv)
     Menus::configure_duel_panel(result.online.lobby,
         result.menu_capture == Screen::servers ||
             (result.menu_capture == Screen::drills && !result.online.lobby.empty()), menu_size);
+    const bool buddies_capture = menu_screen_name == L"buddies-anonymous" || menu_screen_name == L"buddies-locked" || menu_screen_name == L"buddies-earned";
+    if (buddies_capture && !result.output) throw std::runtime_error("Buddies captures require --out");
     Menus::configure_lobby_capture(
         (menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
@@ -638,7 +640,7 @@ Options parse(int argc, wchar_t** argv)
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
          menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard" ||
-         menu_screen_name == L"workshop" || menu_screen_name == L"workshop-scores" || menu_screen_name == L"workshop-ranked" || menu_screen_name == L"workshop-anonymous")
+         menu_screen_name == L"workshop" || menu_screen_name == L"workshop-scores" || menu_screen_name == L"workshop-ranked" || menu_screen_name == L"workshop-anonymous" || buddies_capture)
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
     if (menu_screen_name == L"account-modal") Menus::configure_account_capture("modal");
