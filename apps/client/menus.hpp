@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/sim/buy_menu.hpp"
+#include "av/sim/studio.hpp"
 
 #include "player_settings.hpp"
 #include "updates.hpp"
@@ -74,6 +75,13 @@ struct Drill {
     double duration{};
     bool track_no_fire{false};
     bool is_creator{false};
+};
+
+struct CreatorRecordingLaunch {
+    av::sim::DrillFile file;
+    Drill drill;
+    av::sim::StudioDrill bot;
+    av::sim::StudioDrill start;
 };
 
 struct DrillLaunchConfig {
@@ -219,6 +227,10 @@ public:
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
+    [[nodiscard]] std::optional<CreatorRecordingLaunch> take_creator_launch()
+    {
+        return std::exchange(creator_launch_, std::nullopt);
+    }
     const Drill& selected() const { return drills_.at(selected_); }
     const DrillLaunchConfig& drill_launch_config() const { return launch_config_; }
     const PlayerSettings& settings() const { return settings_; }
@@ -407,6 +419,7 @@ private:
     nlohmann::json buy_data_;
     std::optional<av::sim::DuelSessionSummary> duel_summary_;
     DrillLaunchConfig launch_config_;
+    std::optional<CreatorRecordingLaunch> creator_launch_;
     std::unique_ptr<PlayerScreens> player_screens_;
     bool lobby_selection_dirty_{};
     bool use_rml_{};
