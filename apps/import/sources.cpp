@@ -403,15 +403,17 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
             }
             const float opacity_power = entry.value("opacityPower", 0.f);
             const bool unlit = entry.value("unlit", false);
+            const bool emissive_from_alpha = entry.value("emissiveFromAlpha", false);
             if (!std::isfinite(opacity_power) || opacity_power < 0) {
                 throw std::runtime_error("Invalid map hires opacityPower: " + name);
             }
-            if (unlit || opacity_power > 0) {
+            if (unlit || emissive_from_alpha || opacity_power > 0) {
                 auto extras = json::parse(material.extras, nullptr, false);
                 if (!extras.is_object()) {
                     extras = json::object();
                 }
                 if (unlit) extras["aimvalUnlit"] = true;
+                if (emissive_from_alpha) extras["aimvalEmissiveFromAlpha"] = true;
                 if (opacity_power > 0) extras["aimvalOpacityPower"] = opacity_power;
                 material.extras = extras.dump();
             }

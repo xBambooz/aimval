@@ -1585,6 +1585,9 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     if (extras.is_object() && extras.value("aimvalUnlit", false)) {
         data.flags[0] |= 131072;
     }
+    if (extras.is_object() && extras.value("aimvalEmissiveFromAlpha", false)) {
+        data.flags[0] |= 262144;
+    }
     if (extras.is_object()) {
         // Source "Use Alpha Power": opacity is the diffuse alpha raised to Mask Blend Power.
         data.emission_params[2] = extras.value("aimvalOpacityPower", 0.f);
