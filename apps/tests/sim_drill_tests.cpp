@@ -45,6 +45,39 @@ TEST_CASE("practice timeline samples visible enemies and records shots")
     CHECK(timeline.shots().empty());
 }
 
+TEST_CASE("practice playback seeks and advances across sample ticks")
+{
+    aimval::PracticeTimeline timeline;
+    aimval::PracticePlayback playback;
+    CHECK(playback.current_sample(timeline) == nullptr);
+    playback.play();
+    playback.advance(timeline, 1, 1);
+    CHECK_FALSE(playback.playing());
+    timeline.record(100, {}, 0, {}, false);
+    timeline.record(164, {}, 0, {}, false);
+    timeline.record(228, {}, 0, {}, false);
+    REQUIRE(playback.current_sample(timeline));
+    CHECK(playback.current_sample(timeline)->tick == 100);
+    playback.seek(timeline, 500);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.seek(timeline, -1);
+    playback.play();
+    playback.advance(timeline, 0.25, 2);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.pause();
+    playback.advance(timeline, 1, 1);
+    CHECK(playback.current_sample(timeline)->tick == 164);
+    playback.play();
+    playback.advance(timeline, 10, 1);
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.seek(timeline, 2000);
+    CHECK(playback.current_sample(timeline)->tick == 228);
+    playback.reset();
+    CHECK_FALSE(playback.playing());
+    CHECK(playback.current_sample(timeline)->tick == 100);
+}
+
 TEST_CASE("Bot hit slow recovers during replay and jump but pauses for path and cross air")
 {
     using namespace av::sim::drill_detail;
