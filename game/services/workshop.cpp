@@ -156,7 +156,15 @@ CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::st
     pending.reset();
     if (now < auth.started || now - auth.started > std::chrono::minutes(5)) return {CallbackStatus::expired, {}, {}};
     const auto code = fields.find("code"), error = fields.find("error");
-    if (code != fields.end() && error == fields.end() && !code->second.empty()) return {CallbackStatus::success, code->second, std::move(auth.verifier)};
+    if (code != fields.end() && error == fields.end()) {
+        auto& value = code->second;
+        const auto first = value.find_first_not_of(' '), last = value.find_last_not_of(' ');
+        value = first == value.npos ? "" : value.substr(first, last - first + 1);
+        if (valid_filter(value, 512) && !valid_filter(value, 3) &&
+            valid_filter(auth.verifier, 128) && !valid_filter(auth.verifier, 42) &&
+            auth.verifier.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~") == std::string::npos)
+            return {CallbackStatus::success, value, std::move(auth.verifier)};
+    }
     if (error != fields.end() && code == fields.end() && !error->second.empty()) return {CallbackStatus::cancelled, {}, {}};
     return {CallbackStatus::invalid, {}, {}};
 }
