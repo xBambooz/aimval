@@ -263,6 +263,9 @@ Options parse(int argc, wchar_t** argv)
                        value == L"account-panel" || value == L"account-duels-signed-out") {
                 result.menu_capture = Screen::drills;
                 result.rml_ui = true;
+            } else if (value == L"openvaim-import") {
+                result.menu_capture = Screen::settings;
+                result.rml_ui = true;
             } else if (value == L"settings" || value == L"sens" || value == L"sensitivity" ||
                        value == L"crosshair" || value == L"keybinds" || value == L"video" ||
                        value == L"audio" || value == L"language" || value == L"import" ||
@@ -637,7 +640,8 @@ Options parse(int argc, wchar_t** argv)
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
-         menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard")
+         menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard" ||
+         menu_screen_name == L"openvaim-import")
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
     if (menu_screen_name == L"account-modal") Menus::configure_account_capture("modal");
