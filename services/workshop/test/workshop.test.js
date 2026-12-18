@@ -641,6 +641,25 @@ test('rolling leaderboard ranks rounded scores and leaves likes unchanged', asyn
         { likes: 0, liked: false });
 });
 
+test('session identity requires an active unbanned session', async t => {
+    const { base, workshop } = await start(t);
+    assert.equal((await request(base, '/v1/auth/session')).status, 401);
+    const token = await login(base);
+    const session = await request(base, '/v1/auth/session', { token });
+    assert.equal(session.status, 200);
+    assert.deepEqual(session.json, { user: { id: 'discord-1', name: 'Fixture Player' } });
+    assert.equal(session.headers.get('cache-control'), 'no-store');
+    workshop.database.prepare('UPDATE users SET banned_at = ? WHERE discord_id = ?')
+        .run(new Date().toISOString(), 'discord-1');
+    assert.equal((await request(base, '/v1/auth/session', { token })).status, 403);
+    workshop.database.prepare('UPDATE users SET banned_at = NULL WHERE discord_id = ?').run('discord-1');
+    workshop.database.prepare('UPDATE sessions SET expires_at = ?').run('2000-01-01T00:00:00.000Z');
+    assert.equal((await request(base, '/v1/auth/session', { token })).status, 401);
+    const activeToken = await login(base);
+    await request(base, '/v1/auth/logout', { method: 'POST', token: activeToken });
+    assert.equal((await request(base, '/v1/auth/session', { token: activeToken })).status, 401);
+});
+
 test('daily publish quota and logout invalidate access', async t => {
     const { base } = await start(t, { maxCodesPerDay: 2 });
     const token = await login(base);

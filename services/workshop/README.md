@@ -18,6 +18,7 @@ All `/v1` responses are JSON under `https://bambooz.dev/aimval/workshop/`.
 - `GET /v1/health` public status, never includes secrets.
 - `GET /v1/auth/discord/url?state=&challenge=` public PKCE authorize URL for the desktop client.
 - `POST /v1/auth/discord/exchange` `{code, verifier}` returns an opaque session token.
+- `GET /v1/auth/session` with `Authorization: Bearer <token>` returns `{user: {id, name}}` for an active session. Missing, expired or logged out sessions return 401; banned accounts return 403.
 - `POST /v1/auth/logout` with `Authorization: Bearer <token>`.
 - `GET /v1/workshop?page=1` lists approved drills, 50 per page. Optional `q` matches
   a literal substring of the title, creator name or share code (up to 128 characters,
