@@ -666,6 +666,21 @@ TEST_CASE("workshop rolling boards validate responses")
     CHECK_THROWS(scores_path("invalid"));
     auto empty = nlohmann::json::parse(R"({"top":[],"playerCount":0,"best":null})");
     CHECK_NOTHROW(validate_scores(empty));
+    CHECK_THROWS(scores("0123456789abcdef", "invalid"));
+    auto seasonal = empty;
+    seasonal["season"] = {{"index", 1}, {"endsAt", "2026-12-22T00:00:00.000Z"}, {"minPlayers", 30},
+        {"playerCount", 1}, {"top", nlohmann::json::array()}, {"best", nullptr}};
+    auto seasonRow = nlohmann::json::parse(R"({"name":"Player","rank":1,"score":100,"seconds":12.5,"createdUtc":"2026-12-18T00:00:00.000Z"})");
+    seasonal["season"]["top"].push_back(seasonRow);
+    seasonal["season"]["best"] = seasonRow;
+    CHECK_NOTHROW(validate_scores(seasonal));
+    for (const auto& bad : {nlohmann::json(-1), nlohmann::json("bad"), nlohmann::json(nullptr)}) {
+        auto invalid = seasonal; invalid["season"]["playerCount"] = bad; CHECK_THROWS(validate_scores(invalid));
+    }
+    auto invalid = seasonal; invalid["season"]["endsAt"] = "bad"; CHECK_THROWS(validate_scores(invalid));
+    invalid = seasonal; invalid["season"]["minPlayers"] = 29; CHECK_THROWS(validate_scores(invalid));
+    invalid = seasonal; invalid["season"]["top"][0]["accuracy"] = 1; CHECK_THROWS(validate_scores(invalid));
+    invalid = seasonal; invalid["season"]["best"]["score"] = std::numeric_limits<double>::infinity(); CHECK_THROWS(validate_scores(invalid));
     auto overview = nlohmann::json::parse(R"({"boards":{},"mine":{},"days":14})");
     CHECK_NOTHROW(validate_boards(overview));
     CHECK_FALSE(board_player_count(nlohmann::json::object(), "0123456789abcdef").has_value());
