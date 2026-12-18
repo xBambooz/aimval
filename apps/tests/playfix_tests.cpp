@@ -338,6 +338,31 @@ TEST_CASE("Drill recording requires an explicit start and stops on resume")
     CHECK_FALSE(switched.recording());
 }
 
+TEST_CASE("Iso duel suppresses recorded ability inputs")
+{
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    for (const auto* file : {"iso-ult-kill-contract.json", "arena.json"}) {
+        CAPTURE(file);
+        const bool expected = std::string(file) == "arena.json";
+        DrillSession session(source, {expected ? "aimval-arena" : "kill-contract", "", "", "", "vandal", file}, 1);
+        session.begin_recording();
+        av::InputSample input;
+        for (const auto* action : {"ability1", "ability2", "ability3", "ultimate"})
+            input.edges.push_back({player.binds.at(action).at(0).get<unsigned>(), true, 0});
+        session.apply_input(input, player, Settings{});
+        session.advance(av::sim::tick_seconds, nullptr);
+        REQUIRE(session.recording());
+        REQUIRE(session.recording()->inputs().size() == 1);
+        const auto& recorded = session.recording()->inputs().front();
+        CHECK(recorded.ability1 == expected);
+        CHECK(recorded.ability2 == expected);
+        CHECK(recorded.ability3 == expected);
+        CHECK(recorded.ultimate == expected);
+        CHECK(recorded.ability1Held == expected);
+    }
+}
+
 TEST_CASE("Drill playback uses recorded inputs and stops at EOF")
 {
     const Drill drill{"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"};

@@ -1614,6 +1614,7 @@ void DrillRound::set_armor(std::string_view kind)
     state_->armorPool = state_->armorReserve = values[2];
 }
 std::uint64_t DrillRound::tick() const { return state_->tick; }
+bool DrillRound::is_iso_duel() const { return state_->isoDuelConfig.present; }
 const PlayerState& DrillRound::player() const { return state_->player; }
 const WeaponState& DrillRound::weapon_state() const { return state_->gun; }
 const WeaponDefinition& DrillRound::weapon() const { return *state_->weapon; }
