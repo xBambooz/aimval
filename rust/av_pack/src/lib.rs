@@ -1,5 +1,7 @@
 pub mod ffi;
 pub mod pack;
+#[cfg(feature = "private")]
+#[path = "../../../private/rust/av_pack/src/skin_plan.rs"]
 pub mod skin_plan;
 
 pub use ffi::{

@@ -38,6 +38,16 @@ std::filesystem::path pack_root(const std::filesystem::path& data_root)
     return root.empty() ? data_root / "content" : root;
 }
 
+std::filesystem::path data_file(const std::filesystem::path& root,
+                                const std::filesystem::path& relative_path)
+{
+#if AV_PRIVATE_VISUALS
+    const auto overlay = root / "private" / relative_path;
+    if (std::filesystem::is_regular_file(overlay)) return overlay;
+#endif
+    return root / relative_path;
+}
+
 FileLayers::FileLayers(std::vector<std::filesystem::path> roots)
     : roots_(std::move(roots))
 {
@@ -55,7 +65,11 @@ FileLayers FileLayers::from_content(const std::filesystem::path& repo_root)
     if (assets.empty() && std::filesystem::is_directory(repo_root / "assets-local", error)) {
         assets = repo_root / "assets-local";
     }
-    return FileLayers({repo_root / "data" / "overrides", assets,
+    return FileLayers({
+#if AV_PRIVATE_VISUALS
+                       repo_root / "private" / "data" / "overrides",
+#endif
+                       repo_root / "data" / "overrides", assets,
                        upstream / "app" / "site", upstream / "base",
                        upstream / "app"});
 }

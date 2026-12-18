@@ -94,6 +94,16 @@ public:
         fired_ = {};
         events_.clear();
         for (auto& hits : pendingHits_) hits.clear();
+        if (mapDoorInteraction_ && doorCollision_ && state_.phase == fight) {
+            std::array<sim::Vec3, roomCapacity> feet;
+            std::size_t count = 0;
+            for (std::size_t i = 0; i < players_.size(); ++i) {
+                if (players_[i].id && players_[i].id == moves[i].id && health_[i] > 0) {
+                    feet[count++] = players_[i].movement.position;
+                }
+            }
+            doors_.update_proximity(sim::tick_seconds, std::span{feet.data(), count}, movement_.capsule());
+        }
         stepStart_ = players_;
         if (state_.phase == fight && doors_.update(sim::tick_seconds)) {
             doors_.write_collision(*doorCollision_, &*doorProjectiles_);

@@ -1561,8 +1561,9 @@ TEST_CASE("Bullet impacts play one clip of every layer of the surface and fall b
     }
     surfaces["Glass"] = {{"layers", {{{{"path", "media/impacts/glass/missing.wav"}}}}}};
     surfaces["NotASurface"] = {{"layers", {{{{"path", "media/impacts/concrete/c1.wav"}}}}}};
+    const auto impactGain = av::read_json(test::root / "data/audio/impact-surfaces.json").at("gain").get<float>();
     std::ofstream(root / "data/audio/impact-surfaces.json")
-        << nlohmann::json{{"version", 1}, {"gain", .5}, {"surfaces", surfaces}}.dump() << '\n';
+        << nlohmann::json{{"version", 1}, {"gain", impactGain}, {"surfaces", surfaces}}.dump() << '\n';
 
     {
         AssetsOverride override_assets(root / "assets-local");
@@ -1593,7 +1594,9 @@ TEST_CASE("Bullet impacts play one clip of every layer of the surface and fall b
             CHECK(clips[1].ends_with("c3.wav"));
         }
         // The manifest gain scales every layer, and a muted mix plays nothing.
-        CHECK(bank.last_clip().gain == doctest::Approx(.5f));
+        CHECK(bank.last_clip().gain == doctest::Approx(impactGain));
+        REQUIRE(bank.play(mixer, Cue::impact, {}, {}, 1, glm::vec3{1, 0, 2}, {.5f, 1}, false, false, water));
+        CHECK(bank.last_clip().gain == doctest::Approx(.5f * impactGain));
         CHECK_FALSE(bank.play(mixer, Cue::impact, {}, {}, 1, glm::vec3{1, 0, 2}, {0, 1}, false, false, water));
     }
     fs::remove_all(root);
@@ -1605,7 +1608,7 @@ TEST_CASE("The shipped impact manifest names known surfaces, layers every clip p
     REQUIRE(fs::is_regular_file(manifest_path));
     const auto manifest = av::read_json(manifest_path);
     CHECK(manifest.at("defaultSurface") == std::string(av::default_step_surface_name));
-    CHECK(manifest.at("gain").get<float>() > 0);
+    CHECK(manifest.at("gain").get<float>() == doctest::Approx(std::pow(10.f, -6.f / 20.f)));
     for (const auto& [name, entry] : manifest.at("surfaces").items()) {
         CHECK_MESSAGE(av::step_surface_from_name(name) != av::unknown_step_surface, name);
         CHECK_FALSE(entry.at("layers").empty());
@@ -1626,8 +1629,11 @@ TEST_CASE("The shipped impact manifest names known surfaces, layers every clip p
     CHECK(av::audio::cue_names.back() == "impact");
     av::audio::Bank bank(test::root);
     const auto near_mix = bank.spatial_mix(av::audio::Cue::impact, {0, 0, 0}, {5, 0, 0}, false);
-    const auto far_mix = bank.spatial_mix(av::audio::Cue::impact, {0, 0, 0}, {200, 0, 0}, false);
+    const auto edge_mix = bank.spatial_mix(av::audio::Cue::impact, {0, 0, 0}, {49, 0, 0}, false);
+    const auto far_mix = bank.spatial_mix(av::audio::Cue::impact, {0, 0, 0}, {50, 0, 0}, false);
     CHECK(near_mix.gain > 0.5f);
+    CHECK(edge_mix.gain > 0);
+    CHECK(edge_mix.gain < near_mix.gain);
     CHECK(far_mix.gain == 0);
 }
 

@@ -1,5 +1,5 @@
-add_executable(aimval_import main.cpp sources.cpp map_ao.cpp)
-target_sources(aimval_import PRIVATE agent_sources.cpp skin_plan.cpp)
+add_executable(aimval_import main.cpp agent_sources.cpp ${AV_IMPORT_INPUTS})
+target_include_directories(aimval_import PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(aimval_import PRIVATE av_assets av_core av_platform av_render)
 target_link_libraries(aimval_import PRIVATE av_audio)
 # The map importer inflates the upstream object-level PVS bake (pvsobj.json.gz).

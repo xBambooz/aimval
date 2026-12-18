@@ -1,0 +1,1314 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "agents/agent_data.hpp"
+#include "agents/pose_preparation.hpp"
+#include <thread>
+#include "agents/death_clips.hpp"
+#include "agents/agent_renderer.hpp"
+#include "../client/agent_death_presentation.hpp"
+#include "agents/ground_shadows.hpp"
+#include "agents/kayo_face.hpp"
+#include "agents/kayo_tints.hpp"
+#include "vfx/corpse_puck.hpp"
+
+#include "av/core/file_layers.hpp"
+#include "av/core/json.hpp"
+#include "av/assets/pack.hpp"
+#include "av/sim/drill_body.hpp"
+
+#include <doctest/doctest.h>
+#include <d3dcompiler.h>
+#include <DirectXMath.h>
+#include <glm/geometric.hpp>
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <wrl/client.h>
+
+TEST_CASE("Agent shadow config loads and caster uploads follow the selected mode")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto config = load_ground_shadows(root / "data/render/agent-shadow.json");
+    CHECK(config.contact_strength == doctest::Approx(.35f));
+    CHECK(config.blob_diameter == doctest::Approx(1.1f));
+    CHECK(config.blob_opacity == doctest::Approx(.35f));
+    CHECK(config.blob_soft_edge == doctest::Approx(.35f));
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    GroundShadows shadows(root);
+    std::array<Instance, 2> agents{};
+    agents[1].position = {100, 0, 0};
+    for (const auto mode : {av::AgentShadowMode::blob, av::AgentShadowMode::off}) {
+        shadows.prepare(context.Get(), mode, agents, {});
+        const auto params = shadows.parameters();
+        CHECK(params.count == (mode == av::AgentShadowMode::off ? 0 : 1));
+        if (params.count) {
+            CHECK(params.mode == static_cast<unsigned>(mode));
+            CHECK(shadows.view() != nullptr);
+            CHECK(params.blob[0] == doctest::Approx(.55f));
+        }
+    }
+}
+
+TEST_CASE("corpse puck initializes with extracted assets")
+{
+    const auto assets = av::FileLayers::upward(AV_TEST_SOURCE_ROOT).resolve(
+        "vfx/corpse/gltf/ShooterGame/Content/VFX/Meshes/ChinaCorpse_SM.glb");
+    if (!assets) {
+        MESSAGE("Corpse puck test requires extracted local assets");
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    av::vfx::CorpsePuck puck(device.Get(), AV_TEST_SOURCE_ROOT);
+    REQUIRE(puck.available());
+
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    const float bg[]{0.f, 0.f, 0.f, 1.f};
+    context->ClearRenderTargetView(rtv.Get(), bg);
+    context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+    const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+    context->RSSetViewports(1, &vp);
+
+    av::agents::Instance actor{};
+    actor.id = 1;
+    actor.position = {0.f, 0.f, -1.6f};
+    actor.look = "jett";
+    actor.dead = true;
+    actor.corpse_puck = true;
+    actor.puck_age = 0.5f;
+    const av::MapCamera camera{{0.f, 0.7f, 0.f}, 0.f, -0.35f};
+    puck.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, {&actor, 1});
+
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->CopyResource(staging_tex.Get(), color_tex.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    const auto* src = static_cast<const unsigned char*>(mapped.pData);
+    unsigned lit_pixels = 0;
+    for (unsigned y = 0; y < size; ++y) {
+        const auto* row = src + y * mapped.RowPitch;
+        for (unsigned x = 0; x < size; ++x) {
+            if (row[x * 4] > 10 || row[x * 4 + 1] > 10 || row[x * 4 + 2] > 10) {
+                ++lit_pixels;
+            }
+        }
+    }
+    context->Unmap(staging_tex.Get(), 0);
+    CHECK(lit_pixels > 50);
+}
+
+TEST_CASE("agent packs fall back to repo content when the launcher pack root has no agents")
+{
+    namespace fs = std::filesystem;
+    struct Environment {
+        std::wstring content = _wgetenv(L"AIMVAL_CONTENT") ? _wgetenv(L"AIMVAL_CONTENT") : L"";
+        std::wstring packs = _wgetenv(L"AIMVAL_PACK_ROOT") ? _wgetenv(L"AIMVAL_PACK_ROOT") : L"";
+        ~Environment() {
+            _wputenv_s(L"AIMVAL_CONTENT", content.c_str());
+            _wputenv_s(L"AIMVAL_PACK_ROOT", packs.c_str());
+        }
+    } restore;
+    const auto root = fs::path(AV_TEST_SCRATCH) / "agent-pack-fallback";
+    fs::remove_all(root);
+    const auto fallback = root / "content/agents";
+    const auto configured = root / "assets-local/content";
+    fs::create_directories(fallback);
+    fs::create_directories(configured / "agents");
+    std::ofstream(fallback / "rig.pack").put('x');
+    _wputenv_s(L"AIMVAL_CONTENT", L"");
+    _wputenv_s(L"AIMVAL_PACK_ROOT", configured.c_str());
+
+    CHECK(av::agents::find_packs(root / "build/dev/apps/client") == fallback);
+    std::ofstream(configured / "agents/rig.pack").put('x');
+    CHECK(av::agents::find_packs(root / "build/dev/apps/client") == configured / "agents");
+    _wputenv_s(L"AIMVAL_PACK_ROOT", L"");
+    CHECK(av::agents::find_packs(root / "build/dev/apps/client") == fallback);
+    fs::remove_all(root);
+}
+
+TEST_CASE("agent clips follow template motion and actor-relative velocity")
+{
+    using namespace av::agents;
+    CHECK(direction({0, 3}, 0, "left") == "forward");
+    CHECK(direction({-3, 0}, 0, "forward") == "right");
+    CHECK(direction({3, 0}, 0, "forward") == "left");
+    CHECK(direction({0, -3}, 0, "forward") == "back");
+    CHECK(direction({-3, 3}, 0, "right") == "right");
+    CHECK(motion("stand", true, true, "right") == "runE");
+    CHECK(motion("crouch", true, false, "back") == "crouchWalkS");
+    CHECK(motion("stand", false, false, "back") == "stand");
+    const auto root = stage({1, 2, 3}, 0, 2, .05f);
+    const auto tip = root * glm::vec4(0, 0, 100, 1);
+    CHECK(tip.x == doctest::Approx(1));
+    CHECK(tip.y == doctest::Approx(3.9f));
+    CHECK(tip.z == doctest::Approx(3));
+}
+
+TEST_CASE("local upstream agent packs decode and share animated poses")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("Agent pack decode requires aimval_import --agents");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    std::optional<Rig> kayo_rig;
+    if (fs::is_regular_file(content / "kayo-rig.pack")) {
+        kayo_rig.emplace(content / "kayo-rig.pack");
+    }
+    unsigned models = 0;
+    for (const auto& file : fs::directory_iterator(content)) {
+        const auto id = file.path().stem().string();
+        if (file.path().extension() == ".pack" && id.starts_with("weapon-")) {
+            const auto meshes = rig.weapon(file.path());
+            CHECK_FALSE(meshes.empty());
+            for (const auto& mesh : meshes) {
+                CHECK_FALSE(mesh.vertices.empty());
+                CHECK_FALSE(mesh.indices.empty());
+            }
+        } else if (file.path().extension() == ".pack" && id != "rig" && id != "kayo-rig") {
+            const auto& mesh_rig = id == "kayo" && kayo_rig ? *kayo_rig : rig;
+            const auto mesh = mesh_rig.mesh(file.path());
+            CHECK(mesh.vertices.size() > 0);
+            CHECK(mesh.indices.size() > 0);
+            CHECK(mesh.albedo.srgb);
+            CHECK_FALSE(mesh.orm.srgb);
+            ++models;
+        }
+    }
+    REQUIRE(models > 0);
+    const auto stand = rig.pose(rig.clip("stand", false, false), 0, 0);
+    const auto crouch = rig.pose(rig.clip("stand", false, false), 0, 1);
+    const auto mix = rig.pose(rig.clip("stand", false, false), 0, .5f);
+    const auto run = rig.clip("runE", true, true);
+    CHECK(run == "runE:vandal:ads");
+    const auto first = rig.pose(run, 0, 0);
+    const auto later = rig.pose(run, .15, 0);
+    bool moved = false;
+    for (unsigned i = 0; i < max_bones; ++i) {
+        moved |= first.joints[i].translation != later.joints[i].translation;
+    }
+    CHECK(moved);
+    std::array<glm::mat4, max_bones> matrices{};
+    const auto head_y = [&](const Pose& pose) {
+        rig.matrices(pose, matrices);
+        return (stage({}, 0, 1, pose.ground) * matrices[rig.head()])[3].y;
+    };
+    CHECK(head_y(stand) > head_y(mix));
+    CHECK(head_y(mix) > head_y(crouch));
+}
+
+TEST_CASE("death clips hold the last sample")
+{
+    using namespace av::agents;
+    const auto rig_path = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents/rig.pack";
+    const auto clips_path = av::FileLayers::upward(AV_TEST_SOURCE_ROOT).resolve("local/bot-death-clips.json");
+    if (!std::filesystem::is_regular_file(rig_path) || !clips_path) {
+        MESSAGE("Death clips test requires upstream clips and agent rig pack");
+        return;
+    }
+    Rig rig(rig_path);
+    const auto pack = av::read_json(*clips_path);
+    REQUIRE(pack.at("clips").size() == 27);
+    CHECK(pick_death_clip(pack, "Headshot", "Front", 79) == "Head_Front_SM");
+    CHECK(pick_death_clip(pack, "Headshot", "Front", 80) == "Head_Front_LG");
+    CHECK(pick_death_clip(pack, "Normal", "Front", 29) == "Body_Front_SM");
+    CHECK(pick_death_clip(pack, "Normal", "Front", 30) == "Body_Front_LG");
+    CHECK(pick_death_clip(pack, "Legshot", "Left", 1) == "Leg_Left_LG");
+    CHECK(damage_side(0, 0, 1) == "Front");
+    CHECK(damage_side(0, 0, -1) == "Rear");
+    CHECK(damage_side(0, 1, 0) == "Left");
+    CHECK(damage_side(0, -1, 0) == "Right");
+    rig.add_clips(pack);
+    CHECK(rig.has_death_clip("Head_Front_SM"));
+    CHECK_FALSE(rig.has_death_clip("Missing_Clip"));
+    CHECK(rig.death_hides_gun("Head_Front_SM", 0.5));
+    CHECK_FALSE(rig.death_hides_gun("Head_Front_SM", 2.0));
+    for (const auto& [name, clip] : pack.at("clips").items()) {
+        const auto duration = clip.at("duration").get<double>();
+        const auto frames = clip.at("frames").get<unsigned>();
+        const auto last = rig.pose("death:" + name, duration * (frames - 1) / frames, 0);
+        const auto held = rig.pose("death:" + name, duration + 5, 0);
+        for (unsigned i = 0; i < max_bones; ++i) {
+            CHECK(last.joints[i].translation == held.joints[i].translation);
+            CHECK(last.joints[i].rotation == held.joints[i].rotation);
+        }
+    }
+}
+
+TEST_CASE("agent idle and crouch head roots match drill head volumes")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("Agent head alignment requires aimval_import --agents");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    const auto rules = fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream-drills.json";
+    const auto bodies = av::sim::DrillBodies::load(rules);
+    const auto body = av::sim::ActorBody{.weapon = "vandal"};
+    std::array<glm::mat4, max_bones> matrices{};
+    for (float crouch : {0.f, .5f, 1.f}) {
+        av::sim::DrillBodies::Shapes buffer;
+        const auto shapes = bodies.place(body, {{}, 0, 1, crouch}, buffer);
+        std::vector<HeadCapsule> caps;
+        for (std::size_t i = 0; i < shapes.size(); ++i) {
+            const auto& shape = shapes[i];
+            if (shape.zone == av::sim::HitZone::head && bodies.is_skull(i)) {
+                const auto axis = shape.orientation * av::sim::Vec3(0, 1, 0);
+                caps.push_back({glm::vec3(shape.center), glm::vec3(axis),
+                                float(shape.radius), float(shape.halfLength)});
+            }
+        }
+        for (const auto gait : {"stand", "walk", "run", "runE", "runW", "runS"}) {
+            float closest = 0;
+            for (unsigned frame = 0; frame < 20; ++frame) {
+                const auto pose = rig.pose(rig.clip(gait, true, false), frame / 40., crouch);
+                rig.matrices(pose, matrices);
+                const auto model = stage({}, 0, 1, pose.ground);
+                rig.align_head(model, matrices, caps);
+                const auto head = glm::vec3((model * matrices[rig.head()])[3]);
+                float error = 10;
+                for (std::size_t i = 0; i < shapes.size(); ++i) {
+                    const auto& shape = shapes[i];
+                    if (shape.zone == av::sim::HitZone::head && bodies.is_skull(i)) {
+                        auto offset = glm::inverse(shape.orientation) *
+                            (glm::dvec3(head) - shape.center);
+                        offset.y -= std::clamp(offset.y, -shape.halfLength, shape.halfLength);
+                        error = std::min(error, float(glm::length(offset) - shape.radius));
+                    }
+                }
+                closest = std::max(closest, error);
+            }
+            INFO(std::string_view(gait), " crouch ", crouch);
+            CHECK(closest == doctest::Approx(0).epsilon(.005));
+        }
+    }
+}
+
+TEST_CASE("KAY/O Vulcan tint table loads 8 teams with 1P and 3P values and 4 enemy highlights")
+{
+    const auto table = av::agents::load_kayo_tints(AV_TEST_SOURCE_ROOT);
+    REQUIRE(table.teams.size() == 8);
+    REQUIRE(table.highlights.size() == 4);
+
+    const std::array<std::string_view, 8> expected_ids{
+        "purple", "blue", "cyan", "green", "yellow", "orange", "pink", "red"};
+    for (int i = 0; i < 8; ++i) {
+        const auto* team = table.find_team(i);
+        REQUIRE(team != nullptr);
+        CHECK(team->id == expected_ids[i]);
+        CHECK(table.find_team(expected_ids[i]) == team);
+        CHECK_FALSE(team->source_1p.empty());
+        CHECK_FALSE(team->source_3p.empty());
+    }
+    // Teams 2, 6 and 7 (1-based: Blue, Orange, Pink) differ between 1P and 3P.
+    CHECK(table.find_team("blue")->tint_1p != table.find_team("blue")->tint_3p);
+    CHECK(table.find_team("orange")->tint_1p != table.find_team("orange")->tint_3p);
+    CHECK(table.find_team("pink")->tint_1p != table.find_team("pink")->tint_3p);
+    // Other 5 teams share 1P and 3P tint values.
+    CHECK(table.find_team("purple")->tint_1p == table.find_team("purple")->tint_3p);
+    CHECK(table.find_team("red")->tint_1p == table.find_team("red")->tint_3p);
+
+    CHECK(table.find_highlight(0)->id == "red");
+    CHECK(table.find_highlight(1)->id == "purple");
+    CHECK(table.find_highlight(2)->id == "yellow-deuteranopia");
+    CHECK(table.find_highlight(3)->id == "yellow-protanopia");
+}
+
+TEST_CASE("Agent enemy highlight selects exact color or yellow HDR source and gain")
+{
+    const auto table = av::agents::load_kayo_tints(AV_TEST_SOURCE_ROOT);
+    constexpr std::array red{1.f, .1f, .1f};
+    constexpr std::array purple{.42f, .07f, .7f};
+    constexpr std::array olive{.348958f, .19019f, .011042f};
+    constexpr std::array yellow{1.f, .838799f, .00091f};
+    constexpr std::array source{red, purple, olive, olive};
+    constexpr std::array highlight{red, purple, yellow, yellow};
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        const auto* option = table.find_highlight(i);
+        REQUIRE(option);
+        const bool is_yellow = i >= 2;
+        CHECK(option->source_linear == source[i]);
+        CHECK(option->highlight_linear == highlight[i]);
+        CHECK(option->highlight_gain == (is_yellow ? 6.f : 1.f));
+
+        const auto exact = option->outline(false);
+        CHECK(exact.linear == highlight[i]);
+        CHECK(exact.gain == 1.f);
+        CHECK_FALSE(exact.hdr);
+
+        const auto comparison = option->outline(true);
+        CHECK(comparison.linear == source[i]);
+        CHECK(comparison.gain == (is_yellow ? 6.f : 1.f));
+        CHECK(comparison.hdr == is_yellow);
+    }
+
+#if AV_PRIVATE_VISUALS
+    constexpr char shader[] =
+#include "src/sun_shadow_shader.inc"
+#include "agents/agent_shader.inc"
+    ;
+    Microsoft::WRL::ComPtr<ID3DBlob> compiled, errors;
+    const auto result = D3DCompile(shader, sizeof(shader) - 1, "Agent shader", nullptr, nullptr,
+                                   "ps", "ps_5_0", 0, 0, &compiled, &errors);
+    INFO((errors ? static_cast<const char*>(errors->GetBufferPointer()) : ""));
+    CHECK(SUCCEEDED(result));
+
+    Microsoft::WRL::ComPtr<ID3DBlob> xray_compiled, xray_errors;
+    const auto xray_result = D3DCompile(shader, sizeof(shader) - 1, "Agent shader", nullptr, nullptr,
+                                        "ps_xray", "ps_5_0", 0, 0, &xray_compiled, &xray_errors);
+    INFO((xray_errors ? static_cast<const char*>(xray_errors->GetBufferPointer()) : ""));
+    CHECK(SUCCEEDED(xray_result));
+#endif
+}
+
+TEST_CASE("Agent nextBotXray draws highlight silhouette behind occluder and keeps visible parts normal")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto packs = find_packs(root);
+    if (packs.empty() || !fs::is_regular_file(packs / "default.pack") ||
+        !fs::is_regular_file(packs / "rig.pack")) {
+        MESSAGE("Agent nextBotXray render test requires content/agents/default.pack");
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    // Minimal shader to draw an opaque wall covering the left half of the viewport (NDC x in [-1, 0]).
+    constexpr char wall_shader[] = R"(
+        float4 vs(uint id : SV_VERTEXID) : SV_POSITION {
+            const float2 p[6] = {
+                float2(-1, -1), float2(-1, 1), float2(0, 1),
+                float2(-1, -1), float2(0, 1), float2(0, -1)
+            };
+            return float4(p[id], 0.1, 1.0);
+        }
+        float4 ps() : SV_TARGET { return float4(0.05, 0.10, 0.35, 1.0); }
+    )";
+    Microsoft::WRL::ComPtr<ID3DBlob> wall_vs_blob, wall_ps_blob;
+    REQUIRE(SUCCEEDED(D3DCompile(wall_shader, sizeof(wall_shader) - 1, "wall", nullptr, nullptr,
+                                 "vs", "vs_5_0", 0, 0, &wall_vs_blob, nullptr)));
+    REQUIRE(SUCCEEDED(D3DCompile(wall_shader, sizeof(wall_shader) - 1, "wall", nullptr, nullptr,
+                                 "ps", "ps_5_0", 0, 0, &wall_ps_blob, nullptr)));
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> wall_vs;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> wall_ps;
+    REQUIRE(SUCCEEDED(device->CreateVertexShader(
+        wall_vs_blob->GetBufferPointer(), wall_vs_blob->GetBufferSize(), nullptr, &wall_vs)));
+    REQUIRE(SUCCEEDED(device->CreatePixelShader(
+        wall_ps_blob->GetBufferPointer(), wall_ps_blob->GetBufferSize(), nullptr, &wall_ps)));
+
+    const auto* hdr = std::getenv("render.yellow_outline_hdr");
+    const std::string previous_hdr = hdr ? hdr : "";
+    _putenv_s("render.yellow_outline_hdr", "1");
+    Renderer renderer(device.Get(), root);
+    _putenv_s("render.yellow_outline_hdr", previous_hdr.c_str());
+    REQUIRE(renderer.available());
+    const av::MapCamera camera{{0.f, 1.0f, 3.0f}, 0.f, 0.f};
+    const av::MapEnvironment env{};
+
+    const auto render_frame = [&](bool xray, unsigned outline_color, bool duel = false) {
+        const float bg[]{0.f, 0.f, 0.f, 1.f};
+        context->ClearRenderTargetView(rtv.Get(), bg);
+        context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+        ID3D11RenderTargetView* targets[]{rtv.Get()};
+        context->OMSetRenderTargets(1, targets, dsv.Get());
+        context->OMSetDepthStencilState(nullptr, 0);
+        context->OMSetBlendState(nullptr, nullptr, UINT_MAX);
+        const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+        context->RSSetViewports(1, &vp);
+        context->RSSetState(nullptr);
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(wall_vs.Get(), nullptr, 0);
+        context->PSSetShader(wall_ps.Get(), nullptr, 0);
+        context->Draw(6, 0);
+
+        Instance bot{};
+        bot.id = 1;
+        bot.born = 1;
+        bot.position = {0.f, 0.f, -1.5f};
+        bot.look = duel ? "kayo" : "default";
+        bot.motion = "stand";
+        bot.weapon = duel ? "" : "vandal";
+        bot.outline = true;
+        bot.outline_color = outline_color;
+        bot.xray = xray;
+        renderer.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, env, false, 1.0,
+                      {&bot, 1});
+
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(staging_tex.Get(), color_tex.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        std::vector<unsigned char> pixels(size * size * 4);
+        const auto* src = static_cast<const unsigned char*>(mapped.pData);
+        for (unsigned y = 0; y < size; ++y) {
+            std::memcpy(&pixels[y * size * 4], src + y * mapped.RowPitch, size * 4);
+        }
+        context->Unmap(staging_tex.Get(), 0);
+        return pixels;
+    };
+
+    const auto baseline = render_frame(false, 0);
+    const auto red_xray = render_frame(true, 0);
+    const auto purple_xray = render_frame(true, 1);
+    // With no gun, every lit pixel on the open side belongs to the agent.
+    const auto body_pixels = [&](unsigned color) {
+        const auto pixels = render_frame(false, color, true);
+        unsigned count = 0;
+        for (unsigned y = 0; y < size; ++y)
+            for (unsigned x = size / 2 + 1; x < size; ++x) {
+                const auto i = (y * size + x) * 4;
+                if (pixels[i] || pixels[i + 1] || pixels[i + 2]) ++count;
+            }
+        return count;
+    };
+    const auto red_body = body_pixels(0);
+    REQUIRE(red_body > 100);
+    CHECK(body_pixels(2) >= red_body * 0.95);
+
+    // Wall color on the occluded left half should remain untouched when xray is off.
+    const unsigned char wall_r = baseline[0];
+    const unsigned char wall_g = baseline[1];
+    const unsigned char wall_b = baseline[2];
+    CHECK(wall_b > wall_r);
+
+    bool left_diff_red = false;
+    bool left_red_glow = false;
+    bool left_purple_glow = false;
+    bool right_bot_drawn = false;
+    bool right_identical = true;
+    for (unsigned y = 0; y < size; ++y) {
+        for (unsigned x = 0; x < size; ++x) {
+            const std::size_t idx = (y * size + x) * 4;
+            if (x < size / 2 - 1) {
+                CHECK(baseline[idx] == wall_r);
+                CHECK(baseline[idx + 1] == wall_g);
+                CHECK(baseline[idx + 2] == wall_b);
+                if (red_xray[idx] != wall_r || red_xray[idx + 1] != wall_g ||
+                    red_xray[idx + 2] != wall_b) {
+                    left_diff_red = true;
+                    if (red_xray[idx] > wall_r + 20 && red_xray[idx] > red_xray[idx + 2]) {
+                        left_red_glow = true;
+                    }
+                    if (purple_xray[idx + 2] > purple_xray[idx + 1] + 20 &&
+                        purple_xray[idx] > purple_xray[idx + 1] + 10 &&
+                        purple_xray[idx + 2] > red_xray[idx + 2]) {
+                        left_purple_glow = true;
+                    }
+                }
+            } else if (x > size / 2 + 1) {
+                if (baseline[idx] > 0 || baseline[idx + 1] > 0 || baseline[idx + 2] > 0) {
+                    right_bot_drawn = true;
+                }
+                if (red_xray[idx] != baseline[idx] || red_xray[idx + 1] != baseline[idx + 1] ||
+                    red_xray[idx + 2] != baseline[idx + 2]) {
+                    right_identical = false;
+                }
+            }
+        }
+    }
+    CHECK(left_diff_red);
+    CHECK(left_red_glow);
+    CHECK(left_purple_glow);
+    CHECK(right_bot_drawn);
+    CHECK(right_identical);
+}
+
+TEST_CASE("Agents project depth like the map so a far bot stays in front of the wall behind it")
+{
+    using namespace av::agents;
+    using namespace DirectX;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto packs = find_packs(root);
+    if (packs.empty() || !fs::is_regular_file(packs / "default.pack") ||
+        !fs::is_regular_file(packs / "rig.pack")) {
+        MESSAGE("Agent depth render test requires content/agents/default.pack");
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    // A full-screen wall 33 m from the eye, at the depth the map pass writes for it.
+    const auto map_projection = XMMatrixPerspectiveFovRH(1, 1, av::map_camera_near, av::map_camera_far);
+    const auto clip = XMVector4Transform(XMVectorSet(0, 0, -33, 1), map_projection);
+    const float wall_depth = XMVectorGetZ(clip) / XMVectorGetW(clip);
+    const std::string wall_shader = "float4 vs(uint id : SV_VERTEXID) : SV_POSITION {"
+        " float2 p = float2((id << 1) & 2, id & 2); return float4(p * float2(2, -2) + float2(-1, 1), " +
+        std::to_string(wall_depth) + ", 1); }"
+        " float4 ps() : SV_TARGET { return float4(0, 0, 1, 1); }";
+    Microsoft::WRL::ComPtr<ID3DBlob> vs_blob, ps_blob;
+    REQUIRE(SUCCEEDED(D3DCompile(wall_shader.data(), wall_shader.size(), "wall", nullptr, nullptr,
+                                 "vs", "vs_5_0", 0, 0, &vs_blob, nullptr)));
+    REQUIRE(SUCCEEDED(D3DCompile(wall_shader.data(), wall_shader.size(), "wall", nullptr, nullptr,
+                                 "ps", "ps_5_0", 0, 0, &ps_blob, nullptr)));
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> wall_vs;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> wall_ps;
+    REQUIRE(SUCCEEDED(device->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(),
+                                                 nullptr, &wall_vs)));
+    REQUIRE(SUCCEEDED(device->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(),
+                                                nullptr, &wall_ps)));
+
+    const float bg[]{0.f, 0.f, 0.f, 1.f};
+    context->ClearRenderTargetView(rtv.Get(), bg);
+    context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+    ID3D11RenderTargetView* targets[]{rtv.Get()};
+    context->OMSetRenderTargets(1, targets, dsv.Get());
+    const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+    context->RSSetViewports(1, &vp);
+    context->RSSetState(nullptr);
+    context->IASetInputLayout(nullptr);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(wall_vs.Get(), nullptr, 0);
+    context->PSSetShader(wall_ps.Get(), nullptr, 0);
+    context->Draw(3, 0);
+
+    Renderer renderer(device.Get(), root);
+    REQUIRE(renderer.available());
+    av::MapCamera camera{{0.f, 1.f, 3.f}, 0.f, 0.f};
+    camera.fov_16_9 = 20;
+    Instance bot{};
+    bot.id = 1;
+    bot.born = 1;
+    bot.position = {0.f, 0.f, -27.f}; // 30 m from the eye
+    bot.look = "default";
+    bot.motion = "stand";
+    renderer.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, av::MapEnvironment{},
+                  false, 1.0, {&bot, 1});
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->CopyResource(staging_tex.Get(), color_tex.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    unsigned bot_pixels = 0;
+    for (unsigned y = 0; y < size; ++y) {
+        const auto* row = static_cast<const unsigned char*>(mapped.pData) + y * mapped.RowPitch;
+        for (unsigned x = 0; x < size; ++x) {
+            const auto* p = row + x * 4;
+            if (p[0] || p[1] || p[2] != 255) ++bot_pixels;
+        }
+    }
+    context->Unmap(staging_tex.Get(), 0);
+    CHECK(bot_pixels > 20);
+    CHECK(bot_pixels < size * size / 4);
+}
+
+TEST_CASE("snapshot-driven gait selects walk, run, crouch, jump, fall, and land clips")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("Agent gait test requires aimval_import --agents");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    GaitState state;
+    CHECK(advance_gait(state, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "vandal", false, true, 1, 1, 1.0, rig) == "stand:vandal");
+    CHECK(advance_gait(state, {0, 0, 0}, {0, 0, 2.5f}, true, true, 0, 0,
+        "stand", "vandal", false, true, 1, 1, 1.05, rig) == "walk:vandal");
+    CHECK(advance_gait(state, {0, 0, 0}, {-5.4f, 0, 0}, true, true, 0, 0,
+        "stand", "vandal", false, true, 1, 1, 1.10, rig) == "runE:vandal");
+    CHECK(advance_gait(state, {0, 0, 0}, {0, 0, -5.0f}, true, true, 0, 0,
+        "stand", "vandal", true, true, 1, 1, 1.15, rig) == "runS:vandal:ads");
+
+    const auto jump_clip = advance_gait(state, {0, 0, 0}, {0, 4.0f, 0}, true, false, 0, 0,
+        "stand", "vandal", false, true, 1, 1, 1.20, rig);
+    CHECK(jump_clip == "jump:vandal");
+    CHECK_NOTHROW((void)rig.pose(jump_clip, 0.1, 0.f));
+    CHECK_NOTHROW((void)rig.pose(jump_clip, 0.1, 1.f));
+
+    const auto fall_clip = advance_gait(state, {0, 0, 0}, {0, -3.5f, 0}, true, false, 0, 1.f,
+        "stand", "vandal", false, true, 1, 1, 1.25, rig);
+    CHECK(fall_clip == "crouchFall:vandal");
+    CHECK_NOTHROW((void)rig.pose(fall_clip, 0.1, 1.f));
+
+    CHECK(advance_gait(state, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "vandal", false, true, 1, 1, 1.30, rig) == "land:vandal");
+
+    // Legacy A/B switch falls back to position-delta velocity.
+    GaitState legacy;
+    (void)advance_gait(legacy, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "vandal", false, false, 1, 1, 1.0, rig);
+    CHECK(advance_gait(legacy, {0, 0, 0.25f}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "vandal", false, false, 1, 1, 1.05, rig) == "run:vandal");
+}
+
+TEST_CASE("upper-body aim pitch tilts head and weapon bone without moving feet")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("Agent pitch test requires aimval_import --agents");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    const auto pose = rig.pose(rig.clip("stand", true, false), 0, 0);
+    std::array<glm::mat4, max_bones> flat{}, up{}, down{};
+    rig.matrices(pose, flat);
+    up = flat;
+    down = flat;
+    rig.apply_pitch(up, 0.6f);
+    rig.apply_pitch(down, -0.6f);
+
+    const auto world_pos = [&](const std::array<glm::mat4, max_bones>& j, unsigned bone) {
+        return glm::vec3(stage({}, 0, 1, pose.ground) * j[bone][3]);
+    };
+    // Looking up lifts the weapon bone and tilts the head back (-Z in +Z-forward space).
+    CHECK(world_pos(up, rig.weapon_bone()).y > world_pos(flat, rig.weapon_bone()).y);
+    CHECK(world_pos(down, rig.weapon_bone()).y < world_pos(flat, rig.weapon_bone()).y);
+    CHECK(world_pos(up, rig.head()).z < world_pos(flat, rig.head()).z);
+    CHECK(world_pos(down, rig.head()).z > world_pos(flat, rig.head()).z);
+    // Root/Splitter (index 2) stays stationary.
+    CHECK(world_pos(up, 2).y == doctest::Approx(world_pos(flat, 2).y));
+}
+
+TEST_CASE("all Duel weapons have 3P packs and missing weapon or skin falls back to stock")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("Agent weapon audit requires aimval_import --agents");
+        return;
+    }
+    std::set<std::string, std::less<>> available;
+    for (const auto& entry : fs::directory_iterator(content)) {
+        const auto name = entry.path().stem().string();
+        if (entry.path().extension() == ".pack" && name.starts_with("weapon-")) {
+            available.insert(name.substr(7));
+        }
+    }
+    const Rig rig(content / "rig.pack");
+    const auto duels = av::read_json(fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/duels.json");
+    std::vector<std::string> all_duel_weapons;
+    for (const auto& tier : duels.at("loadouts")) {
+        for (const auto& w : tier.at("weapons")) {
+            const auto id = w.get<std::string>();
+            all_duel_weapons.push_back(id);
+            INFO("Duel weapon ", id);
+            CHECK(available.contains(id));
+            CHECK(resolve_weapon_pack(available, id, id) == id);
+            const auto meshes = rig.weapon(content / ("weapon-" + id + ".pack"));
+            CHECK_FALSE(meshes.empty());
+            if (id == "warden" || id == "bandit") {
+                for (const auto& mesh : meshes) {
+                    CHECK_FALSE(mesh.vertices.empty());
+                    CHECK_FALSE(mesh.indices.empty());
+                    REQUIRE_FALSE(mesh.albedo.mips.empty());
+                    CHECK(mesh.albedo.mips.front().width > 1);
+                }
+            }
+        }
+    }
+    const auto pos = [&](std::string_view id) {
+        return std::find(all_duel_weapons.begin(), all_duel_weapons.end(), id);
+    };
+    REQUIRE(pos("bandit") != all_duel_weapons.end());
+    REQUIRE(pos("warden") != all_duel_weapons.end());
+    CHECK(pos("ghost") < pos("bandit"));
+    CHECK(pos("bandit") < pos("sheriff"));
+    CHECK(pos("guardian") < pos("warden"));
+    CHECK(pos("warden") < pos("phantom"));
+    CHECK(pos("phantom") < pos("vandal"));
+    CHECK(resolve_weapon_pack(available, "prelude-chaos-vandal-blue", "vandal") ==
+          (available.contains("prelude-chaos-vandal-blue") ? "prelude-chaos-vandal-blue" : "vandal"));
+    CHECK(resolve_weapon_pack(available, "prelude-chaos-vandal-blue") ==
+          (available.contains("prelude-chaos-vandal-blue") ? "prelude-chaos-vandal-blue" : "vandal"));
+    available.erase("melee");
+    CHECK(resolve_weapon_pack(available, "melee", "classic") == "classic");
+    CHECK(resolve_weapon_pack(available, "melee") == "vandal");
+    CHECK(resolve_weapon_pack(available, "", "").empty());
+}
+
+TEST_CASE("remote skin uses its own 3P pack, falls back to stock and carries no VFX")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto repo_agents = fs::path(AV_TEST_SOURCE_ROOT) / "content/agents";
+    const auto pack_agents = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    const auto rig_folder = fs::is_regular_file(pack_agents / "rig.pack") ? pack_agents
+        : fs::is_regular_file(repo_agents / "rig.pack") ? repo_agents : fs::path{};
+    if (rig_folder.empty()) {
+        MESSAGE("Agent skin audit requires aimval_import --skins");
+        return;
+    }
+    const auto skin_file = [&](const fs::path& folder) {
+        return folder / ("weapon-prelude-chaos-vandal-blue.pack");
+    };
+    const auto pack_file = fs::is_regular_file(skin_file(pack_agents)) ? skin_file(pack_agents)
+        : skin_file(repo_agents);
+    std::set<std::string, std::less<>> stock;
+    for (const auto* id : {"vandal", "phantom", "classic"}) {
+        stock.insert(id);
+    }
+    constexpr std::string_view skin = "prelude-chaos-vandal-blue";
+
+    // A viewer without the opponent's local pack uses the stock weapon silently.
+    CHECK(resolve_skin_pack(stock, skin, "vandal", "vandal") == "vandal");
+    CHECK(resolve_skin_pack(stock, skin, "classic", "classic") == "classic");
+    CHECK(resolve_skin_pack(stock, "", "vandal", "vandal") == "vandal");
+
+    auto available = stock;
+    available.insert(std::string(skin));
+    CHECK(resolve_skin_pack(available, skin, "vandal", "vandal") == skin);
+    // A skin for another slot never replaces that slot's base weapon.
+    CHECK(resolve_skin_pack(available, skin, "classic", "classic") == "classic");
+
+    if (!fs::is_regular_file(pack_file)) {
+        MESSAGE("Prelude 3P skin pack is not imported; run aimval_import --skins");
+        return;
+    }
+    const auto pack = av::assets::read_pack(pack_file);
+    const auto mesh_blob = std::ranges::find(pack.blobs, "mesh.json", &av::assets::PackedBlob::name);
+    REQUIRE(mesh_blob != pack.blobs.end());
+    const auto text = std::string_view(reinterpret_cast<const char*>(mesh_blob->bytes.data()),
+                                      mesh_blob->bytes.size());
+    const auto manifest = nlohmann::json::parse(text);
+    REQUIRE(manifest.at("parts").size() == 2);
+    CHECK(manifest.at("parts")[0].at("name") == "body");
+    CHECK(manifest.at("parts")[1].at("name") == "decal");
+    CHECK(manifest.at("parts")[1].at("alphaCutoff").get<float>() > 0.f);
+    for (const auto& part : manifest.at("parts")) {
+        const auto name = part.at("name").get<std::string>();
+        CHECK(name.find("emissive") == std::string::npos);
+        CHECK(name.find("vfx") == std::string::npos);
+    }
+    for (const auto& blob : pack.blobs) {
+        CHECK(blob.name.find("vfx") == std::string::npos);
+        CHECK(blob.name.find("emissive") == std::string::npos);
+        CHECK(blob.name.find("audio") == std::string::npos);
+        CHECK(blob.name.find("muzzle") == std::string::npos);
+        CHECK(blob.name.find("tracer") == std::string::npos);
+    }
+    const Rig rig(rig_folder / "rig.pack");
+    const auto parts = rig.weapon(pack_file);
+    REQUIRE(parts.size() == 2);
+    CHECK(parts[0].alpha_cutoff == 0.f);
+    CHECK_FALSE(parts[0].double_sided);
+    CHECK(parts[1].alpha_cutoff == doctest::Approx(.3333f));
+    CHECK(parts[1].double_sided);
+    CHECK(parts[0].vertices.size() == 13247);
+    CHECK(parts[1].vertices.size() == 112);
+}
+
+TEST_CASE("melee follows the visible 3P weapon pack into the armed gait clip")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("Agent melee alignment test requires aimval_import --agents");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    const std::set<std::string, std::less<>> weapons{"vandal", "classic"};
+    // A melee slot with no knife pack draws the stock rifle, so the clip must stay armed.
+    const auto drawn = resolve_weapon_pack(weapons, "melee", {});
+    REQUIRE(drawn == "vandal");
+    GaitState armed;
+    CHECK(advance_gait(armed, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", drawn, false, true, 1, 1, 1.0, rig) == "stand:vandal");
+    // A real melee pack uses the knife hold (the game's melee idle), not the unarmed pose.
+    const std::set<std::string, std::less<>> knife_available{"vandal", "melee"};
+    REQUIRE(resolve_weapon_pack(knife_available, "melee", {}) == "melee");
+    GaitState unarmed;
+    CHECK(advance_gait(unarmed, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "melee", false, true, 1, 1, 1.0, rig) == "stand:melee");
+    GaitState sidearm;
+    CHECK(advance_gait(sidearm, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "stand", "classic", false, true, 1, 1, 1.0, rig) == "stand:pistol");
+    GaitState revolver;
+    CHECK(advance_gait(revolver, {0, 0, 0}, {0, 0, 0}, true, true, 0, 0,
+        "walk", "sheriff", false, true, 1, 1, 1.0, rig) == "walk:revolver");
+    // The crouched gait keeps the hold.
+    CHECK(rig.has_hold("pistol"));
+    CHECK(rig.has_hold("melee"));
+    CHECK_NOTHROW((void)rig.pose("walk:pistol", .3, 1.f));
+    CHECK(weapon_hold("prelude-chaos-vandal-blue") == "vandal");
+    CHECK(weapon_hold("phantom").empty());
+}
+
+TEST_CASE("local KAY/O pack loads on the runtime rig and carries a team mask")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    const auto local = fs::path(AV_TEST_SOURCE_ROOT) / "assets-local/content/agents/kayo.pack";
+    if (!fs::is_regular_file(local)) {
+        MESSAGE("Extracted mesh check requires aimval_import --agent-rig");
+        return;
+    }
+    const auto rig = Rig(content / "rig.pack");
+    const auto kayo_pack = av::assets::read_pack(local);
+    const auto parse_blob = [](const std::vector<std::byte>& bytes) {
+        const auto* text = reinterpret_cast<const char*>(bytes.data());
+        return nlohmann::json::parse(text, text + bytes.size());
+    };
+    const auto mesh_blob = std::ranges::find(kayo_pack.blobs, "mesh.json", &av::assets::PackedBlob::name);
+    REQUIRE(mesh_blob != kayo_pack.blobs.end());
+    const auto description = parse_blob(mesh_blob->bytes);
+    if (!description.contains("mask")) {
+        MESSAGE("Staged kayo.pack is the upstream mesh without a tint mask");
+        return;
+    }
+    const auto mesh = rig.mesh(local);
+    CHECK(mesh.vertices.size() > 8000);
+    CHECK_FALSE(mesh.mask.mips.empty());
+    CHECK(mesh.mask.mips.front().width > 1);
+    CHECK(mesh.mask.mips.front().height > 1);
+    CHECK(mesh.inverse_bind.size() <= max_bones);
+}
+
+TEST_CASE("KAY/O face config loads and atlas UV math maps frames to grid cells")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto config = load_kayo_face_config(root);
+    CHECK(config.columns == 8);
+    CHECK(config.rows == 4);
+    CHECK(config.visor_uv_seed.x == doctest::Approx(0.806f));
+    CHECK(config.visor_uv_seed.y == doctest::Approx(0.4165f));
+    CHECK(config.visor_triangles == 67);
+    CHECK(config.visor_vertices == 44);
+    CHECK(config.sphere_center.x == doctest::Approx(0.f));
+    CHECK(config.sphere_center.y == doctest::Approx(-4.97f));
+    CHECK(config.sphere_center.z == doctest::Approx(6.78f));
+    CHECK(config.sphere_radius == doctest::Approx(9.35f));
+    CHECK(config.face_arc.x == doctest::Approx(13.5f));
+    CHECK(config.face_arc.y == doctest::Approx(10.0f));
+    CHECK(config.glitch_hz == doctest::Approx(10.f));
+    CHECK(config.glitch_uv_scale == doctest::Approx(0.015f));
+    CHECK(find_kayo_face_atlas(root, config.atlas_path).has_value());
+
+    const auto uv0 = face_frame_uv(0, config.columns, config.rows);
+    CHECK(uv0.x == doctest::Approx(0.f));
+    CHECK(uv0.y == doctest::Approx(0.f));
+
+    const auto uv9 = face_frame_uv(9, config.columns, config.rows);
+    CHECK(uv9.x == doctest::Approx(1.f / 8.f));
+    CHECK(uv9.y == doctest::Approx(1.f / 4.f));
+
+    const auto uv31 = face_frame_uv(31, config.columns, config.rows);
+    CHECK(uv31.x == doctest::Approx(7.f / 8.f));
+    CHECK(uv31.y == doctest::Approx(3.f / 4.f));
+
+    const auto& idle = config.state(FaceState::idle);
+    CHECK(face_frame_index(idle, 0.0) == idle.start_frame);
+    CHECK(face_frame_index(idle, 1.0 / idle.fps) == idle.start_frame + 1);
+    const auto& death = config.state(FaceState::death);
+    CHECK(face_frame_index(death, 10.0) == death.start_frame + death.frame_count - 1);
+
+    const auto g0 = face_glitch_uv(idle, config.glitch_hz, config.glitch_uv_scale, 0.01, 1);
+    const auto g1 = face_glitch_uv(idle, config.glitch_hz, config.glitch_uv_scale, 0.05, 1);
+    const auto g2 = face_glitch_uv(idle, config.glitch_hz, config.glitch_uv_scale, 0.11, 1);
+    CHECK(g0.x == doctest::Approx(g1.x));
+    CHECK(g0.y == doctest::Approx(g1.y));
+    CHECK((g0.x != g2.x || g0.y != g2.y));
+}
+
+TEST_CASE("KAY/O face state machine transitions across idle, fire, ADS, hit react and death")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto config = load_kayo_face_config(root);
+    FaceRuntime rt;
+
+    CHECK(step_face_state(rt, config, 1.00, 1, false, false, false, false) == FaceState::idle);
+    CHECK(step_face_state(rt, config, 1.10, 1, true, false, false, false) == FaceState::ads);
+    CHECK(step_face_state(rt, config, 1.20, 1, true, true, false, false) == FaceState::fire);
+    CHECK(step_face_state(rt, config, 1.40, 1, true, false, false, false) == FaceState::fire);
+    CHECK(step_face_state(rt, config, 1.56, 1, true, false, false, false) == FaceState::ads);
+
+    CHECK(step_face_state(rt, config, 1.60, 1, true, false, true, false) == FaceState::hit_react);
+    CHECK(step_face_state(rt, config, 1.75, 1, true, false, false, false) == FaceState::hit_react);
+    CHECK(step_face_state(rt, config, 1.81, 1, false, false, false, false) == FaceState::idle);
+
+    CHECK(step_face_state(rt, config, 2.00, 1, false, true, true, true) == FaceState::death);
+    CHECK(step_face_state(rt, config, 2.50, 1, false, false, false, true) == FaceState::death);
+
+    // New round (born changes) resets state back to idle.
+    CHECK(step_face_state(rt, config, 3.00, 2, false, false, false, false) == FaceState::idle);
+}
+
+TEST_CASE("KAY/O face visor projection extracts 67-triangle island and maps spherical UVs")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto content = find_packs(root);
+    if (content.empty() || !fs::is_regular_file(content / "kayo.pack")) {
+        MESSAGE("KAY/O visor projection requires content/agents/kayo.pack");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    const auto mesh = rig.mesh(content / "kayo.pack");
+    const auto config = load_kayo_face_config(root);
+    const auto visor = build_visor_face(mesh, rig.head(), config);
+    REQUIRE(visor.has_value());
+    CHECK(visor->indices.size() == 67u * 3u);
+    CHECK(visor->vertices.size() == 44u);
+
+    const glm::vec3 target(0.f, -5.0f, 6.78f + 9.35f);
+    std::size_t nearest = 0;
+    float best_d2 = 1e9f;
+    float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
+    std::size_t left_most = 0, right_most = 0, top_most = 0, bottom_most = 0;
+    for (std::size_t i = 0; i < visor->vertices.size(); ++i) {
+        const auto& v = visor->vertices[i];
+        float hw = 0.f;
+        for (std::size_t k = 0; k < 4; ++k) {
+            if (v.joints[k] == rig.head()) {
+                hw += v.weights[k];
+            }
+        }
+        CHECK(hw == doctest::Approx(1.f).epsilon(0.01f));
+        const glm::vec3 local =
+            glm::vec3(mesh.inverse_bind[rig.head()] * glm::vec4(v.position, 1.f));
+        const glm::vec3 delta = local - target;
+        const float d2 = glm::dot(delta, delta);
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            nearest = i;
+        }
+        if (local.x < min_x) { min_x = local.x; left_most = i; }
+        if (local.x > max_x) { max_x = local.x; right_most = i; }
+        if (local.y < min_y) { min_y = local.y; top_most = i; }
+        if (local.y > max_y) { max_y = local.y; bottom_most = i; }
+    }
+    CHECK(visor->vertices[nearest].uv.x == doctest::Approx(0.5f).epsilon(0.05f));
+    CHECK(visor->vertices[nearest].uv.y == doctest::Approx(0.5f).epsilon(0.05f));
+    CHECK(visor->vertices[right_most].uv.x > visor->vertices[left_most].uv.x);
+    CHECK(visor->vertices[bottom_most].uv.y > visor->vertices[top_most].uv.y);
+}
+
+TEST_CASE("KAY/O glitched visor sheet stages static O and X cells")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    if (!face_glitched_sheet_enabled()) {
+        MESSAGE("agents.face_sheet disables the glitched visor sheet");
+        return;
+    }
+    const auto sheet = find_kayo_local_face_file(root);
+    const auto glitched = av::FileLayers::upward(root).resolve(
+        "agent-effects/kayo-face-vulcan.json");
+    if (!glitched) {
+        MESSAGE("Glitched visor sheet is not staged; run tools/agents/import-kayo-vulcan-visor.py");
+        return;
+    }
+    REQUIRE(sheet.has_value());
+    CHECK(fs::equivalent(*sheet, *glitched));
+    const auto config = read_kayo_face_config(*glitched);
+    const auto& idle = config.state(FaceState::idle);
+    const auto& hit = config.state(FaceState::hit_react);
+    CHECK(idle.columns == 2);
+    CHECK(idle.rows == 1);
+    CHECK(idle.frame_count == 1);
+    CHECK(idle.start_frame == 0);
+    CHECK(hit.start_frame == 1);
+    // Damage only swaps the O glyph for the X; the visor keeps the idle colors.
+    CHECK(hit.color_a == idle.color_a);
+    CHECK(hit.color_b == idle.color_b);
+    CHECK(hit.atlas_path == idle.atlas_path);
+    CHECK(find_kayo_face_atlas(root, idle.atlas_path).has_value());
+    CHECK(face_frame_index(idle, 12.0) == 0);
+    CHECK(face_frame_index(hit, 12.0) == 1);
+}
+
+TEST_CASE("KAY/O face supports separate flipbooks for ADS fire and hides on death")
+{
+    using namespace av::agents;
+    const auto file = std::filesystem::temp_directory_path() / "aimval-face-state-test.json";
+    const auto state = nlohmann::json{{"startFrame", 0}, {"frameCount", 6}, {"fps", 12},
+        {"loop", true}, {"atlas", "idle.png"}, {"columns", 3}, {"rows", 2}, {"holdSeconds", .3}};
+    auto states = nlohmann::json{{"idle", state}, {"fire", state}, {"ads", state},
+        {"ads_fire", state}, {"hit_react", state}, {"death", state}};
+    states["ads_fire"]["atlas"] = "scoped-fire.png";
+    states["death"]["visible"] = false;
+    {
+        std::ofstream output(file);
+        output << nlohmann::json{{"mesh", "visor.glb"}, {"localOffset", {0, -4.5, 11}},
+            {"localRotationDeg", {0, 0, 0}}, {"states", states}};
+    }
+    const auto config = read_kayo_face_config(file);
+    std::filesystem::remove(file);
+    CHECK(config.state(FaceState::idle).columns == 3);
+    CHECK(config.state(FaceState::idle).rows == 2);
+    CHECK(config.state(FaceState::ads_fire).atlas_path == "scoped-fire.png");
+    CHECK_FALSE(config.state(FaceState::death).visible);
+    FaceRuntime runtime;
+    CHECK(step_face_state(runtime, config, 0, 1, true, true, false, false) == FaceState::ads_fire);
+    CHECK(step_face_state(runtime, config, 1, 1, false, true, false, false) == FaceState::fire);
+    CHECK(step_face_state(runtime, config, 2, 1, false, false, false, true) == FaceState::death);
+}
+
+TEST_CASE("death puck swap timing and fade render across ragdoll and 2s swap")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto assets = av::FileLayers::upward(root).resolve(
+        "vfx/corpse/gltf/ShooterGame/Content/VFX/Meshes/ChinaCorpse_SM.glb");
+    const auto packs = find_packs(root);
+    if (!assets || packs.empty() || !fs::is_regular_file(packs / "default.pack")) {
+        MESSAGE("Death puck swap timing test requires corpse assets and default.pack");
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                        D3D11_SDK_VERSION, &device, nullptr, &context)));
+    Renderer agents(device.Get(), root);
+    av::vfx::CorpsePuck puck(device.Get(), root);
+    REQUIRE(agents.available());
+    REQUIRE(puck.available());
+
+    constexpr unsigned size = 128;
+    D3D11_TEXTURE2D_DESC color_desc{size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> color_tex, staging_tex, depth_tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &color_tex)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(color_tex.Get(), nullptr, &rtv)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&color_desc, nullptr, &staging_tex)));
+    D3D11_TEXTURE2D_DESC depth_desc{size, size, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&depth_desc, nullptr, &depth_tex)));
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilView(depth_tex.Get(), nullptr, &dsv)));
+
+    const av::MapCamera camera{{0.f, 0.85f, 0.f}, 0.f, -0.35f};
+    const av::MapEnvironment env{};
+    const auto render_sum = [&](const Instance& inst, bool draw_agent, bool draw_puck) {
+        const float bg[]{0.f, 0.f, 0.f, 1.f};
+        context->ClearRenderTargetView(rtv.Get(), bg);
+        context->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, 1.f, 0);
+        const D3D11_VIEWPORT vp{0.f, 0.f, float(size), float(size), 0.f, 1.f};
+        context->RSSetViewports(1, &vp);
+        if (draw_agent) {
+            agents.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, env, false, 1.0,
+                        {&inst, 1});
+        }
+        if (draw_puck) {
+            puck.draw(context.Get(), rtv.Get(), dsv.Get(), size, size, camera, {&inst, 1});
+        }
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(staging_tex.Get(), color_tex.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto* src = static_cast<const unsigned char*>(mapped.pData);
+        std::uint64_t sum = 0;
+        for (unsigned y = 0; y < size; ++y) {
+            const auto* row = src + y * mapped.RowPitch;
+            for (unsigned x = 0; x < size; ++x) {
+                sum += row[x * 4] + row[x * 4 + 1] + row[x * 4 + 2];
+            }
+        }
+        context->Unmap(staging_tex.Get(), 0);
+        return sum;
+    };
+
+    Instance pre_swap{};
+    pre_swap.id = 7;
+    pre_swap.born = 1;
+    pre_swap.position = {0.f, 0.f, -1.8f};
+    pre_swap.look = "jett";
+    pre_swap.weapon = "vandal";
+    pre_swap.dead = true;
+    pre_swap.death_age = 0.5f;
+    pre_swap.corpse_puck = false;
+    CHECK(render_sum(pre_swap, true, false) > 0);
+    CHECK(render_sum(pre_swap, false, true) == 0);
+
+    Instance at_swap = pre_swap;
+    at_swap.death_age = 2.0f;
+    at_swap.corpse_puck = true;
+    at_swap.puck_age = 0.0f;
+    CHECK(render_sum(at_swap, true, false) == 0);
+    const auto fresh_puck = render_sum(at_swap, false, true);
+    CHECK(fresh_puck > 0);
+
+    Instance faded = at_swap;
+    faded.death_age = 5.0f;
+    faded.puck_age = 3.0f;
+    const auto faded_puck = render_sum(faded, false, true);
+    CHECK(faded_puck > 0);
+    CHECK(faded_puck < fresh_puck);
+}
+
+#if AV_PRIVATE_VISUALS
+#include <apps/tests/agent_highlight_tests.inc>
+#endif
+
+TEST_CASE("render MT resolved actor pose batch preserves legacy matrices and sockets")
+{
+    using namespace av::agents;
+    namespace fs = std::filesystem;
+    const auto content = av::pack_root(AV_TEST_SOURCE_ROOT) / "agents";
+    if (!fs::is_regular_file(content / "rig.pack")) {
+        MESSAGE("SKIP: native pose parity requires local agent rig.pack");
+        return;
+    }
+    const Rig rig(content / "rig.pack");
+    struct Key {
+        unsigned frame, generation;
+        bool operator==(const Key&) const = default;
+    };
+    struct Range {
+        std::size_t begin, end;
+        std::stop_token stop;
+        bool stop_requested() const { return stop.stop_requested(); }
+    };
+    struct Metrics { bool cancelled; };
+    const auto dispatch = [](std::size_t n, auto&& fn, std::stop_token stop) {
+        {
+            std::jthread thread([&] { fn(Range{0,n/2,stop}); });
+            fn(Range{n/2,n,stop});
+        }
+        return Metrics{stop.stop_requested()};
+    };
+    std::array<ActorPoseRequest, 6> requests{};
+    const auto stand = rig.clip("stand", true, false);
+    const auto ads = rig.clip("runE", true, true);
+    const auto reload = select_reload_clip(rig, "vandal");
+    const auto equip = select_equip_clip(rig, "vandal", true);
+    for (unsigned i = 0; i < requests.size(); ++i) {
+        auto& x = requests[i];
+        x.id = i + 1;
+        x.born = i + 7;
+        x.available = i != 5;
+        x.pose = rig.blend(rig.pose(stand, 0., 0.f),
+                           rig.pose(ads, .12, .5f), float(i) / 5.f);
+        if (i == 2 && !reload.empty()) x.pose = rig.overlay_upper(x.pose, reload, .12, .6f);
+        if (i == 3 && !equip.empty()) x.pose = rig.overlay_upper(x.pose, equip, .1, .7f);
+        x.position = {float(i), 1.f, -2.f};
+        x.yaw = .1f * i;
+        x.pitch = .08f * i;
+        x.roll = i == 4 ? .6f : 0.f;
+        x.aim_pitch_enabled = i != 4;
+        x.bone_count = max_bones;
+        x.inverse_bind.fill(glm::mat4(1));
+    }
+    ActorPoseBatch<Key> batch(8);
+    const auto compute = [&](const ActorPoseRequest& in, ActorPoseOutput& out) {
+        return compute_actor_pose(&rig, in, out);
+    };
+    const Key key{42, 1};
+    CHECK(batch.prepare(key, requests, dispatch, compute).completed == 5);
+    auto slots = batch.results(key);
+    REQUIRE(slots.size() == requests.size());
+    CHECK_FALSE(slots[5].ready);
+    const auto compare = [](const glm::mat4& a, const glm::mat4& b) {
+        for (unsigned c=0;c<4;++c) for (unsigned r=0;r<4;++r)
+            CHECK(a[c][r] == doctest::Approx(b[c][r]).epsilon(1e-5));
+    };
+    for (unsigned i=0; i<5; ++i) {
+        const auto& x=requests[i];
+        REQUIRE(slots[i].ready);
+        CHECK(slots[i].id == x.id);
+        CHECK(slots[i].born == x.born);
+        const auto model = stage(x.position,x.yaw,x.scale,x.pose.ground,x.roll);
+        std::array<glm::mat4,max_bones> joints{};
+        rig.matrices(x.pose,joints);
+        if (x.aim_pitch_enabled) rig.apply_pitch(joints,x.pitch);
+        rig.align_head(model,joints,x.head);
+        compare(model,slots[i].value.model);
+        for (unsigned j=0;j<max_bones;++j) {
+            compare(joints[j],slots[i].value.joints[j]);
+            compare(joints[j]*x.inverse_bind[j],slots[i].value.palette[j]);
+        }
+        const auto bone=rig.weapon_bone();
+        const glm::vec3 muzzle{1.f,2.f,3.f};
+        const auto expected=glm::vec3(model*joints[bone]*glm::vec4(muzzle,1));
+        const auto actual=pose_world_socket(slots[i].value.model,slots[i].value.joints[bone],muzzle);
+        for (unsigned j=0;j<3;++j) CHECK(actual[j] == doctest::Approx(expected[j]).epsilon(1e-5));
+    }
+    CHECK(batch.results(Key{42,2}).empty());
+    batch.invalidate();
+    CHECK(batch.prepare(Key{43,2}, requests, dispatch,
+        [](const ActorPoseRequest& x, ActorPoseOutput& out) {
+            return compute_actor_pose(nullptr,x,out);
+        }).completed == 0);
+}

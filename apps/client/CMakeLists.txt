@@ -2,7 +2,7 @@ add_executable(aimval WIN32 main.cpp frame_loop.cpp frame_report.cpp)
 aimval_windows_resources(aimval "AimVal" "aimval" "aimval.exe" "AimVal.Client")
 target_sources(aimval PRIVATE map_session.cpp map_offscreen.cpp drill_session.cpp impact_emitters.cpp death_camera.cpp)
 target_link_libraries(aimval PRIVATE av_core av_platform av_input av_latency av_render av_sim av_assets shell32)
-target_sources(aimval PRIVATE drill_draw.cpp smoke_draw.cpp smoke_capture.cpp contrail_vfx.cpp bladestorm_vfx.cpp agent_world_fx.cpp flash_fx.cpp raze_vfx.cpp)
+target_sources(aimval PRIVATE drill_draw.cpp ${AV_SMOKE_DRAW} smoke_capture.cpp contrail_vfx.cpp bladestorm_vfx.cpp agent_world_fx.cpp flash_fx.cpp raze_vfx.cpp)
 target_sources(aimval PRIVATE kill_banner.cpp)
 target_sources(aimval PRIVATE ingame_hud.cpp ability_screen_fx.cpp)
 target_link_libraries(aimval PRIVATE av_assets)
@@ -82,6 +82,12 @@ add_custom_target(aimval_data
         "$<TARGET_FILE_DIR:aimval>/data"
     VERBATIM
 )
+if(AIMVAL_PRIVATE)
+    add_custom_command(TARGET aimval_data POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/private/data"
+            "$<TARGET_FILE_DIR:aimval>/data"
+        VERBATIM)
+endif()
 add_custom_command(TARGET aimval_data POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/game/screens/documents"
         "$<TARGET_FILE_DIR:aimval>/data/ui/screens"

@@ -11,6 +11,34 @@ endif()
 
 project(AimVal LANGUAGES CXX)
 
+if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/private")
+    set(aimval_private_default ON)
+else()
+    set(aimval_private_default OFF)
+endif()
+option(AIMVAL_PRIVATE "Build with the private rendering and import overlay" ${aimval_private_default})
+if(AIMVAL_PRIVATE AND NOT aimval_private_default)
+    message(FATAL_ERROR "AIMVAL_PRIVATE requires the private source directory")
+endif()
+
+function(aimval_resolve out)
+    set(paths)
+    foreach(path IN LISTS ARGN)
+        if(AIMVAL_PRIVATE AND EXISTS "${PROJECT_SOURCE_DIR}/private/${path}")
+            list(APPEND paths "${PROJECT_SOURCE_DIR}/private/${path}")
+        else()
+            list(APPEND paths "${PROJECT_SOURCE_DIR}/${path}")
+        endif()
+    endforeach()
+    set(${out} "${paths}" PARENT_SCOPE)
+endfunction()
+
+if(AIMVAL_PRIVATE)
+    add_compile_definitions(AV_PRIVATE_VISUALS=1)
+    include_directories(BEFORE "${PROJECT_SOURCE_DIR}/private")
+endif()
+include_directories("${PROJECT_SOURCE_DIR}")
+
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" av_product_manifest)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
@@ -179,6 +207,9 @@ if(NOT AIMVAL_HEADLESS)
     aimval_module(input engine/input av_core)
     target_link_libraries(av_input PUBLIC av_platform PRIVATE comctl32)
     aimval_module(assets engine/assets av_core fastgltf::fastgltf meshoptimizer::meshoptimizer)
+    if(AIMVAL_PRIVATE)
+        target_include_directories(av_assets BEFORE PUBLIC private/engine/assets/include)
+    endif()
     find_package(basisu CONFIG REQUIRED)
     find_package(libavif CONFIG REQUIRED)
     find_package(Stb REQUIRED)
@@ -196,6 +227,10 @@ if(NOT AIMVAL_HEADLESS)
         set(AV_RUST_TARGET_DIR "$ENV{CARGO_TARGET_DIR}")
     else()
         set(AV_RUST_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/target")
+    endif()
+    if(AIMVAL_PRIVATE)
+        string(APPEND AV_RUST_TARGET_DIR "/private")
+        set(AV_PACK_FEATURES --features private)
     endif()
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         set(AV_RUST_PROFILE "debug")
@@ -216,9 +251,15 @@ if(NOT AIMVAL_HEADLESS)
         "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/src/*.rs"
         "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/include/*.h"
     )
+    if(AIMVAL_PRIVATE)
+        list(APPEND AV_PACK_RUST_SOURCES
+            "${PROJECT_SOURCE_DIR}/private/rust/av_pack/src/skin_plan.rs"
+            "${PROJECT_SOURCE_DIR}/private/rust/av_pack/src/skin_plan_ffi.rs")
+    endif()
     add_custom_command(
         OUTPUT "${AV_PACK_RUST_LIB}"
-        COMMAND "${CARGO_EXECUTABLE}" build --locked --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack ${AV_RUST_CARGO_FLAGS}
+        COMMAND "${CARGO_EXECUTABLE}" build --locked --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
+            --target-dir "${AV_RUST_TARGET_DIR}" -p av_pack ${AV_RUST_CARGO_FLAGS} ${AV_PACK_FEATURES}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         DEPENDS ${AV_PACK_RUST_SOURCES}
         COMMENT "Building Rust static library av_pack (${AV_RUST_PROFILE})"
@@ -252,7 +293,8 @@ if(NOT AIMVAL_HEADLESS)
     target_compile_definitions(av_shader_compiler PRIVATE AV_SHADER_COMPILER_TOOL)
     target_link_libraries(av_shader_compiler PRIVATE nlohmann_json::nlohmann_json d3dcompiler)
 
-    set(AV_SHADER_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/engine/render/shaders/manifest.json")
+    aimval_resolve(AV_SHADER_MANIFEST engine/render/shaders/manifest.json)
+    set(AV_SHADER_DIR "${PROJECT_SOURCE_DIR}/engine/render/shaders")
     set(AV_SHADER_LIB_BIN "${CMAKE_CURRENT_BINARY_DIR}/generated/av_shaders.avsh")
     set(AV_SHADER_LIB_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/shader_library_blob.cpp")
     set(AV_SHADER_LIB_DEP "${CMAKE_CURRENT_BINARY_DIR}/generated/av_shaders.d")
@@ -260,6 +302,7 @@ if(NOT AIMVAL_HEADLESS)
         OUTPUT "${AV_SHADER_LIB_BIN}" "${AV_SHADER_LIB_CPP}"
         COMMAND $<TARGET_FILE:av_shader_compiler>
             --manifest "${AV_SHADER_MANIFEST}"
+            --shader-dir "${AV_SHADER_DIR}"
             --out-bin "${AV_SHADER_LIB_BIN}"
             --out-cpp "${AV_SHADER_LIB_CPP}"
             --depfile "${AV_SHADER_LIB_DEP}"
@@ -270,7 +313,18 @@ if(NOT AIMVAL_HEADLESS)
     )
 
     aimval_module(render engine/render av_assets av_platform av_core)
+    aimval_resolve(AV_RENDER_OVERLAYS
+        engine/render/src/height_fog.cpp
+        engine/render/src/map_vfx.cpp
+        engine/render/src/smoke_effect.cpp
+        engine/render/viewmodel/naru_kami_fx.cpp
+        engine/render/viewmodel/skin_fx.cpp
+        engine/render/viewmodel/muzzle.cpp
+        engine/render/vfx/descriptor.cpp
+        engine/render/vfx/system.cpp
+    )
     target_sources(av_render PRIVATE
+        ${AV_RENDER_OVERLAYS}
         engine/render/shader_library.cpp
         "${AV_SHADER_LIB_CPP}"
         engine/render/agents/agent_data.cpp
@@ -285,27 +339,25 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/src/map_pvs.cpp
         engine/render/src/map_samples.cpp
         engine/render/src/static_map.cpp
-        engine/render/src/height_fog.cpp
-        engine/render/src/map_vfx.cpp
         engine/render/src/scene_target.cpp
-        engine/render/src/smoke_effect.cpp
         engine/render/viewmodel/rig.cpp
         engine/render/viewmodel/fpgraph.cpp
         engine/render/viewmodel/procedural.cpp
-        engine/render/viewmodel/naru_kami_fx.cpp
-        engine/render/viewmodel/skin_fx.cpp
         engine/render/viewmodel/viewmodel.cpp
-        engine/render/viewmodel/muzzle.cpp
-        engine/render/vfx/descriptor.cpp
-        engine/render/vfx/system.cpp
         engine/render/crosshair.cpp
     )
     target_include_directories(av_render PUBLIC engine/render)
+    target_include_directories(av_render PRIVATE engine/render/src engine/render/viewmodel engine/render/vfx)
+    if(AIMVAL_PRIVATE)
+        target_include_directories(av_render BEFORE PUBLIC private/engine/render/include private/engine/render)
+        target_compile_definitions(av_render PRIVATE
+            AV_RENDER_PRIVATE_SHADER_DIR="${PROJECT_SOURCE_DIR}/private/engine/render/shaders")
+    endif()
     # Pairs with the pragmas in the file, which keep Debug map loads fast.
     set_source_files_properties(engine/render/src/map_overlap.cpp PROPERTIES
         COMPILE_OPTIONS "$<$<CONFIG:Debug>:/Ob2>")
     target_compile_definitions(av_render PRIVATE
-        AV_RENDER_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/engine/render/shaders"
+        AV_RENDER_SHADER_DIR="${AV_SHADER_DIR}"
     )
     target_link_libraries(av_render PRIVATE d3d11 dxgi d3dcompiler av_sim)
     aimval_module(latency engine/latency av_render av_core)
@@ -332,6 +384,7 @@ if(NOT AIMVAL_HEADLESS)
     if(AIMVAL_TRACY)
         find_package(Tracy CONFIG REQUIRED)
     endif()
+    aimval_resolve(AV_SMOKE_DRAW apps/client/smoke_draw.cpp)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" av_manifest)
     string(JSON AV_QUICK_HOST_VERSION GET "${av_manifest}" version-string)
     add_subdirectory(apps/quick_host)
@@ -339,6 +392,7 @@ if(NOT AIMVAL_HEADLESS)
     set_property(SOURCE apps/common/aimval.rc
         TARGET_DIRECTORY aimval AimValLauncher AimValSetup
         APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/apps/common/aimval.ico")
+    aimval_resolve(AV_IMPORT_INPUTS apps/import/sources.cpp apps/import/map_ao.cpp apps/import/skin_plan.cpp)
     add_subdirectory(apps/import)
     add_subdirectory(apps/data_tool)
 endif()

@@ -98,11 +98,19 @@ private:
 
     class DevInclude final : public ID3DInclude {
     public:
-        explicit DevInclude(std::filesystem::path root) : root_(std::move(root)) {}
+#ifdef AV_RENDER_SHADER_DIR
+        static std::filesystem::path source(const std::filesystem::path& file)
+        {
+#ifdef AV_RENDER_PRIVATE_SHADER_DIR
+            const auto overlay = std::filesystem::path(AV_RENDER_PRIVATE_SHADER_DIR) / file;
+            if (std::filesystem::is_regular_file(overlay)) return overlay;
+#endif
+            return std::filesystem::path(AV_RENDER_SHADER_DIR) / file;
+        }
         HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID,
                                LPCVOID* data, UINT* bytes) override
         {
-            std::ifstream in(root_ / name, std::ios::binary | std::ios::ate);
+            std::ifstream in(source(name), std::ios::binary | std::ios::ate);
             if (!in) return E_FAIL;
             const auto sz = in.tellg();
             std::vector<char> buf(static_cast<std::size_t>(sz));
@@ -119,20 +127,18 @@ private:
             delete[] static_cast<const char*>(data);
             return S_OK;
         }
-    private:
-        std::filesystem::path root_;
+#endif
     };
 
     ShaderBlob try_hot_reload(const char* entry, const char* profile, const ShaderBlobView& precompiled)
     {
 #ifdef AV_RENDER_SHADER_DIR
-        const std::filesystem::path shader_dir(AV_RENDER_SHADER_DIR);
-        const std::filesystem::path src = shader_dir / (std::string(pass_) + ".hlsl");
+        const auto src = DevInclude::source(std::string(pass_) + ".hlsl");
         std::error_code ec;
         if (!std::filesystem::exists(src, ec)) {
             return {};
         }
-        DevInclude inc(shader_dir);
+        DevInclude inc;
         Microsoft::WRL::ComPtr<ID3DBlob> code, error;
         const std::wstring wsrc = src.wstring();
         const HRESULT hr = D3DCompileFromFile(wsrc.c_str(), nullptr, &inc, entry, profile,

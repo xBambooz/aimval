@@ -7,6 +7,8 @@
 namespace av {
 
 [[nodiscard]] std::filesystem::path pack_root(const std::filesystem::path& data_root);
+[[nodiscard]] std::filesystem::path data_file(const std::filesystem::path& root,
+                                               const std::filesystem::path& relative_path);
 
 class FileLayers {
 public:

@@ -72,9 +72,7 @@ if(NOT AIMVAL_HEADLESS)
         assets_image_tests.cpp
         assets_pack_tests.cpp
         assets_scene_tests.cpp
-        ../import/sources.cpp
-        ../import/map_ao.cpp
-        ../import/skin_plan.cpp
+        ${AV_IMPORT_INPUTS}
         input_tests.cpp
         latency_tests.cpp
         server_tests.cpp
@@ -87,17 +85,24 @@ if(NOT AIMVAL_HEADLESS)
         render_viewmodel_tests.cpp
         sim_ads_spray.cpp
         render_viewmodel_crosshair_tests.cpp
-        render_vfx_tests.cpp
-        render_video_tests.cpp
-        smoke_effect_tests.cpp
         ../client/map_session.cpp
     )
+    if(AIMVAL_PRIVATE)
+        aimval_resolve(AV_PRIVATE_RENDER_TESTS
+            apps/tests/render_vfx_tests.cpp
+            apps/tests/render_video_tests.cpp
+            apps/tests/smoke_effect_tests.cpp)
+        target_sources(aimval_tests PRIVATE ${AV_PRIVATE_RENDER_TESTS})
+    else()
+        target_sources(aimval_tests PRIVATE render_fallback_tests.cpp)
+    endif()
+    target_include_directories(aimval_tests PRIVATE ../import ../client)
     find_package(imgui CONFIG REQUIRED)
     target_link_libraries(aimval_tests PRIVATE ZLIB::ZLIB av_assets av_input av_latency av_render
         imgui::imgui meshoptimizer::meshoptimizer zstd::libzstd d3d11)
     target_sources(aimval_tests PRIVATE playfix_tests.cpp ../client/drill_session.cpp
         ../client/impact_emitters.cpp impact_emitters_tests.cpp
-        ../client/drill_audio.cpp ../client/drill_draw.cpp ../client/smoke_draw.cpp ../client/contrail_vfx.cpp ../client/bladestorm_vfx.cpp ../client/flash_fx.cpp
+        ../client/drill_audio.cpp ../client/drill_draw.cpp ${AV_SMOKE_DRAW} ../client/contrail_vfx.cpp ../client/bladestorm_vfx.cpp ../client/flash_fx.cpp
         ../client/raze_vfx.cpp raze_vfx_tests.cpp
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
@@ -140,8 +145,10 @@ if(NOT AIMVAL_HEADLESS)
         COMMAND aimval_tests --test-case=VALORANT*settings*file*sharing*)
     add_test(NAME aimval_raw_input_focus_release
         COMMAND aimval_tests --test-case=Raw*input*releases*mouse*clipping*)
-    add_test(NAME aimval_shadow_rendering
-        COMMAND aimval_tests "--test-case=Map*shadow*shaders*,Map*VFX*cards*,Map*without*visual*sidecar*,Shadow*cascade*projections*,Arena*SSAO*,Agent*shadow*config*,Agent*enemy*highlight*")
+    if(AIMVAL_PRIVATE)
+        add_test(NAME aimval_shadow_rendering
+            COMMAND aimval_tests "--test-case=Map*shadow*shaders*,Map*VFX*cards*,Map*without*visual*sidecar*,Shadow*cascade*projections*,Arena*SSAO*,Agent*shadow*config*,Agent*enemy*highlight*")
+    endif()
     add_test(NAME aimval_online_launch COMMAND aimval_tests --test-case=online_launch)
     add_test(NAME aimval_mode_presentation COMMAND aimval_tests --test-case=mode_presentation)
     add_test(NAME aimval_death_camera COMMAND aimval_tests --test-case=*Death*camera*)
@@ -273,15 +280,14 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/tools/skins/lib/viewmodel-pack.cjs")
     set_tests_properties(aimval_viewmodel_packs PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
 add_test(NAME aimval_rust_pack_tests
-    COMMAND "${CARGO_EXECUTABLE}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack)
+    COMMAND "${CARGO_EXECUTABLE}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack ${AV_PACK_FEATURES})
 set_tests_properties(aimval_rust_pack_tests PROPERTIES TIMEOUT 60)
 add_executable(aimval_import_test
     ../import/main.cpp
-    ../import/sources.cpp
-    ../import/map_ao.cpp
     ../import/agent_sources.cpp
-    ../import/skin_plan.cpp
+    ${AV_IMPORT_INPUTS}
 )
+target_include_directories(aimval_import_test PRIVATE ../import)
 target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio av_render)
 target_compile_definitions(aimval_import_test PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
 
@@ -303,15 +309,18 @@ add_test(NAME aimval_installer_coexistence
 set_tests_properties(aimval_installer_coexistence
     PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE TIMEOUT 15)
 
-# Phase 03 portable sampler gate; no D3D device or asset packs required.
-add_executable(aimval_spatial_lighting_probe_test spatial_lighting_probe_standalone.cpp)
-target_include_directories(aimval_spatial_lighting_probe_test PRIVATE ../../engine/render/include)
-if(MSVC)
-    target_compile_options(aimval_spatial_lighting_probe_test PRIVATE /UNDEBUG)
-else()
-    target_compile_options(aimval_spatial_lighting_probe_test PRIVATE -UNDEBUG)
+if(AIMVAL_PRIVATE)
+    aimval_resolve(AV_PROBE_TEST apps/tests/spatial_lighting_probe_standalone.cpp)
+    add_executable(aimval_spatial_lighting_probe_test ${AV_PROBE_TEST})
+    target_include_directories(aimval_spatial_lighting_probe_test PRIVATE
+        "${PROJECT_SOURCE_DIR}/private/engine/render/include")
+    if(MSVC)
+        target_compile_options(aimval_spatial_lighting_probe_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(aimval_spatial_lighting_probe_test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting_probe_test)
 endif()
-add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting_probe_test)
 
 # Asset-free render multithreading contracts, also in headless builds.
 add_subdirectory(render_mt)

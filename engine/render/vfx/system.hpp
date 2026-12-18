@@ -1,6 +1,6 @@
 #pragma once
 
-#include "descriptor.hpp"
+#include <vfx/descriptor.hpp>
 
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
