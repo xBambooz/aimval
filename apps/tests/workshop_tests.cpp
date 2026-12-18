@@ -349,6 +349,18 @@ TEST_CASE("Workshop identity applies only valid current responses")
     CHECK_THROWS(fetch_identity(""));
 }
 
+TEST_CASE("Workshop identity completion refreshes only stale active sessions")
+{
+    using namespace av::workshop;
+    for (bool succeeded : {false, true}) {
+        CHECK(identity_completion(true, true, true, succeeded) == IdentityCompletion::refresh);
+        CHECK(identity_completion(true, false, true, succeeded) == IdentityCompletion::discard);
+        CHECK(identity_completion(true, true, false, succeeded) == IdentityCompletion::discard);
+    }
+    CHECK(identity_completion(false, true, true, false) == IdentityCompletion::discard);
+    CHECK(identity_completion(false, true, true, true) == IdentityCompletion::apply);
+}
+
 TEST_CASE("workshop authorization URL validates offline")
 {
     using namespace av::workshop;
