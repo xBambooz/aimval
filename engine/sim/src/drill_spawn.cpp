@@ -52,6 +52,7 @@ double orient(Vec3 a, Vec3 b, Vec3 c)
 bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
                Random& rng, SceneRange delay, double& nextAt, const Frame& frame)
 {
+    if (gate.ready) return true;
     if (gate.trigger && !gate.crossed) {
         const auto line = *gate.trigger;
         const Vec3 a{line.ax, 0, line.az};
@@ -66,6 +67,17 @@ bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
         }
         gate.crossed = true;
         nextAt = frame.elapsed + rng.range(delay);
+    }
+    if (gate.crosshairTrigger) {
+        if (gate.crosshairConsumed) return false;
+        if (std::ranges::any_of(bots, [&](const Bot& b) {
+                return b.view.spawnerId == id && b.view.alive;
+            })) return false;
+        if (!step_crosshair_sensor(*gate.crosshairTrigger, gate.crosshairSensor, rng, bots, frame)) return false;
+        if (gate.afterKill.empty()) {
+            nextAt = frame.elapsed;
+            return gate.ready = true;
+        }
     }
     if (gate.afterKill.empty()) {
         return true;
@@ -100,6 +112,7 @@ bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
     }
     gate.killWait.reset();
     nextAt = frame.elapsed;
+    if (gate.crosshairTrigger) gate.ready = true;
     return true;
 }
 
@@ -201,6 +214,14 @@ void step_spawner(Spawner& spawner, std::vector<Bot>& bots, std::uint32_t& lastI
         events.push_back({bot.view.id, bot.view.templateId, bot.view.position});
         bots.push_back(std::move(bot));
         spawner.lastShow = frame.elapsed;
+    }
+    spawner.gate.ready = false;
+    if (spawner.gate.crosshairTrigger) {
+        if (spawner.gate.crosshairTrigger->repeatable) {
+            spawner.gate.crosshairSensor = {};
+        } else {
+            spawner.gate.crosshairConsumed = true;
+        }
     }
     const double delay = spawner.rng.range(node.spawnDelay);
     spawner.nextAt = batch == capacity ? -1 : frame.elapsed + delay;
@@ -346,6 +367,7 @@ std::vector<Spawner> make_spawners(const SceneDoc& doc, Random random)
             gate.trigger = node.trigger;
             gate.afterKill = node.afterKill;
             gate.firstKillDelay = node.afterKillFirst;
+            gate.crosshairTrigger = node.crosshairTrigger;
             spawners.push_back({&node, &actor(doc, node.actorTemplateId), rng,
                                 std::move(gate), start});
         }
