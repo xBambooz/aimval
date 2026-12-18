@@ -287,11 +287,12 @@ export function createWorkshop({
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ?'),
         rolling: database.prepare(
-            'WITH ranked AS (SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, s.run, u.name, ' +
+            'WITH ranked AS (SELECT s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, (s.run IS NOT NULL AND u.banned_at IS NULL) AS has_run, u.name, ' +
             'ROW_NUMBER() OVER (ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
             'COUNT(*) OVER () AS playerCount FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id ' +
             'WHERE s.drill_id = ? AND s.created_at > ?) ' +
             'SELECT * FROM ranked WHERE rank <= ? OR user_id = ? ORDER BY rank'),
+        rollingRun: database.prepare('SELECT s.run FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ? AND u.banned_at IS NULL'),
         boards: database.prepare(
             'WITH ranked AS (SELECT d.share_code, s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name, ' +
             'ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
@@ -596,8 +597,10 @@ export function createWorkshop({
                 const place = url.searchParams.get('place');
                 if (!/^(?:[1-9]|10)$/.test(place ?? '')) throw new RequestError(400, 'Invalid place');
                 const entry = top().find(item => item.rank === Number(place));
-                if (!entry?.run) throw new RequestError(404, 'Run not found');
-                return reply(response, 200, { gz: entry.run });
+                if (!entry?.has_run) throw new RequestError(404, 'Run not found');
+                const run = statements.rollingRun.get(row.id, entry.user_id)?.run;
+                if (!run) throw new RequestError(404, 'Run not found');
+                return reply(response, 200, { gz: run });
             }
             if (request.method !== 'POST') throw new RequestError(405, 'Use GET or POST');
             const account = user(request);
@@ -633,7 +636,7 @@ export function createWorkshop({
                     const rows = statements.rolling.all(row.id, cutoff, Number(rawLimit), account?.id ?? null);
                     const best = account && rows.find(entry => entry.user_id === account.id);
                     return reply(response, 200, {
-                        top: rows.filter(entry => entry.rank <= Number(rawLimit)).map(entry => ({ ...leaderboardRow(entry), rank: entry.rank, ...(row.ranked && entry.rank <= 10 ? { run: Boolean(entry.run) } : {}) })),
+                        top: rows.filter(entry => entry.rank <= Number(rawLimit)).map(entry => ({ ...leaderboardRow(entry), rank: entry.rank, ...(row.ranked && entry.rank <= 10 ? { run: Boolean(entry.has_run) } : {}) })),
                         playerCount: rows[0]?.playerCount ?? 0,
                         best: best ? { ...leaderboardRow(best), rank: best.rank } : null
                     });
