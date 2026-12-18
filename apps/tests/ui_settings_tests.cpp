@@ -1,5 +1,6 @@
 #include "match_overlay.hpp"
 #include "buy_menu_input.hpp"
+
 #include "player_settings.hpp"
 #include "crouch_toggle.hpp"
 #include "scroll_input.hpp"
@@ -15,6 +16,17 @@
 
 namespace fs = std::filesystem;
 using namespace aimval;
+
+TEST_CASE("Agent picker uses configured bindings")
+{
+    const auto pressed = [](unsigned key) { return key == 'N'; };
+    CHECK(agent_picker_down(nlohmann::json::object(), pressed));
+    CHECK(agent_picker_down(nlohmann::json{{"agentPicker", {'N'}}}, pressed));
+    CHECK_FALSE(agent_picker_down(nlohmann::json{{"agentPicker", {0}}}, pressed));
+    const nlohmann::json rebound{{"agentPicker", {'B', 'P'}}};
+    CHECK_FALSE(agent_picker_down(rebound, pressed));
+    CHECK(agent_picker_down(rebound, [](unsigned key) { return key == 'P'; }));
+}
 
 TEST_CASE("Minimap settings default persist and reject invalid zoom")
 {
@@ -128,6 +140,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK_FALSE(settings.crouch_toggle);
     CHECK(settings.scroll_jump == 0);
     CHECK_FALSE(settings.scroll_cycle);
+    CHECK_FALSE(settings.auto_equip_strongest);
+    CHECK_FALSE(settings.auto_equip_skip_melee);
     settings.sensitivity = .32;
     settings.ads = .9;
     settings.scope = 1.2;
@@ -144,6 +158,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.crouch_toggle = true;
     settings.scroll_jump = 3;
     settings.scroll_cycle = true;
+    settings.auto_equip_strongest = true;
+    settings.auto_equip_skip_melee = true;
     settings.volume = 0;
     settings.announcer_volume = .35f;
     settings.ambience_volume = .4f;
@@ -181,6 +197,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.crouch_toggle);
     CHECK(loaded.scroll_jump == 3);
     CHECK(loaded.scroll_cycle);
+    CHECK(loaded.auto_equip_strongest);
+    CHECK(loaded.auto_equip_skip_melee);
     CHECK(loaded.volume == 0);
     CHECK(loaded.announcer_volume == doctest::Approx(.35f));
     CHECK(loaded.ambience_volume == doctest::Approx(.4f));

@@ -258,6 +258,41 @@ double DrillLoadout::ready_seconds() const
     return rules_.ready_seconds(active_, weapons_->weapon(active_weapon()));
 }
 
+int DrillLoadout::last_choice(bool strongest, bool skip_melee) const
+{
+    const auto usable = [&](int slot) {
+        return slot >= 0 && slot < 3 && slot != active_ &&
+            !(skip_melee && slot == 2) && !slots_[slot].weapon.empty();
+    };
+    if (strongest) {
+        for (int slot = 0; slot < 3; ++slot) {
+            if (!slots_[slot].weapon.empty()) {
+                if (usable(slot)) return slot;
+                break;
+            }
+        }
+    }
+    if (usable(last_)) return last_;
+    for (int slot = 0; slot < 3; ++slot) if (usable(slot)) return slot;
+    return active_;
+}
+
+int DrillLoadout::return_choice(bool strongest, bool skip_melee) const
+{
+    int choice = active_;
+    if (strongest) {
+        for (int slot = 0; slot < 3; ++slot) {
+            if (!slots_[slot].weapon.empty()) { choice = slot; break; }
+        }
+    }
+    if (skip_melee && choice == 2) {
+        for (int slot = 0; slot < 2; ++slot) {
+            if (!slots_[slot].weapon.empty()) return slot;
+        }
+    }
+    return choice;
+}
+
 std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
                                                            const WeaponState& live)
 {
@@ -268,6 +303,7 @@ std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
     if (slot == active_ || slots_[slot].weapon.empty()) {
         return std::nullopt;
     }
+    last_ = active_;
     active_ = slot;
     const auto& definition = weapons_->weapon(slots_[slot].weapon);
     return Selection{slot, slots_[slot].weapon, slots_[slot].state,
@@ -283,6 +319,7 @@ DrillLoadout::Selection DrillLoadout::buy(const std::string& weapon, const Weapo
     if (slots_[slot].weapon != weapon) {
         slots_[slot] = {weapon, equip_weapon(definition)};
     }
+    if (slot != active_) last_ = active_;
     active_ = slot;
     return {slot, weapon, slots_[slot].state, rules_.ready_seconds(slot, definition)};
 }
@@ -886,10 +923,19 @@ void DrillSession::resume()
     last_spring_pitch_ = view_.pitch;
 }
 
+bool DrillSession::ability_busy() const
+{
+    const auto& abilities = round_.abilities();
+    return abilities.holstered || abilities.reynaHandsBusy || abilities.isoHandsBusy ||
+        abilities.razeHandsBusy || abilities.razeLauncher || weapon().id != active_weapon();
+}
+
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
     if (playback_) return;
+    auto_equip_strongest_ = player.auto_equip_strongest;
+    auto_equip_skip_melee_ = player.auto_equip_skip_melee;
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
@@ -996,6 +1042,16 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
                                     DrillWeaponSlot::melee}) {
                 if (bound(equip_action(slot), edge.key)) {
                     pending_slot_ = static_cast<int>(slot);
+                }
+            }
+            if (fresh_down && !pending_slot_ && binds.contains("equipLast") && bound("equipLast", edge.key)) {
+                const bool busy = ability_busy();
+                const int target = busy
+                    ? loadout_.return_choice(player.auto_equip_strongest, player.auto_equip_skip_melee)
+                    : loadout_.last_choice(player.auto_equip_strongest, player.auto_equip_skip_melee);
+                if (busy || target != active_slot()) {
+                    pending_slot_ = target;
+                    ability_edge_[4] = true;
                 }
             }
         }
@@ -1121,6 +1177,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         if (playback_ && round_.tick() >= playback_->inputs().size()) break;
         // port: app/site/local/weapon-loadout.mjs (select) @f74986c
         // port: app/site/next/js/CnrSARj_.js (switch request at the tick boundary) @f74986c
+        const bool picked = pending_slot_.has_value();
         if (const auto requested = std::exchange(pending_slot_, std::nullopt)) {
             recording_.reset();
             round_.cancel_ability_weapon();
@@ -1178,6 +1235,8 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         for (const auto& bot : round_.bots()) {
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
+        const bool should_return = (auto_equip_strongest_ || auto_equip_skip_melee_) &&
+            !picked && !input.weaponSelect && ability_busy();
         const auto kills = result().kills;
         const auto tick = round_.tick();
         const auto shots = result().shots;
@@ -1202,6 +1261,10 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
                 {"eye_y", eye.y},
                 {"grounded", round_.player().grounded},
             }.dump() << '\n';
+        }
+        if (should_return && !ability_busy() && !pending_slot_) {
+            const auto target = loadout_.return_choice(auto_equip_strongest_, auto_equip_skip_melee_);
+            if (target != active_slot()) pending_slot_ = target;
         }
         const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
         if (!previous_.grounded && round_.player().grounded) {
