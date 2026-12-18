@@ -7,16 +7,14 @@
       "v_horizon": 1.0,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.2,
-        "heightFalloff": 0.70541,
-        "height": 1575.0,
-        "inscattering": [0.770639, 0.616488, 0.78],
-        "directional": [0.25, 0.25, 0.125],
-        "directionalExponent": 8.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.866667,
-        "start": 5500.0,
-        "cutoff": 0.0
+        "FogDensity": 0.2,
+        "FogHeightFalloff": 0.70541,
+        "FogInscatteringLuminance": {"R": 0.770639, "G": 0.616488, "B": 0.78, "A": 1.0, "Hex": "E4CEE5"},
+        "DirectionalInscatteringExponent": 8.0,
+        "DirectionalInscatteringLuminance": {"R": 0.25, "G": 0.25, "B": 0.125, "A": 1.0, "Hex": "898963"},
+        "FogMaxOpacity": 0.866667,
+        "StartDistance": 5500.0,
+        "RelativeLocation": {"X": 6150.0, "Y": -7600.0, "Z": 1575.0}
       }
     },
     "bonsai": {
@@ -26,16 +24,14 @@
       "v_horizon": 1.0,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.1,
-        "heightFalloff": 0.762524,
-        "height": 2550.0,
-        "inscattering": [0.420838, 0.80397, 0.887923],
-        "directional": [0.25, 0.25, 0.25],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.504762,
-        "start": 4904.7617,
-        "cutoff": 0.0
+        "FogDensity": 0.1,
+        "FogHeightFalloff": 0.762524,
+        "FogInscatteringLuminance": {"R": 0.420838, "G": 0.80397, "B": 0.887923, "A": 1.0, "Hex": "AEE8F2"},
+        "DirectionalInscatteringLuminance": {"R": 0.25, "G": 0.25, "B": 0.25, "A": 1.0, "Hex": "898989"},
+        "FogMaxOpacity": 0.504762,
+        "StartDistance": 4904.7617,
+        "bEnableVolumetricFog": true,
+        "RelativeLocation": {"X": 7435.099, "Y": -8785.591, "Z": 2550.0}
       }
     },
     "duality": {
@@ -45,16 +41,12 @@
       "v_horizon": 1.0,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.05,
-        "heightFalloff": 0.343686,
-        "height": 1575.0,
-        "inscattering": [0.512533, 0.639303, 0.697917],
-        "directional": [0.427083, 0.260439, 0.082303],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 1.0,
-        "start": 3619.0476,
-        "cutoff": 0.0
+        "FogDensity": 0.05,
+        "FogHeightFalloff": 0.343686,
+        "FogInscatteringLuminance": {"R": 0.512533, "G": 0.639303, "B": 0.697917, "A": 1.0, "Hex": "BED2DA"},
+        "DirectionalInscatteringLuminance": {"R": 0.427083, "G": 0.260439, "B": 0.082303, "A": 1.0, "Hex": "AF8C51"},
+        "StartDistance": 3619.0476,
+        "RelativeLocation": {"X": 6150.0, "Y": -7600.0, "Z": 1575.0}
       }
     },
     "infinity": {
@@ -64,16 +56,14 @@
       "v_horizon": 1.0,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.04,
-        "heightFalloff": 0.35,
-        "height": 2550.0,
-        "inscattering": [0.287441, 0.456411, 1.0],
-        "directional": [0.25, 0.25, 0.25],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.375,
-        "start": 5000.0,
-        "cutoff": 0.0
+        "FogDensity": 0.04,
+        "FogHeightFalloff": 0.35,
+        "FogInscatteringLuminance": {"R": 0.287441, "G": 0.456411, "B": 1.0, "A": 1.0, "Hex": "92B4FF"},
+        "DirectionalInscatteringLuminance": {"R": 0.25, "G": 0.25, "B": 0.25, "A": 1.0, "Hex": "898989"},
+        "FogMaxOpacity": 0.375,
+        "StartDistance": 5000.0,
+        "bEnableVolumetricFog": true,
+        "RelativeLocation": {"X": 7435.099, "Y": -8785.591, "Z": 2550.0}
       }
     },
     "jam": {
@@ -83,16 +73,12 @@
       "v_horizon": 1.0,
       "tint": [0.731177, 0.840778, 1.0],
       "fog": {
-        "density": 0.125,
-        "heightFalloff": 1.5,
-        "height": 440.51755,
-        "inscattering": [0.434154, 0.740475, 0.991102],
-        "directional": [0.427083, 0.260439, 0.082303],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 1.0,
-        "start": 6500.0,
-        "cutoff": 0.0
+        "FogDensity": 0.125,
+        "FogHeightFalloff": 1.5,
+        "FogInscatteringLuminance": {"R": 0.434154, "G": 0.740475, "B": 0.991102, "A": 1.0, "Hex": "B0E0FE"},
+        "DirectionalInscatteringLuminance": {"R": 0.427083, "G": 0.260439, "B": 0.082303, "A": 1.0, "Hex": "AF8C51"},
+        "StartDistance": 6500.0,
+        "RelativeLocation": {"X": 1507.0823, "Y": 243.02707, "Z": 440.51755}
       }
     },
     "juliett": {
@@ -102,16 +88,12 @@
       "v_horizon": 1.0,
       "tint": [0.731177, 0.840778, 1.0],
       "fog": {
-        "density": 0.05,
-        "heightFalloff": 0.724448,
-        "height": 1250.0427,
-        "inscattering": [0.360758, 0.411962, 0.744792],
-        "directional": [0.427083, 0.260439, 0.082303],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 1.0,
-        "start": 4200.0,
-        "cutoff": 0.0
+        "FogDensity": 0.05,
+        "FogHeightFalloff": 0.724448,
+        "FogInscatteringLuminance": {"R": 0.360758, "G": 0.411962, "B": 0.744792, "A": 1.0, "Hex": "A2ACE0"},
+        "DirectionalInscatteringLuminance": {"R": 0.427083, "G": 0.260439, "B": 0.082303, "A": 1.0, "Hex": "AF8C51"},
+        "StartDistance": 4200.0,
+        "RelativeLocation": {"X": 0.0, "Y": -1.5258789e-05, "Z": 1250.0427}
       }
     },
     "pitt": {
@@ -121,16 +103,13 @@
       "v_horizon": 1.0,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.035,
-        "heightFalloff": 0.5,
-        "height": 1566.1521,
-        "inscattering": [0.103615, 0.265, 0.251551],
-        "directional": [0.427083, 0.260439, 0.082303],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.75,
-        "start": 3650.0,
-        "cutoff": 0.0
+        "FogDensity": 0.035,
+        "FogHeightFalloff": 0.5,
+        "FogInscatteringLuminance": {"R": 0.103615, "G": 0.265, "B": 0.251551, "A": 1.0, "Hex": "5A8D89"},
+        "DirectionalInscatteringLuminance": {"R": 0.427083, "G": 0.260439, "B": 0.082303, "A": 1.0, "Hex": "AF8C51"},
+        "FogMaxOpacity": 0.75,
+        "StartDistance": 3650.0,
+        "RelativeLocation": {"X": 615.17725, "Y": 684.81433, "Z": 1566.1521}
       }
     },
     "plummet": {
@@ -140,16 +119,12 @@
       "v_horizon": 0.92,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.02,
-        "heightFalloff": 0.2,
-        "height": 1000.0,
-        "inscattering": [0.158464, 0.417852, 0.75],
-        "directional": [0.25, 0.25, 0.25],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.1,
-        "start": 5000.0,
-        "cutoff": 0.0
+        "FogInscatteringLuminance": {"R": 0.158464, "G": 0.417852, "B": 0.75, "A": 1.0, "Hex": "6FADE1"},
+        "DirectionalInscatteringLuminance": {"R": 0.25, "G": 0.25, "B": 0.25, "A": 1.0, "Hex": "898989"},
+        "FogMaxOpacity": 0.1,
+        "StartDistance": 5000.0,
+        "bEnableVolumetricFog": true,
+        "RelativeLocation": {"X": 5819.4487, "Y": 2313.9023, "Z": 1000.0}
       }
     },
     "port": {
@@ -159,16 +134,13 @@
       "v_horizon": 1.0,
       "tint": [0.3125, 2.157473, 5.0],
       "fog": {
-        "density": 0.06,
-        "heightFalloff": 0.3,
-        "height": 2550.0,
-        "inscattering": [0.358724, 0.384605, 0.604167],
-        "directional": [0.25, 0.25, 0.125],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.97,
-        "start": 4142.8574,
-        "cutoff": 0.0
+        "FogDensity": 0.06,
+        "FogHeightFalloff": 0.3,
+        "FogInscatteringLuminance": {"R": 0.358724, "G": 0.384605, "B": 0.604167, "A": 1.0, "Hex": "A2A7CC"},
+        "DirectionalInscatteringLuminance": {"R": 0.25, "G": 0.25, "B": 0.125, "A": 1.0, "Hex": "898963"},
+        "FogMaxOpacity": 0.97,
+        "StartDistance": 4142.8574,
+        "RelativeLocation": {"X": -3282.1118, "Y": -399.15674, "Z": 2550.0}
       }
     },
     "rook": {
@@ -178,16 +150,13 @@
       "v_horizon": 1.0,
       "tint": [0.885378, 0.837281, 0.966823],
       "fog": {
-        "density": 0.008,
-        "heightFalloff": 0.15,
-        "height": 2490.6284,
-        "inscattering": [0.666667, 0.781796, 1.0],
-        "directional": [0.170498, 0.172628, 0.25],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.55,
-        "start": 8000.0,
-        "cutoff": 0.0
+        "FogDensity": 0.008,
+        "FogHeightFalloff": 0.15,
+        "FogInscatteringLuminance": {"R": 0.666667, "G": 0.781796, "B": 1.0, "A": 1.0, "Hex": "D6E5FF"},
+        "DirectionalInscatteringLuminance": {"R": 0.170498, "G": 0.172628, "B": 0.25, "A": 1.0, "Hex": "737389"},
+        "FogMaxOpacity": 0.55,
+        "StartDistance": 8000.0,
+        "RelativeLocation": {"X": 0.00012207031, "Y": 5228.805, "Z": 2490.6284}
       }
     },
     "triad": {
@@ -197,30 +166,23 @@
       "v_horizon": 1.0,
       "tint": [1.0, 1.0, 1.0],
       "fog": {
-        "density": 0.1,
-        "heightFalloff": 0.19539,
-        "height": 560.0,
-        "inscattering": [0.420057, 0.649808, 0.848958],
-        "directional": [0.25, 0.25, 0.125],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 0.5,
-        "start": 3713.0952,
-        "cutoff": 0.0
+        "FogDensity": 0.1,
+        "FogHeightFalloff": 0.19539,
+        "FogInscatteringLuminance": {"R": 0.420057, "G": 0.649808, "B": 0.848958, "A": 1.0, "Hex": "AED3EE"},
+        "DirectionalInscatteringLuminance": {"R": 0.25, "G": 0.25, "B": 0.125, "A": 1.0, "Hex": "898963"},
+        "FogMaxOpacity": 0.5,
+        "StartDistance": 3713.0952,
+        "RelativeLocation": {"X": 950.0, "Y": -6480.0, "Z": 560.0}
       }
     },
     "canyon": {
       "fog": {
-        "density": 0.05,
-        "heightFalloff": 0.4008,
-        "height": 718.42914,
-        "inscattering": [0.220215, 0.350104, 0.515625],
-        "directional": [0.427083, 0.260439, 0.082303],
-        "directionalExponent": 4.0,
-        "directionalStart": 10000.0,
-        "maxOpacity": 1.0,
-        "start": 4000.0,
-        "cutoff": 0.0
+        "FogDensity": 0.05,
+        "FogHeightFalloff": 0.4008,
+        "FogInscatteringLuminance": {"R": 0.220215, "G": 0.350104, "B": 0.515625, "A": 1.0, "Hex": "81A0BE"},
+        "DirectionalInscatteringLuminance": {"R": 0.427083, "G": 0.260439, "B": 0.082303, "A": 1.0, "Hex": "AF8C51"},
+        "StartDistance": 4000.0,
+        "RelativeLocation": {"X": 2300.1772, "Y": 269.81436, "Z": 718.42914}
       }
     }
   }

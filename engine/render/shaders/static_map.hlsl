@@ -1,4 +1,5 @@
 #include "color_pipeline.hlsli"
+#include "height_fog.hlsli"
 #include "ground_shadow.hlsli"
 #include "sun_shadow.hlsli"
 #include "surface_blend.hlsli"
@@ -30,7 +31,7 @@ cbuffer Frame : register(b0) {
     float4 arenaFootprints[22];
     float4 heightFog;            // height, falloff, start, cutoff (metres)
     float4 heightFogDirectional; // rgb, exponent
-    float4 heightFogExtra;       // directional start, min opacity, density, enabled
+    float4 heightFogExtra;       // directional start, min opacity, density, map has fog data
 };
 
 struct Mapping {
@@ -428,43 +429,11 @@ float3 arena_light(Pixel input, float3 normal, float3 color) {
     return rgb;
 }
 
-// UE5 HeightFogCommon.ush GetExponentialHeightFog: one fog layer, no volumetric fog,
-// no sky atmosphere. Returns inscattered light and the scene transmittance.
-float4 height_fog(float3 world) {
-    float3 toReceiver = world - eye.xyz;
-    float lengthSqr = dot(toReceiver, toReceiver);
-    float lengthInv = rsqrt(max(lengthSqr, 1e-8));
-    float receiverDistance = lengthSqr * lengthInv;
-    float rayLength = receiverDistance;
-    float rayZ = toReceiver.y;
-    float originZ = eye.y;
-    if (heightFog.z > 0) {
-        float t = heightFog.z * lengthInv;
-        originZ += t * toReceiver.y;
-        rayZ -= t * toReceiver.y;
-        rayLength = (1 - t) * receiverDistance;
-    }
-    float originTerms = heightFogExtra.z * exp2(-max(-127, heightFog.y * (originZ - heightFog.x)));
-    float falloff = max(-127, heightFog.y * rayZ);
-    float lineIntegral = originTerms * (abs(falloff) > .01 ? (1 - exp2(-falloff)) / falloff
-                                                     : .693147 - .240227 * falloff);
-    float sunFactor = pow(saturate(dot(toReceiver * lengthInv, sunDirection.xyz)),
-                          heightFogDirectional.w);
-    float3 directional = heightFogDirectional.rgb * sunFactor *
-        (1 - saturate(exp2(-lineIntegral * max(rayLength - heightFogExtra.x, 0))));
-    float transmittance = max(saturate(exp2(-lineIntegral * rayLength)), heightFogExtra.y);
-    if (heightFog.w > 0 && receiverDistance > heightFog.w) {
-        transmittance = 1;
-        directional = 0;
-    }
-    return float4(fog.rgb * (1 - transmittance) + directional, transmittance);
-}
-
 // Scene-linear, before tonemapping, as UE composites height fog.
 float3 apply_height_fog(float3 rgb, float3 world) {
-    if (fog.w <= 0 || heightFogExtra.w <= 0) return rgb;
-    float4 f = height_fog(world);
-    return rgb * f.a + f.rgb;
+    if (heightFogExtra.w <= 0) return rgb;
+    return av_apply_height_fog(rgb, fog, heightFog, heightFogDirectional, heightFogExtra,
+                               eye.xyz, world, sunDirection.xyz);
 }
 
 float3 apply_map_fog(float3 rgb, float depth) {
@@ -762,6 +731,9 @@ float4 sky_ps(ScreenVertex input) : SV_Target {
                     .5 - asin(clamp(d.y, -1.0, 1.0)) / pi);
     }
     float3 rgb = screenTexture.SampleLevel(linearWrap, uv, 0).rgb * skyTint.rgb;
+    // The sky dome is an opaque unlit mesh (BaseEnvEmissiveUnlit_MAT), so UE's height fog pass
+    // covers it. shared_SkyDomeB at scale 200 is 8.2 km out; the fog has converged by then.
+    rgb = apply_height_fog(rgb, eye.xyz + d * 8192);
     if (skyParams.w > 0) {
         rgb = aces(rgb);
     }
@@ -784,6 +756,7 @@ struct VfxPixel {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
     float viewDepth : TEXCOORD1;
+    float3 world : TEXCOORD2;
 };
 
 VfxPixel map_vfx_vs(float3 position : POSITION, float2 uv : TEXCOORD0) {
@@ -797,6 +770,7 @@ VfxPixel map_vfx_vs(float3 position : POSITION, float2 uv : TEXCOORD0) {
     local.y += bend;
     output.position = mul(float4(vfxPositionAge.xyz + local, 1), viewProjection);
     output.viewDepth = output.position.w;
+    output.world = vfxPositionAge.xyz + local;
     output.uv = uv;
     return output;
 }
@@ -825,5 +799,5 @@ float4 map_vfx_ps(VfxPixel input) : SV_Target {
         // Sprites (w = 2) and mesh particles fade in and out over their life.
         alpha *= smoothstep(0, .1, age) * (1 - smoothstep(.75, 1, age));
     }
-    return float4(srgb(aces(vfxTint.rgb)), saturate(vfxTint.a * alpha));
+    return float4(srgb(aces(apply_height_fog(vfxTint.rgb, input.world))), saturate(vfxTint.a * alpha));
 }
