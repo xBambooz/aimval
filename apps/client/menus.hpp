@@ -82,6 +82,7 @@ struct WorkshopOrigin {
     av::sim::DrillFile published;
     std::string code;
     std::string account_id;
+    bool ranked{};
 };
 
 struct DrillLaunchConfig {
