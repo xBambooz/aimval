@@ -689,6 +689,46 @@ TEST_CASE("Wave groups start advance and clear while non-wave bots spawn")
     CHECK(round.result().endReason == "cleared");
 }
 
+TEST_CASE("dispatcher afterKill requires a new target death for each trader")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(10);
+    const auto target = sphere_actor("target");
+    file.doc.actors = {target, sphere_actor("trader")};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    using nlohmann::json;
+    file.doc.extras["dispatchers"] = json::array({
+        {{"id", "targets"}, {"interval", {0, 0}}, {"killDelay", {3, 3}}, {"total", 2},
+         {"routes", json::array({{{"templateId", "target"},
+             {"at", {{"x", eye.x}, {"y", eye.y}, {"z", eye.z - 8}}}}})}},
+        {{"id", "trades"}, {"interval", {0, 0}}, {"spawnDelay", {0, 0}},
+         {"afterKill", {"target"}},
+         {"routes", json::array({{{"templateId", "trader"},
+             {"at", {{"x", eye.x}, {"y", eye.y}, {"z", eye.z - 8}}}}})}}
+    });
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 5});
+    int traders = 0, targets = 0;
+    for (int i = 0; i < 600 && traders < 2; ++i) {
+        DrillInput input;
+        input.fire = i % 2 == 0 && (targets > traders || (traders == 1 && round.result().kills == 1));
+        round.step(input);
+        for (const auto& spawn : round.spawns()) {
+            if (spawn.templateId == "target") ++targets;
+            if (spawn.templateId == "trader") {
+                ++traders;
+                CHECK(traders <= targets);
+                CHECK(round.result().kills >= 2 * traders - 1);
+            }
+        }
+    }
+    CHECK(targets == 2);
+    CHECK(traders == 2);
+}
+
 TEST_CASE("Wave trade waits for its group target")
 {
     const test::DrillResources resources;
