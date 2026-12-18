@@ -503,15 +503,21 @@ TEST_CASE("baiter nonrepeatable spawner retains release while waiting for kill a
                      resources.weapons, world.collision, world.projectiles, {.seed = 42});
     for (int i = 0; i < 10; ++i) round.step({});
     REQUIRE(round.bots().size() == 1);
+    bool spawned = false;
+    const auto record_spawn = [&] {
+        for (const auto& spawn : round.spawns()) spawned |= spawn.templateId == "released";
+    };
     for (int i = 0; i < 100 && round.result().kills == 0; ++i) {
         DrillInput input;
         input.fire = i % 2 == 0;
         round.step(input);
+        record_spawn();
     }
     REQUIRE(round.result().kills == 1);
-    for (int i = 0; i < 40; ++i) round.step({});
-    bool spawned = false;
-    for (const auto& spawn : round.spawns()) spawned |= spawn.templateId == "released";
+    for (int i = 0; i < 40; ++i) {
+        round.step({});
+        record_spawn();
+    }
     CHECK(spawned);
 }
 
