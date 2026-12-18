@@ -9,6 +9,7 @@ namespace av::workshop {
 
 std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular);
 std::wstring download_path(std::string_view code);
+std::string catalog_map_id(const nlohmann::json& item);
 nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, bool popular = false);
 nlohmann::json download(std::string_view code);
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents);

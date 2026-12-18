@@ -1040,7 +1040,7 @@ void PlayerScreens::update_creator()
                     const auto code = item.value("shareCode", std::string{});
                     try { av::workshop::download_path(code); } catch (const std::exception&) { continue; }
                     results += "<div><span>" + markup(item.value("title", std::string{})) + "</span> <span>" +
-                        markup(item.value("mapId", std::string{})) + "</span> <span>" +
+                        markup(av::workshop::catalog_map_id(item)) + "</span> <span>" +
                         std::to_string(item.value("likes", 0)) + "</span> <button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button></div>";
                 }
