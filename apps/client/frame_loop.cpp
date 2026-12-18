@@ -2500,11 +2500,11 @@ nlohmann::json run(Options options, const Settings& settings,
                             .start_weapon = launch.start_weapon,
                             .secondary_weapon = launch.secondary_weapon,
                             .primary_weapon = launch.primary_weapon,
-                            .workshop = menus->take_workshop_origin(),
                             .rank_id = launch.rank_id.empty() ? std::nullopt : std::optional(launch.rank_id),
                             .tweaks = launch.tweaks,
                             .aim_rush = launch.aim_rush,
                             .seed = auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
+                            .workshop = menus->take_workshop_origin(),
                         };
                         if (restart_test && auto_restart &&
                             (!session_launch.seed || chosen.id != restart_test_drill_id || !record_saved)) {
