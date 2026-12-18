@@ -178,6 +178,7 @@ public:
     void escape();
     void open_agent_picker();
     void set_screen(Screen next);
+    void set_practice_held_key(const std::string& key) { practice_held_key_ = key; }
 
     void open_match_overlay();
     void close_match_overlay();
@@ -331,6 +332,7 @@ private:
     UiPreferences ui_prefs_;
     Screen screen_;
     Screen return_to_{Screen::drills};
+    std::string practice_held_key_;
     std::vector<Drill> drills_;
     std::vector<std::string> maps_;
     std::vector<std::string> map_names_;

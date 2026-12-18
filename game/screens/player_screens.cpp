@@ -450,6 +450,7 @@ void PlayerScreens::apply_translations()
     } else if (screen_ == Screen::pause) {
         translate_id("pause-title", "Paused");
         translate_id("btn-resume", "Resume");
+        translate_id("btn-change-skin", "Change skin");
         translate_id("btn-retry", "Restart");
         translate_id("btn-agent", "Pick your agent");
         translate_id("btn-settings", "Settings");
@@ -1561,6 +1562,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
+    if (screen == Screen::pause) {
+        if (auto* button = document_->GetElementById("btn-change-skin"))
+            button->SetProperty("display", menus_.practice_held_key_.empty() ? "none" : "block");
+    }
     if (screen == Screen::loading || screen == Screen::connecting) {
         tick_loading_motion();
     } else if (screen == Screen::drills) {
@@ -1620,7 +1625,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         } else if (screen == Screen::duel_summary) {
             menus_.close_duel_summary();
         } else if (screen == Screen::collection || screen == Screen::calibration) {
-            menus_.set_screen(Screen::drills);
+            menus_.set_screen(screen == Screen::collection && menus_.return_to_ == Screen::pause ? Screen::pause : Screen::drills);
         } else if (screen == Screen::creator || screen == Screen::online) {
             if (!menus_.connecting && !menus_.party_busy) menus_.set_screen(Screen::drills);
         } else if (screen == Screen::servers) {
@@ -2067,6 +2072,11 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         if (!menus_.drills_.empty() && matches(menus_.selected())) {
             action_ = MenuAction::start;
         }
+    } else if (action == "change-skin" && screen_ == Screen::pause && !menus_.practice_held_key_.empty()) {
+        collection_tab_ = catalog_.find_weapon(menus_.practice_held_key_) ? menus_.practice_held_key_ : "vandal";
+        collection_preview_id_.clear();
+        menus_.return_to_ = Screen::pause;
+        menus_.set_screen(Screen::collection);
     } else if (action == "collection") {
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::collection);
@@ -2225,7 +2235,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "leave") {
         if (menus_.connecting || menus_.party_busy) return;
         if (screen_ == Screen::settings || screen_ == Screen::collection || screen_ == Screen::calibration) {
-            menus_.set_screen(Screen::drills);
+            menus_.set_screen(screen_ == Screen::collection && menus_.return_to_ == Screen::pause ? Screen::pause : Screen::drills);
         } else {
             action_ = MenuAction::leave;
         }
