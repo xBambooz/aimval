@@ -1524,8 +1524,9 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
                     data.overlay_params = {blend.value("overlayA", 1.f), blend.value("overlayB", 1.f), 0, 0};
                 }
                 data.paint_params = {blend.value("vertexMix", .6f), blend.value("vertexBlend", -2.5f),
-                                     blend.value("opacityB", 1.f), 0};
+                                     blend.value("opacityB", 1.f), blend.value("flatBlendPower", 0.f)};
                 if (blend.value("useLayerAlpha", false)) data.flags[0] |= 32768;
+                if (blend.value("flatBlendInvert", false)) data.flags[0] |= 524288;
             }
             const auto& layer_tex = textures.at(color_idx);
             draw.views[7] = layer_tex.legacy.Get();
@@ -1557,7 +1558,7 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
             data.layer_params = {
                 static_cast<float>(blend.value("channel", 0)),
                 blend.value("invert", true) ? 1.0f : 0.0f,
-                blend.value("maskPower", 0.f),
+                data.paint_params[3] != 0 ? blend.value("flatBlendMask", 1.f) : blend.value("maskPower", 0.f),
                 0.0f,
             };
         }

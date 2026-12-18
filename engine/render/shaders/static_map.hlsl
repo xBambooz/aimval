@@ -527,14 +527,19 @@ float4 shade(Pixel input, bool front, bool masked) {
         float4 layerSample = flat
             ? layerColor.SampleLevel(layerSampler, uv, 16)
             : layerColor.Sample(layerSampler, uv);
-        if (flags.x & 16384) {
+        bool flatBlend = paintParams.w != 0;
+        if (flatBlend) {
+            float mask = (flags.x & 524288) ? 1 - diffuseAlpha : diffuseAlpha;
+            float coverage = input.color.a * (1 + mask * layerParams.z);
+            blend = coverage > 0 ? saturate(pow(coverage, paintParams.w)) : 0;
+        } else if (flags.x & 16384) {
             blend = surface_blend(input.color.a, diffuseAlpha, layerSample.a, (flags.x & 32768) != 0,
                                   paintParams.x, paintParams.y, paintParams.z);
         } else if (layerParams.z > 0) {
             blend *= pow(saturate(layerSample.a), layerParams.z);
         }
         debugBlend = blend;
-        float3 layerRgb = layerSample.rgb * layerTint.rgb;
+        float3 layerRgb = flatBlend ? layerTint.rgb : layerSample.rgb * layerTint.rgb;
         if (flags.x & 65536) {
             float3 overlay = flat ? surfaceOverlay.SampleLevel(layerSampler, input.color.xy, 16).rgb
                                   : surfaceOverlay.Sample(layerSampler, input.color.xy).rgb;

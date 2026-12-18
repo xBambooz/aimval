@@ -330,6 +330,16 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(std::abs(legacy[1] - 141) <= 1);
     CHECK(legacy[2] == 14);
 
+    // With full diffuse alpha the inverted texture mask contributes zero.
+    CHECK(render("layer_mask", R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"flatBlendPower":2,"flatBlendInvert":true}})")
+          == std::array<int, 3>{16, 16, 16});
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.color[3] = .75f;
+    // The authored negative exponent keeps coverage above one before raising it to the power.
+    const auto negative = render("layer_mask",
+        R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"flatBlendPower":-2}})");
+    CHECK(std::abs(negative[0] - 113) <= 1);
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.color[3] = .25f;
+
     source.emissive = {0, 1, 0};
     auto& alpha = pack.scene.textures.front().mips.front().bytes[3];
     alpha = 128;
@@ -340,6 +350,8 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     const auto reference = render("", glow, true);
     CHECK(powered[1] < raw_glow[1]);
     CHECK(std::abs(powered[1] - reference[1]) <= 1);
+    alpha = 255;
+    source.emissive = {};
     CHECK(render("albedo", R"({"aimvalBlend":{"layerColor":8}})") == legacy);
     source.name = "Stone_M1_RoughStoneTilesGrassBlend_MI";
     CHECK(render("layer_mask", "{}") == mask);
