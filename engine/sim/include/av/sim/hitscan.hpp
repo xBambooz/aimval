@@ -63,7 +63,10 @@ public:
     // skipping projectile volume triangles (sightSkip).
     [[nodiscard]] bool sight_clear(Vec3 from, Vec3 to, double margin = 0.03) const;
     // True when crossings() would contain a surface past glass; stops at the first one.
-    [[nodiscard]] bool opaque_crossing(Vec3 origin, Vec3 direction, double limit) const;
+    // blocker names a triangle to try first and receives the one that blocked. Repeated checks
+    // along almost the same line then rarely search the tree.
+    [[nodiscard]] bool opaque_crossing(Vec3 origin, Vec3 direction, double limit,
+                                       std::uint32_t* blocker = nullptr) const;
 
 private:
     friend DrillMapWorlds load_drill_map_worlds(
