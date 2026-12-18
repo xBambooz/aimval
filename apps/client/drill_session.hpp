@@ -323,6 +323,7 @@ struct DrillLaunchOptions {
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
     std::shared_ptr<const av::sim::DrillFile> creator_scene;
+    std::optional<std::uint32_t> seed;
 };
 
 class DrillSession {
