@@ -21,7 +21,7 @@
 .workshop-result-map { width: 14%; overflow: hidden; }
 .workshop-result-likes { width: 10%; }
 .workshop-result-standing { flex-grow: 1; overflow: hidden; }
-.workshop-result-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.workshop-result-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 260px; flex-shrink: 0; }
 .workshop-result-actions button { height: 30px; line-height: 28px; padding: 0 9px; font-size: 12px; }
 .creator-shell {
     display: flex;
