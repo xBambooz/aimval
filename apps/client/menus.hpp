@@ -76,6 +76,12 @@ struct Drill {
     bool is_creator{false};
 };
 
+struct WorkshopOrigin {
+    av::sim::DrillFile published;
+    std::string code;
+    std::string account_id;
+};
+
 struct DrillLaunchConfig {
     std::string start_weapon;
     std::string secondary_weapon;
@@ -83,6 +89,7 @@ struct DrillLaunchConfig {
     std::string rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::optional<WorkshopOrigin> workshop;
 };
 
 inline constexpr std::array<std::string_view, 9> rank_ids{
@@ -216,11 +223,13 @@ public:
     void set_language(std::string_view code);
     void results(DrillResult value);
     void select_drill(std::string_view file);
+    bool select_workshop_drill(WorkshopOrigin origin);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     const Drill& selected() const { return drills_.at(selected_); }
     const DrillLaunchConfig& drill_launch_config() const { return launch_config_; }
+    DrillLaunchConfig take_drill_launch_config();
     const PlayerSettings& settings() const { return settings_; }
     // The launch flag applies to this session only; it is never saved.
     [[nodiscard]] std::string movement_ruleset() const

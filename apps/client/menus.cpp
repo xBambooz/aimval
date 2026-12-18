@@ -1024,6 +1024,7 @@ void Menus::results(DrillResult result)
 
 void Menus::select_drill(std::string_view file)
 {
+    launch_config_.workshop.reset();
     auto found = std::ranges::find(drills_, file, &Drill::file);
     if (found == drills_.end()) {
         const std::filesystem::path path(file);
@@ -1053,6 +1054,36 @@ void Menus::select_drill(std::string_view file)
     }
     selected_ = static_cast<std::size_t>(found - drills_.begin());
     lobby_selection_dirty_ = true;
+}
+
+bool Menus::select_workshop_drill(WorkshopOrigin origin)
+{
+    launch_config_.workshop.reset();
+    if (origin.code.size() != 16) return false;
+    for (auto& c : origin.code) {
+        if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    const auto file = "workshop-" + origin.code + ".json";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(creator_folder() / file, error) || error) return false;
+    refresh_creator_drills();
+    const auto count = std::ranges::count(drills_, file, &Drill::file);
+    const auto found = std::ranges::find(drills_, file, &Drill::file);
+    if (count != 1 || found == drills_.end() || !found->is_creator) return false;
+    select_drill(file);
+    launch_config_ = {};
+    launch_config_.workshop = std::move(origin);
+    return true;
+}
+
+DrillLaunchConfig Menus::take_drill_launch_config()
+{
+    auto result = launch_config_;
+    launch_config_.workshop.reset();
+    if (result.workshop && selected().file != "workshop-" + result.workshop->code + ".json")
+        result.workshop.reset();
+    return result;
 }
 
 void Menus::refresh_creator_drills()
@@ -1204,6 +1235,7 @@ MenuAction Menus::drill_list()
             ImGui::AlignTextToFramePadding();
             if (ImGui::Selectable(row.name.c_str(), i == selected_, 0, {0, 24})) {
                 selected_ = i;
+                launch_config_.workshop.reset();
             }
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
