@@ -1263,6 +1263,8 @@ nlohmann::json run(Options options, const Settings& settings,
     const char* restart_test_env = std::getenv("AIMVAL_TEST_AUTO_RESTART");
     const bool restart_test = options.play_test && !options.smoke && restart_test_env &&
         std::string_view(restart_test_env) == "1";
+    const auto restart_test_drill_id = restart_test ? menus->selected().id : std::string{};
+    std::uint64_t restart_test_results_at = 0;
     bool retry_started = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         const auto& result = run.stats;
@@ -1913,6 +1915,10 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (display.monitor != options.window.monitor || display.borderless != options.window.borderless)
                     window.set_display(options.window);
             }
+            if (restart_test && restart_test_results_at && !auto_restart && action != MenuAction::start &&
+                av::monotonic_ns() - restart_test_results_at > 2'000'000'000) {
+                throw std::runtime_error("Auto restart test timed out waiting for retry");
+            }
             if (options.play_test && drill && drill->result().complete && !options.smoke && !restart_test) {
                 if (!results_started) {
                     results_started = av::monotonic_ns();
@@ -2401,7 +2407,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
                         };
                         if (restart_test && auto_restart &&
-                            (!session_launch.seed || chosen.id != *options.play_test || !record_saved)) {
+                            (!session_launch.seed || chosen.id != restart_test_drill_id || !record_saved)) {
                             throw std::runtime_error("Auto restart test validation failed");
                         }
                         menus->loading_step = 1;
@@ -4077,6 +4083,7 @@ nlohmann::json run(Options options, const Settings& settings,
             if (restart_test) {
                 if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
                 if (retry_started) break;
+                restart_test_results_at = av::monotonic_ns();
                 pending_auto_restart = true;
             }
             if (options.smoke) {
