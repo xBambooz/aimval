@@ -8,6 +8,7 @@ TEST_CASE("workshop rolling boards validate responses")
 {
     using namespace av::workshop;
     CHECK(scores_path("0123456789abcdef") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100");
+    CHECK(scores_path("0123456789AbCdEf") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100");
     CHECK_THROWS(scores_path("invalid"));
     auto empty = nlohmann::json::parse(R"({"top":[],"playerCount":0,"best":null})");
     CHECK_NOTHROW(validate_scores(empty));
@@ -53,6 +54,7 @@ TEST_CASE("workshop paths validate and encode input")
     CHECK_THROWS(catalog_path("\xC3", "", 1, false));
     CHECK_THROWS(catalog_path("", "\xED\xA0\x80", 1, false));
     CHECK(download_path("0123456789abcdef") == L"/aimval/workshop/v1/scenes/0123456789abcdef?format=drill");
+    CHECK(download_path("0123456789AbCdEf") == L"/aimval/workshop/v1/scenes/0123456789abcdef?format=drill");
     CHECK_THROWS(download_path("0123456789abcdeg"));
     CHECK_THROWS(download_path("123"));
 }
@@ -73,8 +75,12 @@ TEST_CASE("workshop saves drills without overwriting files")
     { std::ofstream out(draft); out << "draft"; }
     auto source = av::sim::new_drill();
     source["items"].push_back(av::sim::new_bot("still", {0, 0, -2}));
-    const auto drill = av::sim::export_scenario(source);
-    av::workshop::save_drill("0123456789abcdef", folder, drill);
+    auto drill = av::sim::export_scenario(source);
+    drill["item"]["shareCode"] = "0123456789ABCDEF";
+    const auto missing = folder / "missing";
+    CHECK_THROWS(av::workshop::save_drill("fedcba9876543210", missing, drill));
+    CHECK_FALSE(std::filesystem::exists(missing));
+    av::workshop::save_drill("0123456789AbCdEf", folder, drill);
     CHECK(std::filesystem::exists(folder / "workshop-0123456789abcdef.json"));
     CHECK_THROWS(av::workshop::save_drill("0123456789ABCDEF", folder, drill));
     std::ifstream in(draft);
