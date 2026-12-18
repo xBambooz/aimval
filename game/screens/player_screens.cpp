@@ -1487,6 +1487,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         document_->AddEventListener("blur", this, true);
         creator_hunter_dragging_ = false;
         if (screen == Screen::creator) {
+            if (Menus::lobby_capture_view() == "workshop") {
+                workshop_open_ = true;
+                creator_status_ = "Workshop failed: Offline.";
+            }
             document_->AddEventListener("dragstart", this);
             document_->AddEventListener("drag", this);
             document_->AddEventListener("dragend", this);
