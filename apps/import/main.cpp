@@ -440,7 +440,9 @@ int run(int argc, char** argv)
 int main(int argc, char** argv)
 {
     try {
-        if (!SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN)) {
+        // Background disk priority can starve pack writes while the launcher waits for Play.
+        if (av::valorant_running() &&
+            !SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN)) {
             throw std::system_error(GetLastError(), std::system_category(),
                                     "Set import background mode");
         }
