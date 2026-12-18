@@ -510,6 +510,8 @@ TEST_CASE("Creator take records ability events and resets")
     player.position.z = 1;
     REQUIRE(recording.append(2, player, false, ability, movement));
     REQUIRE(recording.append(3, player, false, ability, movement));
+    for (std::uint64_t tick = 4; tick <= 16; ++tick)
+        REQUIRE(recording.append(tick, player, false, ability, movement));
     auto take = recording.finish();
     CHECK(take["ticks"][0].size() == 11);
     CHECK(take["ticks"][1][11] == 8);
@@ -521,6 +523,12 @@ TEST_CASE("Creator take records ability events and resets")
     const auto track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
     REQUIRE(track.contains("rz"));
     CHECK(track["rz"].size() == 3);
+    CHECK(track["rz"][0][1] == 8);
+    CHECK(track["rz"][1][1] == 12);
+    CHECK(track["rz"][2][1] == 9);
+    REQUIRE(track.contains("smokes"));
+    REQUIRE(track["smokes"].size() == 1);
+    CHECK(track["smokes"][0][0].get<double>() == doctest::Approx(0.02));
     REQUIRE(recording.append(0, player, false, ability, movement));
     take = recording.finish();
     CHECK(take["ticks"][0][11] == 8);
@@ -536,6 +544,8 @@ TEST_CASE("Creator take records ability events and resets")
     player.position.z += 1;
     REQUIRE(recording.append(1, player, false, ability, movement));
     REQUIRE(recording.append(2, player, false, ability, movement));
+    for (std::uint64_t tick = 3; tick <= 16; ++tick)
+        REQUIRE(recording.append(tick, player, false, ability, movement));
     take = recording.finish();
     CHECK(take["ticks"][0][11] == 1);
     CHECK(take["ticks"][1][11] == 2);
@@ -543,6 +553,8 @@ TEST_CASE("Creator take records ability events and resets")
     const auto raze_track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
     REQUIRE(raze_track.contains("rz"));
     CHECK(raze_track["rz"].size() == 2);
+    CHECK(raze_track["rz"][0][1] == 1);
+    CHECK(raze_track["rz"][1][1] == 2);
 }
 
 TEST_CASE("Creator take records refilled Jett throws once")
