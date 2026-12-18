@@ -2322,10 +2322,11 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto right = XMVector3Normalize(XMVector3Cross(forward, up));
     const auto camera_up = XMVector3Cross(right, forward);
     XMFLOAT4 v;
+    // The last components turn a clip space w into a depth, see clip_position in the shader.
     XMStoreFloat4(&v, right * (tan_y * aspect));
-    constants.camera_right = {v.x, v.y, v.z, v.w};
+    constants.camera_right = {v.x, v.y, v.z, -XMVectorGetZ(projection.r[2])};
     XMStoreFloat4(&v, camera_up * tan_y);
-    constants.camera_up = {v.x, v.y, v.z, v.w};
+    constants.camera_up = {v.x, v.y, v.z, XMVectorGetZ(projection.r[3])};
     constants.camera_forward = extend(direction);
     select_local_lights(constants, m.lighting, camera.eye, video.point_lamps,
                         video.spot_lamps);

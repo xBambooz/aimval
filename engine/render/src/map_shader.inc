@@ -92,6 +92,15 @@ struct Pixel {
     nointerpolation float3 doorIrradiance : TEXCOORD4;
 };
 
+// A depth from the full matrix carries the rounding error of world coordinates, which is larger
+// than the gap between a wall and what hangs on it. Taking it from w keeps that gap.
+// Shadow matrices leave cameraUp.w at zero.
+float4 clip_position(float3 world) {
+    precise float4 position = mul(float4(world, 1), viewProjection);
+    if (cameraUp.w != 0) position.z = position.w * cameraRight.w + cameraUp.w;
+    return position;
+}
+
 Pixel map_vs(Vertex input) {
     Pixel output;
     float3 world = input.world;
@@ -102,7 +111,7 @@ Pixel map_vs(Vertex input) {
         normal = mul(float4(input.normal, 0), doorWorld).xyz;
         tangent = float4(mul(float4(input.tangent.xyz, 0), doorWorld).xyz, input.tangent.w);
     }
-    output.position = mul(float4(world, 1), viewProjection);
+    output.position = clip_position(world);
     output.world = world;
     output.normal = normal;
     output.tangent = tangent;
@@ -124,7 +133,7 @@ struct DepthVertex {
 float4 depth_vs(DepthVertex input) : SV_Position {
     float3 world = doorParams.x != 0
         ? mul(float4(input.world, 1), doorWorld).xyz : input.world;
-    return mul(float4(world, 1), viewProjection);
+    return clip_position(world);
 }
 
 float2 uv_for(Pixel input, uint index) {
