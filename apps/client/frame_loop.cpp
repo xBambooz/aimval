@@ -1260,6 +1260,10 @@ nlohmann::json run(Options options, const Settings& settings,
     };
     bool record_saved = false;
     bool pending_auto_restart = false;
+    const char* restart_test_env = std::getenv("AIMVAL_TEST_AUTO_RESTART");
+    const bool restart_test = options.play_test && !options.smoke && restart_test_env &&
+        std::string_view(restart_test_env) == "1";
+    bool retry_started = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         const auto& result = run.stats;
         const auto fallback_summary = [&] {
@@ -1909,7 +1913,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (display.monitor != options.window.monitor || display.borderless != options.window.borderless)
                     window.set_display(options.window);
             }
-            if (options.play_test && drill && drill->result().complete && !options.smoke) {
+            if (options.play_test && drill && drill->result().complete && !options.smoke && !restart_test) {
                 if (!results_started) {
                     results_started = av::monotonic_ns();
                     test_signal("results");
@@ -2396,11 +2400,19 @@ nlohmann::json run(Options options, const Settings& settings,
                             launch.aim_rush,
                             auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
                         };
+                        if (restart_test && auto_restart &&
+                            (!session_launch.seed || chosen.id != *options.play_test || !record_saved)) {
+                            throw std::runtime_error("Auto restart test validation failed");
+                        }
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
                         load_off_window_thread([&] {
                             drill.emplace(root, chosen, rank, menus->ui_prefs().agent,
                                           menus->movement_ruleset(), std::move(session_launch));
+                            if (restart_test && auto_restart) {
+                                retry_started = true;
+                                record_saved = false;
+                            }
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
@@ -4062,6 +4074,11 @@ nlohmann::json run(Options options, const Settings& settings,
                 !options.capture && !options.menu_capture && !duel_smoke && !solo) {
                 pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
             }
+            if (restart_test) {
+                if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
+                if (retry_started) break;
+                pending_auto_restart = true;
+            }
             if (options.smoke) {
                 break;
             }
@@ -4168,6 +4185,7 @@ nlohmann::json run(Options options, const Settings& settings,
                            {"complete", result.complete}, {"player_died", result.playerDied},
                            {"duration", drill->drill_file().doc.rules.duration},
                            {"record_saved", record_saved},
+                           {"retry_started", retry_started},
                            {"volume", menus->settings().volume}, {"scene_size", scene_size},
                            {"viewmodel_skin", drill_skin.id},
                            {"viewmodel_pack", drill_skin.pack.generic_string()},
