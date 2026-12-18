@@ -1,5 +1,6 @@
 #include "av/sim/scene_doc.hpp"
 
+#include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 
 #include <algorithm>
@@ -1464,6 +1465,29 @@ DrillFile load_drill(const std::filesystem::path& path)
 {
     const auto file = read_json(path);
     return parse_drill(file, path.filename().string());
+}
+
+DrillFile load_shipped_drill(const std::filesystem::path& data_root,
+                             const std::filesystem::path& filename)
+{
+    namespace fs = std::filesystem;
+#ifdef _WIN32
+    if (const auto* upstream = _wgetenv(L"AIMVAL_UPSTREAM"); upstream && *upstream) {
+#else
+    if (const auto* upstream = std::getenv("AIMVAL_UPSTREAM"); upstream && *upstream) {
+#endif
+        const auto candidate = fs::path(upstream) / "scenarios" / filename;
+        if (fs::is_regular_file(candidate)) return load_drill(candidate);
+    }
+    for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
+        const auto candidate = dir / ".upstream" / "open-aim" / "scenarios" / filename;
+        if (fs::is_regular_file(candidate)) return load_drill(candidate);
+        if (dir == dir.root_path()) break;
+    }
+    const auto layers = av::FileLayers::upward(data_root);
+    if (auto path = layers.resolve(fs::path("scenarios") / filename)) return load_drill(*path);
+    if (auto path = layers.resolve(filename)) return load_drill(*path);
+    throw std::runtime_error("Missing scenario: " + filename.string());
 }
 
 std::vector<SceneDocWarning> validate_scene_doc(const SceneDoc& doc, std::string_view drill)

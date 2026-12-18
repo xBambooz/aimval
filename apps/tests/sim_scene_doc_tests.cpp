@@ -275,6 +275,28 @@ TEST_CASE("Scene doc may be stored as a JSON string")
     CHECK(drill.doc.rules.duration == doctest::Approx(60.0));
 }
 
+TEST_CASE("Shipped scenario lookup falls back to content layers")
+{
+    const auto root = scratch / "shipped-lookup";
+    const auto name = "aimval-test-shipped-lookup-unique.json";
+    const auto upstream = root / ".upstream/open-aim/scenarios" / name;
+    const auto layered = root / "data/overrides/scenarios" / name;
+    fs::create_directories(upstream.parent_path());
+    fs::create_directories(layered.parent_path());
+    fs::remove(upstream);
+    auto value = fixture();
+    value["item"]["name"] = "Layered";
+    std::ofstream(layered) << value.dump();
+    CHECK(av::sim::load_shipped_drill(root / "data", name).item.name == "Layered");
+    value["item"]["name"] = "Upstream";
+    std::ofstream(upstream) << value.dump();
+    CHECK(av::sim::load_shipped_drill(root / "data", name).item.name == "Upstream");
+    fs::remove(upstream);
+    fs::remove(layered);
+    CHECK_THROWS_WITH(av::sim::load_shipped_drill(root / "data", name),
+                      "Missing scenario: aimval-test-shipped-lookup-unique.json");
+}
+
 TEST_CASE("Workshop downloads use the same file contract as Creator imports")
 {
     // The Workshop HTTP test checks its response against this same file.
