@@ -794,7 +794,13 @@ TEST_CASE("Creator recording requires an explicit recording scene")
     auto take = recording.take_creator_recording();
     REQUIRE(take.has_value());
     CHECK(take->at("last") == 1);
-    CHECK(take->at("ticks").at(1).size() == 6);
+    const auto& row = take->at("ticks").at(1);
+    REQUIRE(row.size() == 11);
+    CHECK(row.at(6) == 0);
+    CHECK(row.at(7) == 1);
+    CHECK(row.at(8).get<double>() == doctest::Approx(recording.round().player().view.yaw).epsilon(0.0001));
+    CHECK(row.at(9) == row.at(8));
+    CHECK(row.at(10) == (recording.round().ability_state().enabled ? 1 : 0));
     CHECK_FALSE(recording.take_creator_recording().has_value());
     DrillSession normal(source, drill, 1);
     CHECK_FALSE(normal.is_creator_recording());
