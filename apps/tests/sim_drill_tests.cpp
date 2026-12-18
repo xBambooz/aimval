@@ -352,6 +352,211 @@ DrillFile base_drill(double duration)
 
 }
 
+TEST_CASE("baiter waits for the configured target and dwell")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->targets = {"bait"};
+    actor.crosshairTrigger->dwell = {2 * tick_seconds, 2 * tick_seconds};
+    actor.crosshairTrigger->requireSight = false;
+    ActorBody body;
+    body.shape = BodyShape::sphere;
+    Bot target;
+    target.view.body = &body;
+    target.view.templateId = "bait";
+    target.view.position = {0, 1, -8};
+    std::array targets{target};
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    frame.bodies = &resources.bodies;
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    frame.playerYaw = 1;
+    update_bot(bot, frame);
+    CHECK_FALSE(bot.crosshairSensor.fired);
+    frame.playerYaw = 0;
+    update_bot(bot, frame);
+    CHECK_FALSE(bot.crosshairSensor.fired);
+    update_bot(bot, frame);
+    CHECK(bot.crosshairSensor.fired);
+}
+
+TEST_CASE("baiter holdShooter controls shooter updates")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    std::array<Bot, 0> targets;
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->targets = {"missing"};
+    actor.behaviors.push_back({BehaviorKind::shooter, ShooterBehavior{}});
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    actor.crosshairTrigger->holdShooter = true;
+    update_bot(bot, frame);
+    CHECK(bot.magazine == -1);
+    actor.crosshairTrigger->holdShooter = false;
+    update_bot(bot, frame);
+    CHECK(bot.magazine >= 0);
+}
+
+TEST_CASE("baiter nonrepeatable actor remains released after initialization")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    std::array<Bot, 0> targets;
+    Frame frame{0, 0, {0, 1, 0}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, targets, false, {}};
+    SceneActor actor;
+    actor.crosshairTrigger = CrosshairTrigger{};
+    actor.crosshairTrigger->repeatable = false;
+    Bot bot;
+    bot.actor = &actor;
+    initialize(bot, frame);
+    bot.crosshairSensor.fired = true;
+    initialize(bot, frame);
+    CHECK(bot.crosshairSensor.fired);
+}
+
+TEST_CASE("baiter spawner trigger survives scene roundtrip")
+{
+    auto file = base_drill(5);
+    const auto actor = sphere_actor("bait");
+    file.doc.actors.push_back(actor);
+    auto node = fixed_spawner("gated", actor, {0, 1, -8});
+    node.crosshairTrigger = CrosshairTrigger{};
+    node.crosshairTrigger->targets = {"bait"};
+    node.crosshairTrigger->dwell = {0.2, 0.3};
+    node.crosshairTrigger->requireSight = false;
+    file.doc.spawners.push_back(node);
+    const auto encoded = to_json(file.doc);
+    const auto decoded = parse_scene_doc(encoded, "baiter");
+    REQUIRE(decoded.spawners.size() == 1);
+    REQUIRE(decoded.spawners[0].crosshairTrigger);
+    CHECK(to_json(decoded).at("spawners")[0].at("crosshairTrigger") ==
+          encoded.at("spawners")[0].at("crosshairTrigger"));
+}
+
+TEST_CASE("baiter spawner waits for target dwell")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(5);
+    const auto bait = sphere_actor("bait");
+    const auto released = sphere_actor("released");
+    file.doc.actors = {bait, released};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+    auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+    gated.crosshairTrigger = CrosshairTrigger{};
+    gated.crosshairTrigger->targets = {"bait"};
+    gated.crosshairTrigger->dwell = {20 * tick_seconds, 20 * tick_seconds};
+    gated.crosshairTrigger->requireSight = false;
+    file.doc.spawners.push_back(gated);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 10; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    CHECK(round.bots()[0].spawnerId == "bait");
+    for (int i = 0; i < 30; ++i) round.step({});
+    REQUIRE(round.bots().size() == 2);
+    CHECK(round.bots()[1].spawnerId == "gated");
+}
+
+TEST_CASE("baiter nonrepeatable spawner retains release while waiting for kill and delay")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(5);
+    const auto bait = sphere_actor("bait");
+    const auto released = sphere_actor("released");
+    file.doc.actors = {bait, released};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+    auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+    gated.spawnDelay = {20 * tick_seconds, 20 * tick_seconds};
+    gated.afterKill = {"bait"};
+    gated.crosshairTrigger = CrosshairTrigger{};
+    gated.crosshairTrigger->targets = {"bait"};
+    gated.crosshairTrigger->dwell = {2 * tick_seconds, 2 * tick_seconds};
+    gated.crosshairTrigger->requireSight = false;
+    gated.crosshairTrigger->repeatable = false;
+    file.doc.spawners.push_back(gated);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 42});
+    for (int i = 0; i < 10; ++i) round.step({});
+    REQUIRE(round.bots().size() == 1);
+    bool spawned = false;
+    const auto record_spawn = [&] {
+        for (const auto& spawn : round.spawns()) spawned |= spawn.templateId == "released";
+    };
+    for (int i = 0; i < 100 && round.result().kills == 0; ++i) {
+        DrillInput input;
+        input.fire = i % 2 == 0;
+        round.step(input);
+        record_spawn();
+    }
+    REQUIRE(round.result().kills == 1);
+    for (int i = 0; i < 40; ++i) {
+        round.step({});
+        record_spawn();
+    }
+    CHECK(spawned);
+}
+
+TEST_CASE("baiter spawner respects walls during dwell")
+{
+    const test::DrillResources resources;
+    for (const bool blocked : {false, true}) {
+        auto file = base_drill(5);
+        const auto bait = sphere_actor("bait");
+        const auto released = sphere_actor("released");
+        file.doc.actors = {bait, released};
+        if (blocked) {
+            SceneBlock wall;
+            wall.id = "wall";
+            wall.position = {0, 1, -4};
+            wall.size = {10, 10, 0.2};
+            wall.bulletCollidable = true;
+            file.doc.blocks.push_back(wall);
+        }
+        const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+        const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                               resources.weapons, world.collision, world.projectiles);
+        const auto eye = probe.pose().eye;
+        file.doc.spawners.push_back(fixed_spawner("bait", bait, {eye.x, eye.y, eye.z - 8}));
+        auto gated = fixed_spawner("gated", released, {eye.x + 3, eye.y, eye.z - 8});
+        gated.crosshairTrigger = CrosshairTrigger{};
+        gated.crosshairTrigger->targets = {"bait"};
+        gated.crosshairTrigger->dwell = {20 * tick_seconds, 20 * tick_seconds};
+        gated.crosshairTrigger->requireSight = true;
+        file.doc.spawners.push_back(gated);
+        DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                         resources.weapons, world.collision, world.projectiles, {.seed = 42});
+        for (int i = 0; i < 40; ++i) round.step({});
+        CHECK(round.bots().size() == (blocked ? 1 : 2));
+    }
+}
+
 TEST_CASE("Drill melee uses the bot damage path")
 {
     const test::DrillResources resources;
@@ -490,6 +695,46 @@ TEST_CASE("Wave groups start advance and clear while non-wave bots spawn")
     CHECK(secondTime >= firstTime + 0.2);
     CHECK(round.result().complete);
     CHECK(round.result().endReason == "cleared");
+}
+
+TEST_CASE("dispatcher afterKill requires a new target death for each trader")
+{
+    const test::DrillResources resources;
+    auto file = base_drill(10);
+    const auto target = sphere_actor("target");
+    file.doc.actors = {target, sphere_actor("trader")};
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    const DrillRound probe(file, test::rules, resources.bodies, resources.movement,
+                           resources.weapons, world.collision, world.projectiles);
+    const auto eye = probe.pose().eye;
+    using nlohmann::json;
+    file.doc.extras["dispatchers"] = json::array({
+        {{"id", "targets"}, {"interval", {0, 0}}, {"killDelay", {3, 3}}, {"total", 2},
+         {"routes", json::array({{{"templateId", "target"},
+             {"at", {{"x", eye.x}, {"y", eye.y}, {"z", eye.z - 8}}}}})}},
+        {{"id", "trades"}, {"interval", {0, 0}}, {"spawnDelay", {0, 0}},
+         {"afterKill", {"target"}},
+         {"routes", json::array({{{"templateId", "trader"},
+             {"at", {{"x", eye.x}, {"y", eye.y}, {"z", eye.z - 8}}}}})}}
+    });
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles, {.seed = 5});
+    int traders = 0, targets = 0;
+    for (int i = 0; i < 600 && traders < 2; ++i) {
+        DrillInput input;
+        input.fire = i % 2 == 0 && (targets > traders || (traders == 1 && round.result().kills == 1));
+        round.step(input);
+        for (const auto& spawn : round.spawns()) {
+            if (spawn.templateId == "target") ++targets;
+            if (spawn.templateId == "trader") {
+                ++traders;
+                CHECK(traders <= targets);
+                CHECK(round.result().kills >= 2 * traders - 1);
+            }
+        }
+    }
+    CHECK(targets == 2);
+    CHECK(traders == 2);
 }
 
 TEST_CASE("Wave trade waits for its group target")
