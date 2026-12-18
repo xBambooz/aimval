@@ -3,6 +3,7 @@
 #include "av/sim/studio.hpp"
 #include "av/sim/drill_shuffle.hpp"
 #include "drill_runtime.hpp"
+#include "../client/creator_take.hpp"
 #include "../../engine/sim/src/studio_internal.hpp"
 
 #include <doctest/doctest.h>
@@ -454,6 +455,29 @@ TEST_CASE("Creator build shapes produce collision")
         return av::sim::compile(box).doc;
     }(), false);
     CHECK(triangles.size() > plain.size());
+}
+
+TEST_CASE("Creator take records bounded ordered player ticks")
+{
+    av::client::CreatorTake recording;
+    av::sim::PlayerState player{};
+    CHECK_FALSE(recording.append(2, player, false));
+    REQUIRE(recording.append(0, player, false));
+    CHECK_FALSE(recording.append(0, player, false));
+    for (std::uint64_t tick = 1; tick <= 128; ++tick) {
+        player.position.z = static_cast<double>(tick) / 128;
+        REQUIRE(recording.append(tick, player, tick == 64));
+    }
+    CHECK_FALSE(recording.append(127, player, false));
+    CHECK_FALSE(recording.append(30 * 128 + 1, player, false));
+    auto take = recording.finish();
+    CHECK(take["last"] == 128);
+    CHECK(take["ticks"][64][4] == 1);
+    auto bot = av::sim::new_bot("copycat", ScenePoint{0, 0, 0});
+    auto track = av::sim::track_from_take(take, bot, ScenePoint{0, 0, 10});
+    CHECK(track.at("secs").get<double>() > 0);
+    CHECK_FALSE(track.at("p").empty());
+    CHECK(recording.append(1, player, false));
 }
 
 TEST_CASE("Creator copycat recording keeps the recorded run")
