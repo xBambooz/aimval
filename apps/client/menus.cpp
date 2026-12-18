@@ -324,6 +324,10 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
     const auto data = av::executable_folder() / "data";
     settings_.profile_directory = default_settings_.profile_directory = path_.parent_path();
     account_capture_view_ = account_capture_view_mode;
+    if (lobby_capture_view_mode == "practice-pause" || lobby_capture_view_mode == "practice-collection") {
+        practice_held_key_ = "vandal";
+        if (lobby_capture_view_mode == "practice-collection") return_to_ = Screen::pause;
+    }
     if (account_capture_view_.empty()) {
         account_profile_ = load_account_profile(account_directory());
         const auto token = TokenStore::load(account_token_path(account_directory()));
