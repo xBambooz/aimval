@@ -1465,6 +1465,16 @@ TEST_CASE("DXGI device loss classification and controlled failure message")
     CHECK(fallback.find("HRESULT") != std::string::npos);
 }
 
+TEST_CASE("Map vertex paint keeps graded opacity without changing cutouts")
+{
+    using av::assets::AlphaMode;
+    using av::map_detail::surface_alpha;
+    CHECK(surface_alpha("plaster__VB", AlphaMode::mask) == AlphaMode::blend);
+    CHECK(surface_alpha("plaster__VB", AlphaMode::opaque) == AlphaMode::opaque);
+    CHECK(surface_alpha("foliage", AlphaMode::mask) == AlphaMode::mask);
+    CHECK(surface_alpha("trim__VB_extra", AlphaMode::mask) == AlphaMode::mask);
+}
+
 TEST_CASE("Map materials get a stable depth state that puts decals over finish over trim over surface")
 {
     using av::assets::AlphaMode;

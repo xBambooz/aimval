@@ -1555,10 +1555,11 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     }
 
     // openVaim app/site/next/js/BiMsX6Xn.js:4213,4221 (f74986c), aimTransmit, eU, nU.
-    draw.mask = src.alpha_mode == assets::AlphaMode::mask;
+    const auto alpha = map_detail::surface_alpha(src.name, src.alpha_mode);
+    draw.mask = alpha == assets::AlphaMode::mask;
     animated_cutouts |= draw.mask && (data.scroll[0][0] != 0 || data.scroll[0][1] != 0);
     draw.blend = src.name.ends_with("__aimT") ? 2 :
-                 src.alpha_mode == assets::AlphaMode::blend ? 1 : 0;
+                 alpha == assets::AlphaMode::blend ? 1 : 0;
     data.flags[1] = draw.blend;
     std::string name = src.name;
     std::ranges::transform(name, name.begin(), [](unsigned char c) {
