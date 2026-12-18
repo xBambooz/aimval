@@ -317,6 +317,13 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
             vertex.uv0[1] += .5f;
         }
     }
+    layer.mips.front().bytes[11] = 128;
+    constexpr auto painted = R"({"aimvalBlend":{"layerColor":1,"layerScale":2,"channel":3,
+                                                  "invert":false,"maskPower":2}})";
+    // .25 vertex coverage times (128 / 255)^2, shared by color and normal blending.
+    CHECK(render("layer_mask", painted) == std::array<int, 3>{16, 16, 16});
+    CHECK(render("layer_mask", blend) == mask);
+    layer.mips.front().bytes[11] = 255;
     const auto legacy = render("albedo", "{}");
     CHECK(legacy[0] == 14);
     CHECK(std::abs(legacy[1] - 141) <= 1);
@@ -341,6 +348,28 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(smooth[0] > unfiltered[0]);
     CHECK(smooth[0] <= 110);
     CHECK(render("albedo", old, false) == render("albedo", "{}", false));
+
+    constexpr auto detail = R"({"aimvalBlend":{"layerColor":1,"detailMask":true,"maskPower":2}})";
+    CHECK(render("albedo", detail) == unfiltered);
+    layer.mips.front().bytes[3] = 128;
+    CHECK(std::abs(render("albedo", detail)[0] - 78) <= 1);
+    layer.mips.front().bytes[3] = 255;
+
+    const auto original = tex.mips.front();
+    source.name = "fixture__VB";
+    source.alpha_mode = assets::AlphaMode::mask;
+    tex.mips.front() = {1, 1, {128, 128, 128, 128}};
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color[3] = .5f;
+    }
+    CHECK(render("layer_mask", old)[0] == 64);
+    CHECK(render("layer_mask", R"({"aimvalOverlayMaskPower":2})")[0] == 32);
+    tex.mips.front() = original;
+    source.name = "painted_arch";
+    source.alpha_mode = assets::AlphaMode::opaque;
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color[3] = 1;
+    }
 
     pack.scene.nodes.front().name = "panel#1";
     pack.images.push_back({"aim-maps/irr.png", {}});

@@ -274,9 +274,35 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                                          " must be a string: " + name);
             }
         }
+        const bool use_alpha = entry.value("useLayerAlpha", false);
+        const float power = entry.value("maskPower", 1.f);
+        if (use_alpha && (!std::isfinite(power) || power <= 0)) {
+            throw std::runtime_error("Invalid layer mask power: " + name);
+        }
         for (auto& material : scene.materials) {
             if (material.name != name) {
                 continue;
+            }
+            if (use_alpha && name.ends_with("__VB") && !entry.contains("layerColor")) {
+                auto extras = json::parse(material.extras, nullptr, false);
+                if (!extras.is_object()) extras = json::object();
+                extras["aimvalOverlayMaskPower"] = power;
+                // Split meshes omit triangles outside the painted area. Reuse their packed mask.
+                const auto index = material.base_color_texture.texture;
+                if (material.alpha_mode == assets::AlphaMode::mask && index < scene.textures.size()) {
+                    const auto parent = name.substr(0, name.size() - 4);
+                    for (auto& base : scene.materials) {
+                        if (base.name != parent || base.alpha_mode != assets::AlphaMode::opaque ||
+                            base.base_color_texture.texture == assets::no_index) continue;
+                        auto data = json::parse(base.extras, nullptr, false);
+                        if (!data.is_object()) data = json::object();
+                        if (data.contains("aimvalBlend")) continue;
+                        data["aimvalBlend"] = {{"layerColor", index}, {"maskPower", power},
+                                               {"detailMask", true}};
+                        base.extras = data.dump();
+                    }
+                }
+                material.extras = extras.dump();
             }
             if (entry.contains("baseColor")) {
                 const auto found = textures.find(entry.at("baseColor").get<std::string>());
@@ -334,6 +360,7 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 const auto ch = entry.value("blendChannel", std::string{"r"});
                 blend["channel"] = ch == "g" ? 1 : ch == "b" ? 2 : ch == "a" ? 3 : 0;
                 blend["invert"] = entry.value("blendInvert", true);
+                if (use_alpha) blend["maskPower"] = power;
                 extras["aimvalBlend"] = std::move(blend);
                 material.extras = extras.dump();
             }

@@ -457,6 +457,14 @@ float4 shade(Pixel input, bool front, bool masked) {
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
                               : albedo.Sample(colorSampler, uv);
         if (valorant && !flat && (flags.x & 2048)) sampled.rgb = reconstruct_albedo(uv, sampled.rgb);
+        // Split overlays store layer B in the base slot. Apply its mask before vertex coverage.
+        if (flags.x & 8192) {
+            float mask = flat ? layerColor.SampleLevel(layerSampler, uv, 16).a : layerColor.Sample(layerSampler, uv).a;
+            // Legacy packs lack a separate height layer. Limit relief so painted edges stay readable.
+            sampled.rgb *= lerp(0.7, 1, pow(saturate(mask), layerParams.z));
+        } else if (!(flags.x & 64) && layerParams.z > 0) {
+            sampled.a = pow(saturate(sampled.a), layerParams.z);
+        }
         color *= sampled;
     }
     if (masked) {
@@ -490,20 +498,22 @@ float4 shade(Pixel input, bool front, bool masked) {
             ? surface_normal(input, geometric, uv, bump, maps[1].scaleOffset.xy, maps[1].rotationUv.xyz)
             : mapped_normal(input, geometric, uv, bump);
     }
-    float debugBlend = 0;
+    float debugBlend = flags.y == 1 ? color.a : 0;
     if (flags.x & 64) {
         float2 uv = input.uv * layerTint.w;
         float ch = layerParams.x < 0.5 ? input.color.r :
                    layerParams.x < 1.5 ? input.color.g :
                    layerParams.x < 2.5 ? input.color.b : input.color.a;
         float blend = saturate(layerParams.y > 0.5 ? (1 - ch) : ch);
+        float4 layerSample = flat
+            ? layerColor.SampleLevel(layerSampler, uv, 16)
+            : layerColor.Sample(layerSampler, uv);
+        if (layerParams.z > 0) blend *= pow(saturate(layerSample.a), layerParams.z);
         debugBlend = blend;
-        float3 layerRgb = (flat
-            ? layerColor.SampleLevel(layerSampler, uv, 16).rgb
-            : layerColor.Sample(layerSampler, uv).rgb) * layerTint.rgb;
+        float3 layerRgb = layerSample.rgb * layerTint.rgb;
         color.rgb = lerp(color.rgb, layerRgb, blend);
         float3 layer = geometric;
-        if (layerParams.z > 0.5) {
+        if (flags.x & 4096) {
             float3 bump = layerNormal.Sample(layerSampler, uv).xyz * 2 - 1;
             if (flags.x & 128) {
                 bump.z = sqrt(saturate(1 - dot(bump.xy, bump.xy)));

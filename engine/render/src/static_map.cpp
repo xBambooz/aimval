@@ -1499,7 +1499,7 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         const auto& blend = extras.at("aimvalBlend");
         const auto color_idx = blend.value("layerColor", assets::no_index);
         if (color_idx < textures.size()) {
-            data.flags[0] |= 64;
+            data.flags[0] |= blend.value("detailMask", false) ? 8192 : 64;
             const auto& layer_tex = textures.at(color_idx);
             draw.views[7] = layer_tex.legacy.Get();
             draw.valorant_views[7] = layer_tex.enhanced();
@@ -1511,13 +1511,13 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
                 tint[2] = blend.at("layerTint")[2].get<float>();
             }
             data.layer_tint = tint;
-            float has_normal = 0.0f;
+
             const auto normal_idx = blend.value("layerNormal", assets::no_index);
             if (normal_idx < textures.size()) {
                 const auto& norm_tex = textures.at(normal_idx);
                 draw.views[8] = norm_tex.legacy.Get();
                 draw.valorant_views[8] = norm_tex.enhanced();
-                has_normal = 1.0f;
+                data.flags[0] |= 4096;
                 if (texture_formats.at(normal_idx) == assets::TextureFormat::bc5) {
                     data.flags[0] |= 128;
                 }
@@ -1525,7 +1525,7 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
             data.layer_params = {
                 static_cast<float>(blend.value("channel", 0)),
                 blend.value("invert", true) ? 1.0f : 0.0f,
-                has_normal,
+                blend.value("maskPower", 0.f),
                 0.0f,
             };
         }
@@ -1537,8 +1537,8 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         // The Haven garden material instances and their parent use vertex alpha for Layer B.
         const bool garden_alpha = src.name == "Stone_M1_RoughStoneTilesGrassBlend_MI" ||
                                   src.name == "Stone_M1_RoughStoneTilesGrassBlendST_MI";
-        data.layer_params = {garden_alpha ? 3.0f : 0.0f, 1.0f,
-                             layers[1].legacy ? 1.0f : 0.0f, 0.0f};
+        data.layer_params = {garden_alpha ? 3.0f : 0.0f, 1.0f, 0.0f, 0.0f};
+        if (layers[1].legacy) data.flags[0] |= 4096;
         draw.views[7] = layers[0].legacy.Get();
         draw.views[8] = layers[1].legacy.Get();
         draw.valorant_views[7] = layers[0].enhanced();
@@ -1567,6 +1567,10 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
 
     // openVaim app/site/next/js/BiMsX6Xn.js:4213,4221 (f74986c), aimTransmit, eU, nU.
     const auto alpha = map_detail::surface_alpha(src.name, src.alpha_mode);
+    if (src.alpha_mode == assets::AlphaMode::mask && alpha == assets::AlphaMode::blend &&
+        extras.is_object() && !draw.views[7]) {
+        data.layer_params[2] = extras.value("aimvalOverlayMaskPower", 0.f);
+    }
     draw.mask = alpha == assets::AlphaMode::mask;
     animated_cutouts |= draw.mask && (data.scroll[0][0] != 0 || data.scroll[0][1] != 0);
     draw.blend = src.name.ends_with("__aimT") ? 2 :
