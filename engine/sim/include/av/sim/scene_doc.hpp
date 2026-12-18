@@ -197,6 +197,20 @@ struct SpawnerTrigger {
     double bz = 0.0;
 };
 
+enum class CrosshairZone { any, head, body };
+
+struct CrosshairTrigger {
+    std::vector<std::string> targets;
+    CrosshairZone zone = CrosshairZone::any;
+    double coneDeg = 0.0;
+    bool requireSight = true;
+    SceneRange dwell{0.0, 0.0};
+    SceneRange delay{0.0, 0.0};
+    bool resetOnLeave = true;
+    bool repeatable = true;
+    bool holdShooter = false;
+};
+
 struct SceneSpawner {
     std::string id;
     // fixed places the actor exactly at position; area (and a missing kind)
@@ -219,6 +233,7 @@ struct SceneSpawner {
     std::optional<double> minAngularGap;
     std::optional<double> minAngularGapFromPrevious;
     std::optional<SpawnerTrigger> trigger;
+    std::optional<CrosshairTrigger> crosshairTrigger;
     std::vector<std::string> afterKill; // template ids that arm this spawner
     std::optional<SceneRange> afterKillFirst; // first delay after a kill, seconds
     nlohmann::json extras = nlohmann::json::object();
@@ -431,6 +446,7 @@ struct SceneActor {
     std::optional<double> leaveAfter;
     std::optional<bool> dotBody;
     std::optional<ActorStudioCrouch> studioCrouch;
+    std::optional<CrosshairTrigger> crosshairTrigger;
     std::vector<Behavior> behaviors;
     nlohmann::json extras = nlohmann::json::object();
 };
