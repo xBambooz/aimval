@@ -50,8 +50,10 @@ target_sources(aimval PRIVATE
 )
 target_include_directories(aimval PRIVATE ../../game/screens .)
 target_link_libraries(aimval PRIVATE av_ui)
+find_package(ZLIB REQUIRED)
 add_library(av_player_settings STATIC
     ../../game/services/workshop.cpp
+    ../../game/services/workshop_replay.cpp
     ../../game/services/player_settings.cpp ../../game/services/valorant_import.cpp
     ../../game/services/player_data.cpp
     ../../game/services/migration.cpp
@@ -59,7 +61,7 @@ add_library(av_player_settings STATIC
     ../../game/services/discord_presence.cpp)
 target_include_directories(av_player_settings PUBLIC ../../game/services)
 target_link_libraries(av_player_settings PUBLIC av_core)
-target_link_libraries(av_player_settings PRIVATE unofficial::sqlite3::sqlite3 bcrypt av_platform av_installer_common_client av_sim winhttp ws2_32)
+target_link_libraries(av_player_settings PRIVATE unofficial::sqlite3::sqlite3 bcrypt av_platform av_installer_common_client av_sim winhttp ws2_32 ZLIB::ZLIB crypt32)
 if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(av_player_settings PRIVATE AIMVAL_DISTRIBUTION_TEST)
     target_compile_definitions(aimval PRIVATE AIMVAL_DISTRIBUTION_TEST)
