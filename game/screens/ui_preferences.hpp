@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <nlohmann/json.hpp>
 
 namespace aimval {
 
@@ -14,6 +15,7 @@ struct UiPreferences {
     bool hide_startup_import{false};
     bool auto_restart_on_death{false};
     bool auto_restart_on_win{false};
+    nlohmann::json buddy_selections = nlohmann::json::object();
     std::map<std::string, std::string, std::less<>> skins{
         {"vandal", "default-vandal"},
         {"phantom", "default"},

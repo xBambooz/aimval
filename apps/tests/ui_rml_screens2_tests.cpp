@@ -360,6 +360,30 @@ TEST_CASE("Iso and Reyna survive a UI preferences reload")
     }
 }
 
+TEST_CASE("Buddy selections persist and discard malformed entries")
+{
+    const auto path = aimval::ui_preferences_path(
+        fs::path(AV_TEST_SCRATCH) / "prefs-buddies" / "settings.json");
+    aimval::UiPreferences prefs;
+    prefs.language = "ko";
+    prefs.equip_skin("vandal", "example");
+    prefs.buddy_selections = nlohmann::json::parse(R"({
+        "account1": {"vandal": "immortal", "melee": "radiant", "ghost": 5},
+        "account2": {"phantom": "radiant", "sheriff": "invalid"},
+        "bad": "token"
+    })");
+    aimval::save_ui_preferences(path, prefs);
+    auto loaded = aimval::load_ui_preferences(path);
+    CHECK(loaded.language == "ko");
+    CHECK(loaded.equipped_skin("vandal") == "example");
+    CHECK(loaded.buddy_selections == nlohmann::json::parse(
+        R"({"account1":{"vandal":"immortal"},"account2":{"phantom":"radiant"}})"));
+    std::ofstream(path) << R"({"language":"ko","buddy_selections":{"account1":{"ghost":"none","vandal":{},"operator":"bad"},"bad":42}})";
+    loaded = aimval::load_ui_preferences(path);
+    CHECK(loaded.language == "ko");
+    CHECK(loaded.buddy_selections == nlohmann::json::parse(R"({"account1":{"ghost":"none"}})"));
+}
+
 TEST_CASE("Auto restart preferences default off and survive reload")
 {
     const auto path = aimval::ui_preferences_path(
