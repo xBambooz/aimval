@@ -259,7 +259,7 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
     if (action == "col-equip" && !field.empty()) {
         if (menus_.return_to_ == Screen::pause &&
             (!menus_.try_practice_skin || !menus_.try_practice_skin(collection_tab_, field))) {
-            menus_.error("Could not load skin in practice.");
+            menus_.error(t("Could not load skin in practice."));
             return true;
         }
         menus_.ui_prefs_.equip_skin(collection_tab_, field);
