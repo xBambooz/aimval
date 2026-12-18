@@ -321,12 +321,12 @@ struct DrillLaunchOptions {
     std::string start_weapon;
     std::string secondary_weapon;
     std::string primary_weapon;
-    std::optional<WorkshopOrigin> workshop;
     std::optional<std::string> rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
-    std::shared_ptr<const av::sim::DrillFile> creator_scene;
     std::optional<std::uint32_t> seed;
+    std::optional<WorkshopOrigin> workshop;
+    std::shared_ptr<const av::sim::DrillFile> creator_scene;
 };
 
 class DrillSession {
