@@ -1628,7 +1628,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                     std::promise<nlohmann::json> fixture;
                     workshop_catalog_ = fixture.get_future();
                     nlohmann::json item = {{"shareCode", "0123456789abcdef"}, {"title", "Weekly practice"}, {"ranked", true}, {"likes", 7}, {"playersWeek", 12}};
-                    fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 1}, {"items", {item}}, {"drillOfWeek", item}});
+                    fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 4},
+                        {"items", {item,
+                            {{"shareCode", "1111111111111111"}, {"title", "Coach practice one"}, {"authorName", "Lee & Co"}, {"mapId", "ascent"}, {"coach", true}, {"ranked", true}},
+                            {{"shareCode", "2222222222222222"}, {"title", "Coach practice two"}, {"authorName", "Lee & Co"}, {"mapId", "bind"}, {"coach", true}, {"ranked", true}},
+                            {{"shareCode", "3333333333333333"}, {"title", "Community practice"}, {"authorName", "Player"}, {"mapId", "haven"}, {"ranked", true}}}}, {"drillOfWeek", item}});
                 }
                 if (ranked_fixture) {
                     workshop_ranked_ = true;
@@ -1640,7 +1644,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                     std::promise<nlohmann::json> fixture;
                     workshop_catalog_ = fixture.get_future();
                     fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
-                        {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"ranked", true}, {"coach", true}, {"liked", true}, {"likes", 7}},
+                        {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"authorName", "Lee & Co"}, {"mapId", "ascent"}, {"ranked", true}, {"coach", true}, {"liked", true}, {"likes", 7}},
                                    {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", false}, {"liked", false}, {"likes", 0}}}},
                         {"boards", {{"0123456789abcdef", {{"players", 12}, {"leader", {{"name", "Ace & Co"}, {"score", 1250}}}}}}}});
                     if (capture_view == "workshop-publish") {
