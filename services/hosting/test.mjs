@@ -44,7 +44,7 @@ test('manager, local controls and lobby directory with UDP reachability', async 
         const body = JSON.parse(raw);
         ops.push(body.op);
         try { res.end(JSON.stringify(await lobby.handle(body,req,req.url === '/host'))); }
-        catch (e) { res.writeHead(e.status ?? 500).end('{}'); }
+        catch (e) { res.writeHead(e.status ?? 500).end(JSON.stringify({error: e.message})); }
     });
     await new Promise(ok => http.listen(0,'127.0.0.1',ok));
     t.after(() => http.close());
@@ -74,6 +74,7 @@ test('manager, local controls and lobby directory with UDP reachability', async 
     await host.action('configure',settings);
     await host.tick();
     assert.equal(host.code,null);
+    assert.match(host.message,/^Not listed: .+UDP port \d+/);
     version = gameUdpVersion;
     await host.tick();
     assert.equal(host.code,'ABC123');

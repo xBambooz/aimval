@@ -40,7 +40,11 @@ export function community(url, secret) {
         const res = await fetch(endpoint, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
             headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + secret},
             body: JSON.stringify({...fields, op})});
-        if (!res.ok) throw Object.assign(Error('Lobby ' + op + ' failed (' + res.status + ').'), {status: res.status});
+        if (!res.ok) {
+            // The lobby's rejection text is short and safe to show, so the manager can say why a listing failed.
+            const reason = await res.json().then(body => typeof body?.error === 'string' ? body.error.slice(0, 120) : '', () => '');
+            throw Object.assign(Error('Lobby ' + op + ' failed (' + res.status + ').'), {status: res.status, reason});
+        }
         return res.json();
     };
 }
@@ -158,7 +162,8 @@ export class Host {
                 if (heartbeat && (!e.status || e.status >= 500 || [408,429].includes(e.status)))
                     this.next = now + 3000;
                 else await this.withdraw();
-                this.message = 'Check the game process, lobby and UDP forwarding on port ' + settings.port + '.';
+                this.message = e.reason ? 'Not listed: ' + e.reason + ' (UDP port ' + settings.port + ').' :
+                    'Check the game process, lobby and UDP forwarding on port ' + settings.port + '.';
             }
         }
         if (this.data.management !== true) return;
