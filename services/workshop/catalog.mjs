@@ -11,6 +11,7 @@ export function publicItem(row, likes) {
         sceneKey: `set-${row.share_code}`,
         status: row.status,
         ranked: Boolean(row.ranked),
+        coach: Boolean(row.coach),
         likes,
         ...(row.liked === undefined ? {} : { liked: Boolean(row.liked) }),
         ...(row.week_likes === undefined ? {} : { weekLikeCount: row.week_likes }),
@@ -67,7 +68,7 @@ export function createCatalog(database, now) {
                        OR ($code <> '' AND instr(lower(d.share_code), $code) = 1))`;
     const count = database.prepare('SELECT count(*) AS total ' + filters);
     const select = `
-        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, d.created_at,
+        SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, u.coach, d.created_at,
                d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes,
                EXISTS(SELECT 1 FROM likes WHERE drill_id = d.id AND user_id = $userId) AS liked,
                (SELECT count(*) FROM likes WHERE drill_id = d.id AND created_at > $cutoff AND created_at <= $now) AS week_likes
