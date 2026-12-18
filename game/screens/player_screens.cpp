@@ -37,6 +37,28 @@
 
 namespace aimval {
 
+void PlayerScreens::add_coach_playlist(std::string coach, std::vector<std::string> codes)
+{
+    if (creator_download_.valid()) {
+        creator_status_ = "Please wait for the current download.";
+    } else {
+        try {
+            if (!av::sim::coach_playlist({}, coach, codes)) throw std::runtime_error("Invalid coach playlist");
+            const auto folder = creator_folder();
+            coach_download_ = CoachDownload{std::move(coach), std::move(codes), folder, lobby_data_dir()};
+            creator_download_ = std::async(std::launch::async, [folder, codes = coach_download_->codes] {
+                for (const auto& code : codes)
+                    (void)av::workshop::prepare_play_copy(code, folder, av::workshop::download(code));
+            });
+            creator_status_ = "Downloading playlist...";
+        } catch (const std::exception& error) {
+            coach_download_.reset();
+            creator_status_ = std::string("Download failed: ") + error.what();
+        }
+    }
+    update_ = true;
+}
+
 // Windows asks apps to skip non-essential motion; AIMVAL_REDUCED_MOTION overrides it.
 bool ui_reduced_motion()
 {
@@ -1808,10 +1830,27 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         try {
             creator_download_.get();
             menus_.refresh_creator_drills();
-            creator_status_ = "Drill downloaded.";
+            if (coach_download_) {
+                if (coach_download_->profile != lobby_data_dir() || coach_download_->folder != creator_folder())
+                    throw std::runtime_error("Profile changed during download");
+                if (!lobby_state_loaded_) lobby_load_state();
+                const auto playlist = av::sim::coach_playlist(playlists_, coach_download_->coach, coach_download_->codes);
+                if (!playlist) throw std::runtime_error("Invalid coach playlist");
+                if (std::ranges::find(playlists_, playlist->id, &av::sim::Playlist::id) == playlists_.end()) {
+                    auto updated = playlists_;
+                    updated.push_back(*playlist);
+                    av::sim::save_playlists(lobby_data_dir() / "es-playlists-v1.json", updated);
+                    playlists_ = std::move(updated);
+                    lobby_playlists_.count = static_cast<int>(playlists_.size());
+                }
+                creator_status_ = "Playlist downloaded.";
+            } else {
+                creator_status_ = "Drill downloaded.";
+            }
         } catch (const std::exception& error) {
             creator_status_ = std::string("Download failed: ") + error.what();
         }
+        coach_download_.reset();
         update_ = true;
     }
     if (screen == Screen::creator && workshop_open_ && workshop_catalog_.valid() &&
