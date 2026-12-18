@@ -304,7 +304,7 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
             }
             if (alpha_mode == "BLEND") {
                 material.alpha_mode = assets::AlphaMode::blend;
-            } else if (alpha_mode == "MASK" && material.alpha_mode == assets::AlphaMode::opaque) {
+            } else if (alpha_mode == "MASK" && material.alpha_mode != assets::AlphaMode::blend) {
                 material.alpha_mode = assets::AlphaMode::mask;
                 material.alpha_cutoff = alpha_cutoff;
             }
@@ -338,7 +338,10 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                     ? assets::TextureSlot{} : material.base_color_texture;
                 slot.texture = found->second;
                 material.normal_texture = slot;
-                material.normal_scale = 1;
+                material.normal_scale = entry.value("normalStrength", 1.f);
+                if (!std::isfinite(material.normal_scale) || material.normal_scale < 0) {
+                    throw std::runtime_error("Invalid map hires normalStrength: " + name);
+                }
             }
             if (entry.contains("layerColor")) {
                 const auto found = textures.find(entry.at("layerColor").get<std::string>());
@@ -379,12 +382,14 @@ void apply_hires_textures(assets::Scene& scene, const json& manifest,
                 blend["invert"] = entry.value("blendInvert", true);
                 if (entry.value("paintBlend", false)) {
                     blend["paintBlend"] = true;
+                    if (entry.value("flatBlendInvert", false)) blend["flatBlendInvert"] = true;
                     if (entry.contains("overlayColor")) {
                         const auto overlay = textures.find(entry.at("overlayColor").get<std::string>());
                         if (overlay == textures.end()) throw std::runtime_error("Unknown overlay: " + name);
                         blend["overlayColor"] = overlay->second;
                     }
-                    for (auto key : {"vertexMix", "vertexBlend", "opacityB", "overlayA", "overlayB"}) {
+                    for (auto key : {"vertexMix", "vertexBlend", "opacityB", "overlayA", "overlayB",
+                                     "flatBlendPower", "flatBlendMask"}) {
                         if (entry.contains(key)) {
                             const float value = entry.at(key).get<float>();
                             if (!std::isfinite(value)) throw std::runtime_error("Invalid paint setting: " + name);

@@ -164,6 +164,7 @@ struct Instance {
     // Keeps overlapping copies of one material in separate draws, which can have their own depth.
     std::uint8_t split{};
     bool exact_vertex_order{};
+    bool missing_paint{};
 };
 
 // Depth first order of every node, roots in listed order, children by node index.
@@ -217,6 +218,7 @@ struct DetailFilter {
     std::unordered_set<std::string> keep;
     std::unordered_set<std::string> drop;
     std::unordered_map<std::string, bool> instance_keep;
+    std::unordered_set<std::string> hidden;
 };
 
 DetailFilter parse_detail_filter(const json& manifest)
@@ -240,6 +242,9 @@ DetailFilter parse_detail_filter(const json& manifest)
     if (manifest.contains("version") && manifest.at("version") == 2 &&
         manifest.contains("instances") && manifest.at("instances").is_object()) {
         for (const auto& [name, visibility] : manifest.at("instances").items()) {
+            if (visibility == "hidden") {
+                filter.hidden.insert(name);
+            }
             if (!name.empty() && (visibility == "keep" || visibility == "drop")) {
                 filter.instance_keep.emplace(name, visibility == "keep");
             }
@@ -388,7 +393,7 @@ InstanceVColors parse_instance_vcolors(const json& data)
 
 void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                      const InstanceVColors& vcolors, bool apply_vcolors,
-                     const VColorEntry* paint, const OpenEdges* open_edges)
+                     const VColorEntry* paint, bool use_paint, const OpenEdges* open_edges)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
@@ -422,10 +427,10 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                 }
             }
         }
-        if (paint) {
+        if (paint || (use_paint && instance.missing_paint && !color_override)) {
             Float4 matched{};
             // Unmatched or ambiguous points keep the base surface.
-            if (paint->lookup_point(vertex.position, matched)) {
+            if (paint && paint->lookup_point(vertex.position, matched)) {
                 // Painted materials use RGB for overlay UV and validity, alpha for coverage.
                 vertex.color = matched;
             } else {
@@ -989,6 +994,10 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
         const auto& mesh = scene.meshes[node.mesh];
         const bool unique_name = !node.name.empty() && name_counts.at(node.name) == 1;
+        if (unique_name && detail_filter.hidden.contains(node.name)) {
+            continue;
+        }
+        const bool missing_paint = node.extras.find("neutral-missing-component-paint") != std::string::npos;
         const auto visibility = remove_details && unique_name
             ? detail_filter.instance_keep.find(node.name) : detail_filter.instance_keep.end();
         if (visibility != detail_filter.instance_keep.end() && !visibility->second) {
@@ -1025,7 +1034,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                                    Instance{&primitive, matrix, lm, name,
                                             determinant,
                                             static_cast<std::uint64_t>(dfs[id]) * 4096 + i,
-                                            0, 0, exact_vertex_order});
+                                            0, 0, exact_vertex_order, missing_paint});
         }
     }
     drop_legacy_duplicates(scene, instances, metadata);
@@ -1191,7 +1200,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             const auto name = instance.lightmap.atlas >= 0 ? lower(instance.name) : std::string{};
             const bool foliage = name.starts_with("foliage_") || name.starts_with("grass_") ||
                 name.starts_with("plant_") || name.starts_with("plants_") ||
-                name.starts_with("vegetation_");
+                name.starts_with("vegetation_") || name.starts_with("tree_");
             const DrawKey draw{material, instance.lightmap.atlas, cell(world._41),
                                cell(world._42), cell(world._43), bit, foliage,
                                instance.split};
@@ -1254,15 +1263,14 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         const bool opaque = material >= scene.materials.size() ||
             scene.materials[material].alpha_mode == assets::AlphaMode::opaque;
         const VColorEntry* layer = nullptr;
-        if (!layers.by_name.empty() && material < scene.materials.size()) {
-            const auto& src = scene.materials[material];
-            if (src.extras.find("\"paintBlend\"") != std::string::npos) {
-                const auto& name = src.name;
-                layer = layers.find(name.ends_with("__A") ? name.substr(0, name.size() - 3) : name, false);
-            }
+        const bool use_paint = material < scene.materials.size() &&
+            scene.materials[material].extras.find("\"paintBlend\"") != std::string::npos;
+        if (use_paint) {
+            const auto& name = scene.materials[material].name;
+            layer = layers.find(name.ends_with("__A") ? name.substr(0, name.size() - 3) : name, false);
         }
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance, vcolors, apply_vcolors, layer,
+            append_geometry(result, batch, *instance, vcolors, apply_vcolors, layer, use_paint,
                             opaque ? &open_edges.at(instance->primitive) : nullptr);
         }
         result.batches.push_back(std::move(batch));
