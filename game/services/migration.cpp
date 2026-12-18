@@ -569,7 +569,7 @@ void preview_playlists(MigrationPreview& preview, const StorageEntry& entry, con
 
 }  // namespace
 
-json filter_migration_history(const json& incoming, const json& existing,
+static json filter_migration_history(const json& incoming, const json& existing,
                               int& skipped, std::vector<std::string>& warnings)
 {
     if (!existing.is_array()) throw std::runtime_error("Invalid history destination.");
@@ -1043,8 +1043,14 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     if (playlists_existed) playlists = av::read_json(playlist_path);
     // Recheck IDs in case the user edited the target between preview and apply.
     const auto additions = playlist_additions(preview.playlists, playlists);
-    if (preview.settings.empty() && preview.ui.empty() && additions.empty() && preview.runs.empty() && preview.drafts.empty()) {
-        if (!preview.playlists.empty() || preview.playlists_skipped)
+    const auto history_path = aimval_root / L"openvaim-history.json";
+    const bool history_existed = !preview.history.empty() && fs::exists(history_path);
+    auto history = history_existed ? av::read_json(history_path) : json::array();
+    int history_skipped = 0;
+    std::vector<std::string> history_warnings;
+    const auto history_additions = filter_migration_history(preview.history, history, history_skipped, history_warnings);
+    if (preview.settings.empty() && preview.ui.empty() && additions.empty() && preview.runs.empty() && preview.drafts.empty() && history_additions.empty()) {
+        if (!preview.playlists.empty() || preview.playlists_skipped || !preview.history.empty() || preview.history_skipped)
             return {false, 0, 0, migration_marker_path(aimval_root)};
         throw std::runtime_error("The openVaim profile has no supported values to import.");
     }
@@ -1059,6 +1065,7 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
     bool wrote_settings = false;
     bool wrote_ui = false;
     bool wrote_playlists = false;
+    bool wrote_history = false;
     std::vector<fs::path> created_runs;
     auto check_backup = [&](const fs::path& path) {
         if (backup.empty() || !fs::is_regular_file(backup / path.filename())) {
@@ -1126,6 +1133,13 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
             wrote_playlists = true;
             result.playlists_written = static_cast<int>(additions.size());
         }
+        if (!history_additions.empty()) {
+            if (history_existed) check_backup(history_path);
+            for (const auto& item : history_additions) history.push_back(item);
+            save_player_json(history_path, history);
+            wrote_history = true;
+            result.history_written = static_cast<int>(history_additions.size());
+        }
 
         if (!preview.runs.empty() || !preview.drafts.empty()) {
             created_runs.reserve(preview.runs.size() + preview.drafts.size());
@@ -1182,6 +1196,7 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
         if (!preview.settings.empty()) marker["sections"].push_back("settings");
         if (!preview.ui.empty()) marker["sections"].push_back("ui");
         if (wrote_playlists) marker["sections"].push_back("playlists");
+        if (wrote_history) marker["sections"].push_back("history");
         if (result.runs_written) marker["sections"].push_back("runs");
         if (result.drafts_written) marker["sections"].push_back("drafts");
         save_player_json(result.marker, marker);
@@ -1195,6 +1210,7 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
             }
         };
         for (const auto& path : created_runs) undo(path, false);
+        if (wrote_history) undo(history_path, history_existed);
         if (wrote_playlists) undo(playlist_path, playlists_existed);
         if (wrote_ui) undo(ui_path, ui_existed);
         if (wrote_settings) undo(settings_path, settings_existed);
@@ -1221,7 +1237,7 @@ void cancel_pending_migration(const fs::path& root)
 void queue_pending_migration(const fs::path& root, const MigrationPreview& preview)
 {
     if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
-    save_player_json(root / L"pending-migration.json", json{{"source_hash", preview.source_hash}});
+    save_player_json(root / L"pending-migration.json", json{{"source_hash", preview.source_hash}, {"history", !preview.history.empty()}});
 }
 
 MigrationResult consume_pending_migration(const fs::path& root, const fs::path& profile)
@@ -1237,9 +1253,10 @@ MigrationResult consume_pending_migration(const fs::path& root, const fs::path& 
     }
     fs::remove(path);
     const auto hash = pending.at("source_hash").get<std::uint64_t>();
-    const auto preview = preview_upstream_profile(profile, root);
+    auto preview = preview_upstream_profile(profile, root);
     if (!preview.found || preview.source_hash != hash)
         throw std::runtime_error("The openVaim profile changed since import was confirmed.");
+    if (!pending.value("history", false)) preview.history.clear();
     return apply_migration_missing(root, preview);
 }
 
@@ -1247,6 +1264,14 @@ MigrationPreview preview_migration_missing(const fs::path& root, const Migration
 {
     if (!preview.found) throw std::runtime_error("There is no openVaim profile to import.");
     auto filtered = preview;
+    if (filtered.applied) {
+        filtered.settings.clear();
+        filtered.ui.clear();
+        filtered.playlists.clear();
+        filtered.runs.clear();
+        filtered.drafts.clear();
+        if (!filtered.history.empty()) filtered.applied = false;
+    }
     for (auto it = filtered.settings.begin(); it != filtered.settings.end();) {
         if (it.key() != "sensitivity" && it.key() != "dpi") it = filtered.settings.erase(it);
         else ++it;
@@ -1278,13 +1303,18 @@ MigrationPreview preview_migration_missing(const fs::path& root, const Migration
         const auto existing = fs::exists(path) ? av::read_json(path) : json::array();
         filtered.playlists = playlist_additions(filtered.playlists, existing);
     }
+    if (!filtered.history.empty()) {
+        const auto path = root / L"openvaim-history.json";
+        const auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+        filtered.history = filter_migration_history(filtered.history, existing, filtered.history_skipped, filtered.warnings);
+    }
     return filtered;
 }
 
 MigrationResult apply_migration_missing(const fs::path& root, const MigrationPreview& preview)
 {
     const auto filtered = preview_migration_missing(root, preview);
-    if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty() && filtered.runs.empty() && filtered.drafts.empty())
+    if (filtered.settings.empty() && filtered.ui.empty() && filtered.playlists.empty() && filtered.runs.empty() && filtered.drafts.empty() && filtered.history.empty())
         return {false, 0, 0, migration_marker_path(root)};
     return apply_migration(root, filtered);
 }
