@@ -330,6 +330,9 @@ private:
     CreatorMap creator_map_;
     std::string creator_status_;
     std::future<void> creator_download_;
+    std::future<WorkshopOrigin> workshop_play_;
+    bool workshop_play_stale_{};
+    std::string workshop_play_token_;
     bool workshop_open_{};
     bool workshop_stale_{};
     av::workshop::CatalogSort workshop_sort_ = av::workshop::CatalogSort::newest;
