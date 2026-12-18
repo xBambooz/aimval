@@ -51,6 +51,22 @@ TEST_CASE("Workshop score payload validates completed results")
     CHECK_FALSE(av::workshop::score_payload(result));
 }
 
+TEST_CASE("Workshop score eligibility checks identity and published drill")
+{
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    av::sim::DrillFile scene;
+    scene.item.shareCode = "0123456789abcdef";
+    scene.doc = av::sim::parse_scene_doc(av::read_json(root / "data/drills/arena.json"), "arena");
+    auto current = av::sim::to_json(scene);
+    const nlohmann::json identity = {{"user", {{"id", "account"}}}};
+    CHECK(av::workshop::score_eligible("account", scene.item.shareCode, scene, identity, current));
+    CHECK_FALSE(av::workshop::score_eligible("other", scene.item.shareCode, scene, identity, current));
+    CHECK_FALSE(av::workshop::score_eligible("account", "1123456789abcdef", scene, identity, current));
+    auto changed = scene;
+    changed.doc.rules.weapon = "different";
+    CHECK_FALSE(av::workshop::score_eligible("account", scene.item.shareCode, changed, identity, current));
+}
+
 TEST_CASE("Workshop play completion requires a current request")
 {
     using aimval::workshop_play_current;
@@ -485,6 +501,15 @@ TEST_CASE("Workshop play copy preserves edited files")
     const std::string bytes((std::istreambuf_iterator<char>(in)), {});
     CHECK(bytes == "edited");
     in.close();
+    auto altered = published;
+    altered["item"]["shareCode"] = "fedcba9876543210";
+    const auto altered_bytes = altered.dump();
+    { std::ofstream out(path, std::ios::binary | std::ios::trunc); out << altered_bytes; }
+    CHECK_THROWS(av::workshop::prepare_play_copy("0123456789abcdef", folder, published));
+    std::ifstream altered_in(path, std::ios::binary);
+    const std::string actual((std::istreambuf_iterator<char>(altered_in)), {});
+    CHECK(actual == altered_bytes);
+    altered_in.close();
     std::filesystem::remove_all(folder);
 }
 
