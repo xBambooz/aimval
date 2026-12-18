@@ -103,6 +103,24 @@ TEST_CASE("I18n loader resolves locale packs with English fallback and override 
     CHECK(english.loaded());
     CHECK(english.translate("Settings") == "Settings");
 
+    const auto source_data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
+    for (const auto code : {"pt-BR", "ru"}) {
+        CHECK(aimval::normalize_locale(code) == code);
+        const auto locale = aimval::I18nCatalog::load(source_data, code);
+        CHECK(locale.loaded());
+        CHECK(locale.translate("Settings") != "Settings");
+        CHECK(locale.translate("Calibration") != "Calibration");
+        CHECK(locale.translate("Crosshair") != "Crosshair");
+        CHECK(locale.translate("Unmapped English phrase 9876") == "Unmapped English phrase 9876");
+    }
+    const auto pt = aimval::I18nCatalog::load(source_data, "pt-BR");
+    const auto ru = aimval::I18nCatalog::load(source_data, "ru");
+    CHECK(pt.translate("Your rank -") != "Your rank -");
+    CHECK(ru.translate("Your rank -") != "Your rank -");
+    CHECK(ru.translate("Round 2 of 5") != "Round 2 of 5");
+    CHECK(ru.translate("Round 2 of 5").find("2") != std::string::npos);
+    CHECK(ru.translate("Round 2 of 5").find("5") != std::string::npos);
+
     if (fs::is_directory(AV_UPSTREAM_DIR)) {
         const auto source_data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
         const auto ko = aimval::I18nCatalog::load(source_data, "ko");
