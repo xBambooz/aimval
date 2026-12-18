@@ -846,6 +846,8 @@ bool DrillSession::ability_busy() const
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
+    auto_equip_strongest_ = player.auto_equip_strongest;
+    auto_equip_skip_melee_ = player.auto_equip_skip_melee;
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
@@ -1086,6 +1088,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
     while (!result().complete && (tick_budget_ >= tick_seconds || urgent)) {
         // port: app/site/local/weapon-loadout.mjs (select) @f74986c
         // port: app/site/next/js/CnrSARj_.js (switch request at the tick boundary) @f74986c
+        const bool picked = pending_slot_.has_value();
         if (const auto requested = std::exchange(pending_slot_, std::nullopt)) {
             round_.cancel_ability_weapon();
             if (auto selection = loadout_.select(*requested, round_.weapon_state())) {
@@ -1137,7 +1140,13 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
         const auto kills = result().kills;
+        const bool should_return = (auto_equip_strongest_ || auto_equip_skip_melee_) &&
+            !picked && !input.weaponSelect && ability_busy();
         round_.step(input);
+        if (should_return && !ability_busy() && !pending_slot_) {
+            const auto target = loadout_.return_choice(auto_equip_strongest_, auto_equip_skip_melee_);
+            if (target != active_slot()) pending_slot_ = target;
+        }
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
