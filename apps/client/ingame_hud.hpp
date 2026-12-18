@@ -160,6 +160,7 @@ struct IngameHudData {
     bool dead{};
     ShotGraphMode shot_graph_mode{};
     ShotErrorGraph shot_errors;
+    MovementHudMode movement_hud{};
     MovementFeedback movement_feedback;
     std::array<bool, 9> movement_keys{};
     BotOrderHud bot_order;
