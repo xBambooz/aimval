@@ -1523,6 +1523,23 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         document_->AddEventListener("change", this);
         document_->AddEventListener("blur", this, true);
         creator_hunter_dragging_ = false;
+        if (screen == Screen::collection) {
+            const auto& capture_view = Menus::lobby_capture_view();
+            if (capture_view == "buddies-anonymous" || capture_view == "buddies-locked" || capture_view == "buddies-earned") {
+                collection_tab_ = "buddies";
+                collection_buddy_weapon_ = "vandal";
+                collection_preview_id_ = capture_view == "buddies-earned" ? "radiant" : "none";
+                menus_.ui_prefs_.buddy_selections = nlohmann::json::object();
+                workshop_session_.reset();
+                if (capture_view != "buddies-anonymous") {
+                    workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
+                    if (capture_view == "buddies-earned") {
+                        workshop_session_->buddies = {{"immortal", 2, 1}, {"radiant", 1, 1}};
+                        av::workshop::equip_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, "vandal", "radiant", false);
+                    }
+                }
+            }
+        }
         if (screen == Screen::creator) {
             const auto& capture_view = Menus::lobby_capture_view();
             const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous";
