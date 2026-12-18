@@ -280,6 +280,7 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/agents/kayo_tints.cpp
         engine/render/agents/ground_shadows.cpp
         engine/render/src/map_data.cpp
+        engine/render/src/map_overlap.cpp
         engine/render/src/map_pvs.cpp
         engine/render/src/map_samples.cpp
         engine/render/src/static_map.cpp
