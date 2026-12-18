@@ -3,6 +3,7 @@
 #include "crosshair.hpp"
 #include "crosshair_presets.hpp"
 #include "sens_tools.hpp"
+#include "player_data.hpp"
 #include "valorant_import.hpp"
 
 #include <RmlUi/Core.h>
@@ -144,6 +145,8 @@ void PlayerScreens::update_settings()
     // port: app/valorant-import-ui.js:160-165 @ e2f5531
     tabs_rml += std::format("<button action='vi-open' class='st-tab st-import es-quiet es-red-left'>"
                             "{}</button>", t("Import VALORANT settings"));
+    tabs_rml += std::format("<button action='ov-open' class='st-tab st-import es-quiet es-red-left'>"
+                            "{}</button>", t("Import OpenVAIM settings"));
     set_text(document_, "st-tabs", tabs_rml);
 
     const auto num_row = [&](std::string_view id, std::string_view label, const std::string& display,
@@ -1082,6 +1085,16 @@ void PlayerScreens::update_settings()
             t("VALORANT Training"), t("Collection"), t("Settings"), t("Quick start"));
     }
 
+    if (openvaim_import_open_) {
+        body = "<h2 class='st-section-title'>" + t("Import OpenVAIM settings") + "</h2>";
+        body += "<div class='st-row'>" + t("Missing settings, skins and playlists import next launch. Existing choices are kept.") + "</div>";
+        if (!openvaim_status_.empty()) body += "<div class='st-row'>" + t(openvaim_status_) + "</div>";
+        body += "<div class='st-row'>";
+        if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
+            body += "<button action='ov-confirm' class='es-control'>" + t("Import") + "</button>";
+        }
+        body += "<button action='ov-cancel' class='es-control'>" + t("Cancel") + "</button></div>";
+    }
     set_text(document_, "st-body",
              std::format("<div class='st-page{}'>{}</div>",
                          settings_enter_ ? " st-enter" : "", body));
@@ -1569,6 +1582,35 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.ui_prefs_.language = normalize_locale(field);
         menus_.save_ui_prefs();
         reload_locale();
+        return true;
+    }
+    if (action == "ov-open") {
+        openvaim_import_open_ = true;
+        openvaim_preview_.reset();
+        openvaim_status_.clear();
+        try {
+            openvaim_preview_ = preview_upstream_profile(upstream_profile_root(), player_data_root());
+            if (!openvaim_preview_->found) openvaim_status_ = "OpenVAIM profile not found.";
+            else if (openvaim_preview_->applied) openvaim_status_ = "This profile was already imported.";
+        } catch (const std::exception&) {
+            openvaim_status_ = "Could not read the OpenVAIM profile.";
+        }
+        return true;
+    }
+    if (action == "ov-cancel") {
+        openvaim_import_open_ = false;
+        openvaim_preview_.reset();
+        return true;
+    }
+    if (action == "ov-confirm") {
+        if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
+            try {
+                queue_pending_migration(player_data_root(), *openvaim_preview_);
+                openvaim_status_ = "Import scheduled for next launch.";
+            } catch (const std::exception&) {
+                openvaim_status_ = "Could not schedule the import.";
+            }
+        }
         return true;
     }
     if (action == "vi-open") {
