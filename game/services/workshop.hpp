@@ -39,7 +39,10 @@ void validate_scores(const nlohmann::json& value);
 nlohmann::json boards();
 nlohmann::json scores(std::string_view code);
 std::string catalog_map_id(const nlohmann::json& item);
-nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, CatalogSort sort = CatalogSort::newest, bool ranked = false);
+nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, CatalogSort sort = CatalogSort::newest, bool ranked = false, std::string_view token = {});
+std::wstring like_path(std::string_view code);
+void validate_like(const nlohmann::json& value);
+nlohmann::json set_liked(std::string_view code, std::string_view token, bool liked);
 nlohmann::json download(std::string_view code);
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents);
 
