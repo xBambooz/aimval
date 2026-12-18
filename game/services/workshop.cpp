@@ -173,6 +173,9 @@ WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_c
         !value["user"]["name"].is_string() || !value.contains("expiresUtc") || !value["expiresUtc"].is_string())
         throw std::runtime_error("Workshop authentication failed");
     WorkshopSession result{value["token"].get<std::string>(), value["user"]["name"].get<std::string>(), value["expiresUtc"].get<std::string>()};
+    const auto& user = value["user"];
+    if (user.contains("id") && user["id"].is_string() && !user["id"].get_ref<const std::string&>().empty())
+        result.account_id = user["id"].get<std::string>();
     if (result.token.size() != 64 || result.token.find_first_not_of("0123456789abcdef") != std::string::npos ||
         result.name.empty()) throw std::runtime_error("Workshop authentication failed");
     const auto& s = result.expiresUtc;
