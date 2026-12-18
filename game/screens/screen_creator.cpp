@@ -1389,6 +1389,41 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         menus_.set_screen(Screen::drills);
     } else if (action == "creator-detailed") {
         creator_detailed_ = !creator_detailed_;
+    } else if (action == "creator-run-record") {
+        if (creator_selected_ < 0 || !creator_.contains("items") || !creator_["items"].is_array()
+            || static_cast<std::size_t>(creator_selected_) >= creator_["items"].size()
+            || creator_["items"][creator_selected_].value("kind", std::string()) != "bot") {
+            creator_status_ = "Select a bot to record a run.";
+            return true;
+        }
+        try {
+            const auto& bot = creator_["items"][creator_selected_];
+            auto compiled = av::sim::compile_recording(creator_, bot);
+            CreatorRecordingLaunch launch;
+            launch.bot = bot;
+            launch.start = creator_.at("start");
+            launch.drill.id = "creator-recording";
+            launch.drill.file = "creator-recording.json";
+            launch.drill.name = creator_.value("name", std::string("Creator recording"));
+            launch.drill.map = compiled.doc.environment.map.value_or("");
+            launch.drill.type = compiled.type;
+            launch.drill.weapon = creator_.at("round").value("weapon", std::string("vandal"));
+            launch.drill.buy_menu = false;
+            launch.drill.is_creator = true;
+            launch.file.source = launch.drill.file;
+            launch.file.item.name = launch.drill.name;
+            launch.file.item.mapId = compiled.doc.environment.map;
+            launch.file.item.shareCode = launch.drill.id;
+            launch.file.item.type = compiled.type == "basic" ? av::sim::DrillType::basic
+                : compiled.type == "hold" ? av::sim::DrillType::hold
+                : compiled.type == "moment" ? av::sim::DrillType::moment : av::sim::DrillType::aim;
+            launch.file.doc = std::move(compiled.doc);
+            menus_.creator_launch_ = std::move(launch);
+            creator_status_.clear();
+            action_ = MenuAction::start;
+        } catch (const std::exception& error) {
+            creator_status_ = std::string("Could not record the run: ") + error.what();
+        }
     } else if (action == "creator-play") {
         if (!creator_save_draft()) return true;
         creator_export();
