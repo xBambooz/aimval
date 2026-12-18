@@ -4,6 +4,7 @@
 #include "updates.hpp"
 
 #include "av/sim/drill_history.hpp"
+#include "av/sim/studio.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -646,6 +647,67 @@ TEST_CASE("Migration preview finds missing recorded runs")
     write_text(file, run + " ");
     const auto edited = aimval::preview_upstream_profile(profile, root);
     CHECK(edited.source_hash != duplicate.source_hash);
+}
+
+TEST_CASE("Migration Creator drafts preserve embedded tracks and reject invalid codes")
+{
+    const auto profile = scratch("migration-drafts-profile");
+    const auto root = scratch("migration-drafts-root");
+    const auto source = profile / "studio-drills" / "0123456789abcdef.json";
+    const std::string draft = R"({"drill":{"code":"0123456789abcdef","name":"Draft","items":[{"id":"bot","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3]}}]},"item":{"shareCode":"0123456789abcdef"}})";
+    write_text(source, draft);
+    write_text(profile / "studio-drills" / "1111111111111111.json", R"({"drill":{"code":"wrong","items":[]},"item":{"shareCode":"1111111111111111"}})");
+    write_text(profile / "studio-drills" / "2222222222222222.json", "{");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    CHECK(preview.found);
+    REQUIRE(preview.drafts.size() == 1);
+    CHECK(preview.drafts_skipped == 2);
+    aimval::queue_pending_migration(root, preview);
+    write_text(source, draft + " ");
+    CHECK_THROWS(aimval::consume_pending_migration(root, profile));
+    const auto updated = aimval::preview_upstream_profile(profile, root);
+    const auto result = aimval::apply_migration(root, updated);
+    CHECK(result.drafts_written == 1);
+    const auto saved = json::parse(read_text(root / "creator" / "drafts" / source.filename()));
+    CHECK(av::sim::import_creator_draft(saved)["items"][0]["track"] == json::parse(draft)["drill"]["items"][0]["track"]);
+}
+
+TEST_CASE("Migration Creator drafts preserve collisions and roll back on marker failure")
+{
+    const auto profile = scratch("migration-drafts-race-profile");
+    const auto root = scratch("migration-drafts-race-root");
+    const auto source = profile / "studio-drills" / "0123456789abcdef.json";
+    write_text(source, R"({"drill":{"code":"0123456789abcdef","name":"Draft","items":[]},"item":{"shareCode":"0123456789abcdef"}})");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.drafts.size() == 1);
+    const auto target = root / "creator" / "drafts" / source.filename();
+    write_text(target, "existing");
+    CHECK(aimval::apply_migration(root, preview, true).drafts_written == 0);
+    CHECK(read_text(target) == "existing");
+
+    const auto rollback = scratch("migration-drafts-rollback-root");
+    write_text(rollback / "creator" / "draft.json", "unfinished");
+    const auto old = rollback / "creator" / "drafts" / "1111111111111111.json";
+    write_text(old, "existing draft");
+    const auto rollback_preview = aimval::preview_upstream_profile(profile, rollback);
+    REQUIRE(rollback_preview.drafts.size() == 1);
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(rollback)));
+    CHECK_THROWS(aimval::apply_migration(rollback, rollback_preview));
+    CHECK(!fs::exists(rollback / "creator" / "drafts" / source.filename()));
+    CHECK(read_text(old) == "existing draft");
+    CHECK(read_text(rollback / "creator" / "draft.json") == "unfinished");
+}
+
+TEST_CASE("Migration recorded runs create a missing destination root")
+{
+    const auto profile = scratch("migration-runs-absent-profile");
+    const auto root = scratch("migration-runs-absent-parent") / "child";
+    const auto source = profile / "studio-runs" / "0123456789abcdef.json";
+    write_text(source, R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})");
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.runs.size() == 1);
+    CHECK(aimval::apply_migration(root, preview).runs_written == 1);
+    CHECK(fs::exists(root / "creator" / "runs" / source.filename()));
 }
 
 TEST_CASE("Migration recorded runs pending import preserves track and rejects changed source")
