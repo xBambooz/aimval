@@ -3,6 +3,7 @@
 #include "av/sim/studio.hpp"
 #include "av/sim/drill_shuffle.hpp"
 #include "drill_runtime.hpp"
+#include "../../engine/sim/src/studio_internal.hpp"
 
 #include <doctest/doctest.h>
 
@@ -482,8 +483,18 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     CHECK(movement["m"].size() * 6 == movement["p"].size() * 4);
     CHECK(movement["agent"] == "neon");
     CHECK(movement["m"][0] == 2);
-    modern["ticks"][0][8] = nullptr;
+    modern["ticks"][2][8] = nullptr;
     CHECK_FALSE(av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10}).contains("m"));
+    modern["ticks"][2][8] = 0;
+    modern["ticks"][2][6] = 1e100;
+    auto invalid = av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10});
+    CHECK_FALSE(invalid.contains("m"));
+    CHECK(invalid["p"] == movement["p"]);
+    modern["ticks"][2][6] = 2;
+    modern["ticks"][2][7] = -1e308;
+    invalid = av::sim::track_from_take(modern, bot, ScenePoint{0, 0, 10});
+    CHECK_FALSE(invalid.contains("m"));
+    CHECK(invalid["p"] == movement["p"]);
     bot["track"] = track;
     const auto frames = av::sim::copycat_frames(bot, ScenePoint{0, 0, 10});
     REQUIRE(frames.size() >= 6);
@@ -502,6 +513,31 @@ TEST_CASE("Creator copycat recording keeps the recorded run")
     }();
     REQUIRE(replay != nullptr);
     CHECK(replay->frames.size() >= 6);
+}
+
+TEST_CASE("Creator copycat trim preserves aligned movement")
+{
+    using nlohmann::json;
+    json track{{"hz", 2}, {"secs", 2}, {"cut", json::array({0.5, 1.5})},
+        {"p", json::array()}, {"m", json::array()}, {"agent", "neon"}};
+    for (int i = 0; i < 5; ++i) {
+        for (int j = 0; j < 6; ++j) track["p"].push_back(i * 10 + j);
+        for (int j = 0; j < 4; ++j) track["m"].push_back(i * 10 + j);
+    }
+    const auto cut = av::sim::studio_detail::cut_track(track);
+    CHECK(cut["p"] == json::array({10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35}));
+    CHECK(cut["m"] == json::array({10, 11, 12, 13, 20, 21, 22, 23, 30, 31, 32, 33}));
+    CHECK(cut["agent"] == "neon");
+    track["p"] = json::array({0, 0, 0, 0, 0, 0});
+    track["m"] = json::array({0, 0, 0, 0});
+    CHECK(av::sim::studio_detail::cut_track(track) == track);
+    track["p"] = json::array();
+    track["m"] = json::array();
+    CHECK(av::sim::studio_detail::cut_track(track) == track);
+    track = cut;
+    track["cut"] = json::array({0.5, 1.0});
+    track["hz"] = 0;
+    CHECK(av::sim::studio_detail::cut_track(track) == track);
 }
 
 TEST_CASE("Creator trades compile as spawnDelay with a top-level start")

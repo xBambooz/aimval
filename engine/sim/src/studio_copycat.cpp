@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 // Copycat runs: recording a take and replaying it. Ported from
@@ -33,7 +34,9 @@ json trim_range(const json& track)
         round2(std::max(from + trim_min, std::min(full, track["cut"][1].get<double>()))) });
 }
 
-json cut_track(const json& source)
+} // namespace
+
+json studio_detail::cut_track(const json& source)
 {
     if (!source.is_object() || !source.contains("p") || !source["p"].is_array()
         || !source.contains("cut")) {
@@ -45,12 +48,13 @@ json cut_track(const json& source)
     const double hz = studio_detail::number(source, "hz", track_hz);
     const auto& points = source["p"];
     const std::size_t count = points.size() / static_cast<std::size_t>(track_stride);
+    if (count < 2 || !std::isfinite(hz) || hz <= 0) return source;
     const double seconds = studio_detail::number(source, "secs", 0.0);
     if (from <= 0 && to >= seconds) {
         return source;
     }
     const std::size_t a = static_cast<std::size_t>(std::max(0.0,
-        std::min(static_cast<double>(count >= 2 ? count - 2 : 0), studio_detail::js_round(from * hz))));
+        std::min(static_cast<double>(count - 2), studio_detail::js_round(from * hz))));
     const std::size_t b = static_cast<std::size_t>(std::max(static_cast<double>(a + 1),
         std::min(static_cast<double>(count - 1), studio_detail::js_round(to * hz))));
     json out{{"hz", hz},
@@ -93,6 +97,8 @@ json cut_track(const json& source)
     return out;
 }
 
+namespace {
+using studio_detail::cut_track;
 std::pair<Vec2, Vec2> track_axes(const StudioDrill& bot, const ScenePoint& start)
 {
     const double dx = start.x - studio_detail::number(bot, "x", 0.0);
@@ -241,6 +247,8 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
         for (std::size_t field = 6; field <= 10; ++field) {
             if (!tick[field].is_number() || !std::isfinite(tick[field].get<double>())) valid_moves = false;
         }
+        if (valid_moves && (tick[6].get<double>() < std::numeric_limits<int>::min()
+                || tick[6].get<double>() > std::numeric_limits<int>::max())) valid_moves = false;
     }
     const auto relative = [&](double yaw) {
         const double x = -std::sin(yaw), z = -std::cos(yaw);
@@ -281,10 +289,17 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
             const auto& tb = *ticks[static_cast<std::size_t>(first + b)];
             const double yaw = tick_value(ta, 8);
             const double delta = tick_value(tb, 8) - yaw;
-            moves.push_back(static_cast<int>(tick_value(ta, 6)));
-            moves.push_back(studio_detail::js_round(std::max(0.0, (static_cast<double>(tick_of[static_cast<std::size_t>(first + a)]) + w - tick_value(ta, 7)) * dt) * 1000.0) / 1000.0);
-            moves.push_back(relative(yaw + std::atan2(std::sin(delta), std::cos(delta)) * w));
-            moves.push_back(relative(tick_value(ta, 9)));
+            const double age = studio_detail::js_round(std::max(0.0, (static_cast<double>(tick_of[static_cast<std::size_t>(first + a)]) + w - tick_value(ta, 7)) * dt) * 1000.0) / 1000.0;
+            const double look = relative(yaw + std::atan2(std::sin(delta), std::cos(delta)) * w);
+            const double direction = relative(tick_value(ta, 9));
+            if (!std::isfinite(age) || !std::isfinite(look) || !std::isfinite(direction)) {
+                valid_moves = false;
+            } else {
+                moves.push_back(static_cast<int>(tick_value(ta, 6)));
+                moves.push_back(age);
+                moves.push_back(look);
+                moves.push_back(direction);
+            }
         }
     }
     json track{{"hz", track_hz},
