@@ -1103,6 +1103,8 @@ void PlayerScreens::update_creator()
                     workshop_score_cache_.reset();
                     ++workshop_score_generation_;
                     workshop_session_ = std::move(session);
+                    workshop_identity_stale_ = true;
+                    request_workshop_identity();
                     workshop_account_status_.clear();
                     set_text(document_, "workshop-results", "");
                     request_workshop();
@@ -1117,10 +1119,14 @@ void PlayerScreens::update_creator()
             succeeded = true;
             if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), true) == av::workshop::IdentityCompletion::apply) {
                 const auto previous_account = workshop_session_->account_id;
-                if (av::workshop::apply_identity(*workshop_session_, token, response) &&
-                    previous_account && previous_account != workshop_session_->account_id) {
-                    workshop_score_cache_.reset();
-                    ++workshop_score_generation_;
+                if (av::workshop::apply_identity(*workshop_session_, token, response)) {
+                    if (previous_account != workshop_session_->account_id) {
+                        if (previous_account) {
+                            workshop_score_cache_.reset();
+                            ++workshop_score_generation_;
+                        }
+                        if (document_) request_workshop();
+                    }
                 }
             }
         } catch (...) {}
@@ -1170,7 +1176,7 @@ void PlayerScreens::update_creator()
                     }
                     const auto likes = item.value("likes", 0);
                     results += "<div class='workshop-result'><div class='workshop-result-title'>" + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
-                        markup(av::workshop::catalog_map_id(item)) + "</div><div class='workshop-result-likes'>" +
+                        markup(av::workshop::catalog_map_id(item)) + (item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>() ? " | Verified coach" : "") + "</div><div class='workshop-result-likes'>" +
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +

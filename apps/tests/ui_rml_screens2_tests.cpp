@@ -10,6 +10,7 @@
 #include "sens_tools.hpp"
 #include "ui_preferences.hpp"
 #include "valorant_preview.hpp"
+#include "../../game/services/workshop.hpp"
 
 #include <RmlUi/Core.h>
 #include <doctest/doctest.h>
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -358,6 +360,34 @@ TEST_CASE("Iso and Reyna survive a UI preferences reload")
         const auto loaded = aimval::load_ui_preferences(prefs_path);
         CHECK(loaded.agent == agent);
     }
+}
+
+TEST_CASE("Buddy selections persist and discard malformed entries")
+{
+    const auto path = aimval::ui_preferences_path(
+        fs::path(AV_TEST_SCRATCH) / "prefs-buddies" / "settings.json");
+    aimval::UiPreferences prefs;
+    prefs.language = "ko";
+    prefs.equip_skin("vandal", "example");
+    av::workshop::WorkshopSession first{"private-token", "Player", "expiry", "123456789012345678", {{"immortal", 1, 1}}};
+    av::workshop::WorkshopSession second{"other-token", "Player", "expiry", "987654321098765432", {{"radiant", 1, 1}}};
+    REQUIRE(av::workshop::equip_buddy(first, prefs.buddy_selections, "vandal", "immortal", false));
+    REQUIRE(av::workshop::equip_buddy(second, prefs.buddy_selections, "phantom", "radiant", false));
+    prefs.buddy_selections["123456789012345678"]["ghost"] = "none";
+    aimval::save_ui_preferences(path, prefs);
+    auto loaded = aimval::load_ui_preferences(path);
+    CHECK(loaded.language == "ko");
+    CHECK(loaded.equipped_skin("vandal") == "example");
+    CHECK(av::workshop::equipped_buddy(first, loaded.buddy_selections, "vandal") == "immortal");
+    CHECK(av::workshop::equipped_buddy(second, loaded.buddy_selections, "vandal") == "none");
+    CHECK(av::workshop::equipped_buddy(second, loaded.buddy_selections, "phantom") == "radiant");
+    first.buddies.clear();
+    CHECK(av::workshop::equipped_buddy(first, loaded.buddy_selections, "vandal") == "none");
+    std::ifstream saved(path);
+    const std::string contents((std::istreambuf_iterator<char>(saved)), {});
+    CHECK(contents.find("123456789012345678") == std::string::npos);
+    CHECK(contents.find("987654321098765432") == std::string::npos);
+    CHECK(contents.find("token") == std::string::npos);
 }
 
 TEST_CASE("Auto restart preferences default off and survive reload")
