@@ -1,5 +1,6 @@
 #include "../client/drill_session.hpp"
 #include "../client/movement_feedback.hpp"
+#include "../client/preaim_summary.hpp"
 #include "../client/drill_draw.hpp"
 #include "../client/ingame_hud.hpp"
 #include "../client/map_session.hpp"
@@ -29,6 +30,44 @@ using namespace av::sim;
 
 const fs::path source = AV_TEST_SOURCE_ROOT;
 
+}
+
+TEST_CASE("Preaim summary interpolates placement and combines height")
+{
+    using av::client::summarize_preaim;
+    using json = nlohmann::json;
+    for (const auto [angle, expected] : {std::pair{0.0, 100.0}, {1.5, 100.0}, {3.0, 80.0},
+             {4.5, 65.0}, {6.0, 50.0}, {10.0, 20.0}, {14.0, 0.0}, {20.0, 0.0}}) {
+        const auto summary = summarize_preaim(json{{"encounters", {{{"totalDeg", angle}}, {{"totalDeg", angle}}}}});
+        REQUIRE(summary);
+        CHECK(*summary->placement == doctest::Approx(expected));
+        CHECK(summary->score == static_cast<int>(std::round(expected)));
+        CHECK(summary->counted == 2);
+    }
+    const auto combined = summarize_preaim(json{{"encounters", {{{"totalDeg", 3}}, {{"totalDeg", 6}}}},
+                                                  {"countedSeconds", 1}, {"ok", .505}});
+    REQUIRE(combined);
+    CHECK(*combined->placement == doctest::Approx(65));
+    CHECK(*combined->height == 51);
+    CHECK(combined->score == 61);
+}
+
+TEST_CASE("Preaim summary excludes skipped and malformed encounters and falls back")
+{
+    using av::client::summarize_preaim;
+    using json = nlohmann::json;
+    const auto result = summarize_preaim(json{{"encounters", {{{"totalDeg", 3}}, {{"totalDeg", 6}, {"skip", {{"kind", "air"}}}},
+                                                  {{"totalDeg", "bad"}}, nullptr}},
+                                             {"countedSeconds", 1}, {"ok", .8}});
+    REQUIRE(result);
+    CHECK(result->counted == 1);
+    CHECK_FALSE(result->placement);
+    CHECK(*result->height == 80);
+    CHECK(result->score == 80);
+    CHECK_FALSE(summarize_preaim(json{{"countedSeconds", .99}, {"ok", .8}}));
+    CHECK_FALSE(summarize_preaim(json{{"countedSeconds", 1}, {"ok", "bad"}}));
+    CHECK_FALSE(summarize_preaim(json{{"countedSeconds", 1}, {"ok", 2}}));
+    CHECK_FALSE(summarize_preaim(json::array()));
 }
 
 TEST_CASE("Movement feedback records edges and shot thresholds")
