@@ -174,6 +174,13 @@ TEST_CASE("Workshop origin follows the played scene")
     CHECK(preparation.workshop.has_value());
     auto origin = config.take_workshop_origin("workshop-0123456789abcdef.json");
     REQUIRE(origin);
+    CHECK_FALSE(origin->ranked);
+    CHECK_FALSE(config.take_workshop_origin("workshop-0123456789abcdef.json"));
+    config.workshop = *origin;
+    config.workshop->ranked = true;
+    auto ranked_origin = config.take_workshop_origin("workshop-0123456789abcdef.json");
+    REQUIRE(ranked_origin);
+    CHECK(ranked_origin->ranked);
     CHECK_FALSE(config.take_workshop_origin("workshop-0123456789abcdef.json"));
     config.workshop = *origin;
     CHECK_FALSE(config.take_workshop_origin("other.json"));
@@ -194,6 +201,27 @@ TEST_CASE("Workshop origin follows the played scene")
     CHECK_FALSE(rejected.workshop_origin());
     auto offline = run(scene, {});
     CHECK_FALSE(offline.workshop_origin());
+    accepted.begin_ranked_recording(true);
+    CHECK_FALSE(accepted.recording());
+    rejected.begin_ranked_recording(true);
+    CHECK_FALSE(rejected.recording());
+    offline.begin_ranked_recording(true);
+    CHECK_FALSE(offline.recording());
+    aimval::DrillLaunchOptions ranked_launch;
+    ranked_launch.workshop = std::move(ranked_origin);
+    auto ineligible = run(scene, ranked_launch);
+    ineligible.begin_ranked_recording(false);
+    CHECK_FALSE(ineligible.recording());
+    auto ranked = run(scene, ranked_launch);
+    ranked.begin_ranked_recording(true);
+    for (int i = 0; i < 5; ++i) ranked.advance(1.0 / 128.0, nullptr);
+    REQUIRE(ranked.recording());
+    CHECK_FALSE(ranked.recording()->inputs().empty());
+    const auto json = ranked.recording()->to_json();
+    REQUIRE(json);
+    const auto restored = av::client::DrillRecording::from_json(*json);
+    REQUIRE(restored);
+    CHECK(restored->to_json() == json);
 }
 
 TEST_CASE("workshop session persists encrypted and isolated from account")

@@ -322,6 +322,11 @@ void DrillSession::begin_recording()
     recording_.emplace(static_cast<std::uint32_t>(drill_.doc.meta.seed));
 }
 
+void DrillSession::begin_ranked_recording(bool eligible)
+{
+    if (eligible && workshop_origin_ && workshop_origin_->ranked) begin_recording();
+}
+
 bool DrillSession::buy_armor(const std::string& kind)
 {
     if (!buy_allowed() || !av::sim::buy_is_armor(kind) || result().complete
