@@ -289,6 +289,10 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
     options.repair = true;
     {
         UpdateControl importing;
+        const auto pack = content / L"packs" / L"maps" / L"storage.pack";
+        fs::create_directories(pack.parent_path());
+        const std::string bytes(1024 * 1024, 'a');
+        std::ofstream(pack, std::ios::binary) << bytes;
         std::ofstream(content / L"packs" / L"hold-import") << "fixture";
         bool explained = false;
         std::jthread click([&] {
@@ -301,6 +305,8 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
         });
         apply_release(options, [](std::wstring, int) {}, &importing, key);
         click.join();
+        require(read(pack) == bytes && GetCompressedFileSizeW(pack.c_str(), nullptr) < bytes.size(),
+                "Repair must shrink compressible packs on NTFS without changing their contents");
         require(explained && !importing.shared_import,
                 "Play must explain the shared import and become available when it finishes");
         fs::remove(content / L"packs" / L"hold-import");
@@ -309,6 +315,27 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
             "Successful repair must retire inactive slots, content and partial downloads");
     require(!fs::exists(old) && read(content / L"packs" / L"fixture.pack") == "repaired",
             "Repair and cleanup must proceed after AimVal exits");
+
+    // Simulate a launcher self-update that left the active game version unchanged.
+    options.repair = false;
+    const auto legacy = content / L"packs" / L"legacy.pack";
+    const std::string original(1024 * 1024, 'b');
+    std::ofstream(legacy, std::ios::binary) << original;
+    stand_in.start(client_fixture);
+    apply();
+    require(GetCompressedFileSizeW(legacy.c_str(), nullptr) == original.size(),
+            "An update must leave running game packs alone");
+    stand_in.close();
+    apply_release(options, [](std::wstring label, int) {
+        require(!label.starts_with(L"Downloading") && label != L"Importing content",
+                "Existing packs should migrate in place");
+    }, nullptr, key);
+    require(read(legacy) == original && GetCompressedFileSizeW(legacy.c_str(), nullptr) < original.size(),
+            "Current installs must receive compression after the game exits");
+    apply_release(options, [](std::wstring label, int) {
+        require(label != L"Compressing game files", "Do not recompress migrated packs");
+    }, nullptr, key);
+    options.repair = true;
 
     const auto coexistence_fixture = fixture / coexistence_stand_in_name;
     stand_in.start(coexistence_fixture);
