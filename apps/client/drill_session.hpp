@@ -345,6 +345,13 @@ public:
     [[nodiscard]] bool playback_active() const { return playback_.has_value() && !playback_finished(); }
     [[nodiscard]] bool playback_finished() const { return playback_ && (result().complete || round_.tick() >= playback_->inputs().size()); }
     [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
+    [[nodiscard]] std::shared_ptr<const av::client::DrillRecording> take_shared_recording() {
+        if (!workshop_origin_ || !workshop_origin_->ranked || !workshop_origin_->share_replay ||
+            !recording_ || recording_->inputs().empty()) return {};
+        auto recording = std::make_shared<const av::client::DrillRecording>(std::move(*recording_));
+        recording_.reset();
+        return recording;
+    }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }

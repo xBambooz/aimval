@@ -1070,9 +1070,9 @@ void Menus::select_drill(std::string_view file)
     lobby_selection_dirty_ = true;
 }
 
-void Menus::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result)
+void Menus::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording)
 {
-    if (player_screens_) player_screens_->submit_workshop_score(origin, result);
+    if (player_screens_) player_screens_->submit_workshop_score(origin, result, std::move(recording));
 }
 
 bool Menus::select_workshop_drill(WorkshopOrigin origin)

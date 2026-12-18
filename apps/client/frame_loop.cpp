@@ -4079,7 +4079,7 @@ nlohmann::json run(Options options, const Settings& settings,
             (void)input.drain(false);
             if (std::exchange(workshop_score_eligible, false) && menus && drill &&
                 presentation->result->id == drill->id() && drill->workshop_origin()) {
-                menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats);
+                menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats, drill->take_shared_recording());
             }
             show_results(*presentation->result);
             if (options.smoke) {

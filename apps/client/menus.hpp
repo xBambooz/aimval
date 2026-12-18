@@ -28,6 +28,7 @@
 struct ImGuiContext;
 namespace av { class D3D11Renderer; }
 namespace av::sim { struct DrillResult; }
+namespace av::client { class DrillRecording; }
 
 namespace aimval {
 
@@ -83,6 +84,7 @@ struct WorkshopOrigin {
     std::string code;
     std::string account_id;
     bool ranked{};
+    bool share_replay{};
 };
 
 struct DrillLaunchConfig {
@@ -237,7 +239,7 @@ public:
     [[nodiscard]] bool replay_open() const { return replay_open_; }
     void select_drill(std::string_view file);
     bool select_workshop_drill(WorkshopOrigin origin);
-    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result);
+    void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
