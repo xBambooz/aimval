@@ -592,7 +592,10 @@ av::sim::DrillFile prepare_play_copy(std::string_view code, const std::filesyste
     DWORD read = 0;
     const bool ok = valid && ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) && read == bytes.size();
     CloseHandle(file);
-    if (!ok || nlohmann::json::parse(bytes, nullptr, false) != published)
+    if (!ok)
+        throw std::runtime_error("Workshop drill copy is invalid or has been changed");
+    const auto existing = nlohmann::json::parse(bytes, nullptr, false);
+    if (existing.is_discarded() || existing != published)
         throw std::runtime_error("Workshop drill copy is invalid or has been changed");
     return drill;
 }
