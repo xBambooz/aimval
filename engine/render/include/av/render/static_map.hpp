@@ -153,6 +153,7 @@ public:
     StaticMap(ID3D11Device* device, const std::filesystem::path& pack,
               const std::filesystem::path& sky);
     ~StaticMap();
+    [[nodiscard]] bool has_lightmaps() const;
 
     // Distinct baked PVS batch names, and how many of them found no draw group.
     [[nodiscard]] unsigned pvs_batch_names() const;

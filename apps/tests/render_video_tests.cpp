@@ -613,6 +613,7 @@ TEST_CASE("Sky background leaves map lighting inputs unchanged")
     av::StaticMap map(device.Get(), path);
     av::MapVideo video;
     video.skybox = false;
+    CHECK_FALSE(map.has_lightmaps());
     const auto original = map.viewmodel_lighting({}, {}, video);
     video.skybox = true;
     const auto autumn = map.viewmodel_lighting({}, {}, video);
@@ -659,6 +660,7 @@ TEST_CASE("viewmodel lighting carries a baked indoor probe even when the sun and
     av::StaticMap map(device.Get(), path);
     av::MapVideo video;
     av::MapEnvironment dark;
+    CHECK(map.has_lightmaps());
     dark.key = 0;
     dark.ambient = 0;
     const av::MapCamera camera{{0, 0, -1}, 0, 0};
@@ -1018,6 +1020,17 @@ TEST_CASE("Lightmap chart prefilter smooths inside each chart and keeps alpha an
     };
     const auto metadata = nlohmann::json{
         {"inst", {{"1", {{"a", 0}, {"cs", {0.5, 0.5}}, {"cb", {0.0, 0.0}}}}}}};
+    {
+        auto sharp = make_texture(8, 8);
+        sharp.mips.front().bytes[0] = 255;
+        auto hq = metadata;
+        hq["toneSlope"] = .4859;
+        for (bool srgb : {false, true}) {
+            CHECK(prefilter_lightmap_charts(sharp, hq, 0, srgb).mips.front().bytes ==
+                  sharp.mips.front().bytes);
+            CHECK(prefilter_lightmap_charts(sharp, metadata, 0, srgb).mips.front().bytes[0] < 255);
+        }
+    }
     // Constant chart: sRGB prefilter must not sRGB-decode and drop the alpha exponent byte.
     {
         auto source = make_texture(8, 8);
@@ -1714,7 +1727,7 @@ TEST_CASE("Chalk wall decals stay above every wall overlay variant")
     CHECK(depth_layer("floor_decal_dirt", AlphaMode::opaque) == 5);
 }
 
-TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and geometric bake")
+TEST_CASE("Map shader keeps low-graphics normal scale and shades static sunlight with mapped normals")
 {
     const auto shader = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "engine/render/shaders/static_map.hlsl";
     std::ifstream input(shader);
@@ -1723,6 +1736,8 @@ TEST_CASE("Map shader keeps low-graphics normal scale, D3D11 derivatives, and ge
     CHECK(source.find("cross(normal, dy) * tx.x + cross(dx, normal) * ty.x") != std::string::npos);
     CHECK(source.find("authoredNormal * (hasAuthoredNormal && !front ? -1 : 1)") != std::string::npos);
     CHECK(source.find("bakeNormal = (flags.x & 1024) ? authoredNormal : geometric") != std::string::npos);
+    CHECK(source.find("if (valorant && has_baked_sun() && !(flags.x & 1024)) bakeNormal = normal;") !=
+          std::string::npos);
     CHECK(source.find("valorant_light(input, normal, geometric, bakeNormal, color.rgb, ao)") !=
           std::string::npos);
     constexpr std::string_view baked = "baked_diffuse(input.lightUV, bakeNormal)";
