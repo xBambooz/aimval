@@ -1555,9 +1555,12 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         require(menus_.practice_playback_.playing(), "Replay capture: play failed");
         handle_click(play);
         require(!menus_.practice_playback_.playing(), "Replay capture: pause failed");
-        seek->DispatchEvent(Rml::EventId::Change, {{"value", 250.f}});
+        Rml::Dictionary parameters;
+        parameters["value"] = 250.f;
+        seek->DispatchEvent(Rml::EventId::Change, parameters);
         require(std::abs(menus_.practice_playback_.progress(menus_.practice_timeline_) - 0.25) < 0.001, "Replay capture: seek failed");
-        seek->DispatchEvent(Rml::EventId::Change, {{"value", 500.f}});
+        parameters["value"] = 500.f;
+        seek->DispatchEvent(Rml::EventId::Change, parameters);
         require(std::abs(menus_.practice_playback_.progress(menus_.practice_timeline_) - 0.5) < 0.001, "Replay capture: restore seek failed");
         handle_click(close);
         require(!menus_.replay_open_, "Replay capture: close failed");
