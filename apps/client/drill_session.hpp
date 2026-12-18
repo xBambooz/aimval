@@ -341,6 +341,9 @@ public:
     void advance(double elapsed, DrillAudio* audio);
     void begin_recording();
     void begin_ranked_recording(bool eligible);
+    bool begin_playback(av::client::DrillRecording recording);
+    [[nodiscard]] bool playback_active() const { return playback_.has_value() && !playback_finished(); }
+    [[nodiscard]] bool playback_finished() const { return playback_ && (result().complete || round_.tick() >= playback_->inputs().size()); }
     [[nodiscard]] const std::optional<av::client::DrillRecording>& recording() const { return recording_; }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
@@ -505,6 +508,7 @@ private:
     std::string armor_kind_;
     av::sim::DrillRound round_;
     std::optional<av::client::DrillRecording> recording_;
+    std::optional<av::client::DrillRecording> playback_;
     bool recording_started_{};
     PracticeTimeline timeline_;
     DrillLoadout loadout_;
