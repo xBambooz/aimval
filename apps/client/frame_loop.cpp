@@ -1245,6 +1245,37 @@ nlohmann::json run(Options options, const Settings& settings,
         drill->set_inspect_clips(inspect_clip_flags());
         if (audio) warm_weapon_audio();
     };
+    if (menus) menus->try_practice_skin = [&](const std::string& key, const std::string& id) -> bool {
+        if (!drill || online) return false;
+        std::string weapon = key;
+        std::string model = key;
+        for (int slot = 0; slot < 3; ++slot) {
+            if (drill->skin_key(slot) == key) {
+                weapon = drill->slot_weapon(slot);
+                model = drill->viewmodel_weapon(slot);
+                break;
+            }
+        }
+        const auto& selected = id == "default" ? model : id;
+        const std::wstring selected_wide(selected.begin(), selected.end());
+        try {
+            WeaponPresentation candidate;
+            candidate.skin = select_drill_skin(root, selected_wide, selected_wide);
+            if (candidate.skin.pack.empty()) return false;
+            candidate.model = std::make_shared<av::Viewmodel>(
+                renderer.device(), candidate.skin.pack, root, candidate.skin.id);
+            if (audio) audio->preload(weapon, candidate.skin.id);
+            const auto& loaded = weapon_presentations.insert_or_assign(weapon, std::move(candidate)).first->second;
+            for (int slot = 0; slot < 3; ++slot) {
+                if (drill->skin_key(slot) == key) set_slot_viewmodel(slot, weapon, loaded);
+            }
+            drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+            drill->set_inspect_clips(inspect_clip_flags());
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
         const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
             drill->id(), drill->buy_original()));
