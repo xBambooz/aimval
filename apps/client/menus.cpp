@@ -480,6 +480,13 @@ void Menus::configure_startup_import(StartupImport mode) { startup_import_mode =
 
 StartupImport Menus::startup_import() { return startup_import_mode; }
 
+bool Menus::should_auto_restart(bool player_died) const
+{
+    return screen_ == Screen::results && result_.saved_run.has_value() &&
+           (!player_screens_ || !player_screens_->playlist_running()) &&
+           (player_died ? ui_prefs_.auto_restart_on_death : ui_prefs_.auto_restart_on_win);
+}
+
 bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 {
     if (match_chat_open_.load()) {

@@ -167,6 +167,7 @@ public:
     static std::string_view lobby_capture_view();
     static void configure_startup_import(StartupImport);
     static StartupImport startup_import();
+    [[nodiscard]] bool should_auto_restart(bool player_died) const;
     Menus(const av::D3D11Renderer&, void* window, std::filesystem::path file,
           PlayerSettings, Screen initial, int initial_tab, bool use_rml,
           std::optional<std::string> movement_ruleset = {});
