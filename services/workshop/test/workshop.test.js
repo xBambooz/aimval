@@ -939,6 +939,8 @@ test('season awards are private and persist after the boundary', async t => {
         method: 'POST', token, body: { score, seconds: 10, accuracy: 1, killed: 1, total: 1 }
     });
     const pre = await submit(tokens[0], 1000);
+    const board = token => request(base, `/v1/workshop/${code}/scores?period=rolling`, { token });
+    assert.equal('season' in (await board(tokens[0])).json, false);
     assert.equal(pre.json.seasonBest, null);
     assert.equal(pre.json.seasonEndsUtc, '2026-01-01T00:00:00.000Z');
     const before = (await request(base, '/v1/auth/session', { token: tokens[0] })).json.user.season;
@@ -951,15 +953,46 @@ test('season awards are private and persist after the boundary', async t => {
         assert.equal(result.json.seasonEndsUtc, '2026-01-08T00:00:00.000Z');
         assert.doesNotMatch(result.text, /private-/);
     }
+    const standings = (await board(tokens[29])).json.season;
+    assert.equal(standings.index, 0);
+    assert.equal(standings.endsAt, '2026-01-08T00:00:00.000Z');
+    assert.equal(standings.minPlayers, 30);
+    assert.equal(standings.playerCount, 30);
+    assert.equal(standings.top.length, 5);
+    assert.equal(standings.best.rank, 30);
+    assert.deepEqual(Object.keys(standings.best).sort(), ['createdUtc', 'name', 'rank', 'score', 'seconds']);
+    assert.equal((await board(tokens[0])).json.season.best.rank, 1);
+    const anonymous = await board();
+    assert.equal(anonymous.json.season.best, null);
+    assert.doesNotMatch(JSON.stringify(anonymous.json.season), /private-|accuracy|run/);
+    assert.equal('season' in (await request(base, `/v1/workshop/${code}/scores`)).json, false);
     const session = async i => (await request(base, '/v1/auth/session', { token: tokens[i] })).json.user;
     assert.deepEqual((await session(0)).buddies, []);
     time += 604800000;
+    assert.deepEqual((await board(tokens[0])).json.season, { index: 1, endsAt: '2026-01-15T00:00:00.000Z',
+        minPlayers: 30, playerCount: 0, top: [], best: null });
     assert.deepEqual((await session(0)).buddies.map(b => b.id).sort(), ['immortal', 'radiant']);
     assert.deepEqual((await session(9)).buddies.map(b => b.id), ['immortal']);
     assert.deepEqual((await session(10)).buddies, []);
     time += 604800000;
     assert.deepEqual((await session(0)).buddies.map(b => b.id).sort(), ['immortal', 'radiant']);
     assert.deepEqual((await session(10)).buddies, []);
+});
+
+test('season standings are omitted when disabled or unranked', async t => {
+    const { base } = await start(t);
+    const token = await login(base);
+    const code = await published(base, token);
+    await approve(base, code);
+    const path = `/v1/workshop/${code}/scores?period=rolling`;
+    assert.equal('season' in (await request(base, path)).json, false);
+    await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { action: 'rank' } });
+    assert.equal('season' in (await request(base, path)).json, false);
+    const active = await start(t, { seasonStart: '2026-01-01T00:00:00Z', now: () => new Date('2026-01-02T00:00:00Z') });
+    const activeToken = await login(active.base);
+    const unranked = await published(active.base, activeToken);
+    await approve(active.base, unranked);
+    assert.equal('season' in (await request(active.base, `/v1/workshop/${unranked}/scores?period=rolling`)).json, false);
 });
 
 test('ranked run tickets protect recordings and standings', async t => {

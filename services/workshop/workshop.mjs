@@ -289,6 +289,12 @@ export function createWorkshop({
             'ORDER BY score DESC, seconds ASC, created_at ASC, id ASC) AS place, ' +
             'COUNT(*) OVER (PARTITION BY season, drill_id) AS players FROM season_scores WHERE season <= ?) ' +
             'SELECT season, place, players FROM ranked WHERE user_id = ? ORDER BY season, place, players DESC'),
+        seasonBoard: database.prepare(
+            'WITH ranked AS (SELECT s.user_id, u.name, s.score, s.seconds, s.created_at, ' +
+            'ROW_NUMBER() OVER (ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
+            'COUNT(*) OVER () AS playerCount FROM season_scores s JOIN users u ON u.discord_id = s.user_id ' +
+            'WHERE s.season = ? AND s.drill_id = ?) ' +
+            'SELECT * FROM ranked WHERE rank <= ? OR user_id = ? ORDER BY rank'),
         rollingBest: database.prepare(
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ?'),
@@ -645,11 +651,23 @@ export function createWorkshop({
                     const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
                     const rows = statements.rolling.all(row.id, cutoff, Number(rawLimit), account?.id ?? null);
                     const best = account && rows.find(entry => entry.user_id === account.id);
-                    return reply(response, 200, {
+                    const result = {
                         top: rows.filter(entry => entry.rank <= Number(rawLimit)).map(entry => ({ ...leaderboardRow(entry), rank: entry.rank, ...(row.ranked && entry.rank <= 10 ? { run: Boolean(entry.has_run) } : {}) })),
                         playerCount: rows[0]?.playerCount ?? 0,
                         best: best ? { ...leaderboardRow(best), rank: best.rank } : null
-                    });
+                    };
+                    const index = seasonIndex(now());
+                    if (index >= 0 && row.status === 'approved' && row.ranked) {
+                        const seasonRows = statements.seasonBoard.all(index, row.id, Number(rawLimit), account?.id ?? null);
+                        const seasonRow = entry => ({ name: entry.name, rank: entry.rank, score: entry.score,
+                            seconds: entry.seconds, createdUtc: entry.created_at });
+                        const own = account && seasonRows.find(entry => entry.user_id === account.id);
+                        result.season = { index, endsAt: new Date(seasonEpoch + (index + 1) * 604800000).toISOString(),
+                            minPlayers: 30, playerCount: seasonRows[0]?.playerCount ?? 0,
+                            top: seasonRows.filter(entry => entry.rank <= Number(rawLimit)).map(seasonRow),
+                            best: own ? seasonRow(own) : null };
+                    }
+                    return reply(response, 200, result);
                 }
                 const best = account ? statements.best.get(row.id, account.id) : undefined;
                 return reply(response, 200, {
