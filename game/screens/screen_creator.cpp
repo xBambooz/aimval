@@ -1159,9 +1159,9 @@ void PlayerScreens::update_creator()
                 workshop_page_size_ = std::max(1, catalog.value("pageSize", 1));
                 workshop_total_ = std::max(0, catalog.value("total", 0));
                 std::string results;
-                for (const auto& item : catalog.at("items")) {
+                auto render_item = [&](const nlohmann::json& item, bool featured) {
                     const auto code = item.value("shareCode", std::string{});
-                    try { av::workshop::download_path(code); } catch (const std::exception&) { continue; }
+                    try { av::workshop::download_path(code); } catch (const std::exception&) { return; }
                     std::string standing;
                     if (item.value("ranked", false) && catalog.contains("boards")) {
                         const auto& boards = catalog.at("boards");
@@ -1176,9 +1176,11 @@ void PlayerScreens::update_creator()
                             }
                         }
                     }
+                    if (featured && item.contains("playersWeek") && item.at("playersWeek").is_number_integer() && item.at("playersWeek").get<long long>() >= 0)
+                        standing = std::to_string(item.at("playersWeek").get<long long>()) + " players this week";
                     const auto likes = item.value("likes", 0);
-                    results += "<div class='workshop-result'><div class='workshop-result-title'>" + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
-                        markup(av::workshop::catalog_map_id(item)) + (item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>() ? " | Verified coach" : "") + "</div><div class='workshop-result-likes'>" +
+                    results += "<div class='workshop-result'><div class='workshop-result-title'>" + (featured ? "Drill of the week: " : "") + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
+                        markup(av::workshop::catalog_map_id(item)) + (featured && item.value("coach", false) && item.contains("authorName") && item.at("authorName").is_string() ? " | " + markup(item.at("authorName").get<std::string>()) : "") + (item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>() ? " | Verified coach" : "") + "</div><div class='workshop-result-likes'>" +
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
@@ -1188,6 +1190,22 @@ void PlayerScreens::update_creator()
                         "<button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
+                };
+                std::string featured_code;
+                if (catalog.contains("drillOfWeek") && catalog.at("drillOfWeek").is_object()) {
+                    try {
+                        const auto& featured = catalog.at("drillOfWeek");
+                        const auto code = featured.at("shareCode").get<std::string>();
+                        if (!featured.at("title").is_string() || !featured.at("playersWeek").is_number_integer() || featured.at("playersWeek").get<long long>() < 0) throw std::invalid_argument("Invalid featured drill");
+                        av::workshop::download_path(code);
+                        const auto previous = results;
+                        try { render_item(featured, true); featured_code = code; }
+                        catch (...) { results = previous; }
+                    } catch (...) {}
+                }
+                for (const auto& item : catalog.at("items")) {
+                    if (!featured_code.empty() && item.is_object() && item.contains("shareCode") && item.at("shareCode").is_string() && item.at("shareCode") == featured_code) continue;
+                    render_item(item, false);
                 }
                 set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
                 creator_status_.clear();
@@ -1744,6 +1762,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             auto session = load_workshop_session(menus_.account_directory());
             if (session && workshop_session_ && session->token == workshop_session_->token) {
                 session->account_id = workshop_session_->account_id;
+                session->buddies = workshop_session_->buddies;
             } else {
                 clear_workshop_publish();
                 workshop_publish_status_.clear();
