@@ -8,6 +8,10 @@
 
 namespace av::workshop {
 
+struct PendingAuth { std::string state; std::string verifier; };
+PendingAuth make_pending_auth();
+std::string pkce_challenge(std::string_view verifier);
+
 std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular, bool ranked = false);
 std::wstring download_path(std::string_view code);
 std::wstring scores_path(std::string_view code);
