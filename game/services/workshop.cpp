@@ -10,6 +10,7 @@
 #include <limits>
 #include <stdexcept>
 #include <cmath>
+#include <map>
 
 namespace av::workshop {
 namespace {
@@ -110,6 +111,54 @@ nlohmann::json get(const std::wstring& path)
 PendingAuth make_pending_auth()
 {
     return {random_token(), random_token()};
+}
+
+CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::string_view host, std::string_view target,
+    std::chrono::steady_clock::time_point now)
+{
+    constexpr std::string_view path = "/api/local/workshop/oauth/callback";
+    const auto query = target.find('?');
+    if (host != "127.0.0.1:7420" || target.substr(0, query) != path || query == target.npos || !pending)
+        return {CallbackStatus::unrelated, {}, {}};
+    auto decode = [](std::string_view input, std::string& output) {
+        auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+        for (size_t i = 0; i < input.size(); ++i) {
+            unsigned char c = input[i];
+            if (c == '%') {
+                if (i + 2 >= input.size() || hex(input[i + 1]) < 0 || hex(input[i + 2]) < 0) return false;
+                c = static_cast<unsigned char>(hex(input[i + 1]) * 16 + hex(input[i + 2])); i += 2;
+            } else if (c == '+') c = ' ';
+            if (c < 32 || c == 127) return false;
+            output += static_cast<char>(c);
+        }
+        return true;
+    };
+    std::map<std::string, std::string> fields;
+    auto remaining = target.substr(query + 1);
+    while (!remaining.empty()) {
+        const auto end = remaining.find('&');
+        const auto part = remaining.substr(0, end);
+        const auto equal = part.find('=');
+        std::string key, value;
+        if (equal == part.npos || !decode(part.substr(0, equal), key) || key.empty() ||
+            !decode(part.substr(equal + 1), value) || !fields.emplace(key, value).second)
+            return {CallbackStatus::invalid, {}, {}};
+        if (end == remaining.npos) break;
+        remaining.remove_prefix(end + 1);
+        if (remaining.empty()) return {CallbackStatus::invalid, {}, {}};
+    }
+    const auto state = fields.find("state");
+    if (state == fields.end() || state->second.size() != pending->state.size()) return {CallbackStatus::unrelated, {}, {}};
+    unsigned char difference = 0;
+    for (size_t i = 0; i < pending->state.size(); ++i) difference |= state->second[i] ^ pending->state[i];
+    if (difference) return {CallbackStatus::unrelated, {}, {}};
+    auto auth = std::move(*pending);
+    pending.reset();
+    if (now < auth.started || now - auth.started > std::chrono::minutes(5)) return {CallbackStatus::expired, {}, {}};
+    const auto code = fields.find("code"), error = fields.find("error");
+    if (code != fields.end() && error == fields.end() && !code->second.empty()) return {CallbackStatus::success, code->second, std::move(auth.verifier)};
+    if (error != fields.end() && code == fields.end() && !error->second.empty()) return {CallbackStatus::cancelled, {}, {}};
+    return {CallbackStatus::invalid, {}, {}};
 }
 
 std::string pkce_challenge(std::string_view verifier)
