@@ -1432,7 +1432,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
     }
     auto& context = ui_.context();
-    if (screen_ == Screen::creator && screen != Screen::creator) workshop_sign_in_stop_.request_stop();
+    if (screen_ == Screen::creator && screen != Screen::creator) {
+        workshop_sign_in_stop_.request_stop();
+        workshop_play_stale_ = true;
+    }
+    if (screen == Screen::creator && escape) workshop_play_stale_ = true;
     if (!document_ || screen != screen_) {
         if (screen_ == Screen::drills && screen != Screen::drills) {
             lobby_motion_reset();
@@ -1591,6 +1595,22 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             escape = false;
         }
     }
+    if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const bool current = !workshop_play_stale_ && screen == Screen::creator && workshop_open_ &&
+            action_ == MenuAction::none && workshop_play_token_ ==
+                (workshop_session_ ? workshop_session_->token : std::string{});
+        try {
+            auto origin = workshop_play_.get();
+            if (current) {
+                if (menus_.select_workshop_drill(std::move(origin))) action_ = MenuAction::start;
+                else creator_status_ = "Could not play this drill because its local file was edited.";
+            }
+        } catch (const std::exception& error) {
+            if (current) creator_status_ = std::string("Could not play drill: ") + error.what();
+        }
+        workshop_play_token_.clear();
+        update_ = true;
+    }
     if (creator_download_.valid() && creator_download_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             creator_download_.get();
@@ -1607,6 +1627,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator && workshop_logout_.valid() &&
         workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_identity_.valid() &&
+        workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (screen == Screen::creator && workshop_like_.valid() &&
+        workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator) for (auto& request : workshop_scores_)
         if (request.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
