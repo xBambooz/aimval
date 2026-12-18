@@ -518,7 +518,7 @@ TEST_CASE("vfx descriptor in data parses for every registered chroma")
             CHECK(rays->layers[0].scale.x == doctest::Approx(0.15));
             CHECK(rays->layers[0].scroll.x == doctest::Approx(-0.25));
             const auto expected = std::map<std::string, float>{
-                {"standard", 0.2f}, {"green", 2.f}, {"white", 0.7f}, {"blue", 1.f}};
+                {"standard", 2.f}, {"green", 0.2f}, {"white", 0.7f}, {"blue", 1.f}};
             CHECK(rays->alpha == doctest::Approx(expected.at(chroma)));
             const auto reticle =
                 std::ranges::find(descriptor.effects, "ads-reticle", &av::vfx::Effect::name);
@@ -538,7 +538,7 @@ TEST_CASE("vfx descriptor in data parses for every registered chroma")
             CHECK(turbine->cull == "back");
             CHECK(turbine->vertex_color);
             CHECK(turbine->turbine.enabled);
-            CHECK(turbine->turbine.square == (chroma == "standard"));
+            CHECK(turbine->turbine.square == (chroma == "green"));
             const auto orb =
                 std::ranges::find(descriptor.effects, "orb", &av::vfx::Effect::name);
             REQUIRE(orb != descriptor.effects.end());
@@ -565,7 +565,7 @@ TEST_CASE("vfx descriptor in data parses for every registered chroma")
             CHECK(flash->extent.x == doctest::Approx(8));
             CHECK(flash->pivot == doctest::Approx(0.45));
             CHECK(flash->lifetime == doctest::Approx(0.14));
-            if (chroma == "standard") {
+            if (chroma == "green") {
                 CHECK(flash->color.low_rgb.x == doctest::Approx(2.5));
             }
         }
