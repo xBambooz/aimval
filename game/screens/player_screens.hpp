@@ -426,6 +426,7 @@ private:
     std::string workshop_account_status_;
     bool workshop_scores_open_{};
     unsigned workshop_scores_generation_{};
+    std::uint64_t workshop_scores_identity_generation_{};
     std::string workshop_scores_pending_;
     std::string workshop_scores_code_;
     std::vector<std::pair<unsigned, std::future<nlohmann::json>>> workshop_scores_;

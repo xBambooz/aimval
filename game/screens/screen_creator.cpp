@@ -1130,10 +1130,8 @@ void PlayerScreens::update_creator()
                 if (av::workshop::apply_identity(*workshop_session_, token, response)) {
                     if (previous_account != workshop_session_->account_id) {
                         clear_workshop_publish();
-                        if (previous_account) {
-                            workshop_score_cache_.reset();
-                            ++workshop_score_generation_;
-                        }
+                        workshop_score_cache_.reset();
+                        ++workshop_score_generation_;
                         if (document_) request_workshop();
                     }
                 }
@@ -1278,6 +1276,14 @@ void PlayerScreens::update_creator()
         workshop_stale_ = false;
         if (refresh) request_workshop();
     }
+    if (workshop_scores_identity_generation_ != workshop_score_generation_) {
+        workshop_scores_identity_generation_ = workshop_score_generation_;
+        ++workshop_scores_generation_;
+        if (workshop_scores_open_) {
+            set_text(document_, "workshop-scores", "");
+            workshop_scores_pending_ = workshop_scores_code_;
+        }
+    }
     for (auto it = workshop_scores_.begin(); it != workshop_scores_.end();) {
         if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
         const bool current = workshop_open_ && workshop_scores_open_ && it->first == workshop_scores_generation_;
@@ -1293,7 +1299,20 @@ void PlayerScreens::update_creator()
                         row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0,
                         available ? std::format("<button action=\"workshop-watch\" place=\"{}\" class=\"es-control\">Watch</button>", rank) : std::string{});
                 }
-                set_text(document_, "workshop-scores", "<p>Last 14 days</p>" + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span><span></span></div>" + rows));
+                const auto best = [](const nlohmann::json& board) {
+                    if (!board.contains("best") || board.at("best").is_null()) return std::string{};
+                    const auto& row = board.at("best");
+                    return std::format("<p>Your best: #{} | {:.0f} | {:.2f}s</p>", row.at("rank").get<int>(), row.at("score").get<double>(), row.at("seconds").get<double>());
+                };
+                std::string result = std::format("<p>Last 14 days: {} players</p>", scores.value("playerCount", 0)) + best(scores) + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span><span></span></div>" + rows);
+                if (scores.contains("season") && scores.at("season").is_object()) {
+                    const auto& season = scores.at("season");
+                    result += std::format("<p>7-day season {} | Ends {} | {} players | Minimum {}</p>", season.at("index").get<int>(), markup(season.at("endsAt").get<std::string>()), season.at("playerCount").get<int>(), season.at("minPlayers").get<int>()) + best(season);
+                    result += "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span></div>";
+                    for (const auto& row : season.at("top"))
+                        result += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span></div>", row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(), row.at("seconds").get<double>());
+                }
+                set_text(document_, "workshop-scores", result);
                 creator_status_.clear();
             }
         } catch (const std::exception& error) {
@@ -1304,7 +1323,8 @@ void PlayerScreens::update_creator()
     if (workshop_scores_.empty() && workshop_open_ && workshop_scores_open_ && !workshop_scores_pending_.empty()) {
         auto code = std::exchange(workshop_scores_pending_, {});
         try {
-            workshop_scores_.emplace_back(workshop_scores_generation_, std::async(std::launch::async, [code] { return av::workshop::scores(code); }));
+            const std::string token = workshop_session_ && workshop_session_->account_id && !workshop_session_->account_id->empty() && !workshop_identity_.valid() && !workshop_identity_stale_ ? workshop_session_->token : std::string{};
+            workshop_scores_.emplace_back(workshop_scores_generation_, std::async(std::launch::async, [code, token] { return av::workshop::scores(code, token); }));
         } catch (const std::exception& error) { creator_status_ = std::string("Scores failed: ") + error.what(); }
     }
     for (const auto* id : {"workshop-catalog-controls", "workshop-results", "workshop-pages", "workshop-share"})
