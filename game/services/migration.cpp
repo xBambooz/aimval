@@ -569,6 +569,33 @@ void preview_playlists(MigrationPreview& preview, const StorageEntry& entry, con
 
 }  // namespace
 
+json filter_migration_history(const json& incoming, const json& existing,
+                              int& skipped, std::vector<std::string>& warnings)
+{
+    if (!existing.is_array()) throw std::runtime_error("Invalid history destination.");
+    std::map<std::pair<std::string, std::string>, json> records;
+    auto identity = [](const json& item) -> std::pair<std::string, std::string> {
+        if (!item.is_object() || !item.contains("origin") || !item["origin"].is_string() ||
+            !item.contains("record") || !item["record"].is_object() ||
+            !item["record"].contains("id") || !item["record"]["id"].is_string())
+            throw std::runtime_error("Invalid history destination.");
+        return {item["origin"].get<std::string>(), item["record"]["id"].get<std::string>()};
+    };
+    for (const auto& item : existing) records.emplace(identity(item), item["record"]);
+    auto additions = json::array();
+    for (const auto& item : incoming) {
+        const auto key = identity(item);
+        const auto [it, inserted] = records.emplace(key, item["record"]);
+        if (inserted) additions.push_back(item);
+        else {
+            ++skipped;
+            if (it->second != item["record"])
+                warnings.push_back("A history record with the same origin and ID differs. The existing record is kept.");
+        }
+    }
+    return additions;
+}
+
 std::string snappy_decompress(std::string_view input, std::size_t expected_size)
 {
     std::size_t offset = 0;
@@ -908,8 +935,44 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
                 "openVaim keybind action names do not map to AimVal binds, so keybinds were "
                 "not imported.");
         } else if (key == "al-workshop-runs-v1") {
-            preview.warnings.push_back(
-                "openVaim run history uses Workshop drill ids that AimVal does not record.");
+            auto records = json::parse(entry.value, nullptr, false);
+            if (records.is_discarded()) {
+                std::string utf8;
+                for (unsigned char c : entry.value) append_utf8(utf8, c);
+                records = json::parse(utf8, nullptr, false);
+            }
+            if (!records.is_array()) {
+                ++preview.skipped;
+                preview.warnings.push_back("The openVaim history was invalid.");
+                continue;
+            }
+            ++preview.recognized;
+            auto incoming = json::array();
+            for (const auto& record : records) {
+                bool valid = record.is_object();
+                for (const auto* field : {"id", "shareCode", "sceneHash", "name", "end"})
+                    valid = valid && record.contains(field) && record[field].is_string();
+                if (valid) valid = record["end"] == "cleared" || record["end"] == "died" || record["end"] == "time";
+                for (const auto* field : {"createdAt", "seconds", "score", "accuracy", "damage", "killed", "total"}) {
+                    if (!valid) break;
+                    const bool nullable = std::string_view(field) == "damage" || std::string_view(field) == "killed" || std::string_view(field) == "total";
+                    valid = record.contains(field) && ((nullable && record[field].is_null()) ||
+                        (record[field].is_number() && std::isfinite(record[field].get<double>())));
+                }
+                if (valid) incoming.push_back({{"origin", entry.origin}, {"record", record}});
+                else ++preview.history_skipped;
+            }
+            try {
+                const auto path = target_root / L"openvaim-history.json";
+                auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+                for (const auto& item : preview.history) existing.push_back(item);
+                for (auto& item : filter_migration_history(incoming, existing, preview.history_skipped, preview.warnings))
+                    preview.history.push_back(std::move(item));
+            } catch (const std::exception&) {
+                preview.history_skipped += static_cast<int>(incoming.size());
+                preview.warnings.push_back("The AimVal history file is malformed or unreadable. It will be left unchanged.");
+            }
+            continue;
         }
         ++preview.skipped;
     }
