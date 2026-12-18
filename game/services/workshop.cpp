@@ -203,6 +203,26 @@ void logout(std::string_view token)
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
+std::optional<WorkshopSession> sign_in(std::stop_token stop, const std::function<void(const std::string&)>& open_url)
+{
+    if (stop.stop_requested()) return std::nullopt;
+    try {
+        auto pending = make_pending_auth();
+        auto url = authorization_url(pending);
+        auto callback = receive_auth_callback(std::move(pending), stop, [&] {
+            if (!stop.stop_requested()) open_url(url);
+        });
+        if (stop.stop_requested() || callback.status == CallbackStatus::cancelled) return std::nullopt;
+        if (callback.status != CallbackStatus::success) throw std::runtime_error("Workshop authentication failed");
+        auto session = exchange(callback);
+        if (stop.stop_requested()) {
+            try { logout(session.token); } catch (...) {}
+            return std::nullopt;
+        }
+        return session;
+    } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
+}
+
 CallbackResult handle_auth_request(std::optional<PendingAuth>& pending, std::string_view request)
 {
     const CallbackResult invalid{CallbackStatus::invalid, {}, {}};
