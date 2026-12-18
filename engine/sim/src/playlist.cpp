@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace av::sim {
 namespace {
@@ -108,6 +109,41 @@ json items_json(const std::vector<PlaylistItem>& items)
     }
     return result;
 }
+}
+
+std::optional<Playlist> coach_playlist(const std::vector<Playlist>& existing,
+    std::string_view coach, const std::vector<std::string>& codes)
+{
+    if (coach.empty() || codes.empty()) return std::nullopt;
+    try { (void)json(std::string(coach)).dump(); }
+    catch (const std::exception&) { return std::nullopt; }
+    Playlist result;
+    std::unordered_set<std::string> seen;
+    for (const auto& code : codes) {
+        if (!valid_code(code)) return std::nullopt;
+        if (seen.insert(code).second) result.items.push_back({code, 1});
+    }
+    const std::string base = std::string(coach) + " picks";
+    const auto truncate = [](std::string_view text, std::size_t limit) {
+        std::size_t pos = 0, chars = 0;
+        while (pos < text.size() && chars++ < limit) {
+            const auto c = static_cast<unsigned char>(text[pos]);
+            pos += c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+        }
+        return std::string(text.substr(0, pos));
+    };
+    for (std::size_t n = 1;; ++n) {
+        const auto suffix = n == 1 ? std::string{} : " (" + std::to_string(n) + ")";
+        result.name = truncate(base, 40 - suffix.size()) + suffix;
+        const auto found = std::ranges::find(existing, result.name, &Playlist::name);
+        if (found == existing.end()) break;
+        if (found->items == result.items && found->autoNext && !found->shuffle) return *found;
+    }
+    for (std::size_t n = 1;; ++n) {
+        result.id = "coach_" + std::to_string(n);
+        if (std::ranges::find(existing, result.id, &Playlist::id) == existing.end()) break;
+    }
+    return result;
 }
 
 std::optional<PlaylistLength> playlist_length(double scene_seconds, int lobby_seconds, int row_seconds)
