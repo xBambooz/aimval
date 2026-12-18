@@ -1,8 +1,66 @@
+#include <winsock2.h>
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
 #include "av/sim/studio.hpp"
 #include <windows.h>
 #include <fstream>
+#include <condition_variable>
+#include <cstdlib>
+#include <thread>
+
+TEST_CASE("workshop loopback authorization callback")
+{
+    if (std::getenv("AIMVAL_TEST_WORKSHOP_LOOPBACK") == nullptr ||
+        std::string_view(std::getenv("AIMVAL_TEST_WORKSHOP_LOOPBACK")) != "1") return;
+    using namespace av::workshop;
+    using namespace std::chrono_literals;
+    std::stop_source stop;
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    std::jthread watchdog([&](std::stop_token token) {
+        std::unique_lock lock(mutex);
+        wake.wait_for(lock, token, 3s, [] { return false; });
+        if (!token.stop_requested()) stop.request_stop();
+    });
+    bool ready = false;
+    bool sent = false;
+    const std::string verifier(43, 'v');
+    auto result = receive_auth_callback({"state", verifier}, stop.get_token(), [&] {
+        ready = true;
+        SOCKET client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (client == INVALID_SOCKET) return;
+        u_long nonblocking = 1;
+        if (ioctlsocket(client, FIONBIO, &nonblocking)) { closesocket(client); return; }
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(7420);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        constexpr char request[] = "GET /api/local/workshop/oauth/callback?state=state&code=abcd HTTP/1.1\r\nHost: 127.0.0.1:7420\r\n\r\n";
+        const int connected = connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(client, &writable);
+        timeval timeout{1, 0};
+        if (connected == 0 || (WSAGetLastError() == WSAEWOULDBLOCK && select(0, nullptr, &writable, nullptr, &timeout) > 0))
+            sent = send(client, request, sizeof(request) - 1, 0) == sizeof(request) - 1;
+        closesocket(client);
+    });
+    watchdog.request_stop();
+    CHECK(ready);
+    CHECK(sent);
+    CHECK(result.status == CallbackStatus::success);
+    CHECK(result.code == "abcd");
+    CHECK(result.verifier == verifier);
+
+    std::stop_source cancelled;
+    bool cancel_ready = false;
+    auto cancelled_result = receive_auth_callback({"state", verifier}, cancelled.get_token(), [&] {
+        cancel_ready = true;
+        cancelled.request_stop();
+    });
+    CHECK(cancel_ready);
+    CHECK(cancelled_result.status == CallbackStatus::cancelled);
+}
 
 TEST_CASE("cancelled workshop callback does not open authorization")
 {
