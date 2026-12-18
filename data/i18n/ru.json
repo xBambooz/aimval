@@ -5221,5 +5221,7 @@
  "Import canceled.": "Импорт отменён.",
  "Could not cancel the import.": "Не удалось отменить импорт.",
  "Could not schedule the import.": "Не удалось запланировать импорт.",
- "Cancel import": "Отменить импорт"
+ "Cancel import": "Отменить импорт",
+ "Creator recordings": "Записи редактора",
+ "Skipped": "Пропущено"
 }
