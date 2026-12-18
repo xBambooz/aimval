@@ -1415,11 +1415,16 @@ void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av
     }
     auto payload = av::workshop::score_payload(result);
     if (!payload) return;
+    if (workshop_score_cache_ && workshop_score_cache_->token == workshop_session_->token &&
+        workshop_score_cache_->account == origin.account_id && workshop_score_cache_->code == origin.code &&
+        av::workshop::score_already_held(workshop_score_cache_->response, *payload,
+            std::chrono::steady_clock::now() - workshop_score_cache_->started)) return;
     try {
-        workshop_submissions_.push_back(std::async(std::launch::async,
+        const auto started = std::chrono::steady_clock::now();
+        workshop_submissions_.push_back({std::async(std::launch::async,
             [session = *workshop_session_, origin, payload = std::move(*payload)] {
                 return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload);
-            }));
+            }), started, workshop_session_->token, origin.account_id, origin.code, workshop_score_generation_});
     } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission could not start"); }
 }
 
@@ -1613,9 +1618,16 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             escape = false;
         }
     }
+    if (workshop_score_cache_ && (!workshop_score_identity_current(workshop_session_, workshop_score_cache_->account) ||
+        workshop_session_->token != workshop_score_cache_->token)) workshop_score_cache_.reset();
     for (auto it = workshop_submissions_.begin(); it != workshop_submissions_.end();) {
-        if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
-        try { (void)it->get(); } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission failed"); }
+        if (it->response.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        try {
+            auto response = it->response.get();
+            if (it->generation == workshop_score_generation_ && workshop_score_identity_current(workshop_session_, it->account) &&
+                workshop_session_->token == it->token)
+                workshop_score_cache_ = WorkshopScoreCache{std::move(response), it->started, it->token, it->account, it->code};
+        } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission failed"); }
         it = workshop_submissions_.erase(it);
     }
     if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
