@@ -18,6 +18,37 @@
 #include <thread>
 
 namespace av::workshop {
+
+namespace {
+constexpr std::string_view buddy_weapons[] = {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"};
+bool valid_buddy(const WorkshopSession& session, std::string_view id) {
+    return id == "none" || ((id == "immortal" || id == "radiant") &&
+        std::any_of(session.buddies.begin(), session.buddies.end(), [id](const auto& award) { return award.id == id; }));
+}
+bool valid_weapon(std::string_view weapon) {
+    return std::find(std::begin(buddy_weapons), std::end(buddy_weapons), weapon) != std::end(buddy_weapons);
+}
+}
+
+std::string equipped_buddy(const WorkshopSession& session, const nlohmann::json& preferences, std::string_view weapon) {
+    if (!session.account_id || session.account_id->empty() || !valid_weapon(weapon) || !preferences.is_object()) return "none";
+    const auto account = preferences.find(*session.account_id);
+    if (account == preferences.end() || !account->is_object()) return "none";
+    const auto value = account->find(std::string(weapon));
+    if (value == account->end() || !value->is_string()) return "none";
+    const auto id = value->get<std::string>();
+    return valid_buddy(session, id) ? id : "none";
+}
+
+bool equip_buddy(const WorkshopSession& session, nlohmann::json& preferences, std::string_view weapon, std::string_view id, bool all) {
+    if (!session.account_id || session.account_id->empty() || !valid_weapon(weapon) || !valid_buddy(session, id) ||
+        (!preferences.is_null() && !preferences.is_object())) return false;
+    if (preferences.contains(*session.account_id) && !preferences[*session.account_id].is_object()) return false;
+    auto& account = preferences[*session.account_id];
+    if (all) for (const auto target : buddy_weapons) account[std::string(target)] = std::string(id);
+    else account[std::string(weapon)] = std::string(id);
+    return true;
+}
 std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result)
 {
     if (!result.complete || !result.targetsTotal || !std::isfinite(result.score) ||
