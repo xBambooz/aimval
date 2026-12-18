@@ -13,6 +13,8 @@ TEST_CASE("workshop rolling boards validate responses")
     CHECK_NOTHROW(validate_scores(empty));
     auto overview = nlohmann::json::parse(R"({"boards":{},"mine":{},"days":14})");
     CHECK_NOTHROW(validate_boards(overview));
+    CHECK_FALSE(board_player_count(nlohmann::json::object(), "0123456789abcdef").has_value());
+    CHECK(board_player_count(overview, "0123456789abcdef") == 0);
     auto row = nlohmann::json::parse(R"({"name":"Player","score":100,"seconds":12.5,"accuracy":0.8,"killed":8,"total":10,"createdUtc":"2026-12-18","rank":1})");
     empty["top"].push_back(row);
     empty["best"] = row;
@@ -21,6 +23,8 @@ TEST_CASE("workshop rolling boards validate responses")
     overview["boards"]["0123456789abcdef"] = {{"players", 1}, {"leader", row}};
     overview["mine"]["0123456789abcdef"] = row;
     CHECK_NOTHROW(validate_boards(overview));
+    CHECK(board_player_count(overview, "0123456789abcdef") == 1);
+    CHECK(board_player_count(overview, "fedcba9876543210") == 0);
     empty["top"][0]["rank"] = "1";
     CHECK_THROWS(validate_scores(empty));
     overview["boards"]["0123456789abcdef"]["leader"]["score"] = nullptr;
