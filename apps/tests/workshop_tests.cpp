@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
+#include "../../game/screens/player_screens.hpp"
 #include "../client/workshop_session.hpp"
 #include "../client/drill_session.hpp"
 #include "av/core/json.hpp"
@@ -13,6 +14,18 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <thread>
+
+TEST_CASE("Workshop play completion requires a current request")
+{
+    using aimval::workshop_play_current;
+    CHECK(workshop_play_current(false, true, true, true, "token", "token"));
+    CHECK(workshop_play_current(false, true, true, true, "", ""));
+    CHECK_FALSE(workshop_play_current(true, true, true, true, "token", "token"));
+    CHECK_FALSE(workshop_play_current(false, false, true, true, "token", "token"));
+    CHECK_FALSE(workshop_play_current(false, true, false, true, "token", "token"));
+    CHECK_FALSE(workshop_play_current(false, true, true, false, "token", "token"));
+    CHECK_FALSE(workshop_play_current(false, true, true, true, "token", "other"));
+}
 
 TEST_CASE("Workshop origin follows the played scene")
 {
