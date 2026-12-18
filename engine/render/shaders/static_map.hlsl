@@ -28,6 +28,9 @@ cbuffer Frame : register(b0) {
     AgentShadowParams agentShadows;
     float4 arenaSuns[4];
     float4 arenaFootprints[22];
+    float4 heightFog;            // height, falloff, start, cutoff (metres)
+    float4 heightFogDirectional; // rgb, exponent
+    float4 heightFogExtra;       // directional start, min opacity, density, enabled
 };
 
 struct Mapping {
@@ -425,8 +428,47 @@ float3 arena_light(Pixel input, float3 normal, float3 color) {
     return rgb;
 }
 
+// UE5 HeightFogCommon.ush GetExponentialHeightFog: one fog layer, no volumetric fog,
+// no sky atmosphere. Returns inscattered light and the scene transmittance.
+float4 height_fog(float3 world) {
+    float3 toReceiver = world - eye.xyz;
+    float lengthSqr = dot(toReceiver, toReceiver);
+    float lengthInv = rsqrt(max(lengthSqr, 1e-8));
+    float receiverDistance = lengthSqr * lengthInv;
+    float rayLength = receiverDistance;
+    float rayZ = toReceiver.y;
+    float originZ = eye.y;
+    if (heightFog.z > 0) {
+        float t = heightFog.z * lengthInv;
+        originZ += t * toReceiver.y;
+        rayZ -= t * toReceiver.y;
+        rayLength = (1 - t) * receiverDistance;
+    }
+    float originTerms = heightFogExtra.z * exp2(-max(-127, heightFog.y * (originZ - heightFog.x)));
+    float falloff = max(-127, heightFog.y * rayZ);
+    float lineIntegral = originTerms * (abs(falloff) > .01 ? (1 - exp2(-falloff)) / falloff
+                                                     : .693147 - .240227 * falloff);
+    float sunFactor = pow(saturate(dot(toReceiver * lengthInv, sunDirection.xyz)),
+                          heightFogDirectional.w);
+    float3 directional = heightFogDirectional.rgb * sunFactor *
+        (1 - saturate(exp2(-lineIntegral * max(rayLength - heightFogExtra.x, 0))));
+    float transmittance = max(saturate(exp2(-lineIntegral * rayLength)), heightFogExtra.y);
+    if (heightFog.w > 0 && receiverDistance > heightFog.w) {
+        transmittance = 1;
+        directional = 0;
+    }
+    return float4(fog.rgb * (1 - transmittance) + directional, transmittance);
+}
+
+// Scene-linear, before tonemapping, as UE composites height fog.
+float3 apply_height_fog(float3 rgb, float3 world) {
+    if (fog.w <= 0 || heightFogExtra.w <= 0) return rgb;
+    float4 f = height_fog(world);
+    return rgb * f.a + f.rgb;
+}
+
 float3 apply_map_fog(float3 rgb, float depth) {
-    if (fog.w <= 0) return rgb;
+    if (fog.w <= 0 || heightFogExtra.w > 0) return rgb;
     float factor = smoothstep(fogParams.x, fogParams.y, depth);
     if (fogParams.z > 0) {
         float thickness = max(0, depth - fogParams.x) * fogParams.z;
@@ -637,7 +679,7 @@ float4 shade(Pixel input, bool front, bool masked) {
     } else {
         exposed = highlight_response(rgb);
     }
-    rgb = aces(exposed + glow);
+    rgb = aces(apply_height_fog(exposed + glow, input.world));
     if (valorant) {
         float gray = dot(rgb, luminance);
         rgb = lerp(rgb, gray, .08 * smoothstep(.65, 1, gray));

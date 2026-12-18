@@ -143,6 +143,7 @@ fs::path map_collision_path(const fs::path& root, std::string_view map)
 
 av::MapSky map_sky(const fs::path& root, std::wstring_view map)
 {
+    av::MapSky::HeightFog fog;
     if (!map.empty()) {
         validate_id(map);
         if (const auto manifest_path = find_sky_manifest(root)) {
@@ -151,6 +152,17 @@ av::MapSky map_sky(const fs::path& root, std::wstring_view map)
                 const auto id = ascii_lower(map);
                 if (const auto entry_it = maps_it->find(id); entry_it != maps_it->end() && entry_it->is_object()) {
                     const auto& entry = *entry_it;
+                    if (const auto it = entry.find("fog"); it != entry.end()) {
+                        const auto& f = *it;
+                        fog = {f.at("density").get<float>(), f.at("heightFalloff").get<float>(),
+                               f.at("height").get<float>(),
+                               f.at("inscattering").get<std::array<float, 3>>(),
+                               f.at("directional").get<std::array<float, 3>>(),
+                               f.at("directionalExponent").get<float>(),
+                               f.at("directionalStart").get<float>(),
+                               f.at("maxOpacity").get<float>(), f.at("start").get<float>(),
+                               f.at("cutoff").get<float>()};
+                    }
                     const auto rel = entry.value("texture", std::string{});
                     if (!rel.empty()) {
                         if (const auto resolved = resolve_sky_file(root, rel)) {
@@ -162,6 +174,7 @@ av::MapSky map_sky(const fs::path& root, std::wstring_view map)
                             sky.yaw_degrees = entry.value("yaw_degrees", 0.0f);
                             sky.v_horizon = entry.value("v_horizon", 1.0f);
                             sky.tint = entry.value("tint", std::array<float, 3>{1.0f, 1.0f, 1.0f});
+                            sky.fog = fog;
                             return sky;
                         }
                     }
@@ -172,10 +185,10 @@ av::MapSky map_sky(const fs::path& root, std::wstring_view map)
     if constexpr (legacy_video_controls_enabled) {
         // port: app/site/local/sky-background.mjs:13-35 @91eb5be, display panorama only.
         if (const auto fallback = resolve_sky_file(root, "local/skies/autumn-field-puresky-4k.jpg")) {
-            return av::MapSky{*fallback};
+            return av::MapSky{.path = *fallback, .fog = fog};
         }
     }
-    return {};
+    return {.fog = fog};
 }
 
 fs::path viewmodel_pack(const fs::path& root, const std::wstring& id)

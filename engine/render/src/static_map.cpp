@@ -407,6 +407,11 @@ struct FrameConstants {
     agents::GroundShadowParams ground_shadows{};
     std::array<Float4, 4> arena_suns{};
     std::array<Float4, 22> arena_footprints{};
+    // UE height fog in metres: height, falloff, start, cutoff; then directional colour and
+    // exponent; then directional start, min opacity, density.
+    Float4 height_fog{};
+    Float4 height_fog_directional{};
+    Float4 height_fog_extra{};
 };
 
 struct DoorConstants {
@@ -2360,6 +2365,14 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         constants.fog = extend(c, constants.fog[3]);
         constants.fog_params = {m.lighting.fog_start, environment.fog_far,
                                  m.lighting.fog_density, m.lighting.fog_opacity};
+    }
+    if (const auto& f = m.sky.fog; f.density > 0) {
+        // FExponentialHeightFogSceneInfo: density and falloff are per cm / 1000.
+        constexpr float cm = .01f;
+        constants.fog = extend(f.inscattering, constants.fog[3]);
+        constants.height_fog = {f.height * cm, f.height_falloff * .1f, f.start * cm, f.cutoff * cm};
+        constants.height_fog_directional = extend(f.directional, f.directional_exponent);
+        constants.height_fog_extra = {f.directional_start * cm, 1 - f.max_opacity, f.density * .1f, 1};
     }
     const auto right = XMVector3Normalize(XMVector3Cross(forward, up));
     const auto camera_up = XMVector3Cross(right, forward);

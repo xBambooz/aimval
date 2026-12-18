@@ -5,77 +5,223 @@
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.2,
+        "heightFalloff": 0.70541,
+        "height": 1575.0,
+        "inscattering": [0.770639, 0.616488, 0.78],
+        "directional": [0.25, 0.25, 0.125],
+        "directionalExponent": 8.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.866667,
+        "start": 5500.0,
+        "cutoff": 0.0
+      }
     },
     "bonsai": {
       "texture": "local/skies/maps/bonsai.png",
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.1,
+        "heightFalloff": 0.762524,
+        "height": 2550.0,
+        "inscattering": [0.420838, 0.80397, 0.887923],
+        "directional": [0.25, 0.25, 0.25],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.504762,
+        "start": 4904.7617,
+        "cutoff": 0.0
+      }
     },
     "duality": {
       "texture": "local/skies/maps/duality.png",
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.05,
+        "heightFalloff": 0.343686,
+        "height": 1575.0,
+        "inscattering": [0.512533, 0.639303, 0.697917],
+        "directional": [0.427083, 0.260439, 0.082303],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 1.0,
+        "start": 3619.0476,
+        "cutoff": 0.0
+      }
     },
     "infinity": {
       "texture": "local/skies/maps/infinity.png",
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.04,
+        "heightFalloff": 0.35,
+        "height": 2550.0,
+        "inscattering": [0.287441, 0.456411, 1.0],
+        "directional": [0.25, 0.25, 0.25],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.375,
+        "start": 5000.0,
+        "cutoff": 0.0
+      }
     },
     "jam": {
       "texture": "local/skies/maps/jam.png",
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [0.731177, 0.840778, 1.0]
+      "tint": [0.731177, 0.840778, 1.0],
+      "fog": {
+        "density": 0.125,
+        "heightFalloff": 1.5,
+        "height": 440.51755,
+        "inscattering": [0.434154, 0.740475, 0.991102],
+        "directional": [0.427083, 0.260439, 0.082303],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 1.0,
+        "start": 6500.0,
+        "cutoff": 0.0
+      }
     },
     "juliett": {
       "texture": "local/skies/maps/juliett.png",
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [0.731177, 0.840778, 1.0]
+      "tint": [0.731177, 0.840778, 1.0],
+      "fog": {
+        "density": 0.05,
+        "heightFalloff": 0.724448,
+        "height": 1250.0427,
+        "inscattering": [0.360758, 0.411962, 0.744792],
+        "directional": [0.427083, 0.260439, 0.082303],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 1.0,
+        "start": 4200.0,
+        "cutoff": 0.0
+      }
     },
     "pitt": {
       "texture": "local/skies/maps/pitt.png",
       "projection": "equirectangular",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.035,
+        "heightFalloff": 0.5,
+        "height": 1566.1521,
+        "inscattering": [0.103615, 0.265, 0.251551],
+        "directional": [0.427083, 0.260439, 0.082303],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.75,
+        "start": 3650.0,
+        "cutoff": 0.0
+      }
     },
     "plummet": {
       "texture": "local/skies/maps/plummet.png",
       "projection": "hemisphere",
       "yaw_degrees": 259.22922,
       "v_horizon": 0.92,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.02,
+        "heightFalloff": 0.2,
+        "height": 1000.0,
+        "inscattering": [0.158464, 0.417852, 0.75],
+        "directional": [0.25, 0.25, 0.25],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.1,
+        "start": 5000.0,
+        "cutoff": 0.0
+      }
     },
     "port": {
       "texture": "local/skies/maps/port.png",
       "projection": "hemisphere",
       "yaw_degrees": 212.39929,
       "v_horizon": 1.0,
-      "tint": [0.3125, 2.157473, 5.0]
+      "tint": [0.3125, 2.157473, 5.0],
+      "fog": {
+        "density": 0.06,
+        "heightFalloff": 0.3,
+        "height": 2550.0,
+        "inscattering": [0.358724, 0.384605, 0.604167],
+        "directional": [0.25, 0.25, 0.125],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.97,
+        "start": 4142.8574,
+        "cutoff": 0.0
+      }
     },
     "rook": {
       "texture": "local/skies/maps/rook.png",
       "projection": "hemisphere",
       "yaw_degrees": 305.99918,
       "v_horizon": 1.0,
-      "tint": [0.885378, 0.837281, 0.966823]
+      "tint": [0.885378, 0.837281, 0.966823],
+      "fog": {
+        "density": 0.008,
+        "heightFalloff": 0.15,
+        "height": 2490.6284,
+        "inscattering": [0.666667, 0.781796, 1.0],
+        "directional": [0.170498, 0.172628, 0.25],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.55,
+        "start": 8000.0,
+        "cutoff": 0.0
+      }
     },
     "triad": {
       "texture": "local/skies/maps/triad.png",
       "projection": "hemisphere",
       "yaw_degrees": 0.0,
       "v_horizon": 1.0,
-      "tint": [1.0, 1.0, 1.0]
+      "tint": [1.0, 1.0, 1.0],
+      "fog": {
+        "density": 0.1,
+        "heightFalloff": 0.19539,
+        "height": 560.0,
+        "inscattering": [0.420057, 0.649808, 0.848958],
+        "directional": [0.25, 0.25, 0.125],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 0.5,
+        "start": 3713.0952,
+        "cutoff": 0.0
+      }
+    },
+    "canyon": {
+      "fog": {
+        "density": 0.05,
+        "heightFalloff": 0.4008,
+        "height": 718.42914,
+        "inscattering": [0.220215, 0.350104, 0.515625],
+        "directional": [0.427083, 0.260439, 0.082303],
+        "directionalExponent": 4.0,
+        "directionalStart": 10000.0,
+        "maxOpacity": 1.0,
+        "start": 4000.0,
+        "cutoff": 0.0
+      }
     }
   }
 }
