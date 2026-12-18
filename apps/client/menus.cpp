@@ -645,6 +645,9 @@ void Menus::set_screen(Screen next)
         next = Screen::drills;
         duel_return_to_drills_ = false;
     }
+    if (next == Screen::playing || next == Screen::drills || next == Screen::results || next == Screen::online) {
+        practice_held_key_.clear();
+    }
     if ((next == Screen::duel_lobby && screen_ != next) ||
         (next == Screen::playing && connecting && screen_ != Screen::duel_lobby)) {
         duel_return_to_drills_ = screen_ == Screen::drills;
