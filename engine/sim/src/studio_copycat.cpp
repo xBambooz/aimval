@@ -378,6 +378,65 @@ StudioDrill track_from_take(const nlohmann::json& take, const StudioDrill& bot,
     return track;
 }
 
+std::vector<double> studio_detail::copycat_moves(const StudioDrill& bot, const ScenePoint& start)
+{
+    std::vector<double> out;
+    if (!bot.contains("track")) return out;
+    const auto track = cut_track(bot["track"]);
+    if (!track.is_object() || !track.contains("p") || !track["p"].is_array()
+        || track["p"].size() % 6 != 0 || !track.contains("m") || !track["m"].is_array()
+        || track["m"].size() != track["p"].size() / 6 * 4
+        || !std::all_of(track["m"].begin(), track["m"].end(), [](const json& v) {
+            return v.is_number() && std::isfinite(v.get<double>());
+        })) return out;
+    const auto [toward, side] = track_axes(bot, start);
+    const double flip = flag(bot, "mirror", false) ? -1.0 : 1.0;
+    const auto world = [&](double a) {
+        const double s = std::sin(a) * flip, w = std::cos(a);
+        return round2(std::atan2(-(side.x * s + toward.x * w), -(side.z * s + toward.z * w)));
+    };
+    const auto& moves = track["m"];
+    for (std::size_t i = 0; i < moves.size(); i += 4) {
+        out.insert(out.end(), {moves[i].get<double>(), moves[i + 1].get<double>(),
+            world(moves[i + 2].get<double>()), world(moves[i + 3].get<double>())});
+    }
+    return out;
+}
+
+std::vector<double> studio_detail::copycat_events(const StudioDrill& bot, const ScenePoint& start)
+{
+    std::vector<double> out;
+    if (!bot.contains("track")) return out;
+    const auto track = cut_track(bot["track"]);
+    if (!track.is_object() || !track.contains("rz") || !track["rz"].is_array()) return out;
+    const auto [toward, side] = track_axes(bot, start);
+    const double flip = flag(bot, "mirror", false) ? -1.0 : 1.0;
+    for (const auto& event : track["rz"]) {
+        if (!event.is_array() || event.size() != 8
+            || !std::all_of(event.begin(), event.end(), [](const json& v) {
+                return v.is_number() && std::isfinite(v.get<double>());
+            })) continue;
+        double v[8];
+        for (std::size_t i = 0; i < 8; ++i) v[i] = event[i].get<double>();
+        const double kind = v[1];
+        const auto transform = [&](int i, bool point) {
+            const double s = v[i] * flip, u = v[i + 1], w = v[i + 2];
+            v[i] = r2((point ? number(bot, "x", 0.0) : 0.0) + side.x * s + toward.x * w);
+            v[i + 1] = r2((point ? number(bot, "y", 0.0) : 0.0) + u);
+            v[i + 2] = r2((point ? number(bot, "z", 0.0) : 0.0) + side.z * s + toward.z * w);
+        };
+        if (kind == 9) transform(2, false);
+        else if (kind != 4 && kind != 7 && kind < 8) {
+            transform(2, true);
+            if (kind == 1 || kind == 2 || kind == 5) transform(5, false);
+        }
+        if (!std::all_of(std::begin(v), std::end(v), [](double n) { return std::isfinite(n); }))
+            continue;
+        out.insert(out.end(), std::begin(v), std::end(v));
+    }
+    return out;
+}
+
 std::vector<double> copycat_smokes(const StudioDrill& bot, const ScenePoint& start)
 {
     // Port: app/studio/drill.js copycatSmokes @f74986c.
