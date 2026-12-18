@@ -8,6 +8,7 @@
 #include <chrono>
 #include <functional>
 #include <stop_token>
+#include <vector>
 
 namespace av::sim { struct DrillFile; struct DrillResult; }
 namespace av::workshop {
@@ -18,7 +19,8 @@ bool score_already_held(const nlohmann::json& response, const nlohmann::json& pa
 struct PendingAuth { std::string state; std::string verifier; std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); };
 enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
 struct CallbackResult { CallbackStatus status; std::string code; std::string verifier; };
-struct WorkshopSession { std::string token; std::string name; std::string expiresUtc; std::optional<std::string> account_id; };
+struct BuddyAward { std::string id; int place; int season; };
+struct WorkshopSession { std::string token; std::string name; std::string expiresUtc; std::optional<std::string> account_id; std::vector<BuddyAward> buddies; };
 enum class IdentityCompletion { apply, discard, refresh };
 inline IdentityCompletion identity_completion(bool stale, bool open, bool has_token, bool succeeded) {
     if (stale) return open && has_token ? IdentityCompletion::refresh : IdentityCompletion::discard;
