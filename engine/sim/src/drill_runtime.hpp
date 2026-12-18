@@ -535,9 +535,9 @@ struct Frame {
     const RazeConfig* raze = nullptr;
     // Drill clock seconds (same as elapsed) minus any hold-dot wait, for HUD.
     double heldSeconds = 0.0;
+    const DrillBodies* bodies = nullptr;
     // 0 when not running a Counter Raze hold, 1 while the dot is red, 2 green.
     int holdDotState = 0;
-    const DrillBodies* bodies = nullptr;
 };
 
 void initialize(Bot& bot, const Frame& frame);
