@@ -55,6 +55,7 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <random>
 #include <stdexcept>
 #include <thread>
 
@@ -214,6 +215,9 @@ nlohmann::json run(Options options, const Settings& settings,
     }
     if (options.play_test) {
         menus->select_drill(*options.play_test);
+    } else if (const char* skin = std::getenv("AIMVAL_TEST_PRACTICE_SKIN");
+               options.menu_flow && skin && *skin) {
+        menus->select_drill("ascent-a-main-attack-pre-aim-easy.json");
     }
     av::RoundPriority priority;
     av::ViewAngles view;
@@ -1245,6 +1249,37 @@ nlohmann::json run(Options options, const Settings& settings,
         drill->set_inspect_clips(inspect_clip_flags());
         if (audio) warm_weapon_audio();
     };
+    if (menus) menus->try_practice_skin = [&](const std::string& key, const std::string& id) -> bool {
+        if (!drill || online) return false;
+        std::string weapon = key;
+        std::string model = key;
+        for (int slot = 0; slot < 3; ++slot) {
+            if (drill->skin_key(slot) == key) {
+                weapon = drill->slot_weapon(slot);
+                model = drill->viewmodel_weapon(slot);
+                break;
+            }
+        }
+        const auto& selected = id == "default" ? model : id;
+        const std::wstring selected_wide(selected.begin(), selected.end());
+        try {
+            WeaponPresentation candidate;
+            candidate.skin = select_drill_skin(root, selected_wide, selected_wide);
+            if (candidate.skin.pack.empty()) return false;
+            candidate.model = std::make_shared<av::Viewmodel>(
+                renderer.device(), candidate.skin.pack, root, candidate.skin.id);
+            if (audio) audio->preload(weapon, candidate.skin.id);
+            const auto& loaded = weapon_presentations.insert_or_assign(weapon, std::move(candidate)).first->second;
+            for (int slot = 0; slot < 3; ++slot) {
+                if (drill->skin_key(slot) == key) set_slot_viewmodel(slot, weapon, loaded);
+            }
+            drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+            drill->set_inspect_clips(inspect_clip_flags());
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
         const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
             drill->id(), drill->buy_original()));
@@ -1258,6 +1293,13 @@ nlohmann::json run(Options options, const Settings& settings,
         if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
     };
     bool record_saved = false;
+    bool pending_auto_restart = false;
+    const char* restart_test_env = std::getenv("AIMVAL_TEST_AUTO_RESTART");
+    const bool restart_test = options.play_test && !options.smoke && restart_test_env &&
+        std::string_view(restart_test_env) == "1";
+    const auto restart_test_drill_id = restart_test ? menus->selected().id : std::string{};
+    std::uint64_t restart_test_results_at = 0;
+    bool retry_started = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         const auto& result = run.stats;
         const auto fallback_summary = [&] {
@@ -1294,6 +1336,7 @@ nlohmann::json run(Options options, const Settings& settings,
             menus->results(fallback_summary());
             menus->error(error.what());
         }
+        menus->set_practice_timeline(drill ? drill->take_timeline() : PracticeTimeline{});
         if (audio) audio->stop_ambience();
     };
     bool awaiting_escape_release = false;
@@ -1341,6 +1384,7 @@ nlohmann::json run(Options options, const Settings& settings,
     double buy_timed_gap = 0;
     std::string creator_ambience_map;
     unsigned flow_step = 0;
+    nlohmann::json practice_skin_test;
     // Scripted 2, 3, 1 slot test. Each stage sends a real bind edge through apply_input.
     struct SwitchStage {
         const char* action;
@@ -1609,6 +1653,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     audio->mixer.stop();
                 }
                 menus->close_match_overlay();
+                menus->set_practice_held_key(drill && !online ? drill->skin_key() : std::string{});
                 menus->escape();
                 input.drain(false);
                 continue;
@@ -1790,8 +1835,11 @@ nlohmann::json run(Options options, const Settings& settings,
                 pump_loading_screen(connect_started.value_or(av::monotonic_ns()), 0, true, false);
             }
             MenuAction action = MenuAction::none;
+            const bool auto_restart = std::exchange(pending_auto_restart, false);
             // While connecting, the loop shows the waiting screen and ignores menu input.
-            if (!menus->connecting) {
+            if (auto_restart) {
+                action = MenuAction::start;
+            } else if (!menus->connecting) {
                 if (online_in_summary) online->poll_history(menus->settings().profile_directory);
                 if (online && menus->match_settings()) {
                     const auto now = av::monotonic_ns();
@@ -1904,7 +1952,11 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (display.monitor != options.window.monitor || display.borderless != options.window.borderless)
                     window.set_display(options.window);
             }
-            if (options.play_test && drill && drill->result().complete && !options.smoke) {
+            if (restart_test && restart_test_results_at && !auto_restart && action != MenuAction::start &&
+                av::monotonic_ns() - restart_test_results_at > 2'000'000'000) {
+                throw std::runtime_error("Auto restart test timed out waiting for retry");
+            }
+            if (options.play_test && drill && drill->result().complete && !options.smoke && !restart_test) {
                 if (!results_started) {
                     results_started = av::monotonic_ns();
                     test_signal("results");
@@ -2389,12 +2441,21 @@ nlohmann::json run(Options options, const Settings& settings,
                             launch.rank_id.empty() ? std::nullopt : std::optional(launch.rank_id),
                             launch.tweaks,
                             launch.aim_rush,
+                            auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
                         };
+                        if (restart_test && auto_restart &&
+                            (!session_launch.seed || chosen.id != restart_test_drill_id || !record_saved)) {
+                            throw std::runtime_error("Auto restart test validation failed");
+                        }
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
                         load_off_window_thread([&] {
                             drill.emplace(root, chosen, rank, menus->ui_prefs().agent,
                                           menus->movement_ruleset(), std::move(session_launch));
+                            if (restart_test && auto_restart) {
+                                retry_started = true;
+                                record_saved = false;
+                            }
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
@@ -2735,6 +2796,41 @@ nlohmann::json run(Options options, const Settings& settings,
                 stop_render_thread();
                 if (audio) {
                     audio->mixer.stop();
+                }
+                menus->set_practice_held_key(drill && !online ? drill->skin_key() : std::string{});
+                if (flow_step == 1) {
+                    if (const char* requested = std::getenv("AIMVAL_TEST_PRACTICE_SKIN"); requested && *requested) {
+                        if (!drill || online) throw std::runtime_error("Practice skin test requires a local drill");
+                        const auto* session = &*drill;
+                        const int slot = drill->active_slot();
+                        const std::string key = drill->skin_key();
+                        const std::string weapon = drill->active_weapon();
+                        const std::string drill_id = drill->id();
+                        const auto previous_model = slot_viewmodels[slot];
+                        const std::string previous_id = slot_skins[slot].id;
+                        if (std::string_view(requested) == "default" || previous_id == requested ||
+                            !menus->try_practice_skin(key, requested) || !slot_viewmodels[slot] ||
+                            slot_viewmodels[slot] == previous_model || slot_skins[slot].id != requested ||
+                            &*drill != session || drill->id() != drill_id ||
+                            drill->active_slot() != slot || drill->active_weapon() != weapon) {
+                            throw std::runtime_error("Practice skin change regression failed");
+                        }
+                        const auto changed_model = slot_viewmodels[slot];
+                        const auto cache = weapon_presentations.find(weapon);
+                        if (cache == weapon_presentations.end() || cache->second.model != changed_model ||
+                            cache->second.skin.id != requested ||
+                            menus->try_practice_skin(key, "__aimval_nonexistent_skin_test__") ||
+                            slot_viewmodels[slot] != changed_model || slot_skins[slot].id != requested ||
+                            weapon_presentations.at(weapon).model != changed_model ||
+                            weapon_presentations.at(weapon).skin.id != requested ||
+                            &*drill != session || drill->id() != drill_id ||
+                            drill->active_slot() != slot || drill->active_weapon() != weapon) {
+                            throw std::runtime_error("Practice skin rejection regression failed");
+                        }
+                        practice_skin_test = {{"weapon", weapon}, {"key", key}, {"slot", slot},
+                            {"previous_id", previous_id}, {"id", requested},
+                            {"changed", true}, {"invalid_rejected", true}};
+                    }
                 }
                 menus->escape();
                 input.drain(false);
@@ -4052,6 +4148,16 @@ nlohmann::json run(Options options, const Settings& settings,
             stop_render_thread();
             (void)input.drain(false);
             show_results(*presentation->result);
+            if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
+                !options.capture && !options.menu_capture && !duel_smoke && !solo) {
+                pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
+            }
+            if (restart_test) {
+                if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
+                if (retry_started) break;
+                restart_test_results_at = av::monotonic_ns();
+                pending_auto_restart = true;
+            }
             if (options.smoke) {
                 break;
             }
@@ -4071,6 +4177,7 @@ nlohmann::json run(Options options, const Settings& settings,
         throw std::runtime_error("Installed Duel smoke ended before the fight");
     }
     auto report = make_report(results, options, settings, latency, renderer, cap, input);
+    if (!practice_skin_test.is_null()) report["practice_skin_test"] = std::move(practice_skin_test);
 #ifdef AIMVAL_FRAME_WARP
     if (warp_benchmark) {
         const auto driver = latency.stats(benchmark_camera_offsets);
@@ -4158,6 +4265,7 @@ nlohmann::json run(Options options, const Settings& settings,
                            {"complete", result.complete}, {"player_died", result.playerDied},
                            {"duration", drill->drill_file().doc.rules.duration},
                            {"record_saved", record_saved},
+                           {"retry_started", retry_started},
                            {"volume", menus->settings().volume}, {"scene_size", scene_size},
                            {"viewmodel_skin", drill_skin.id},
                            {"viewmodel_pack", drill_skin.pack.generic_string()},

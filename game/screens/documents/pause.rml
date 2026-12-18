@@ -14,6 +14,7 @@
         <div id="error" class="error-banner es-red-2"></div>
         <div class="pause-actions">
             <button id="btn-resume" action="resume" class="es-primary">Resume</button>
+            <button id="btn-change-skin" action="change-skin" class="es-control">Change skin</button>
             <button id="btn-retry" action="retry" class="es-control">Restart</button>
             <button id="btn-agent" action="agent-picker" class="es-control">Pick your agent</button>
             <button id="btn-settings" action="settings" class="es-control">Settings</button>

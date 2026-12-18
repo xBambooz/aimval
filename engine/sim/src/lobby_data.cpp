@@ -1159,6 +1159,61 @@ std::string lobby_map_key(std::string_view map_label, std::string_view map_id)
     return map_id.empty() ? "range" : std::string(map_id);
 }
 
+void merge_openvaim_history(std::vector<DrillHistory::RunSummary>& display, const fs::path& file)
+{
+    const auto doc = read_json_or_null(file);
+    if (!doc.is_array()) return;
+    struct TimedRun {
+        DrillHistory::RunSummary run;
+        int millis{};
+    };
+    std::vector<TimedRun> merged;
+    merged.reserve(display.size() + doc.size());
+    for (const auto& run : display) merged.push_back({run, 0});
+    for (const auto& item : doc) {
+        if (!item.is_object() || !item.contains("record") || !item["record"].is_object()) continue;
+        const auto& record = item["record"];
+        if (record.contains("deletedAt") || !record.contains("shareCode") ||
+            !record["shareCode"].is_string() || record["shareCode"].get_ref<const std::string&>().empty() ||
+            !record.contains("end") || !record["end"].is_string() ||
+            !record.contains("createdAt") || !record["createdAt"].is_number() ||
+            !record.contains("score") || !record["score"].is_number() ||
+            !record.contains("seconds") || !record["seconds"].is_number()) continue;
+        const auto end = record["end"].get<std::string>();
+        const double date = record["createdAt"].get<double>();
+        const double score = record["score"].get<double>();
+        const double seconds = record["seconds"].get<double>();
+        if ((end != "cleared" && end != "died" && end != "time") ||
+            !std::isfinite(date) || date < -62135596800000.0 || date >= 253402300800000.0 ||
+            !std::isfinite(score) || !std::isfinite(seconds)) continue;
+        using namespace std::chrono;
+        const auto timestamp = sys_time<milliseconds>{milliseconds{static_cast<std::int64_t>(std::floor(date))}};
+        const auto day = floor<days>(timestamp);
+        const year_month_day ymd{day};
+        const hh_mm_ss tod{timestamp - day};
+        DrillHistory::RunSummary run;
+        run.drill = record["shareCode"].get<std::string>();
+        run.score = score;
+        run.time = seconds;
+        run.endReason = end;
+        run.playedAt = std::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}",
+            int(ymd.year()), unsigned(ymd.month()), unsigned(ymd.day()),
+            int(tod.hours().count()), int(tod.minutes().count()), int(tod.seconds().count()));
+        merged.push_back({std::move(run), int(tod.subseconds().count())});
+    }
+    if (merged.size() == display.size()) return;
+    std::stable_sort(merged.begin(), merged.end(), [](const auto& a, const auto& b) {
+        if (a.run.playedAt != b.run.playedAt) return a.run.playedAt < b.run.playedAt;
+        return a.millis < b.millis;
+    });
+    display.clear();
+    display.reserve(merged.size());
+    for (auto& entry : merged) {
+        entry.run.id = static_cast<std::int64_t>(display.size()) + 1;
+        display.push_back(std::move(entry.run));
+    }
+}
+
 // Port: match-lobby.js runsOf and the moment scoring rule in BZb782s6.js @ e2f5531.
 // Index the fixed catalog once. The card, stats drawer and playlists share a snapshot.
 void apply_lobby_history(std::vector<LobbyDrillEntry>& entries,

@@ -11,6 +11,7 @@
 #include "lobby_art.hpp"
 #include "lobby_motion.hpp"
 #include "menus.hpp"
+#include "migration.hpp"
 #include "valorant_preview.hpp"
 
 #include <RmlUi/Core/EventListener.h>
@@ -51,6 +52,7 @@ public:
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     void draw_online_hud(const av::D3D11Renderer&, const std::string&);
     [[nodiscard]] std::string creator_place() const;
+    [[nodiscard]] bool playlist_running() const { return playlist_running_; }
     void invalidate() { update_ = true; }
     void invalidate_duel_panel() { update_duel_panel_ = true; }
     void reload_locale();
@@ -85,6 +87,7 @@ private:
     void handle_playlist_drag(Rml::Event& event);
     void launch_playlist_round();
     void advance_playlist();
+    void close_replay();
     void retry_playlist_round();
     void update_playlist_results();
     const av::sim::DrillFile* cached_lobby_drill(const av::sim::LobbyDrillEntry& entry);
@@ -176,6 +179,7 @@ private:
     Screen screen_{Screen::playing};
     MenuAction action_{MenuAction::none};
     bool update_{true};
+    bool updating_replay_seek_{};
     bool update_duel_panel_{true};
     std::array<std::string, 4> duel_panel_markup_;
     int drill_columns_{4};
@@ -193,6 +197,7 @@ private:
     LobbyPlaylistsHook lobby_playlists_;
     std::vector<av::sim::Playlist> playlists_;
     std::vector<av::sim::DrillHistory::RunSummary> playlist_drill_runs_;
+    std::vector<av::sim::DrillHistory::RunSummary> lobby_drill_runs_;
     av::sim::PlaylistHistory playlist_runs_;
     std::string playlist_selected_;
     std::string playlist_run_id_;
@@ -216,6 +221,8 @@ private:
     int playlist_round_{};
     std::chrono::steady_clock::time_point playlist_started_;
     std::chrono::steady_clock::time_point playlist_deadline_;
+    std::chrono::steady_clock::time_point replay_opened_;
+    bool replay_capture_checked_{};
     av::sim::LobbyPicks lobby_picks_;
     av::sim::HoursPlayed lobby_hours_;
     av::sim::DrillTweaksMap lobby_tweaks_;
@@ -284,6 +291,9 @@ private:
     std::string sens_edit_target_;
     // Settings page motion and per-category scroll (screen_settings.cpp)
     bool settings_enter_{};
+    bool openvaim_import_open_{};
+    std::optional<MigrationPreview> openvaim_preview_;
+    std::string openvaim_status_;
     int settings_scroll_tab_{};
     std::array<float, 6> settings_scroll_{};
     // Scroll to apply after the next layout, when a rebuild changes the content height.

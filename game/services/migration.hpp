@@ -44,6 +44,12 @@ struct MigrationPreview {
     // Additions only. Existing native playlist IDs always win, including with --force.
     nlohmann::json playlists = nlohmann::json::array();
     int playlists_skipped{};
+    nlohmann::json runs = nlohmann::json::array();
+    int runs_skipped{};
+    nlohmann::json drafts = nlohmann::json::array();
+    int drafts_skipped{};
+    nlohmann::json history = nlohmann::json::array();
+    int history_skipped{};
     // AimVal values that an import would replace, one {field, current, incoming} per field.
     nlohmann::json conflicts = nlohmann::json::array();
     std::vector<std::string> warnings;
@@ -61,6 +67,9 @@ struct MigrationResult {
     int ui_written{};
     std::filesystem::path marker;
     int playlists_written{};
+    int runs_written{};
+    int drafts_written{};
+    int history_written{};
 };
 
 // Writes a pre-import backup, merges settings and UI preferences, appends personal
@@ -68,6 +77,17 @@ struct MigrationResult {
 // hash makes a rerun a no-op unless force is set.
 MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                                 const MigrationPreview& preview, bool force = false);
+
+MigrationResult apply_migration_missing(const std::filesystem::path& aimval_root,
+                                        const MigrationPreview& preview);
+
+MigrationPreview preview_migration_missing(const std::filesystem::path& root, const MigrationPreview& preview);
+bool pending_migration_exists(const std::filesystem::path& root);
+void cancel_pending_migration(const std::filesystem::path& root);
+
+void queue_pending_migration(const std::filesystem::path& root, const MigrationPreview& preview);
+MigrationResult consume_pending_migration(const std::filesystem::path& root,
+                                          const std::filesystem::path& profile);
 
 std::filesystem::path migration_marker_path(const std::filesystem::path& aimval_root);
 

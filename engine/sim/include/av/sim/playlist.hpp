@@ -3,6 +3,7 @@
 #include "av/sim/lobby_data.hpp"
 #include <nlohmann/json_fwd.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -14,6 +15,18 @@
 #include <vector>
 
 namespace av::sim {
+
+[[nodiscard]] inline double playlist_remaining(std::chrono::steady_clock::time_point deadline,
+    std::chrono::steady_clock::time_point now, bool replay_open, std::chrono::steady_clock::time_point opened)
+{
+    return std::chrono::duration<double>(deadline - (replay_open ? opened : now)).count();
+}
+
+inline void playlist_resume(std::chrono::steady_clock::time_point& deadline,
+    std::chrono::steady_clock::time_point opened, std::chrono::steady_clock::time_point now)
+{
+    deadline += now - opened;
+}
 
 [[nodiscard]] inline double playlist_countdown_progress(double remaining_seconds)
 {

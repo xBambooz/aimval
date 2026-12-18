@@ -450,6 +450,7 @@ void PlayerScreens::apply_translations()
     } else if (screen_ == Screen::pause) {
         translate_id("pause-title", "Paused");
         translate_id("btn-resume", "Resume");
+        translate_id("btn-change-skin", "Change skin");
         translate_id("btn-retry", "Restart");
         translate_id("btn-agent", "Pick your agent");
         translate_id("btn-settings", "Settings");
@@ -1278,6 +1279,14 @@ void PlayerScreens::update_duel_panel()
     }
 }
 
+void PlayerScreens::close_replay()
+{
+    if (!menus_.replay_open_) return;
+    av::sim::playlist_resume(playlist_deadline_, replay_opened_, std::chrono::steady_clock::now());
+    menus_.replay_open_ = false;
+    menus_.practice_playback_.pause();
+}
+
 void PlayerScreens::update_content()
 {
     if (document_) {
@@ -1443,6 +1452,22 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             document_->Close();
         }
         screen_ = screen;
+        if (screen == Screen::settings && Menus::lobby_capture_view() == "openvaim-import") {
+            openvaim_import_open_ = true;
+            auto& preview = openvaim_preview_.emplace();
+            preview.found = true;
+            preview.settings["sensitivity"] = 0.35;
+            preview.settings["dpi"] = 800;
+            preview.ui["skins"]["Vandal"] = "Default";
+            preview.playlists.push_back(nlohmann::json::object());
+            preview.runs.push_back(nlohmann::json::object());
+            preview.runs_skipped = 2;
+            preview.drafts.push_back(nlohmann::json::object());
+            preview.drafts.push_back(nlohmann::json::object());
+            preview.drafts_skipped = 1;
+            preview.history = nlohmann::json::array({nlohmann::json::object(), nlohmann::json::object(), nlohmann::json::object()});
+            preview.history_skipped = 1;
+        }
         if (screen == Screen::drills) {
             lobby_update_runs_cache_ = true;
             if (playlist_running_ && !playlist_paused_) {
@@ -1532,6 +1557,51 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             lobby_nav_fade_pending_ = true;
         }
     }
+    const bool check_replay = screen == Screen::results && Menus::lobby_capture_view() == "replay" && !replay_capture_checked_;
+    if (check_replay) {
+        replay_capture_checked_ = true;
+        auto require = [](bool condition, const char* message) {
+            if (!condition) throw std::runtime_error(message);
+        };
+        auto* play = document_->GetElementById("replay-play");
+        auto* speed = document_->GetElementById("replay-speed");
+        auto* seek = document_->GetElementById("replay-seek");
+        auto* close = document_->QuerySelector("[action=replay-close]");
+        auto* open = document_->GetElementById("replay-open");
+        require(play && speed && seek && close && open && menus_.replay_open_, "Replay capture: missing controls or closed replay");
+        require(menus_.replay_speed_ == 1, "Replay capture: initial speed failed");
+        handle_click(speed);
+        require(menus_.replay_speed_ == 2, "Replay capture: 2x speed failed");
+        handle_click(speed);
+        require(menus_.replay_speed_ == 0.5, "Replay capture: 0.5x speed failed");
+        handle_click(speed);
+        require(menus_.replay_speed_ == 1, "Replay capture: restore speed failed");
+        handle_click(play);
+        require(menus_.practice_playback_.playing(), "Replay capture: play failed");
+        handle_click(play);
+        require(!menus_.practice_playback_.playing(), "Replay capture: pause failed");
+        Rml::Dictionary parameters;
+        parameters["value"] = 250.f;
+        seek->DispatchEvent(Rml::EventId::Change, parameters);
+        require(std::abs(menus_.practice_playback_.progress(menus_.practice_timeline_) - 0.25) < 0.001, "Replay capture: seek failed");
+        parameters["value"] = 500.f;
+        seek->DispatchEvent(Rml::EventId::Change, parameters);
+        require(std::abs(menus_.practice_playback_.progress(menus_.practice_timeline_) - 0.5) < 0.001, "Replay capture: restore seek failed");
+        handle_click(close);
+        require(!menus_.replay_open_, "Replay capture: close failed");
+        handle_click(open);
+        require(menus_.replay_open_, "Replay capture: reopen failed");
+        escape = true;
+    }
+    if (escape && screen == Screen::results && menus_.replay_open_) {
+        close_replay();
+        escape = false;
+    }
+    if (check_replay) {
+        if (menus_.replay_open_ || escape) throw std::runtime_error("Replay capture: escape failed");
+        handle_click(document_->GetElementById("replay-open"));
+        if (!menus_.replay_open_ || menus_.practice_playback_.playing()) throw std::runtime_error("Replay capture: final reopen failed");
+    }
     if (escape && import_.document) {
         close_import_wizard();
         escape = false;
@@ -1561,11 +1631,48 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
     }
+    if (screen == Screen::pause) {
+        if (auto* button = document_->GetElementById("btn-change-skin"))
+            button->SetProperty("display", menus_.practice_held_key_.empty() ? "none" : "block");
+    }
     if (screen == Screen::loading || screen == Screen::connecting) {
         tick_loading_motion();
     } else if (screen == Screen::drills) {
         // RmlUi still has the previous render timestamp during content preparation.
         update_lobby_motion(av::monotonic_ns() / 1e9);
+    }
+    if (screen == Screen::results) {
+        const auto now = av::monotonic_ns();
+        if (menus_.replay_open_ && menus_.replay_last_ns_ && now >= menus_.replay_last_ns_)
+            menus_.practice_playback_.advance(menus_.practice_timeline_, (now - menus_.replay_last_ns_) / 1e9, menus_.replay_speed_);
+        menus_.replay_last_ns_ = now;
+        const auto& playback = menus_.practice_playback_;
+        document_->GetElementById("replay-panel")->SetClass("is-hidden", !menus_.replay_open_);
+        document_->GetElementById("replay-open")->SetClass("is-hidden", menus_.replay_open_ || menus_.practice_timeline_.samples().empty());
+        if (menus_.replay_open_) {
+            std::string markers;
+            if (const auto* sample = playback.current_sample(menus_.practice_timeline_)) {
+                const auto& bounds = menus_.practice_timeline_.bounds();
+                const auto position = [](double value, double low, double high) {
+                    return high > low ? 5.0 + 90.0 * (value - low) / (high - low) : 50.0;
+                };
+                const auto marker = [&](double x, double z, const char* kind) {
+                    markers += std::format("<div class=\"replay-marker {}\" style=\"left: {:.2f}%; top: {:.2f}%;\"></div>",
+                        kind, position(x, bounds.min_x, bounds.max_x), position(z, bounds.min_z, bounds.max_z));
+                };
+                marker(sample->x, sample->z, "replay-player");
+                for (const auto& enemy : sample->enemies) marker(enemy.x, enemy.z, "replay-enemy");
+            }
+            set_text(document_, "replay-arena", markers);
+        }
+        set_text(document_, "replay-play", playback.playing() ? "Pause" : "Play");
+        set_text(document_, "replay-speed", std::format("{}x", menus_.replay_speed_));
+        const auto seconds = static_cast<int>(playback.elapsed());
+        set_text(document_, "replay-time", std::format("{}:{:02}", seconds / 60, seconds % 60));
+        auto* seek = static_cast<Rml::ElementFormControl*>(document_->GetElementById("replay-seek"));
+        updating_replay_seek_ = true;
+        seek->SetValue(std::format("{:.0f}", playback.progress(menus_.practice_timeline_) * 1000));
+        updating_replay_seek_ = false;
     }
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
@@ -1620,7 +1727,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         } else if (screen == Screen::duel_summary) {
             menus_.close_duel_summary();
         } else if (screen == Screen::collection || screen == Screen::calibration) {
-            menus_.set_screen(Screen::drills);
+            menus_.set_screen(screen == Screen::collection && menus_.return_to_ == Screen::pause ? Screen::pause : Screen::drills);
         } else if (screen == Screen::creator || screen == Screen::online) {
             if (!menus_.connecting && !menus_.party_busy) menus_.set_screen(Screen::drills);
         } else if (screen == Screen::servers) {
@@ -1772,6 +1879,11 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         return;
     }
     if (event.GetId() == Rml::EventId::Change) {
+        if (screen_ == Screen::results && event.GetTargetElement() && event.GetTargetElement()->GetId() == "replay-seek") {
+            if (!updating_replay_seek_)
+                menus_.practice_playback_.seek(menus_.practice_timeline_, event.GetParameter<float>("value", 0));
+            return;
+        }
         const bool linebreak = event.GetParameter<bool>("linebreak", false);
         auto* target = event.GetTargetElement();
         if (screen_ == Screen::drills && target && target->GetId().starts_with("panel-")) {
@@ -1884,7 +1996,7 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     const auto key = static_cast<Rml::Input::KeyIdentifier>(
         event.GetParameter("key_identifier", 0));
     auto* target = event.GetTargetElement();
-    if (screen_ == Screen::results && playlist_running_ && !playlist_paused_) {
+    if (screen_ == Screen::results && playlist_running_ && !playlist_paused_ && !menus_.replay_open_) {
         if (!playlist_recorded_ || action_ != MenuAction::none) return;
         if (key == Rml::Input::KI_SPACE || key == Rml::Input::KI_RETURN) {
             advance_playlist();
@@ -1974,7 +2086,23 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
 void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
 {
     const auto action = element->GetAttribute<Rml::String>("action", {});
+    if (screen_ == Screen::collection && menus_.return_to_ == Screen::pause &&
+        (action == "creator" || action == "online" || action == "calibration" ||
+         action == "settings" || action == "quit")) return;
     const int index = element->GetAttribute<int>("index", -1);
+    if (screen_ == Screen::results && action.starts_with("replay-")) {
+        if (action == "replay-open" && !menus_.replay_open_) { replay_opened_ = std::chrono::steady_clock::now(); menus_.replay_open_ = true; menus_.replay_last_ns_ = 0; }
+        else if (action == "replay-close") close_replay();
+        else if (action == "replay-play") {
+            if (menus_.practice_playback_.playing()) menus_.practice_playback_.pause();
+            else {
+                if (menus_.practice_playback_.progress(menus_.practice_timeline_) >= 1) menus_.practice_playback_.seek(menus_.practice_timeline_, 0);
+                menus_.practice_playback_.play();
+            }
+            menus_.replay_last_ns_ = 0;
+        } else if (action == "replay-speed") menus_.replay_speed_ = menus_.replay_speed_ == 1 ? 2 : menus_.replay_speed_ == 2 ? 0.5 : 1;
+        return;
+    }
     if (screen_ == Screen::drills && (action.starts_with("account-") ||
         action == "profile-open" || action == "profile-close")) {
         if (action == "account-save-name") {
@@ -2067,6 +2195,11 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         if (!menus_.drills_.empty() && matches(menus_.selected())) {
             action_ = MenuAction::start;
         }
+    } else if (action == "change-skin" && screen_ == Screen::pause && !menus_.practice_held_key_.empty()) {
+        collection_tab_ = catalog_.find_weapon(menus_.practice_held_key_) ? menus_.practice_held_key_ : "vandal";
+        collection_preview_id_.clear();
+        menus_.return_to_ = Screen::pause;
+        menus_.set_screen(Screen::collection);
     } else if (action == "collection") {
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::collection);
@@ -2225,7 +2358,7 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
     } else if (action == "leave") {
         if (menus_.connecting || menus_.party_busy) return;
         if (screen_ == Screen::settings || screen_ == Screen::collection || screen_ == Screen::calibration) {
-            menus_.set_screen(Screen::drills);
+            menus_.set_screen(screen_ == Screen::collection && menus_.return_to_ == Screen::pause ? Screen::pause : Screen::drills);
         } else {
             action_ = MenuAction::leave;
         }
