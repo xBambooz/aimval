@@ -779,7 +779,6 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
     if (!has_storage) {
         preview.warnings.push_back("The openVaim Local Storage folder was not found.");
     }
-    preview.found = true;
     if (process_running("openVaim.exe") || process_running("AimTrainer.exe")) {
         preview.warnings.push_back(
             "openVaim appears to be running. Close it so recent changes are saved to disk "
@@ -814,6 +813,8 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
     }
     const auto target_root = aimval_root.empty() ? player_data_root() : aimval_root;
     preview_runs(preview, target_root, hash_input);
+    preview.found = has_storage || !preview.runs.empty() || preview.runs_skipped > 0;
+    if (!preview.found) return preview;
     preview.source_hash = fnv1a(hash_input);
     const auto marker_path = migration_marker_path(target_root);
     try {
