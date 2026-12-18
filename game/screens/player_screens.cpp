@@ -1487,10 +1487,19 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         document_->AddEventListener("blur", this, true);
         creator_hunter_dragging_ = false;
         if (screen == Screen::creator) {
-            if (Menus::lobby_capture_view() == "workshop" || Menus::lobby_capture_view() == "workshop-scores") {
+            if (Menus::lobby_capture_view() == "workshop" || Menus::lobby_capture_view() == "workshop-scores" || Menus::lobby_capture_view() == "workshop-ranked") {
                 if (!creator_loaded_) creator_load();
                 workshop_open_ = true;
                 creator_status_ = "Workshop failed: Offline.";
+                if (Menus::lobby_capture_view() == "workshop-ranked") {
+                    workshop_ranked_ = true;
+                    std::promise<nlohmann::json> fixture;
+                    workshop_catalog_ = fixture.get_future();
+                    fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
+                        {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"ranked", true}},
+                                   {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", true}}}},
+                        {"boards", {{"0123456789abcdef", {{"players", 12}, {"leader", {{"name", "Ace & Co"}, {"score", 1250}}}}}}}});
+                }
                 if (Menus::lobby_capture_view() == "workshop-scores") {
                     workshop_scores_open_ = true;
                     std::promise<nlohmann::json> fixture;

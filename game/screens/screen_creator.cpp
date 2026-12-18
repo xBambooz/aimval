@@ -1039,12 +1039,24 @@ void PlayerScreens::update_creator()
                 for (const auto& item : catalog.at("items")) {
                     const auto code = item.value("shareCode", std::string{});
                     try { av::workshop::download_path(code); } catch (const std::exception&) { continue; }
+                    std::string standing;
+                    if (item.value("ranked", false) && catalog.contains("boards")) {
+                        const auto& boards = catalog.at("boards");
+                        if (boards.contains(code)) {
+                            const auto& board = boards.at(code);
+                            const auto& leader = board.at("leader");
+                            standing = " <span>" + std::to_string(board.at("players").get<int>()) + " players</span> <span>" +
+                                markup(leader.at("name").get<std::string>()) + " " + markup(leader.at("score").dump()) + "</span>";
+                        } else {
+                            standing = " <span>0 players</span>";
+                        }
+                    }
                     results += "<div><span>" + markup(item.value("title", std::string{})) + "</span> <span>" +
                         markup(av::workshop::catalog_map_id(item)) + "</span> <span>" +
                         std::to_string(item.value("likes", 0)) + "</span> <button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Scores</button>" +
-                        (item.value("ranked", false) ? " <span>Ranked</span>" : "") + "</div>";
+                        (item.value("ranked", false) ? " <span>Ranked</span>" : "") + standing + "</div>";
                 }
                 set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
                 creator_status_.clear();
@@ -1457,7 +1469,13 @@ void PlayerScreens::request_workshop()
     const bool popular = workshop_popular_;
     const bool ranked = workshop_ranked_;
     try {
-        workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular, ranked] { return av::workshop::catalog(query, map, page, popular, ranked); });
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular, ranked] {
+            auto result = av::workshop::catalog(query, map, page, popular, ranked);
+            if (ranked) {
+                try { result["boards"] = av::workshop::boards().at("boards"); } catch (...) {}
+            }
+            return result;
+        });
         creator_status_ = "Loading workshop...";
     } catch (const std::exception& error) {
         set_text(document_, "workshop-results", "");
