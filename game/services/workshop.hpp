@@ -12,6 +12,10 @@ namespace av::workshop {
 struct PendingAuth { std::string state; std::string verifier; std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); };
 enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
 struct CallbackResult { CallbackStatus status; std::string code; std::string verifier; };
+struct WorkshopSession { std::string token; std::string name; std::string expiresUtc; };
+WorkshopSession parse_session(const nlohmann::json& value);
+WorkshopSession exchange(const CallbackResult& callback);
+void logout(std::string_view token);
 CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::string_view host, std::string_view target,
     std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 PendingAuth make_pending_auth();
