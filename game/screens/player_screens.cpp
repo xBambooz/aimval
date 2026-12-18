@@ -1596,19 +1596,22 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
     }
     if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        const bool current = !workshop_play_stale_ && screen == Screen::creator && workshop_open_ &&
-            action_ == MenuAction::none && workshop_play_token_ ==
-                (workshop_session_ ? workshop_session_->token : std::string{});
+        const bool current = workshop_play_current(workshop_play_stale_, screen == Screen::creator, workshop_open_,
+            action_ == MenuAction::none, workshop_play_token_,
+            workshop_session_ ? workshop_session_->token : std::string{});
         try {
             auto origin = workshop_play_.get();
             if (current) {
                 if (menus_.select_workshop_drill(std::move(origin))) action_ = MenuAction::start;
-                else creator_status_ = "Could not play this drill because its local file was edited.";
+                else creator_status_ = "Could not play this drill. Please try again.";
             }
         } catch (const std::exception& error) {
             if (current) creator_status_ = std::string("Could not play drill: ") + error.what();
         }
         workshop_play_token_.clear();
+        workshop_play_code_.clear();
+        if (!current && workshop_play_stale_ && screen == Screen::creator && workshop_open_)
+            creator_status_ = "Request cancelled. Please try again.";
         update_ = true;
     }
     if (creator_download_.valid() && creator_download_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
