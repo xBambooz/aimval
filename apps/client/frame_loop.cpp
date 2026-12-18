@@ -1323,6 +1323,8 @@ nlohmann::json run(Options options, const Settings& settings,
             if (drill && menus->settings().movement_hud != MovementHudMode::off &&
                 drill->movement_feedback().shots >= 3)
                 summary.movement_summary = drill->movement_feedback();
+            if (drill)
+                summary.preaim_summary = av::client::summarize_preaim(drill->round().preaim_analysis());
             menus->results(summary);
         };
         const auto fallback_summary = [&] {
@@ -2579,6 +2581,10 @@ nlohmann::json run(Options options, const Settings& settings,
                             !options.auto_walk && !options.switch_test && !options.perf_idle &&
                             buy_script.empty() && !carried_loadout;
                         if (!drill->playback_active()) drill->begin_ranked_recording(workshop_score_eligible);
+                        if (!online && !active_creator_recording && !options.play_test && !options.smoke &&
+                            !options.menu_flow && !options.auto_walk && !options.switch_test &&
+                            !options.perf_idle && !options.perf_sweep && buy_script.empty())
+                            drill->enable_preaim_analysis();
                     }
                 } catch (const std::exception& error) {
                     if (watching) {

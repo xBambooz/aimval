@@ -6,6 +6,8 @@
 #include "practice_timeline.hpp"
 #include "sim_drill_fixture.hpp"
 
+#include "../../engine/sim/src/drill_preaim.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <limits>
@@ -308,6 +310,41 @@ TEST_CASE("Drill rounds honor seeded spawner picks, limits and duration")
     CHECK(round.tick() == 8);
     CHECK(round.result().time == doctest::Approx(0.0625));
     CHECK(round.bots().size() == 4);
+}
+
+TEST_CASE("Drill preaim analysis is opt in and observes advancing ticks")
+{
+    const test::DrillResources resources;
+    DrillFile file;
+    file.doc.rules.duration = 0.0625;
+    file.doc.rules.weapon = "vandal";
+    file.doc.rules.fireMode = "single";
+    file.doc.rules.scoring = "clicking";
+    SceneActor actor;
+    actor.id = "sphere";
+    actor.body.shape = BodyShape::sphere;
+    file.doc.actors.push_back(actor);
+    SceneSpawner spawner;
+    spawner.id = "target";
+    spawner.actorTemplateId = actor.id;
+    spawner.kind = SpawnerKind::fixed;
+    spawner.position = {0, 1.75, -8};
+    file.doc.spawners.push_back(spawner);
+    const auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound off(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                   world.collision, world.projectiles, {.seed = 42});
+    DrillRound on(file, test::rules, resources.bodies, resources.movement, resources.weapons,
+                  world.collision, world.projectiles, {.seed = 42});
+    CHECK(off.preaim_analysis().is_null());
+    on.enable_preaim_analysis();
+    while (!on.result().complete) { on.step({}); off.step({}); }
+    CHECK(off.preaim_analysis().is_null());
+    CHECK_THROWS(off.enable_preaim_analysis());
+    const auto analysis = on.preaim_analysis();
+    CHECK(analysis.is_object());
+    CHECK(analysis.at("seconds").get<double>() == doctest::Approx(0.06));
+    on.step({});
+    CHECK(on.preaim_analysis() == analysis);
 }
 
 namespace {
@@ -1181,6 +1218,51 @@ TEST_CASE("Flash drills pop a blind at the cross stop and turn-away skips it")
         play(0, duration, agent);
         CHECK(duration > 0);
     }
+}
+
+TEST_CASE("Preaim tracker counts eligible height and records encounters")
+{
+    CollisionWorld pawn;
+    ProjectileWorld sight;
+    preaim::Tracker tracker;
+    tracker.pawn = &pawn;
+    tracker.sight = &sight;
+    tracker.head = [](const DrillBot& bot) { return preaim::Head{bot.position, 0.1}; };
+    preaim::Tick tick;
+    tick.eye = {0, 1.6, 0};
+    tick.tick = 2;
+    tracker.observe(tick);
+    CHECK(tracker.result()["high"].get<double>() == doctest::Approx(1));
+    DrillBot bot;
+    bot.id = 1;
+    bot.position = {0, 1.6, -10};
+    tick.bots = std::span<const DrillBot>(&bot, 1);
+    tick.tick = 6;
+    tracker.observe(tick);
+    CHECK(tracker.result()["encounters"].size() == 1);
+    CHECK(tracker.result()["encounters"][0]["ok"] == true);
+}
+
+TEST_CASE("Preaim tracker excludes airborne blind and dead height")
+{
+    CollisionWorld pawn;
+    ProjectileWorld sight;
+    preaim::Tracker tracker;
+    tracker.pawn = &pawn;
+    tracker.sight = &sight;
+    preaim::Tick tick;
+    tick.grounded = false;
+    tick.tick = 2;
+    tracker.observe(tick);
+    tick.grounded = true;
+    tick.blind = true;
+    tick.tick = 4;
+    tracker.observe(tick);
+    tick.blind = false;
+    tick.dead = true;
+    tick.tick = 6;
+    tracker.observe(tick);
+    CHECK(tracker.result()["countedSeconds"].get<double>() == 0);
 }
 
 TEST_CASE("Drill history persists the best completed result per rank")
