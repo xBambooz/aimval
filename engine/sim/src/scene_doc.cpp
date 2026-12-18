@@ -1,5 +1,6 @@
 #include "av/sim/scene_doc.hpp"
 
+#include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 
 #include <algorithm>
@@ -7,6 +8,8 @@
 #include <array>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <utility>
@@ -1522,6 +1525,59 @@ DrillFile load_drill(const std::filesystem::path& path)
 {
     const auto file = read_json(path);
     return parse_drill(file, path.filename().string());
+}
+
+DrillFile load_shipped_drill(const std::filesystem::path& data_root,
+                             const std::filesystem::path& filename)
+{
+    namespace fs = std::filesystem;
+    if (filename.empty() || filename != filename.filename() || filename == "." ||
+        filename == ".." || filename.string().find_first_of("/\\") != std::string::npos) {
+        throw std::runtime_error("Invalid scenario filename: " + filename.string());
+    }
+    const auto load_stock = [&](const fs::path& candidate) {
+        const auto patch_path = data_root / "drills" / "stock-updates.json";
+        if (!fs::is_regular_file(patch_path)) return load_drill(candidate);
+        static std::mutex mutex;
+        static std::map<fs::path, json> cache;
+        json patch;
+        bool has_patch = false;
+        {
+            const std::lock_guard lock(mutex);
+            auto it = cache.find(patch_path);
+            if (it == cache.end()) it = cache.emplace(patch_path, read_json(patch_path)).first;
+            const auto found = it->second.find(filename.stem().string());
+            if (found != it->second.end()) {
+                patch = *found;
+                has_patch = true;
+            }
+        }
+        if (!has_patch) return load_drill(candidate);
+        const auto file = read_json(candidate);
+        for (const auto& op : patch) {
+            if (op.at("op") == "add" && file.contains(json::json_pointer(op.at("path").get<std::string>()))) {
+                throw std::runtime_error("Stock drill patch would overwrite an existing value: " + filename.string());
+            }
+        }
+        return parse_drill(file.patch(patch), filename.string());
+    };
+#ifdef _WIN32
+    if (const auto* upstream = _wgetenv(L"AIMVAL_UPSTREAM"); upstream && *upstream) {
+#else
+    if (const auto* upstream = std::getenv("AIMVAL_UPSTREAM"); upstream && *upstream) {
+#endif
+        const auto candidate = fs::path(upstream) / "scenarios" / filename;
+        if (fs::is_regular_file(candidate)) return load_stock(candidate);
+    }
+    for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
+        const auto candidate = dir / ".upstream" / "open-aim" / "scenarios" / filename;
+        if (fs::is_regular_file(candidate)) return load_stock(candidate);
+        if (dir == dir.root_path()) break;
+    }
+    const auto layers = av::FileLayers::upward(data_root);
+    if (auto path = layers.resolve(fs::path("scenarios") / filename)) return load_drill(*path);
+    if (auto path = layers.resolve(filename)) return load_drill(*path);
+    throw std::runtime_error("Missing scenario: " + filename.string());
 }
 
 std::vector<SceneDocWarning> validate_scene_doc(const SceneDoc& doc, std::string_view drill)
