@@ -85,6 +85,7 @@ struct WorkshopOrigin {
     std::string account_id;
     bool ranked{};
     bool share_replay{};
+    std::shared_ptr<av::client::DrillRecording> replay;
 };
 
 struct DrillLaunchConfig {

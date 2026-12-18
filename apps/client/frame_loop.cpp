@@ -2300,6 +2300,15 @@ nlohmann::json run(Options options, const Settings& settings,
                 connect_started.reset();
                 continue;
             }
+            if (drill && (drill->playback_active() || drill->playback_finished()) &&
+                (action == MenuAction::finish || action == MenuAction::leave || action == MenuAction::start)) {
+                stop_render_thread();
+                if (audio) audio->stop_ambience();
+                drill.reset();
+                workshop_score_eligible = false;
+                menus->set_screen(Screen::creator);
+                continue;
+            }
             if (action == MenuAction::finish) {
                 if (drill) {
                     show_results({drill->id(), drill->result()});
@@ -2309,6 +2318,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 menus->set_screen(Screen::drills);
             } else if (action == MenuAction::start || action == MenuAction::resume) {
                 workshop_score_eligible = false;
+                bool watching = false;
                 try {
                     const auto load_started = av::monotonic_ns();
                     if (action == MenuAction::start) {
@@ -2404,15 +2414,28 @@ nlohmann::json run(Options options, const Settings& settings,
                             launch.tweaks,
                             launch.aim_rush,
                         };
+                        auto replay = session_launch.workshop ? session_launch.workshop->replay : nullptr;
+                        watching = static_cast<bool>(replay);
+                        if (replay) {
+                            if (!session_launch.workshop->ranked || !replay->agent() || replay->agent()->empty() ||
+                                !replay->movement_ruleset() || replay->movement_ruleset()->empty())
+                                throw std::runtime_error("Invalid Workshop replay metadata");
+                            session_launch.workshop->account_id.clear();
+                        }
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
                         load_off_window_thread([&] {
-                            drill.emplace(root, chosen, rank, menus->ui_prefs().agent,
-                                          menus->movement_ruleset(), std::move(session_launch));
+                            drill.emplace(root, chosen, rank, replay ? *replay->agent() : menus->ui_prefs().agent,
+                                          replay ? *replay->movement_ruleset() : menus->movement_ruleset(), std::move(session_launch));
+                            if (replay && (av::sim::agent_name(drill->round().ability_state().agent) != *replay->agent() ||
+                                           !drill->begin_playback(*replay))) {
+                                drill.reset();
+                                throw std::runtime_error("Invalid Workshop replay");
+                            }
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
-                            start_with_carry(true);
+                            if (!replay) start_with_carry(true);
                             active_skin = drill_skin.id;
                             if (!drill_draw) {
                                 drill_draw.emplace(renderer.device(), root);
@@ -2451,20 +2474,24 @@ nlohmann::json run(Options options, const Settings& settings,
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
                     if (action == MenuAction::start) {
-                        workshop_score_eligible = drill->workshop_origin().has_value() &&
+                        workshop_score_eligible = !drill->playback_active() && drill->workshop_origin().has_value() &&
                             !options.play_test && !options.smoke && !options.menu_flow &&
                             !options.auto_walk && !options.switch_test && !options.perf_idle &&
                             buy_script.empty() && !carried_loadout;
-                        drill->begin_ranked_recording(workshop_score_eligible);
+                        if (!drill->playback_active()) drill->begin_ranked_recording(workshop_score_eligible);
                     }
                 } catch (const std::exception& error) {
+                    if (watching) {
+                        drill.reset();
+                        if (audio) audio->stop_ambience();
+                    }
                     if (action == MenuAction::start) (void)menus->take_workshop_origin();
                     if (options.menu_flow || options.play_test) {
                         throw;
                     }
                     menus->loading_fill = -1;
                     // A failed launch must not reopen the previous results as a new run.
-                    if (action == MenuAction::start) menus->set_screen(Screen::drills);
+                    if (action == MenuAction::start) menus->set_screen(watching ? Screen::creator : Screen::drills);
                     menus->error(error.what());
                 }
             }
@@ -4073,6 +4100,15 @@ nlohmann::json run(Options options, const Settings& settings,
         AV_TRACY_FRAME_MARK();
         ++id;
         if (death_captured && !options.play_test) break;
+        if (drill && drill->playback_finished() && menus) {
+            stop_render_thread();
+            (void)input.drain(false);
+            if (audio) audio->stop_ambience();
+            drill.reset();
+            workshop_score_eligible = false;
+            menus->set_screen(Screen::creator);
+            continue;
+        }
         if (presentation && presentation->result && presentation->result->stats.complete &&
             (!presentation->death_age || presentation->fade >= 1)) {
             stop_render_thread();
