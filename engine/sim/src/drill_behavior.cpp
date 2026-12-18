@@ -730,15 +730,15 @@ std::optional<double> ground(const Frame& frame, Vec3 position, double above, do
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 47324-47326) @f74986c
 bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& state,
-                           Random& rng, std::span<const Bot> bots, const Frame& frame, bool consume)
+                           Random& rng, std::span<const Bot> bots, const Frame& frame)
 {
-    if (state.fired) return !consume;
+    if (state.fired) return true;
     if (state.readyAt) {
         if (frame.elapsed < *state.readyAt) return false;
         state.readyAt.reset();
         state.dwell = 0.0;
         state.dwellTarget.reset();
-        state.fired = !(consume && cfg.repeatable);
+        state.fired = true;
         return true;
     }
     const double cp = std::cos(frame.playerPitch);
@@ -788,7 +788,7 @@ bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& st
             if (delay <= 0.0) {
                 state.dwell = 0.0;
                 state.dwellTarget.reset();
-                state.fired = !(consume && cfg.repeatable);
+                state.fired = true;
                 return true;
             }
             state.readyAt = frame.elapsed + delay;
@@ -813,7 +813,7 @@ bool crosshair_ready(Bot& bot, const Frame& frame)
             state.fired = false;
         }
     }
-    return step_crosshair_sensor(cfg, state, bot.rng, frame.actors, frame, false);
+    return step_crosshair_sensor(cfg, state, bot.rng, frame.actors, frame);
 }
 
 void initialize(Bot& bot, const Frame& frame)
