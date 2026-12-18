@@ -31,7 +31,10 @@ void PlayerScreens::update_collection()
 {
     const bool practice = menus_.return_to_ == Screen::pause;
     for (const char* id : {"nav-creator", "nav-online", "nav-calibration", "nav-settings", "nav-quit"}) {
-        if (auto* nav = document_->GetElementById(id)) nav->SetClass("hidden", practice);
+        if (auto* nav = document_->GetElementById(id)) {
+            if (practice) nav->SetProperty("display", "none");
+            else nav->RemoveProperty("display");
+        }
     }
     set_text(document_, "nav-lobby-l", t(practice ? "Back" : "VALORANT Training"));
     std::string tabs_rml;
