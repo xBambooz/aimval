@@ -2106,6 +2106,16 @@ TEST_CASE("Drill recording replays seeded inputs in tick order")
     malformed = *json;
     malformed["version"] = 2;
     CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["seed"] = -1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed["seed"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed = *json;
+    malformed["inputs"][0]["zoom"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
+    malformed["inputs"][0]["zoom"] = static_cast<std::int64_t>(std::numeric_limits<int>::min()) - 1;
+    CHECK_FALSE(av::client::DrillRecording::from_json(malformed));
     DrillRound replay(file, test::rules, resources.bodies, resources.movement,
                       resources.weapons, world.collision, world.projectiles, {.seed = decoded->seed()});
     for (const auto& recorded : decoded->inputs()) replay.step(recorded);
