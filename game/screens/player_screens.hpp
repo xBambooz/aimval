@@ -113,6 +113,7 @@ private:
     void update_calibration();
     void update_agent_picker();
     void update_creator();
+    void request_workshop();
     void update_duel_setups();
     void update_combat_report();
     void update_duel_summary();
