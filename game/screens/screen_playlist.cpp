@@ -63,6 +63,8 @@ std::string row_step(std::size_t index, std::string_view action, std::string_vie
 
 void PlayerScreens::leave_playlist_history()
 {
+    playlist_pending_scroll_.reset();
+    playlist_restore_scroll_ = true;
     if (playlist_summary_) playlist_summary_.reset();
     else playlist_history_open_ = false;
     document_->GetElementById("playlist-stage")->SetScrollTop(0);
@@ -132,6 +134,10 @@ void PlayerScreens::update_playlist_history(const av::sim::Playlist& playlist)
         stage += "<div class='playlist-empty es-muted'>No saved runs yet.</div>";
     }
     set_text(document_, "playlist-stage", stage + "</div>");
+    if (playlist_restore_scroll_) {
+        playlist_pending_scroll_ = playlist_history_scroll_;
+        playlist_restore_scroll_ = false;
+    }
     set_text(document_, "playlist-foot", std::format(
         "<div class='ml-who'><div class='ml-title-row'><h1 class='es-text'>{}</h1></div>"
         "<div class='ml-facts es-muted'>{}</div></div>"
@@ -147,6 +153,7 @@ void PlayerScreens::update_playlists()
     document_->GetElementById("ml-plan-img")->SetClass("hidden", active);
     document_->GetElementById("ml-foot")->SetClass("hidden", active);
     if (!active) {
+        playlist_pending_scroll_.reset();
         playlist_summary_.reset();
         playlist_history_open_ = false;
         return;
@@ -304,7 +311,11 @@ void PlayerScreens::update_playlists()
             current->items.empty() ? "+ Add your first drill" : "+ Add drill");
     }
     stage += "</div>";
+    auto* stage_element = document_->GetElementById("playlist-stage");
+    const float scroll = playlist_restore_scroll_ ? playlist_list_scroll_ : stage_element->GetScrollTop();
     set_text(document_, "playlist-stage", stage);
+    playlist_pending_scroll_ = scroll;
+    playlist_restore_scroll_ = false;
     const std::string go_src = ensure_tool_icon_png(lobby_cache_dir(), "go");
     if (playlist_running_ && playlist_paused_ && current->id == playlist_run_id_) {
         set_text(document_, "playlist-foot", std::format(

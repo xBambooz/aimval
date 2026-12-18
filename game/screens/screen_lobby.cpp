@@ -508,6 +508,8 @@ bool PlayerScreens::handle_playlist_action(const std::string& action, Rml::Eleme
         lobby_playlists_.count = static_cast<int>(playlists_.size());
     };
     auto select = [&](const std::string& id) {
+        playlist_pending_scroll_.reset();
+        playlist_restore_scroll_ = false;
         save_player_json(dir / "es-playlist-sel-v1.json", id);
         playlist_selected_ = id;
         playlist_summary_.reset();
@@ -534,6 +536,8 @@ bool PlayerScreens::handle_playlist_action(const std::string& action, Rml::Eleme
     }
     if (current == playlists_.end()) return true;
     if (action == "pl-history") {
+        playlist_pending_scroll_.reset();
+        playlist_list_scroll_ = document_->GetElementById("playlist-stage")->GetScrollTop();
         playlist_history_open_ = true;
         playlist_summary_.reset();
         playlist_editing_ = playlist_picking_ = false;
@@ -543,6 +547,8 @@ bool PlayerScreens::handle_playlist_action(const std::string& action, Rml::Eleme
         const auto history = playlist_runs_.find(current->id);
         const int index = element->GetAttribute<int>("index", -1);
         if (history != playlist_runs_.end() && index >= 0 && static_cast<std::size_t>(index) < history->second.size()) {
+            playlist_pending_scroll_.reset();
+            playlist_history_scroll_ = document_->GetElementById("playlist-stage")->GetScrollTop();
             playlist_summary_ = history->second[index];
             document_->GetElementById("playlist-stage")->SetScrollTop(0);
         }
