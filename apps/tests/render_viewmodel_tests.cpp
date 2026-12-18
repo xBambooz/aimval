@@ -2831,7 +2831,7 @@ TEST_CASE("optional gun buddy selections preserve weapon rendering")
         pack.blobs.push_back({stem + ".bin", quad});
         av::assets::write_pack(dir / "buddies" / (std::string(id) + ".pack"), pack);
     }
-    av::Viewmodel model(gpu.Get(), path, dir, "buddy-test");
+    av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, "buddy-test");
     av::ViewmodelInput input;
     model.prepare(input);
     const auto baseline = draw_viewmodel_center(gpu.Get(), context.Get(), model, input);
