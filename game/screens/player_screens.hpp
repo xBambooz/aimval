@@ -244,6 +244,7 @@ private:
     bool playlist_history_open_{};
     float playlist_list_scroll_{};
     float playlist_history_scroll_{};
+    std::optional<float> playlist_pending_scroll_;
     bool playlist_restore_scroll_{};
     std::optional<av::sim::PlaylistRun> playlist_summary_;
     bool playlist_auto_{};
