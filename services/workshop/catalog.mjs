@@ -60,8 +60,10 @@ export function createCatalog(database, now) {
           AND ($ranked = 0 OR d.ranked = 1)
           AND ($map = '' OR d.map_id = $map)
           AND ($q = '' OR instr(lower(d.title), lower($q))
+                       OR instr(lower(d.description), lower($q))
                        OR instr(lower(u.name), lower($q))
-                       OR instr(d.share_code, lower($q)))`;
+                       OR instr(d.share_code, lower($q))
+                       OR ($code <> '' AND instr(lower(d.share_code), $code) = 1))`;
     const count = database.prepare('SELECT count(*) AS total ' + filters);
     const select = `
         SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, d.created_at,
@@ -74,7 +76,8 @@ export function createCatalog(database, now) {
     const weekly = database.prepare(select + ' ORDER BY week_likes DESC, likes DESC, ' + newest);
 
     return ({ q, map, sort, page, pageSize, ranked }) => {
-        const params = { $q: q, $map: map, $ranked: Number(ranked ?? 0) };
+        const code = /^(?:no\.)?([0-9a-f]{4,})$/i.exec(q);
+        const params = { $q: q, $code: code ? code[1].toLowerCase() : '', $map: map, $ranked: Number(ranked ?? 0) };
         const { total } = count.get(params);
         const offset = (page - 1) * pageSize;
         const query = sort === 'popular' ? popular : sort === 'weekly' ? weekly : recent;
