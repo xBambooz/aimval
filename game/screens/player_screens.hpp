@@ -341,6 +341,8 @@ private:
     std::stop_source workshop_sign_in_stop_;
     std::future<std::optional<av::workshop::WorkshopSession>> workshop_sign_in_;
     std::optional<av::workshop::WorkshopSession> workshop_session_;
+    std::future<std::pair<std::string, nlohmann::json>> workshop_identity_;
+    bool workshop_identity_stale_{};
     std::future<void> workshop_logout_;
     std::future<std::pair<std::string, bool>> workshop_like_;
     bool workshop_like_stale_{};
