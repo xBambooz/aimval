@@ -208,6 +208,9 @@ export function createWorkshop({
     if (!database.prepare('PRAGMA table_info(drills)').all().some(column => column.name === 'ranked')) {
         database.exec('ALTER TABLE drills ADD COLUMN ranked INTEGER NOT NULL DEFAULT 0');
     }
+    if (!database.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'coach')) {
+        database.exec('ALTER TABLE users ADD COLUMN coach INTEGER NOT NULL DEFAULT 0');
+    }
     for (const column of ['run_ticket', 'run']) {
         if (!database.prepare('PRAGMA table_info(rolling_scores)').all().some(entry => entry.name === column)) {
             database.exec(`ALTER TABLE rolling_scores ADD COLUMN ${column} TEXT`);
@@ -238,7 +241,7 @@ export function createWorkshop({
             'INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, ' +
             'doc_sha256, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
         drillByCode: database.prepare(
-            'SELECT d.*, u.name AS author, u.public_id AS author_public FROM drills d ' +
+            'SELECT d.*, u.name AS author, u.public_id AS author_public, u.coach FROM drills d ' +
             'JOIN users u ON u.discord_id = d.owner_id WHERE d.share_code = ?'),
         pendingCount: database.prepare(
             "SELECT COUNT(*) AS count FROM drills WHERE status = 'pending'"),
@@ -258,6 +261,7 @@ export function createWorkshop({
             'UPDATE drills SET status = ?, moderator_id = ?, moderation_note = ?, updated_at = ? ' +
             'WHERE share_code = ?'),
         setRanked: database.prepare('UPDATE drills SET ranked = ? WHERE share_code = ?'),
+        setCoach: database.prepare('UPDATE users SET coach = ? WHERE discord_id = (SELECT owner_id FROM drills WHERE share_code = ?)'),
         scoreUpsert: database.prepare(
             'INSERT INTO scores(drill_id, user_id, score, seconds, accuracy, killed, total, created_at) ' +
             'VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(drill_id, user_id) DO UPDATE SET ' +
@@ -737,6 +741,12 @@ export function createWorkshop({
             segments.length === 3) {
             if (!admin(request)) throw new RequestError(403, 'Moderator token required');
             const body = await readJson(request);
+            if (body.action === 'coach' || body.action === 'uncoach') {
+                const coach = body.action === 'coach';
+                const result = statements.setCoach.run(Number(coach), segments[2]);
+                if (result.changes === 0) throw new RequestError(404, 'Drill not found');
+                return reply(response, 200, { shareCode: segments[2], coach });
+            }
             if (body.action === 'rank' || body.action === 'unrank') {
                 const ranked = body.action === 'rank';
                 const result = statements.setRanked.run(Number(ranked), segments[2]);

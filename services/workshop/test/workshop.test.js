@@ -467,6 +467,28 @@ test('rank eligibility is independent of visibility and scores', async t => {
     assert.equal((await request(base, `/v1/workshop/${code}/scores`, { token })).json.best.score, 100);
 });
 
+test('coach status follows the author and requires moderation', async t => {
+    const { base, workshop } = await start(t);
+    const token = await login(base);
+    const code = await published(base, token);
+    await approve(base, code);
+    const db = workshop.database;
+    db.prepare("INSERT INTO users(discord_id, public_id, name, created_at) VALUES('other', 'other', 'Other', '2020')").run();
+    db.prepare("INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, doc_sha256, status, created_at, updated_at) SELECT 'abcdef12', owner_id, title, description, map_id, doc_json, doc_sha256, status, created_at, updated_at FROM drills WHERE share_code = ?").run(code);
+    db.prepare("INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, doc_sha256, status, created_at, updated_at) SELECT 'abcdef13', 'other', title, description, map_id, doc_json, doc_sha256, status, created_at, updated_at FROM drills WHERE share_code = ?").run(code);
+    const moderate = (action, admin = 'fixture-admin') => request(base, `/v1/moderation/${code}`, { method: 'POST', admin, body: { action } });
+    assert.equal((await moderate('coach', 'wrong')).status, 403);
+    assert.equal((await moderate('coach')).json.coach, true);
+    let items = (await request(base, '/v1/workshop')).json.items;
+    assert.equal(items.find(item => item.shareCode === code).coach, true);
+    assert.equal(items.find(item => item.shareCode === 'abcdef12').coach, true);
+    assert.equal(items.find(item => item.shareCode === 'abcdef13').coach, false);
+    assert.equal((await request(base, `/v1/scenes/${code}`)).json.item.coach, true);
+    assert.equal((await moderate('uncoach')).json.coach, false);
+    items = (await request(base, '/v1/workshop')).json.items;
+    assert.equal(items.find(item => item.shareCode === 'abcdef12').coach, false);
+});
+
 test('existing databases migrate ranked eligibility and retain it across restarts', async t => {
     const directory = mkdtempSync(join(tmpdir(), 'aimval-workshop-migration-'));
     const dbPath = join(directory, 'workshop.db');
