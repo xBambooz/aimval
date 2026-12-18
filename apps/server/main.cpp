@@ -482,6 +482,9 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool profile
         const av::net::SendPacket gameSend = [&](UdpEndpoint to, std::string_view packet) {
             static_cast<void>(socket.send(to, packet));
         };
+        const av::net::SendBatch gameBatch = [&](std::span<const av::net::Datagram> packets) {
+            socket.send(packets);
+        };
         const int budget = static_cast<int>(std::max<std::size_t>(256, rooms.peer_count() * 2 + 64));
         int adminBudget = 16;
         phaseStart = phaseEnd;
@@ -522,11 +525,11 @@ int serve(std::uint16_t port, bool loopback, bool profileRoomTicks, bool profile
         phaseStart = phaseEnd;
         if (profileRoomTicks && rooms.peer_count() > 0) {
             const auto start = av::server::RoomProfile::sample();
-            const auto active = rooms.step(tick, gameSend);
+            const auto active = rooms.step(tick, gameSend, gameBatch);
             roomProfile.record(start, active);
             roomProfile.record_storage(rooms.duel_storage());
         } else {
-            rooms.step(tick, gameSend);
+            rooms.step(tick, gameSend, gameBatch);
         }
         phaseEnd = phaseNow();
         tickProfile.record(av::server::TickPhase::roomStep, phaseEnd - phaseStart);

@@ -456,13 +456,15 @@ bool PlayerState::same_movement(const PlayerState& other) const
 
 void SnapshotHistory::save(std::uint64_t sequence, const Snapshot& snapshot)
 {
+    if (entries_.empty()) entries_.resize(snapshotHistory);
     entries_[sequence % snapshotHistory] = {sequence, snapshot};
 }
 
 const Snapshot* SnapshotHistory::find(std::uint64_t sequence) const
 {
+    if (sequence == 0 || entries_.empty()) return nullptr;
     const auto& entry = entries_[sequence % snapshotHistory];
-    return sequence != 0 && sequence == entry.sequence ? &entry.snapshot : nullptr;
+    return sequence == entry.sequence ? &entry.snapshot : nullptr;
 }
 
 std::string encode_snapshot(const Snapshot& snapshot, std::uint64_t baseline,
