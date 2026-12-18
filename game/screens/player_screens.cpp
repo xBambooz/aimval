@@ -440,6 +440,7 @@ void PlayerScreens::apply_translations()
     for (const auto& [id, label] : {std::pair{"nav-lobby-l", "VALORANT Training"},
              std::pair{"nav-creator-l", "Creator"}, std::pair{"nav-online-l", "Online"},
              std::pair{"nav-collection-l", "Collection"},
+             std::pair{"nav-calibration-l", "Calibration"},
              std::pair{"nav-settings-l", "Settings"}}) {
         translate_id(id, label);
     }
