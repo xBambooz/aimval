@@ -29,7 +29,9 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <format>
 #include <fstream>
 #include <stdexcept>
@@ -2085,6 +2087,60 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (const auto scroll = std::exchange(playlist_pending_scroll_, std::nullopt)) {
         if (screen == Screen::drills && lobby_picks_.map == "Playlists") {
             if (auto* stage = document_->GetElementById("playlist-stage")) stage->SetScrollTop(*scroll);
+        }
+    }
+    if (const char* test = std::getenv("AIMVAL_TEST_PLAYLIST_SCROLL");
+        test && std::string_view(test) == "1" && Menus::lobby_capture_view() == "playlist-edit" &&
+        screen == Screen::drills && playlist_scroll_test_step_ < 7) {
+        auto* stage = document_->GetElementById("playlist-stage");
+        if (!stage) throw std::runtime_error("Playlist scroll test: missing stage");
+        switch (playlist_scroll_test_step_++) {
+        case 0: {
+            av::sim::Playlist playlist{"scroll-test", "Scroll test"};
+            for (int i = 0; i < 40; ++i) playlist.items.push_back({"scroll-test"});
+            playlists_ = {playlist};
+            playlist_selected_ = playlist.id;
+            playlist_runs_[playlist.id] = std::vector<av::sim::PlaylistRun>(40);
+            update_playlists();
+            break;
+        }
+        case 1:
+            stage->SetScrollTop(300);
+            playlist_scroll_test_list_ = stage->GetScrollTop();
+            if (playlist_scroll_test_list_ < 1) throw std::runtime_error("Playlist scroll test: list did not scroll");
+            update_playlists();
+            break;
+        case 2:
+            if (std::abs(stage->GetScrollTop() - playlist_scroll_test_list_) > 1)
+                throw std::runtime_error("Playlist scroll test: redraw lost list offset");
+            handle_playlist_action("pl-history", stage);
+            update_playlists();
+            break;
+        case 3: {
+            stage->SetScrollTop(300);
+            playlist_scroll_test_history_ = stage->GetScrollTop();
+            if (playlist_scroll_test_history_ < 1) throw std::runtime_error("Playlist scroll test: history did not scroll");
+            auto* run = stage->QuerySelector("[action=pl-run]");
+            if (!run) throw std::runtime_error("Playlist scroll test: missing run");
+            handle_playlist_action("pl-run", run);
+            update_playlists();
+            break;
+        }
+        case 4:
+            leave_playlist_history();
+            update_playlists();
+            break;
+        case 5:
+            if (std::abs(stage->GetScrollTop() - playlist_scroll_test_history_) > 1)
+                throw std::runtime_error("Playlist scroll test: history offset not restored");
+            leave_playlist_history();
+            update_playlists();
+            break;
+        case 6:
+            if (std::abs(stage->GetScrollTop() - playlist_scroll_test_list_) > 1)
+                throw std::runtime_error("Playlist scroll test: list offset not restored");
+            std::fprintf(stderr, "Playlist scroll test passed\n");
+            break;
         }
     }
     if (std::exchange(lobby_reveal_selection_, false) && screen == Screen::drills) {
