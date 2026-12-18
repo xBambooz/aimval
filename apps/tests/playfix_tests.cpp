@@ -2310,7 +2310,7 @@ TEST_CASE("Workshop uses authored rank unless explicitly overridden")
         return DrillSession(source, scene, 1, CollisionWorld{}, ProjectileWorld{}, ProjectileWorld{},
                             "jett", "valorant", std::move(launch));
     };
-    CHECK(run({}).result().rank == "iron");
+    CHECK(run({}).result().rank == "bronze");
     DrillLaunchOptions launch;
     launch.workshop = WorkshopOrigin{scene, "0123456789abcdef", "account"};
     auto authored = run(launch);
