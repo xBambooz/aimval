@@ -15,6 +15,7 @@
   "equipSecondary": [50],
   "equipMelee": [51],
   "equipSpike": [52],
+  "equipLast": [0],
   "inspect": [89],
   "ability1": [67],
   "ability2": [81],

@@ -140,6 +140,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK_FALSE(settings.crouch_toggle);
     CHECK(settings.scroll_jump == 0);
     CHECK_FALSE(settings.scroll_cycle);
+    CHECK_FALSE(settings.auto_equip_strongest);
+    CHECK_FALSE(settings.auto_equip_skip_melee);
     settings.sensitivity = .32;
     settings.ads = .9;
     settings.scope = 1.2;
@@ -156,6 +158,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     settings.crouch_toggle = true;
     settings.scroll_jump = 3;
     settings.scroll_cycle = true;
+    settings.auto_equip_strongest = true;
+    settings.auto_equip_skip_melee = true;
     settings.volume = 0;
     settings.announcer_volume = .35f;
     settings.ambience_volume = .4f;
@@ -193,6 +197,8 @@ TEST_CASE("Player settings persist independently of application defaults")
     CHECK(loaded.crouch_toggle);
     CHECK(loaded.scroll_jump == 3);
     CHECK(loaded.scroll_cycle);
+    CHECK(loaded.auto_equip_strongest);
+    CHECK(loaded.auto_equip_skip_melee);
     CHECK(loaded.volume == 0);
     CHECK(loaded.announcer_volume == doctest::Approx(.35f));
     CHECK(loaded.ambience_volume == doctest::Approx(.4f));
