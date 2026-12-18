@@ -626,6 +626,28 @@ TEST_CASE("LevelDB log and table storage decode into entries")
     CHECK(find("__xe_t") == "<missing>");
 }
 
+TEST_CASE("Migration preview finds missing recorded runs")
+{
+    const auto profile = scratch("migration-runs-profile");
+    const auto root = scratch("migration-runs-root");
+    const auto file = profile / "studio-runs" / "0123456789abcdef.json";
+    const std::string run = R"({"id":"0123456789abcdef","name":"Run","track":{"hz":60,"secs":1,"p":[0,1,2,3,4,5],"m":[0,1,2,3],"agent":"jett"}})";
+    write_text(file, run);
+    write_text(profile / "studio-runs" / "1111111111111111.json", R"({"id":"wrong"})");
+    const auto first = aimval::preview_upstream_profile(profile, root);
+    CHECK(first.found);
+    REQUIRE(first.runs.size() == 1);
+    CHECK(first.runs[0] == nlohmann::json::parse(run));
+    CHECK(first.runs_skipped == 1);
+    write_text(root / "creator" / "runs" / file.filename(), "{}");
+    const auto duplicate = aimval::preview_upstream_profile(profile, root);
+    CHECK(duplicate.runs.empty());
+    CHECK(duplicate.source_hash == first.source_hash);
+    write_text(file, run + " ");
+    const auto edited = aimval::preview_upstream_profile(profile, root);
+    CHECK(edited.source_hash != duplicate.source_hash);
+}
+
 TEST_CASE("Migration preview maps recognized openVaim values")
 {
     const auto profile = scratch("migration-profile");
