@@ -83,6 +83,14 @@ DrillFile apply_client_launch(DrillFile loaded, const DrillLaunchOptions& launch
     return loaded;
 }
 
+av::sim::AgentId workshop_lock(const DrillFile& drill)
+{
+    const auto& extras = drill.doc.rules.extras;
+    const auto lock = extras.find("lockAgent");
+    return lock != extras.end() && lock->is_string()
+        ? av::sim::agent_from_string(lock->get<std::string>()) : av::sim::AgentId::none;
+}
+
 std::optional<WorkshopOrigin> checked_workshop_origin(const DrillFile& played,
                                                        const DrillLaunchOptions& launch)
 {
@@ -91,10 +99,7 @@ std::optional<WorkshopOrigin> checked_workshop_origin(const DrillFile& played,
         !launch.secondary_weapon.empty() || !launch.primary_weapon.empty()) return std::nullopt;
     const auto& extras = played.doc.rules.extras;
     if (extras.contains("lockAgent")) {
-        const auto& lock = extras.at("lockAgent");
-        if (!lock.is_string()) return std::nullopt;
-        const auto name = lock.get<std::string>();
-        const auto agent = av::sim::agent_from_string(name);
+        const auto agent = workshop_lock(played);
         if (agent == av::sim::AgentId::none ||
             (played.doc.rules.agent && av::sim::agent_from_string(*played.doc.rules.agent) != agent))
             return std::nullopt;
@@ -776,11 +781,8 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
                           : std::optional<std::string>{(launch.rank_id && !launch.rank_id->empty())
                                 ? *launch.rank_id : std::string(rank_ids.at(rank))},
               .botGround = &ground_,
-              .agent = av::sim::agent_from_string(
-                  launch.workshop && drill_.doc.rules.extras.contains("lockAgent") &&
-                          drill_.doc.rules.extras.at("lockAgent").is_string() &&
-                          av::sim::agent_from_string(drill_.doc.rules.extras.at("lockAgent").get<std::string>()) != av::sim::AgentId::none
-                      ? drill_.doc.rules.extras.at("lockAgent").get<std::string>() : agent_)}),
+              .agent = launch.workshop && workshop_lock(drill_) != av::sim::AgentId::none
+                  ? workshop_lock(drill_) : av::sim::agent_from_string(agent_)}),
       loadout_(weapons_, DrillLoadoutRules::load(rules_ / "player-loadout.json"),
                drill_.doc.rules.weapon, launch.secondary_weapon, launch.primary_weapon),
       previous_time_(round_.result().time),
