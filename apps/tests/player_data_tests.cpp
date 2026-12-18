@@ -861,6 +861,31 @@ TEST_CASE("Migration apply is one time and keeps the source unchanged")
     CHECK(aimval::sha256_file(storage / "000001.log") == source_before);
 }
 
+TEST_CASE("Pending migration consumes only the confirmed profile")
+{
+    const auto root = scratch("pending-migration-root");
+    const auto profile = scratch("pending-migration-profile");
+    const auto log_path = profile / "Local Storage" / "leveldb" / "000001.log";
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+    CHECK(!fs::exists(root / "pending-migration.json"));
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-sensitivity-v1"), value("0.3")}});
+    write_text(log_path, log);
+    auto preview = aimval::preview_upstream_profile(profile, root);
+    aimval::queue_pending_migration(root, preview);
+    append_batch(log, 2, {{storage_key("al-sensitivity-v1"), value("0.4")}});
+    write_text(log_path, log);
+    CHECK_THROWS(aimval::consume_pending_migration(root, profile));
+    CHECK(!fs::exists(root / "settings.json"));
+    CHECK(!fs::exists(root / "pending-migration.json"));
+    preview = aimval::preview_upstream_profile(profile, root);
+    aimval::queue_pending_migration(root, preview);
+    CHECK(aimval::consume_pending_migration(root, profile).imported);
+    CHECK(json::parse(read_text(root / "settings.json")).at("sensitivity").get<double>() ==
+          doctest::Approx(0.4));
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+}
+
 TEST_CASE("Missing-only migration preserves current preferences")
 {
     const auto root = scratch("migration-missing-only");

@@ -7,6 +7,7 @@
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "player_data.hpp"
+#include "migration.hpp"
 
 #include <shellapi.h>
 
@@ -768,6 +769,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 } catch (const std::exception& error) {
                     av::log(av::LogLevel::warning,
                             std::string("Player data backup skipped: ") + error.what());
+                }
+                try {
+                    aimval::consume_pending_migration(aimval::player_data_root(),
+                                                      aimval::upstream_profile_root());
+                } catch (const std::exception& error) {
+                    av::log(av::LogLevel::warning,
+                            std::string("Pending import failed: ") + error.what());
                 }
                 options.player = aimval::load_player_settings(options.settings_file, defaults);
                 aimval::enforce_competitive_lighting(*options.player);
