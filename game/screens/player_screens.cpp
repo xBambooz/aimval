@@ -1488,6 +1488,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         creator_hunter_dragging_ = false;
         if (screen == Screen::creator) {
             if (Menus::lobby_capture_view() == "workshop") {
+                if (!creator_loaded_) creator_load();
                 workshop_open_ = true;
                 creator_status_ = "Workshop failed: Offline.";
             }

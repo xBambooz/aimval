@@ -1045,7 +1045,6 @@ void PlayerScreens::update_creator()
                         markup(code) + "\" class=\"es-control\">Download</button></div>";
                 }
                 set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
-                set_text(document_, "workshop-page", std::to_string(workshop_page_));
                 creator_status_.clear();
             }
         } catch (const std::exception& error) {
@@ -1065,6 +1064,7 @@ void PlayerScreens::update_creator()
         workshop_stale_ = false;
         if (refresh) request_workshop();
     }
+    set_text(document_, "workshop-page", std::to_string(workshop_page_));
     set_text(document_, "workshop-sort", workshop_popular_ ? "Popular" : "Latest");
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
