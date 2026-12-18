@@ -1032,9 +1032,9 @@ void PlayerScreens::update_creator()
         try {
             auto catalog = workshop_catalog_.get();
             if (workshop_open_ && !workshop_stale_) {
-                workshop_page_ = catalog.value("page", 1);
+                workshop_page_ = std::max(1, catalog.value("page", 1));
                 workshop_page_size_ = std::max(1, catalog.value("pageSize", 1));
-                workshop_total_ = catalog.value("total", 0);
+                workshop_total_ = std::max(0, catalog.value("total", 0));
                 std::string results;
                 for (const auto& item : catalog.at("items")) {
                     const auto code = item.value("shareCode", std::string{});
@@ -1044,15 +1044,28 @@ void PlayerScreens::update_creator()
                         std::to_string(item.value("likes", 0)) + "</span> <button action=\"creator-download\" code=\"" +
                         markup(code) + "\" class=\"es-control\">Download</button></div>";
                 }
-                set_text(document_, "workshop-results", results);
+                set_text(document_, "workshop-results", results.empty() ? "No results found." : results);
                 set_text(document_, "workshop-page", std::to_string(workshop_page_));
                 creator_status_.clear();
             }
         } catch (const std::exception& error) {
-            if (workshop_open_ && !workshop_stale_) creator_status_ = std::string("Workshop failed: ") + error.what();
+            if (workshop_open_ && !workshop_stale_) {
+                set_text(document_, "workshop-results", "");
+                workshop_total_ = 0;
+                creator_status_ = std::string("Workshop failed: ") + error.what();
+            }
+        } catch (...) {
+            if (workshop_open_ && !workshop_stale_) {
+                set_text(document_, "workshop-results", "");
+                workshop_total_ = 0;
+                creator_status_ = "Workshop failed.";
+            }
         }
+        const bool refresh = workshop_open_ && workshop_stale_;
         workshop_stale_ = false;
+        if (refresh) request_workshop();
     }
+    set_text(document_, "workshop-sort", workshop_popular_ ? "Popular" : "Latest");
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
         creator_map_ = load_creator_map(data_, place);
@@ -1395,6 +1408,29 @@ bool PlayerScreens::handle_creator_field(const std::string& field, const std::st
     return true;
 }
 
+void PlayerScreens::request_workshop()
+{
+    if (workshop_catalog_.valid()) {
+        workshop_stale_ = true;
+        creator_status_ = "Loading workshop...";
+        return;
+    }
+    auto* query_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-query"));
+    auto* map_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-map"));
+    const std::string query = query_field ? query_field->GetValue() : std::string{};
+    const std::string map = map_field ? map_field->GetValue() : std::string{};
+    const int page = workshop_page_;
+    const bool popular = workshop_popular_;
+    try {
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular] { return av::workshop::catalog(query, map, page, popular); });
+        creator_status_ = "Loading workshop...";
+    } catch (const std::exception& error) {
+        set_text(document_, "workshop-results", "");
+        workshop_total_ = 0;
+        creator_status_ = std::string("Workshop failed: ") + error.what();
+    }
+}
+
 bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Element* element)
 {
     if (!action.starts_with("creator-") && !action.starts_with("workshop-")) {
@@ -1405,21 +1441,11 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         workshop_stale_ = true;
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-prev" || action == "workshop-next") {
         workshop_open_ = true;
-        if (!workshop_catalog_.valid()) {
             if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
             if (action == "workshop-sort") { workshop_popular_ = !workshop_popular_; workshop_page_ = 1; }
             if (action == "workshop-prev") workshop_page_ = std::max(1, workshop_page_ - 1);
-            if (action == "workshop-next" && workshop_page_ * workshop_page_size_ < workshop_total_) ++workshop_page_;
-            auto* query_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-query"));
-            auto* map_field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("workshop-map"));
-            const std::string query = query_field ? query_field->GetValue() : std::string{};
-            const std::string map = map_field ? map_field->GetValue() : std::string{};
-            const int page = workshop_page_;
-            const bool popular = workshop_popular_;
-            workshop_stale_ = false;
-            workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular] { return av::workshop::catalog(query, map, page, popular); });
-            creator_status_ = "Loading workshop...";
-        }
+            if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
+            request_workshop();
     } else if (action == "creator-new") {
         creator_new();
     } else if (action == "creator-save") {

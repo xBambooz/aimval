@@ -1629,6 +1629,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (escape) {
         if (screen == Screen::creator && workshop_open_) {
             workshop_open_ = false;
+            workshop_stale_ = true;
             update_ = true;
         } else if (screen == Screen::pause || screen == Screen::agent_picker) {
             action_ = MenuAction::resume;
