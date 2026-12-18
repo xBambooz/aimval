@@ -1469,6 +1469,10 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
         data.flags[0] |= 32;
     }
     const auto extras = nlohmann::json::parse(src.extras, nullptr, false);
+    if (draw.views[0] && src.alpha_mode == assets::AlphaMode::opaque &&
+        extras.is_object() && extras.value("fromOldBuild", false)) {
+        data.flags[0] |= 2048;
+    }
     if ((authored_visual && (draw.views[1] || draw.views[2])) ||
         (extras.is_object() && extras.value("aimvalPbr", false))) {
         data.flags[2] = 1;

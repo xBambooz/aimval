@@ -287,6 +287,16 @@ float3 valorant_light(Pixel input, float3 normal, float3 geometric, float3 bakeN
     float3 ambient = any(input.doorIrradiance > 0) ? input.doorIrradiance :
         skyLight.rgb * (.5 + .5 * normal.y);
     float3 light = lightmap.x > 0 ? baked_diffuse(input.lightUV, bakeNormal) : ambient;
+    // Empirical correction for magenta bounce in packed atlases. Above diffuse
+    // white, trim blue on cool surfaces without darkening warm sunlit materials.
+    if (lightmap.w != 0) {
+        float deficit = max(0, min(light.r, light.b) - light.g);
+        float bright = smoothstep(.75, 1.25, light.g / pi);
+        float3 reflected = diffuseColor * light;
+        float cool = smoothstep(.25, .75, reflected.b / max(reflected.r, .001));
+        light.g += (1 - bright) * min(deficit, light.g * .25);
+        light.b -= bright * cool * min(2 * deficit, light.b * .35);
+    }
     float bakedOcclusion = lightmap.x > 0 ? bakedAo.Sample(linearClamp, input.lightUV).r : 1;
     float3 rgb = diffuseColor * (light * ao * bakedOcclusion / pi);
     rgb += ggx_light(normal, view, sunDirection.xyz, ndv, roughness, f0, diffuseColor) *
@@ -416,6 +426,24 @@ float3 apply_map_fog(float3 rgb, float depth) {
 #endif
 }
 
+// Smooth compression blocks on magnified legacy surfaces. Keep high contrast edges
+// and let the normal anisotropic sampler handle oblique and distant surfaces.
+float3 reconstruct_albedo(float2 uv, float3 center) {
+    uint w, h;
+    albedo.GetDimensions(w, h);
+    float2 size = float2(w, h);
+    float2 dx = ddx(uv) * size, dy = ddy(uv) * size;
+    float weight = 1 - smoothstep(.04, .25, max(dot(dx, dx), dot(dy, dy)));
+    [branch] if (weight <= 0 || max(w, h) > 256) return center;
+    float2 stepUV = .85 / size;
+    float3 mean = .25 * (albedo.SampleLevel(colorSampler, uv + stepUV, 0).rgb +
+                          albedo.SampleLevel(colorSampler, uv - stepUV, 0).rgb +
+                          albedo.SampleLevel(colorSampler, uv + float2(stepUV.x, -stepUV.y), 0).rgb +
+                          albedo.SampleLevel(colorSampler, uv + float2(-stepUV.x, stepUV.y), 0).rgb);
+    float3 delta = abs(mean - center);
+    return lerp(center, mean, weight * .75 * (1 - smoothstep(.02, .08, max(delta.r, max(delta.g, delta.b)))));
+}
+
 float4 shade(Pixel input, bool front, bool masked) {
     bool valorant = lightingParams.x != 0;
     // openVaim 1.5.0 map-style-v1: flat map surfaces sample only the 1x1 mip.
@@ -428,6 +456,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
                               : albedo.Sample(colorSampler, uv);
+        if (valorant && !flat && (flags.x & 2048)) sampled.rgb = reconstruct_albedo(uv, sampled.rgb);
         color *= sampled;
     }
     if (masked) {

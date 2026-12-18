@@ -324,6 +324,45 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(render("albedo", R"({"aimvalBlend":{"layerColor":8}})") == legacy);
     source.name = "Stone_M1_RoughStoneTilesGrassBlend_MI";
     CHECK(render("layer_mask", "{}") == mask);
+
+    source.name = "painted_arch";
+    source.base_color = {1, 1, 1, 1};
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color = {1, 1, 1, 1};
+        vertex.uv0 = {.25f, .25f};
+    }
+    auto& tex = pack.scene.textures.front();
+    tex.srgb = false;
+    tex.mips.front() = {2, 2, {100, 100, 100, 255, 110, 110, 110, 255,
+                               110, 110, 110, 255, 110, 110, 110, 255}};
+    constexpr auto old = R"({"fromOldBuild":true})";
+    const auto unfiltered = render("albedo", "{}", true);
+    const auto smooth = render("albedo", old, true);
+    CHECK(smooth[0] > unfiltered[0]);
+    CHECK(smooth[0] <= 110);
+    CHECK(render("albedo", old, false) == render("albedo", "{}", false));
+
+    pack.scene.nodes.front().name = "panel#1";
+    pack.images.push_back({"aim-maps/irr.png", {}});
+    pack.images.back().texture.mips.push_back({1, 1, {190, 140, 180, 255}});
+    pack.images.push_back({"aim-maps/sh.png", {}});
+    pack.images.back().texture.mips.push_back({1, 1, {128, 128, 128, 255}});
+    pack.blobs.erase(pack.blobs.begin());
+    const auto lit = [&](bool packed, float gain) {
+        fixture_blob(pack, id, "lightmaps.json", nlohmann::json{
+            {"inst", {{"1", {{"a", 0}, {"cs", {1, 1}}, {"cb", {0, 0}}}}}},
+            {"atlases", {{"0", {{"irr", "irr.png"}, {"sh", "sh.png"}}}}},
+            {"K", gain}, {"shRange", 0}, {"shL0", 1},
+            {"encoding", packed ? "packed-exponent-alpha-v1" : ""}
+        }.dump());
+        auto pixel = render("", "{}", true);
+        pack.blobs.pop_back();
+        return pixel;
+    };
+    CHECK(lit(true, 2)[1] > lit(false, 2)[1]);
+    CHECK(lit(true, 18)[2] < lit(false, 18)[2]);
+    pack.images[pack.images.size() - 2].texture.mips.front().bytes = {150, 150, 150, 255};
+    CHECK(lit(true, 2) == lit(false, 2));
 }
 
 TEST_CASE("map batch dump records bounds and submitted triangles")
