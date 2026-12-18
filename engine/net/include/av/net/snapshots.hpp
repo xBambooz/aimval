@@ -50,7 +50,8 @@ private:
         std::uint64_t sequence = 0;
         Snapshot snapshot;
     };
-    std::array<Entry, snapshotHistory> entries_{};
+    // Allocated by the first save: empty seats stay small and moving a player to a room is cheap.
+    std::vector<Entry> entries_;
 };
 
 [[nodiscard]] std::string encode_snapshot(const Snapshot& snapshot, std::uint64_t baseline,
