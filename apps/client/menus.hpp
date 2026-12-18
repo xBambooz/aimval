@@ -13,6 +13,7 @@
 #include "duel_directory.hpp"
 #include "account_profile.hpp"
 #include "match_overlay.hpp"
+#include "movement_feedback.hpp"
 
 #include <array>
 #include <atomic>
@@ -119,6 +120,7 @@ struct DrillResult {
     int rank{-1};
     std::optional<av::sim::DrillHistory::RunSummary> saved_run;
     bool timed_records{};
+    std::optional<MovementFeedback> movement_summary;
     [[nodiscard]] std::string record_text(double value) const;
 };
 

@@ -804,6 +804,11 @@ void DrillSession::resume()
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
+    movement_feedback_enabled_ = player.movement_hud != MovementHudMode::off;
+    if (!movement_feedback_enabled_) {
+        movement_feedback_.clear_input();
+        movement_keys_ = {};
+    }
     shot_effects_.set_headshot_effect(player.headshot_effect);
     shot_effects_.set_tracer_settings(player.tracers);
     // app/site/next/js/OkAdunfX.js:950 at 91eb5be.
@@ -876,9 +881,11 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
         }
         const bool fresh_down = edge.down && !held_[edge.key];
         held_.set(edge.key, edge.down);
-        movement_feedback_.movement(MovementFeedback::Side::left, pressed("moveLeft"), result().time);
-        movement_feedback_.movement(MovementFeedback::Side::right, pressed("moveRight"), result().time);
-        movement_feedback_.fire_edge(pressed("fire"), result().time);
+        if (movement_feedback_enabled_) {
+            movement_feedback_.movement(MovementFeedback::Side::left, pressed("moveLeft"), result().time);
+            movement_feedback_.movement(MovementFeedback::Side::right, pressed("moveRight"), result().time);
+            movement_feedback_.fire_edge(pressed("fire"), result().time);
+        }
         if (edge.down) {
             if (bound("fire", edge.key)) {
                 // The camera as of this input event, after every earlier motion event.
@@ -1009,7 +1016,7 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
     intent_.inspectHeld = pressed("inspect");
     intent_.glide = pressed("jump");
     intent_.ability1Held = pressed("ability1");
-    movement_keys_ = {pressed("moveForward"), pressed("moveLeft"), pressed("moveBack"),
+    if (movement_feedback_enabled_) movement_keys_ = {pressed("moveForward"), pressed("moveLeft"), pressed("moveBack"),
                       pressed("moveRight"), pressed("walk"), pressed("crouch"),
                       pressed("jump"), pressed("fire"), pressed("ads")};
 }
@@ -1107,7 +1114,7 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             }.dump() << '\n';
         }
         const bool tagged = av::sim::tag_scale(round_.player()) < 1.0;
-        for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
+        if (movement_feedback_enabled_) for (std::size_t i = shot_count; i < result().shootingErrors.size(); ++i)
             movement_feedback_.shot(result().time, result().shootingErrors[i].movement,
                                     input.movement.crouch);
         if (!previous_.grounded && round_.player().grounded) {
