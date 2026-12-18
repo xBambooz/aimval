@@ -9,8 +9,10 @@
 #include <functional>
 #include <stop_token>
 
-namespace av::sim { struct DrillFile; }
+namespace av::sim { struct DrillFile; struct DrillResult; }
 namespace av::workshop {
+
+std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result);
 
 struct PendingAuth { std::string state; std::string verifier; std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); };
 enum class CallbackStatus { unrelated, invalid, expired, cancelled, success };
