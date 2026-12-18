@@ -136,6 +136,14 @@ void validate_boards(const nlohmann::json& value)
     }
 }
 
+std::optional<int> board_player_count(const nlohmann::json& catalog, std::string_view code)
+{
+    if (!catalog.contains("boards")) return std::nullopt;
+    const auto& boards = catalog.at("boards");
+    const auto it = boards.find(std::string(code));
+    return it == boards.end() ? 0 : it->at("players").get<int>();
+}
+
 void validate_scores(const nlohmann::json& value)
 {
     if (!value.is_object() || !value.contains("top") || !value["top"].is_array() ||

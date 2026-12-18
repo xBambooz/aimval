@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <filesystem>
+#include <optional>
 
 namespace av::workshop {
 
@@ -11,6 +12,7 @@ std::wstring catalog_path(std::string_view search, std::string_view map, int pag
 std::wstring download_path(std::string_view code);
 std::wstring scores_path(std::string_view code);
 void validate_boards(const nlohmann::json& value);
+std::optional<int> board_player_count(const nlohmann::json& catalog, std::string_view code);
 void validate_scores(const nlohmann::json& value);
 nlohmann::json boards();
 nlohmann::json scores(std::string_view code);

@@ -1042,12 +1042,10 @@ void PlayerScreens::update_creator()
                     std::string standing;
                     if (item.value("ranked", false) && catalog.contains("boards")) {
                         const auto& boards = catalog.at("boards");
+                        if (const auto players = av::workshop::board_player_count(catalog, code))
+                            standing = std::to_string(*players) + (*players == 1 ? " player" : " players");
                         if (boards.contains(code)) {
                             const auto& board = boards.at(code);
-                            if (board.contains("players") && board.at("players").is_number_integer()) {
-                                const auto players = board.at("players").get<int>();
-                                standing = std::to_string(players) + (players == 1 ? " player" : " players");
-                            }
                             if (board.contains("leader") && board.at("leader").is_object()) {
                                 const auto& leader = board.at("leader");
                                 if (leader.contains("name") && leader.at("name").is_string() && leader.contains("score") && leader.at("score").is_number())
