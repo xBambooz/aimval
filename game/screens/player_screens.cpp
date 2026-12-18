@@ -1488,14 +1488,19 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         document_->AddEventListener("blur", this, true);
         creator_hunter_dragging_ = false;
         if (screen == Screen::creator) {
-            if (Menus::lobby_capture_view() == "workshop" || Menus::lobby_capture_view() == "workshop-scores" || Menus::lobby_capture_view() == "workshop-ranked") {
+            const auto& capture_view = Menus::lobby_capture_view();
+            const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous";
+            if (capture_view == "workshop" || capture_view == "workshop-scores" || ranked_fixture) {
                 if (!creator_loaded_) creator_load();
                 workshop_open_ = true;
                 creator_status_ = "Workshop failed: Offline.";
-                if (Menus::lobby_capture_view() == "workshop-ranked") {
+                if (ranked_fixture) {
                     workshop_ranked_ = true;
                     workshop_sort_ = av::workshop::CatalogSort::weekly;
-                    workshop_session_ = av::workshop::WorkshopSession{"", "Capture player", ""};
+                    if (capture_view == "workshop-ranked")
+                        workshop_session_ = av::workshop::WorkshopSession{"", "Capture player", ""};
+                    else
+                        workshop_session_.reset();
                     std::promise<nlohmann::json> fixture;
                     workshop_catalog_ = fixture.get_future();
                     fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
@@ -1503,7 +1508,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                                    {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", true}, {"liked", false}, {"likes", 0}}}},
                         {"boards", {{"0123456789abcdef", {{"players", 12}, {"leader", {{"name", "Ace & Co"}, {"score", 1250}}}}}}}});
                 }
-                if (Menus::lobby_capture_view() == "workshop-scores") {
+                if (capture_view == "workshop-scores") {
                     workshop_scores_open_ = true;
                     std::promise<nlohmann::json> fixture;
                     workshop_scores_.emplace_back(++workshop_scores_generation_, fixture.get_future());
