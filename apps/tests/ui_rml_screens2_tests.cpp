@@ -377,6 +377,26 @@ TEST_CASE("Auto restart preferences default off and survive reload")
     CHECK(loaded.auto_restart_on_win);
 }
 
+TEST_CASE("Auto restart eligibility follows outcome and preferences")
+{
+    aimval::UiPreferences prefs;
+    CHECK_FALSE(prefs.should_auto_restart(true, false, true));
+    CHECK_FALSE(prefs.should_auto_restart(true, false, false));
+    prefs.auto_restart_on_death = true;
+    CHECK(prefs.should_auto_restart(true, false, true));
+    CHECK_FALSE(prefs.should_auto_restart(true, false, false));
+    prefs.auto_restart_on_death = false;
+    prefs.auto_restart_on_win = true;
+    CHECK_FALSE(prefs.should_auto_restart(true, false, true));
+    CHECK(prefs.should_auto_restart(true, false, false));
+    prefs.auto_restart_on_death = true;
+    for (bool died : {false, true}) {
+        CHECK(prefs.should_auto_restart(true, false, died));
+        CHECK_FALSE(prefs.should_auto_restart(false, false, died));
+        CHECK_FALSE(prefs.should_auto_restart(true, true, died));
+    }
+}
+
 TEST_CASE("Collection catalog hides registry skins whose local pack is missing")
 {
     const auto temp_root = fs::path(AV_TEST_SCRATCH) / "collection-missing-pack";

@@ -24,6 +24,10 @@ struct UiPreferences {
         {"melee", "default"},
     };
 
+    [[nodiscard]] bool should_auto_restart(bool saved, bool playlist, bool player_died) const {
+        return saved && !playlist && (player_died ? auto_restart_on_death : auto_restart_on_win);
+    }
+
     [[nodiscard]] std::string equipped_skin(std::string_view weapon) const;
     void equip_skin(std::string_view weapon, std::string_view skin_id);
 };
