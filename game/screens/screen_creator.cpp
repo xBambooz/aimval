@@ -1194,12 +1194,12 @@ void PlayerScreens::update_creator()
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + (item.at("liked").get<bool>() ? "Unlike (" : "Like (") + std::to_string(likes) + ")</button>"
                             : std::to_string(likes) + (likes == 1 ? " like" : " likes")) + "</div><div class='workshop-result-standing'>" +
-                        (item.value("ranked", false) ? "Ranked " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" + (item.value("ranked", false) ? "1" : "0") + "\" class=\"es-control\">Play</button> " +
+                        (item.value("ranked", false) ? markup(tr("Ranked")) + " " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" + (item.value("ranked", false) ? "1" : "0") + "\" class=\"es-control\">" + markup(tr("Play")) + "</button> " +
                         (item.value("ranked", false) && workshop_session_ && !workshop_session_->token.empty() && workshop_session_->account_id && !workshop_session_->account_id->empty()
                             ? "<button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"1\" share=\"1\" class=\"es-control\">" + markup(tr("Play & post replay publicly")) + "</button> " : "") +
                         "<button action=\"creator-download\" code=\"" +
-                        markup(code) + "\" class=\"es-control\">Download</button> <button action=\"workshop-scores\" code=\"" +
-                        markup(code) + "\" class=\"es-control\">Scores</button></div></div>";
+                        markup(code) + "\" class=\"es-control\">" + markup(tr("Download")) + "</button> <button action=\"workshop-scores\" code=\"" +
+                        markup(code) + "\" class=\"es-control\">" + markup(tr("Scores")) + "</button></div></div>";
                 };
                 std::string featured_code;
                 if (catalog.contains("drillOfWeek") && catalog.at("drillOfWeek").is_object()) {
@@ -1297,20 +1297,20 @@ void PlayerScreens::update_creator()
                     rows += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span><span>{:.1f}%</span><span>{}</span></div>",
                         row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(),
                         row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0,
-                        available ? std::format("<button action=\"workshop-watch\" place=\"{}\" class=\"es-control\">Watch</button>", rank) : std::string{});
+                        available ? std::format("<button action=\"workshop-watch\" place=\"{}\" class=\"es-control\">{}</button>", rank, markup(tr("Watch"))) : std::string{});
                 }
                 const auto best = [this](const nlohmann::json& board) {
                     if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id || workshop_session_->account_id->empty() || workshop_identity_.valid() || workshop_identity_stale_ || !board.contains("best") || board.at("best").is_null()) return std::string{};
                     const auto& row = board.at("best");
-                    return std::format("<p>Your best: #{} | {:.0f} | {:.2f}s</p>", row.at("rank").get<int>(), row.at("score").get<double>(), row.at("seconds").get<double>());
+                    return std::format("<p>{}: #{} | {:.0f} | {:.2f}s</p>", markup(tr("Your best")), row.at("rank").get<int>(), row.at("score").get<double>(), row.at("seconds").get<double>());
                 };
-                std::string result = std::format("<p>Last 14 days: {} players</p>", scores.value("playerCount", 0)) + best(scores) + (rows.empty() ? std::string("No scores yet.") : "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span><span>Accuracy</span><span></span></div>" + rows);
+                std::string result = std::format("<p>{}: {} {}</p>", markup(tr("Last 14 days")), scores.value("playerCount", 0), markup(tr("players"))) + best(scores) + (rows.empty() ? markup(tr("No scores yet.")) : std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{}</span><span>{}</span><span>{}</span><span></span></div>", markup(tr("Rank")), markup(tr("Player")), markup(tr("Score")), markup(tr("Time")), markup(tr("Accuracy"))) + rows);
                 if (scores.contains("season") && scores.at("season").is_object()) {
                     const auto& season = scores.at("season");
                     const auto end = season.at("endsAt").get<std::string>();
                     const auto end_display = end.size() >= 16 && end[10] == 'T' ? end.substr(0, 10) + " " + end.substr(11, 5) + " UTC" : "Unknown";
-                    result += std::format("<p>7-day season {} | Ends {} | {} players | Minimum {}</p>", season.at("index").get<int>() + 1, markup(end_display), season.at("playerCount").get<int>(), season.at("minPlayers").get<int>()) + best(season);
-                    result += "<div class='workshop-score-row'><span>Rank</span><span>Player</span><span>Score</span><span>Time</span></div>";
+                    result += std::format("<p>{} {} | {} {} | {} {} | {} {}</p>", markup(tr("7-day season")), season.at("index").get<int>() + 1, markup(tr("Ends")), markup(end_display), season.at("playerCount").get<int>(), markup(tr("players")), markup(tr("Minimum")), season.at("minPlayers").get<int>()) + best(season);
+                    result += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{}</span><span>{}</span></div>", markup(tr("Rank")), markup(tr("Player")), markup(tr("Score")), markup(tr("Time")));
                     for (const auto& row : season.at("top"))
                         result += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span></div>", row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(), row.at("seconds").get<double>());
                 }
