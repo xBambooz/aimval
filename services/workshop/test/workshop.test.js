@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
 import { createDiscordExchange } from '../discord.mjs';
@@ -340,6 +341,67 @@ test('a publish slot opens exactly 24 hours after upload', async t => {
     assert.equal((await publish(base, token)).status, 429);
     clock = new Date('2026-01-02T00:00:00Z');
     assert.equal((await publish(base, token)).status, 201);
+});
+
+test('rank eligibility is independent of visibility and scores', async t => {
+    const { base, workshop } = await start(t);
+    const token = await login(base);
+    const code = await published(base, token);
+    await approve(base, code);
+    const moderate = (action, admin = 'fixture-admin') => request(base, `/v1/moderation/${code}`, {
+        method: 'POST', admin, body: { action }
+    });
+    const detail = () => request(base, `/v1/scenes/${code}`);
+    assert.equal((await detail()).json.item.ranked, false);
+    assert.equal((await moderate('rank', 'wrong')).status, 403);
+    assert.equal((await detail()).json.item.ranked, false);
+    const score = { score: 100, seconds: 42, accuracy: 0.75, killed: 30, total: 40 };
+    assert.equal((await request(base, `/v1/workshop/${code}/scores`, {
+        method: 'POST', token, body: score
+    })).status, 200);
+    assert.equal((await moderate('rank')).json.ranked, true);
+    assert.equal((await detail()).json.item.ranked, true);
+    assert.equal((await request(base, '/v1/workshop')).json.items[0].ranked, true);
+    assert.equal(workshop.database.prepare('SELECT ranked FROM drills WHERE share_code = ?').get(code).ranked, 1);
+    assert.equal((await moderate('unrank')).json.ranked, false);
+    assert.equal((await detail()).json.item.ranked, false);
+    assert.equal((await request(base, `/v1/workshop/${code}/scores`, { token })).json.best.score, 100);
+    assert.equal((await request(base, `/v1/moderation/${code}`, {
+        method: 'POST', admin: 'fixture-admin', body: { status: 'hidden' }
+    })).status, 200);
+    assert.equal((await moderate('rank')).json.ranked, true);
+    assert.equal((await detail()).status, 404);
+    assert.equal((await request(base, '/v1/workshop')).json.items.length, 0);
+    await approve(base, code);
+    assert.equal((await detail()).json.item.ranked, true);
+    assert.equal((await request(base, `/v1/workshop/${code}/scores`, { token })).json.best.score, 100);
+});
+
+test('existing databases migrate ranked eligibility and retain it across restarts', async t => {
+    const directory = mkdtempSync(join(tmpdir(), 'aimval-workshop-migration-'));
+    const dbPath = join(directory, 'workshop.db');
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    let workshop = createWorkshop({ dbPath });
+    await workshop.close();
+    const database = new DatabaseSync(dbPath);
+    database.exec('ALTER TABLE drills DROP COLUMN ranked');
+    database.exec(`INSERT INTO users(discord_id, public_id, name, created_at)
+        VALUES('user', 'public', 'Player', 'today');
+        INSERT INTO drills(share_code, owner_id, title, description, doc_json, doc_sha256,
+            status, created_at, updated_at)
+        VALUES('code', 'user', 'Drill', '', '{}', 'hash', 'approved', 'today', 'today')`);
+    database.close();
+    workshop = createWorkshop({ dbPath });
+    assert.equal(workshop.database.prepare('PRAGMA table_info(drills)').all()
+        .find(column => column.name === 'ranked').dflt_value, '0');
+    assert.equal(workshop.database.prepare('SELECT ranked FROM drills').get().ranked, 0);
+    workshop.database.exec('UPDATE drills SET ranked = 1');
+    await workshop.close();
+    workshop = createWorkshop({ dbPath });
+    assert.equal(workshop.database.prepare('PRAGMA table_info(drills)').all()
+        .filter(column => column.name === 'ranked').length, 1);
+    assert.equal(workshop.database.prepare('SELECT ranked FROM drills').get().ranked, 1);
+    await workshop.close();
 });
 
 test('leaderboards keep the best score and reject invalid values', async t => {
