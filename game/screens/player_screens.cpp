@@ -6,6 +6,7 @@
 #include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
+#include "av/core/log.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/sim/scene_doc.hpp"
 #include "updates.hpp"
@@ -1407,9 +1408,11 @@ void PlayerScreens::update_content()
 
 void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result)
 {
-    if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id ||
-        workshop_session_->account_id->empty() || origin.account_id.empty() ||
-        *workshop_session_->account_id != origin.account_id || workshop_submissions_.size() >= 16) return;
+    if (!workshop_score_identity_current(workshop_session_, origin.account_id)) return;
+    if (workshop_submissions_.size() >= 16) {
+        av::log(av::LogLevel::warning, "Workshop score submission queue is full");
+        return;
+    }
     auto payload = av::workshop::score_payload(result);
     if (!payload) return;
     try {
@@ -1417,7 +1420,7 @@ void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av
             [session = *workshop_session_, origin, payload = std::move(*payload)] {
                 return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload);
             }));
-    } catch (...) {}
+    } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission could not start"); }
 }
 
 MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen, bool escape,
@@ -1612,7 +1615,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     }
     for (auto it = workshop_submissions_.begin(); it != workshop_submissions_.end();) {
         if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
-        try { (void)it->get(); } catch (...) {}
+        try { (void)it->get(); } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission failed"); }
         it = workshop_submissions_.erase(it);
     }
     if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
