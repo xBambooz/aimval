@@ -1092,7 +1092,7 @@ void PlayerScreens::update_settings()
         if (openvaim_preview_ && openvaim_preview_->found && openvaim_status_.empty()) {
             const auto& p = *openvaim_preview_;
             const auto skins = p.ui.contains("skins") ? p.ui["skins"].size() : 0;
-            body += std::format("<div class='st-row'>Settings: {} | Skins: {} | Playlists: {}</div>", p.settings.size() + p.ui.size() - (skins ? 1 : 0), skins, p.playlists.size());
+            body += std::format("<div class='st-row'>{}: {} | {}: {} | {}: {}</div>", t("Settings"), p.settings.size() + p.ui.size() - (p.ui.contains("skins") ? 1 : 0), t("Skins"), skins, t("Playlists"), p.playlists.size());
         }
         body += "<div class='st-row'>";
         if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
