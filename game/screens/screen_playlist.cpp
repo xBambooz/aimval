@@ -559,7 +559,7 @@ void PlayerScreens::update_playlist_results()
         }
         if (result_el) result_el->SetClass("hidden", false);
     }
-    if (!playlist_card_hidden_ && playlist_auto_ && remaining == 0) advance_playlist();
+    if (!playlist_card_hidden_ && playlist_auto_ && remaining == 0 && !menus_.replay_open_) advance_playlist();
 }
 
 } // namespace aimval

@@ -176,6 +176,7 @@ private:
     Screen screen_{Screen::playing};
     MenuAction action_{MenuAction::none};
     bool update_{true};
+    bool updating_replay_seek_{};
     bool update_duel_panel_{true};
     std::array<std::string, 4> duel_panel_markup_;
     int drill_columns_{4};

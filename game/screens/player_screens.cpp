@@ -1532,6 +1532,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             lobby_nav_fade_pending_ = true;
         }
     }
+    if (escape && screen == Screen::results && menus_.replay_open_) {
+        menus_.replay_open_ = false;
+        menus_.practice_playback_.pause();
+        escape = false;
+    }
     if (escape && import_.document) {
         close_import_wizard();
         escape = false;
@@ -1596,7 +1601,9 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         const auto seconds = static_cast<int>(playback.elapsed());
         set_text(document_, "replay-time", std::format("{}:{:02}", seconds / 60, seconds % 60));
         auto* seek = static_cast<Rml::ElementFormControl*>(document_->GetElementById("replay-seek"));
+        updating_replay_seek_ = true;
         seek->SetValue(std::format("{:.0f}", playback.progress(menus_.practice_timeline_) * 1000));
+        updating_replay_seek_ = false;
     }
     // port: app/valorant-import-ui.js:166-173 @ e2f5531. Once per launch on the lobby,
     // unless turned off.
@@ -1804,7 +1811,8 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
     }
     if (event.GetId() == Rml::EventId::Change) {
         if (screen_ == Screen::results && event.GetTargetElement() && event.GetTargetElement()->GetId() == "replay-seek") {
-            menus_.practice_playback_.seek(menus_.practice_timeline_, event.GetParameter<float>("value", 0));
+            if (!updating_replay_seek_)
+                menus_.practice_playback_.seek(menus_.practice_timeline_, event.GetParameter<float>("value", 0));
             return;
         }
         const bool linebreak = event.GetParameter<bool>("linebreak", false);
