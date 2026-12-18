@@ -826,3 +826,33 @@ test('the publish quota resets after a day', async t => {
     clock = new Date('2026-01-02T01:00:00Z');
     assert.equal((await publish(base, token)).status, 201);
 });
+
+test('ranked seasons keep independent bests across the seven day boundary', async t => {
+    let time = Date.parse('2026-01-01T00:00:00Z');
+    let nextUser = 0;
+    const { base, workshop } = await start(t, { seasonStart: '2026-01-01T00:00:00Z', now: () => new Date(time),
+        exchange: async () => ({ id: String(++nextUser), name: String(nextUser) }) });
+    const token = await login(base, 'one');
+    const other = await login(base, 'two');
+    const code = await published(base, token);
+    await approve(base, code);
+    const score = { score: 100.4, seconds: 42.004, accuracy: 0.75, killed: 30, total: 40 };
+    const submit = (who, value = score) => request(base, `/v1/workshop/${code}/scores`, { method: 'POST', token: who, body: value });
+    await submit(token);
+    assert.equal(workshop.database.prepare('SELECT COUNT(*) AS n FROM season_scores').get().n, 0);
+    await request(base, `/v1/moderation/${code}`, { method: 'POST', admin: 'fixture-admin', body: { action: 'rank' } });
+    await submit(token);
+    await submit(other, { ...score, score: 99 });
+    await submit(token, { ...score, score: 99 });
+    let session = (await request(base, '/v1/auth/session', { token })).json.user;
+    assert.deepEqual(session.season.best, { place: 1, players: 2 });
+    assert.equal(session.season.index, 0);
+    time += 604800000;
+    session = (await request(base, '/v1/auth/session', { token })).json.user;
+    assert.equal(session.season.index, 1);
+    assert.equal(session.season.best, null);
+    assert.deepEqual(session.buddies, []);
+    await submit(other);
+    assert.equal((await request(base, '/v1/auth/session', { token })).json.user.season.best, null);
+    assert.deepEqual((await request(base, '/v1/auth/session', { token: other })).json.user.season.best, { place: 1, players: 1 });
+});

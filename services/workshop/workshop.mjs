@@ -1,3 +1,4 @@
+import { seasonBuddies } from './season.mjs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
@@ -115,6 +116,7 @@ function leaderboardRow(row) {
 
 export function createWorkshop({
     dbPath = ':memory:',
+    seasonStart = '',
     maps = [],
     mapNames = {},
     discord = {},
@@ -126,6 +128,11 @@ export function createWorkshop({
     addressRate = ratePerAddress,
     newShareCode = () => randomBytes(8).toString('hex')
 } = {}) {
+    const seasonEpoch = seasonStart ? Date.parse(seasonStart) : null;
+    if (seasonStart && (!Number.isFinite(seasonEpoch) || !/Z$/i.test(seasonStart))) {
+        throw new Error('WORKSHOP_SEASON_START must be a UTC timestamp');
+    }
+    const seasonIndex = stamp => seasonEpoch === null ? -1 : Math.floor((stamp.getTime() - seasonEpoch) / 604800000);
     const database = new DatabaseSync(dbPath);
     database.exec(`
         PRAGMA journal_mode = WAL;
@@ -188,6 +195,12 @@ export function createWorkshop({
             score REAL NOT NULL, seconds REAL NOT NULL, accuracy REAL NOT NULL,
             killed INTEGER NOT NULL, total INTEGER NOT NULL, created_at TEXT NOT NULL,
             UNIQUE (drill_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS season_scores (
+            id INTEGER PRIMARY KEY, season INTEGER NOT NULL,
+            drill_id INTEGER NOT NULL REFERENCES drills(id), user_id TEXT NOT NULL REFERENCES users(discord_id),
+            score REAL NOT NULL, seconds REAL NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE(season, drill_id, user_id)
         );
         CREATE INDEX IF NOT EXISTS rolling_scores_board ON rolling_scores(drill_id, score DESC, seconds ASC);
     `);
@@ -253,6 +266,15 @@ export function createWorkshop({
             'killed = excluded.killed, total = excluded.total, created_at = excluded.created_at ' +
             'WHERE rolling_scores.created_at <= ? OR excluded.score > rolling_scores.score OR ' +
             '(excluded.score = rolling_scores.score AND excluded.seconds < rolling_scores.seconds)'),
+        seasonUpsert: database.prepare(
+            'INSERT INTO season_scores(season, drill_id, user_id, score, seconds, created_at) VALUES(?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(season, drill_id, user_id) DO UPDATE SET score=excluded.score, seconds=excluded.seconds, created_at=excluded.created_at ' +
+            'WHERE excluded.score > season_scores.score OR (excluded.score = season_scores.score AND excluded.seconds < season_scores.seconds)'),
+        seasonPlaces: database.prepare(
+            'WITH ranked AS (SELECT season, user_id, ROW_NUMBER() OVER (PARTITION BY season, drill_id ' +
+            'ORDER BY score DESC, seconds ASC, created_at ASC, id ASC) AS place, ' +
+            'COUNT(*) OVER (PARTITION BY season, drill_id) AS players FROM season_scores WHERE season <= ?) ' +
+            'SELECT season, place, players FROM ranked WHERE user_id = ? ORDER BY season, place, players DESC'),
         rollingBest: database.prepare(
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? AND s.user_id = ?'),
@@ -426,7 +448,24 @@ export function createWorkshop({
             const account = user(request);
             if (!account) throw new RequestError(401, 'Sign in required');
             if (account.banned) throw new RequestError(403, 'This account is banned');
-            return reply(response, 200, { user: { id: account.id, name: account.name } });
+            const result = { user: { id: account.id, name: account.name } };
+            const index = seasonIndex(now());
+            if (seasonEpoch !== null && index >= 0) {
+                const places = statements.seasonPlaces.all(index, account.id);
+                const current = places.find(entry => entry.season === index);
+                result.user.season = { index, startsAt: new Date(seasonEpoch + index * 604800000).toISOString(),
+                    endsAt: new Date(seasonEpoch + (index + 1) * 604800000).toISOString(), minPlayers: 30,
+                    best: current ? { place: current.place, players: current.players } : null };
+                result.user.buddies = [];
+                for (const entry of places.filter(entry => entry.season < index)) {
+                    for (const id of seasonBuddies({ ranked: true, playerCount: entry.players, place: entry.place })) {
+                        if (!result.user.buddies.some(buddy => buddy.id === id)) {
+                            result.user.buddies.push({ id, place: entry.place, season: entry.season });
+                        }
+                    }
+                }
+            }
+            return reply(response, 200, result);
         }
         if (request.method === 'POST' && url.pathname === '/v1/auth/logout') {
             const header = request.headers.authorization;
@@ -589,6 +628,11 @@ export function createWorkshop({
                 statements.rollingUpsert.run(row.id, account.id, Math.round(score), Math.round(seconds * 100) / 100,
                     accuracy, killed, total, stamp.toISOString(),
                     new Date(stamp.getTime() - 14 * 86_400_000).toISOString());
+                const index = seasonIndex(stamp);
+                if (index >= 0 && row.status === 'approved' && row.ranked) {
+                    statements.seasonUpsert.run(index, row.id, account.id, Math.round(score),
+                        Math.round(seconds * 100) / 100, stamp.toISOString());
+                }
                 database.exec('COMMIT');
             } catch (error) {
                 database.exec('ROLLBACK');

@@ -18,6 +18,7 @@ const clientSecret = process.env.DISCORD_CLIENT_SECRET ?? '';
 const mapNames = loadMapNames();
 const workshop = createWorkshop({
     dbPath: process.env.WORKSHOP_DB ?? 'workshop.db',
+    seasonStart: process.env.WORKSHOP_SEASON_START ?? '',
     maps: process.env.WORKSHOP_MAPS
         ? process.env.WORKSHOP_MAPS.split(',').map(value => value.trim()).filter(Boolean)
         : Object.keys(mapNames),
