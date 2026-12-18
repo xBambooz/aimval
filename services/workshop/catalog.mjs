@@ -12,6 +12,7 @@ export function publicItem(row, likes) {
         status: row.status,
         ranked: Boolean(row.ranked),
         likes,
+        ...(row.week_likes === undefined ? {} : { weekLikeCount: row.week_likes }),
         playCount: 0,
         createTime: row.created_at,
         updateTime: row.updated_at
@@ -50,7 +51,7 @@ export function creatorDownload(row, scene) {
     return { item, scene: { ...scene, description: row.description } };
 }
 
-export function createCatalog(database) {
+export function createCatalog(database, now) {
     // Keep all user input in bindings. Apply filters and sorting to the full
     // catalog, then page it. The id tiebreaker matters for bulk approvals.
     const filters = `
@@ -64,18 +65,22 @@ export function createCatalog(database) {
     const count = database.prepare('SELECT count(*) AS total ' + filters);
     const select = `
         SELECT d.share_code, d.title, d.description, d.map_id, d.status, d.ranked, d.created_at,
-               d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes
+               d.updated_at, (SELECT count(*) FROM likes WHERE drill_id = d.id) AS likes,
+               (SELECT count(*) FROM likes WHERE drill_id = d.id AND created_at > $cutoff AND created_at <= $now) AS week_likes
         ${filters}`;
     const newest = 'd.updated_at DESC, d.id DESC LIMIT $limit OFFSET $offset';
     const recent = database.prepare(select + ' ORDER BY ' + newest);
     const popular = database.prepare(select + ' ORDER BY likes DESC, ' + newest);
+    const weekly = database.prepare(select + ' ORDER BY week_likes DESC, likes DESC, ' + newest);
 
     return ({ q, map, sort, page, pageSize, ranked }) => {
         const params = { $q: q, $map: map, $ranked: Number(ranked ?? 0) };
         const { total } = count.get(params);
         const offset = (page - 1) * pageSize;
-        const query = sort === 'popular' ? popular : recent;
-        const rows = offset >= total ? [] : query.all({ ...params, $limit: pageSize, $offset: offset });
+        const query = sort === 'popular' ? popular : sort === 'weekly' ? weekly : recent;
+        const stamp = now();
+        const rows = offset >= total ? [] : query.all({ ...params, $limit: pageSize, $offset: offset,
+            $cutoff: new Date(stamp.getTime() - 7 * 86_400_000).toISOString(), $now: stamp.toISOString() });
         return { page, pageSize, total, items: rows.map(row => publicItem(row, row.likes)) };
     };
 }

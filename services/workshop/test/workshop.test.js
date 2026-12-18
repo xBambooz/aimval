@@ -295,7 +295,7 @@ test('likes toggle once per account and stay public', async t => {
 });
 
 test('catalog filters and popularity apply before paging, including the oldest drill', async t => {
-    const { base, workshop } = await start(t);
+    const { base, workshop } = await start(t, { now: () => new Date('2026-01-10T00:00:00.000Z') });
     const token = await login(base);
     const seed = workshop.database.prepare(
         'INSERT INTO drills(share_code, owner_id, title, description, map_id, doc_json, ' +
@@ -342,6 +342,22 @@ test('catalog filters and popularity apply before paging, including the oldest d
     assert.equal((await page('sort=newest')).items[0].shareCode, code(101));
     assert.equal(JSON.stringify(popular).includes('discord-1'), false);
     assert.equal(JSON.stringify(popular).includes('schemaVersion'), false);
+    const db = workshop.database;
+    db.prepare('INSERT INTO users(discord_id, public_id, name, created_at) VALUES(?, ?, ?, ?)')
+        .run('discord-2', 'public-2', 'Second', stamp);
+    const addLike = db.prepare('INSERT INTO likes(user_id, drill_id, created_at) SELECT ?, id, ? FROM drills WHERE share_code = ?');
+    addLike.run('discord-2', '2026-01-01T00:00:00.000Z', code(1));
+    addLike.run('discord-1', '2026-01-09T00:00:00.000Z', code(2));
+    addLike.run('discord-1', '2026-01-09T00:00:00.000Z', code(3));
+    addLike.run('discord-1', '2026-01-09T00:00:00.000Z', code(102));
+    const weekly = await page('sort=weekly');
+    assert.deepEqual(codes(weekly).slice(0, 3), [code(1), code(3), code(2)]);
+    assert.equal(weekly.items[0].weekLikeCount, 1);
+    assert.equal(weekly.total, 101);
+    assert.equal(weekly.items.length, one.items.length);
+    assert.equal((await page('sort=weekly&page=3')).items.length, three.items.length);
+    assert.deepEqual(codes(await page('sort=weekly&ranked=1&map=bonsai&q=focus')), [code(1)]);
+    assert.equal(JSON.stringify(weekly).includes('discord-'), false);
 });
 
 test('bad page values never reach SQLite in the catalog or moderation queue', async t => {
