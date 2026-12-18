@@ -1043,6 +1043,13 @@ void PlayerScreens::update_creator()
             }
         } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
     }
+    if (workshop_identity_.valid() && workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            auto [token, response] = workshop_identity_.get();
+            if (!workshop_identity_stale_ && workshop_session_)
+                av::workshop::apply_identity(*workshop_session_, token, response);
+        } catch (...) {}
+    }
     if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         workshop_logout_.get();
     if (workshop_like_.valid() && workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1543,6 +1550,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             } else {
                 auto token = std::move(workshop_session_->token);
                 workshop_like_stale_ = true;
+                workshop_identity_stale_ = true;
                 workshop_session_.reset();
                 workshop_account_status_.clear();
                 if (workshop_open_) {
@@ -1597,6 +1605,15 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         if (action == "creator-workshop") {
             workshop_session_ = load_workshop_session(menus_.account_directory());
             workshop_account_status_.clear();
+            if (workshop_session_ && !workshop_session_->account_id && !workshop_session_->token.empty() && !workshop_identity_.valid()) {
+                const auto token = workshop_session_->token;
+                workshop_identity_stale_ = false;
+                try {
+                    workshop_identity_ = std::async(std::launch::async, [token] {
+                        return std::pair{token, av::workshop::fetch_identity(token)};
+                    });
+                } catch (...) {}
+            }
         }
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
