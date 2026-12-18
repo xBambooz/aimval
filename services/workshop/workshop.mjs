@@ -211,6 +211,9 @@ export function createWorkshop({
     if (!database.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'coach')) {
         database.exec('ALTER TABLE users ADD COLUMN coach INTEGER NOT NULL DEFAULT 0');
     }
+    if (!database.prepare('PRAGMA table_info(scores)').all().some(column => column.name === 'last_played')) {
+        database.exec('ALTER TABLE scores ADD COLUMN last_played TEXT');
+    }
     for (const column of ['run_ticket', 'run']) {
         if (!database.prepare('PRAGMA table_info(rolling_scores)').all().some(entry => entry.name === column)) {
             database.exec(`ALTER TABLE rolling_scores ADD COLUMN ${column} TEXT`);
@@ -675,6 +678,8 @@ export function createWorkshop({
             try {
                 statements.scoreUpsert.run(row.id, account.id, score, seconds, accuracy, killed,
                     total, stamp.toISOString());
+                database.prepare('UPDATE scores SET last_played = ? WHERE drill_id = ? AND user_id = ?')
+                    .run(stamp.toISOString(), row.id, account.id);
                 const changed = statements.rollingUpsert.run(row.id, account.id, Math.round(score), Math.round(seconds * 100) / 100,
                     accuracy, killed, total, stamp.toISOString(),
                     new Date(stamp.getTime() - 14 * 86_400_000).toISOString());
