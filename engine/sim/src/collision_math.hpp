@@ -129,7 +129,9 @@ struct Separation {
 };
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 4208-4305) @f74986c
-inline Separation closest_segment_triangle(Vec3 bottom, Vec3 top, const Triangle& tri)
+// Stops early at any point nearer than enough, for callers that only need a yes or no.
+inline Separation closest_segment_triangle(Vec3 bottom, Vec3 top, const Triangle& tri,
+                                           double enough = 0)
 {
     const Vec3 segment = top - bottom;
     const double distance = ray_triangle(bottom, segment, tri, 1e-14);
@@ -148,7 +150,9 @@ inline Separation closest_segment_triangle(Vec3 bottom, Vec3 top, const Triangle
         }
     };
     consider(closest_on_triangle(bottom, a, b, c), bottom);
+    if (closest.squared < enough) return closest;
     consider(closest_on_triangle(top, a, b, c), top);
+    if (closest.squared < enough) return closest;
     for (std::size_t edge = 0; edge < 3; ++edge) {
         const Vec3 first(tri[edge]);
         const Vec3 line = Vec3(tri[(edge + 1) % 3]) - first;
