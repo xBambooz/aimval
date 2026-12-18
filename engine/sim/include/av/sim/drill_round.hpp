@@ -295,6 +295,8 @@ struct DrillWaves {
 
 // Read-only Kill Contract and Counter Raze state for the HUD and tests.
 struct DrillSpecialView {
+    struct Satchel { Vec3 position{}; unsigned index{}; bool armed{}; bool stuck{}; std::int64_t boomTick = -1; };
+    std::vector<Satchel> razeSatchels;
     bool isoDuel = false;
     double isoDropAt = 0, isoTimeout = 0, isoSeconds = 0;
     bool isoDropped = false;
