@@ -313,6 +313,14 @@ button:disabled { opacity: 0.45; cursor: default; }
     height: 150px;
     border-width: 1px;
 }
+.replay-marker {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background-color: #ffffff;
+}
+.replay-enemy { background-color: #ff5964; }
 .replay-controls {
     display: flex;
     align-items: center;
