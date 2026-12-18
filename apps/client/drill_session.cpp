@@ -1213,6 +1213,9 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
         input.ability2 = std::exchange(ability_edge_[1], false);
         input.ability3 = std::exchange(ability_edge_[2], false);
         input.ultimate = std::exchange(ability_edge_[3], false);
+        if (round_.is_iso_duel()) {
+            input.ability1 = input.ability2 = input.ability3 = input.ultimate = input.ability1Held = false;
+        }
         input.weaponSelect = std::exchange(ability_edge_[4], false);
         input.fire = !release_fire_ && (click_ || intent_.fire);
         // Only a shot that this tick's click started aims at the click. Held fire follows the

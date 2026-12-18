@@ -339,6 +339,7 @@ public:
     // Buy menu: fill a fresh armor kind from combat.armor.
     void set_armor(std::string_view kind);
     [[nodiscard]] std::uint64_t tick() const;
+    [[nodiscard]] bool is_iso_duel() const;
     [[nodiscard]] const PlayerState& player() const;
     [[nodiscard]] const WeaponState& weapon_state() const;
     [[nodiscard]] const WeaponDefinition& weapon() const;
