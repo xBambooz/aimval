@@ -231,6 +231,22 @@ int DrillLoadout::last_choice(bool strongest, bool skip_melee) const
     return active_;
 }
 
+int DrillLoadout::return_choice(bool strongest, bool skip_melee) const
+{
+    int choice = active_;
+    if (strongest) {
+        for (int slot = 0; slot < 3; ++slot) {
+            if (!slots_[slot].weapon.empty()) { choice = slot; break; }
+        }
+    }
+    if (skip_melee && choice == 2) {
+        for (int slot = 0; slot < 2; ++slot) {
+            if (!slots_[slot].weapon.empty()) return slot;
+        }
+    }
+    return choice;
+}
+
 std::optional<DrillLoadout::Selection> DrillLoadout::select(int slot,
                                                            const WeaponState& live)
 {
@@ -820,6 +836,13 @@ void DrillSession::resume()
     last_spring_pitch_ = view_.pitch;
 }
 
+bool DrillSession::ability_busy() const
+{
+    const auto& abilities = round_.abilities();
+    return abilities.holstered || abilities.reynaHandsBusy || abilities.isoHandsBusy ||
+        abilities.razeHandsBusy || abilities.razeLauncher || weapon().id != active_weapon();
+}
+
 void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettings& player,
                                const Settings& settings)
 {
@@ -932,9 +955,11 @@ void DrillSession::apply_input(const av::InputSample& sample, const PlayerSettin
                 }
             }
             if (fresh_down && !pending_slot_ && binds.contains("equipLast") && bound("equipLast", edge.key)) {
-                const int target = loadout_.last_choice(player.auto_equip_strongest,
-                                                        player.auto_equip_skip_melee);
-                if (target != active_slot()) {
+                const bool busy = ability_busy();
+                const int target = busy
+                    ? loadout_.return_choice(player.auto_equip_strongest, player.auto_equip_skip_melee)
+                    : loadout_.last_choice(player.auto_equip_strongest, player.auto_equip_skip_melee);
+                if (busy || target != active_slot()) {
                     pending_slot_ = target;
                     ability_edge_[4] = true;
                 }
