@@ -350,6 +350,20 @@ TEST_CASE("Map material blend renders linear tint and preserves legacy grass")
     CHECK(smooth[0] <= 110);
     CHECK(render("albedo", old, false) == render("albedo", "{}", false));
 
+    constexpr auto paint = R"({"aimvalBlend":{"layerColor":1,"paintBlend":true}})";
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.color[3] = .32f;
+    // A alpha 1 gives .32 / .4 = .8, remapped to .3. B alpha zero gives no coverage.
+    CHECK(std::abs(render("layer_mask", paint)[0] - 77) <= 1);
+    CHECK(std::abs(render("layer_mask", R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"opacityB":0.5}})")[0] - 38) <= 1);
+    layer.mips.front().bytes[3] = 0;
+    CHECK(render("layer_mask", R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"useLayerAlpha":true}})")[0] == 0);
+    layer.mips.front().bytes[3] = 255;
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) {
+        vertex.color = {.25f, .25f, 1, 0};
+    }
+    constexpr auto overlay = R"({"aimvalBlend":{"layerColor":1,"paintBlend":true,"overlayColor":1}})";
+    CHECK(render("albedo", overlay) == std::array<int, 3>{200, 0, 0});
+    for (auto& vertex : pack.scene.meshes.front().primitives.front().vertices) vertex.color = {1, 1, 1, 1};
     const auto original = tex.mips.front();
     tex.mips.front() = {1, 1, {100, 100, 100, 255}};
     constexpr auto projected = R"({"aimvalBlend":{"layerColor":1,"worldTextureScale":256,
@@ -2054,6 +2068,19 @@ TEST_CASE("Map build_geometry respects DM_Low detail manifest and per-instance v
         }
     }
     CHECK(found_painted);
+    scene.materials.front().extras = R"({"aimvalBlend":{"paintBlend":true}})";
+    const json paint = {{"instances", {{scene.materials.front().name,
+        {{"points", {{10.f, 0.f, 0.f, .61f, .57f, 1.f, .35f}}}}}}}};
+    const auto layers = build_geometry(scene, nullptr, nullptr, true, detail, vcolors, paint);
+    for (const auto& v : layers.vertices) {
+        const auto& p = v.surface.position;
+        const bool matched = std::abs(p[0] - 10.f) < .01f && std::abs(p[2]) < .01f;
+        CHECK(v.surface.color[3] == (matched ? .35f : 0.f));
+        if (matched) {
+            CHECK(v.surface.color[0] == doctest::Approx(.61f));
+            CHECK(v.surface.color[1] == doctest::Approx(.57f));
+        }
+    }
 
     // optional_map_json returns null when absent and parses cleanly when present.
     av::assets::Pack pack;

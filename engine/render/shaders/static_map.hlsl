@@ -1,6 +1,7 @@
 #include "color_pipeline.hlsli"
 #include "ground_shadow.hlsli"
 #include "sun_shadow.hlsli"
+#include "surface_blend.hlsli"
 
 struct LocalLight {
     float4 positionRadius;
@@ -50,6 +51,8 @@ cbuffer Material : register(b1) {
     float4 emissionParams;
     float4 layerTint;
     float4 layerParams;
+    float4 paintParams;
+    float4 overlayParams;
 };
 
 Texture2D albedo : register(t0);
@@ -63,6 +66,7 @@ Texture2D layerColor : register(t7);
 Texture2D layerNormal : register(t8);
 Texture2D screenTexture : register(t9);
 Texture2D bakedAo : register(t17);
+Texture2D surfaceOverlay : register(t18);
 SamplerState colorSampler : register(s0);
 SamplerState normalSampler : register(s1);
 SamplerState propertySampler : register(s2);
@@ -461,6 +465,7 @@ float4 shade(Pixel input, bool front, bool masked) {
     float4 color = (flags.x & 576)
         ? float4(baseColor.rgb, baseColor.a * (flags.y == 1 ? input.color.a : 1.0))
         : baseColor * input.color;
+    float diffuseAlpha = 1;
     if (flags.x & 1) {
         float2 uv = uv_for(input, 0);
         float4 sampled = flat ? albedo.SampleLevel(colorSampler, uv, 16)
@@ -470,6 +475,7 @@ float4 shade(Pixel input, bool front, bool masked) {
         if (!(flags.x & 64) && layerParams.z > 0) {
             sampled.a = pow(saturate(sampled.a), layerParams.z);
         }
+        diffuseAlpha = sampled.a;
         color *= sampled;
     }
     if (masked) {
@@ -514,9 +520,21 @@ float4 shade(Pixel input, bool front, bool masked) {
         float4 layerSample = flat
             ? layerColor.SampleLevel(layerSampler, uv, 16)
             : layerColor.Sample(layerSampler, uv);
-        if (layerParams.z > 0) blend *= pow(saturate(layerSample.a), layerParams.z);
+        if (flags.x & 16384) {
+            blend = surface_blend(input.color.a, diffuseAlpha, layerSample.a, (flags.x & 32768) != 0,
+                                  paintParams.x, paintParams.y, paintParams.z);
+        } else if (layerParams.z > 0) {
+            blend *= pow(saturate(layerSample.a), layerParams.z);
+        }
         debugBlend = blend;
         float3 layerRgb = layerSample.rgb * layerTint.rgb;
+        if (flags.x & 65536) {
+            float3 overlay = flat ? surfaceOverlay.SampleLevel(layerSampler, input.color.xy, 16).rgb
+                                  : surfaceOverlay.Sample(layerSampler, input.color.xy).rgb;
+            float2 amount = overlayParams.xy * saturate(input.color.z);
+            color.rgb = surface_overlay(color.rgb, overlay, amount.x);
+            layerRgb = surface_overlay(layerRgb, overlay, amount.y);
+        }
         color.rgb = lerp(color.rgb, layerRgb, blend);
         float3 layer = geometric;
         if (flags.x & 4096) {
