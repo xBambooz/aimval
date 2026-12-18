@@ -1257,6 +1257,7 @@ TEST_CASE("Remaining melee sound sets resolve every action and wrap the attack c
         {"melee-vct-2025", "vct-2025-karambit-blue", 4, true},
         {"melee-vct-2026", "vct-2026-sigil-green", 5, true},
         {"melee-ruined-king-blade", "ruined-king-blade-purple", 3, true},
+        {"melee-onimaru-kunitsuna", "onimaru-kunitsuna-standard", 11, true},
     }};
 
     const Bank bank(test::root);
@@ -1378,6 +1379,11 @@ TEST_CASE("Champions 2024 Jade Sword melee audio plays equip, light swings, heav
 TEST_CASE("Ruined King melee audio plays equip, light swings, heavy and inspect")
 {
     check_melee_playback("ruined-king-blade-standard", "melee-ruined-king-blade");
+}
+
+TEST_CASE("Onimaru Kunitsuna melee audio plays equip, light swings, heavy and inspect")
+{
+    check_melee_playback("onimaru-kunitsuna-standard", "melee-onimaru-kunitsuna");
 }
 
 TEST_CASE("Lobby sounds map join, leave, chat and match found and play on the effects channel")

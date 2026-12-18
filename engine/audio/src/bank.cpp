@@ -91,7 +91,7 @@ constexpr std::array melee_packs{
     "melee-tactical",        "melee-prime-axe",   "melee-soulstrife",  "melee-kuronami",
     "melee-prime-kunai",     "melee-xenohunter",  "melee-champions-2024",
     "melee-champions-2021",  "melee-vct-2025",    "melee-vct-2026",    "melee-naru-kami",
-    "melee-phaseguard-splitter", "melee-ruined-king-blade",
+    "melee-phaseguard-splitter", "melee-ruined-king-blade", "melee-onimaru-kunitsuna",
 };
 
 constexpr std::array rifle_folders{
@@ -740,6 +740,9 @@ std::string Bank::melee_pack(std::string_view skin)
     }
     if (skin.starts_with("phaseguard-splitter")) {
         return "melee-phaseguard-splitter";
+    }
+    if (skin.starts_with("onimaru-kunitsuna-")) {
+        return "melee-onimaru-kunitsuna";
     }
     if (skin.starts_with("ruined-king-blade-")) {
         return "melee-ruined-king-blade";
