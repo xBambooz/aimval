@@ -5004,6 +5004,7 @@
  "High Vis": "Высокая видимость",
  "Default: native resolution, full frame rate": "По умолчанию: родное разрешение, полная частота кадров",
  "NVIDIA cards only. Lowers input lag; On + boost also keeps the GPU clocks up": "Только для видеокарт NVIDIA. Снижает задержку ввода; «Вкл. + ускорение» также держит частоты GPU высокими",
+ "Needs an NVIDIA GPU": "Нужна видеокарта NVIDIA",
  "On + boost": "Вкл. + ускорение",
  "Raw input buffer": "Буфер сырого ввода",
  "Native game only. Reads mouse input in batches, like the VALORANT Raw Input Buffer. Off is the VALORANT default; try it on only if your high polling rate mouse drops FPS": "Только в нативной игре. Считывает ввод мыши пакетами, как Raw Input Buffer в VALORANT. В VALORANT по умолчанию выключено; включайте, только если мышь с высокой частотой опроса снижает FPS",
