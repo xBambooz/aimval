@@ -55,9 +55,9 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <utility>
 #include <stdexcept>
 #include <thread>
-#include <utility>
 
 namespace aimval {
 namespace {
@@ -1246,9 +1246,12 @@ nlohmann::json run(Options options, const Settings& settings,
         drill->set_inspect_clips(inspect_clip_flags());
         if (audio) warm_weapon_audio();
     };
+    bool carried_loadout = false;
     const auto start_with_carry = [&](bool reuse_active_viewmodel) {
-        const bool carried = drill->apply_carry(av::sim::carried_buy(menus->settings().drill_loadouts,
-            drill->id(), drill->buy_original()));
+        const auto saved = av::sim::carried_buy(menus->settings().drill_loadouts,
+            drill->id(), drill->buy_original());
+        carried_loadout = drill->buy_allowed() && !saved.empty();
+        const bool carried = drill->apply_carry(saved);
         if (reuse_active_viewmodel && !carried && viewmodel) {
             const auto& weapon = drill->active_weapon();
             const auto it = weapon_presentations.try_emplace(weapon,
@@ -1565,11 +1568,13 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (armor) {
                         bought = drill->buy_armor(item);
                         if (bought) {
+                            workshop_score_eligible = false;
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
                         }
                     } else if (item != drill->active_weapon()) {
                         bought = drill->buy_weapon(item);
                         if (bought) {
+                            workshop_score_eligible = false;
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
                             sync_drill_weapons();
                         }
@@ -1585,6 +1590,7 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             const auto request = menus->poll_match_overlay();
             const auto overlay_action = request.action;
+            if (overlay_action == MatchOverlayAction::change_map) workshop_score_eligible = false;
             if (overlay_action == MatchOverlayAction::settings) {
                 stop_render_thread();
                 menus->open_match_settings();
@@ -1629,7 +1635,6 @@ nlohmann::json run(Options options, const Settings& settings,
             } else if (online && online->host() && overlay_action == MatchOverlayAction::change_map) {
                 online->request_map(request.map);
             } else if (!online && overlay_action == MatchOverlayAction::change_map) {
-                workshop_score_eligible = false;
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
@@ -2448,7 +2453,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         workshop_score_eligible = drill->workshop_origin().has_value() &&
                             !options.play_test && !options.smoke && !options.menu_flow &&
                             !options.auto_walk && !options.switch_test && !options.perf_idle &&
-                            buy_script.empty();
+                            buy_script.empty() && !carried_loadout;
                     }
                 } catch (const std::exception& error) {
                     if (action == MenuAction::start) (void)menus->take_workshop_origin();
