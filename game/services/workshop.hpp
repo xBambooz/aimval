@@ -1,0 +1,14 @@
+#pragma once
+
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+
+namespace av::workshop {
+
+std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular);
+std::wstring download_path(std::string_view code);
+nlohmann::json catalog(std::string_view search = {}, std::string_view map = {}, int page = 1, bool popular = false);
+nlohmann::json download(std::string_view code);
+
+}
