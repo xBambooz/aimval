@@ -247,7 +247,7 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
         << "{\"version\":\"repair-fixture\",\"slot\":\"active-fixture\",\"content\":\""
         << std::string(40, 'a') << "\"}";
 
-    const auto client_fixture = fixture / client_stand_in_name;
+    const auto client_fixture = old / client_stand_in_name;
     fs::copy_file(executable(), client_fixture, fs::copy_options::overwrite_existing);
     StandIn stand_in;
     stand_in.start(client_fixture);
@@ -336,17 +336,23 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
     const auto legacy = content / L"packs" / L"legacy.pack";
     const std::string original(1024 * 1024, 'b');
     std::ofstream(legacy, std::ios::binary) << original;
-    stand_in.start(client_fixture);
+    const auto current_client = versions / installed(options).slot / client_stand_in_name;
+    fs::copy_file(executable(), current_client);
+    stand_in.start(current_client);
     apply();
     require(GetCompressedFileSizeW(legacy.c_str(), nullptr) == original.size(),
             "An update must leave running game packs alone");
     stand_in.close();
+    const auto external_client = fixture / client_stand_in_name;
+    fs::copy_file(executable(), external_client, fs::copy_options::overwrite_existing);
+    stand_in.start(external_client);
     apply_release(options, [](std::wstring label, int) {
         require(!label.starts_with(L"Downloading") && label != L"Importing content",
                 "Existing packs should migrate in place");
     }, nullptr, key);
     require(read(legacy) == original && GetCompressedFileSizeW(legacy.c_str(), nullptr) < original.size(),
-            "Current installs must receive compression after the game exits");
+            "An unrelated copy of AimVal must not block pack compression");
+    stand_in.close();
     apply_release(options, [](std::wstring label, int) {
         require(label != L"Compressing game files", "Do not recompress migrated packs");
     }, nullptr, key);
@@ -400,7 +406,7 @@ void resume_test(const fs::path& fixture, std::wstring_view server) {
     std::ofstream(options.root / L"current.json")
         << R"({"version":"previous","slot":"previous","content":"previous"})";
     const auto coexistence = fixture / coexistence_stand_in_name;
-    const auto client_fixture = fixture / client_stand_in_name;
+    const auto client_fixture = active / client_stand_in_name;
     fs::copy_file(executable(), client_fixture, fs::copy_options::overwrite_existing);
     const auto key = read(fixture / L"public");
     StandIn stand_in;

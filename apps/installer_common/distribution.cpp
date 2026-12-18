@@ -83,15 +83,42 @@ private:
     bool locked{};
 };
 
-void lock_content(InstalledFilesLock& lock, UpdateControl& update, bool headless,
-                  const UpdatePause& pause = {}, const std::atomic<bool>* batch_cancel = nullptr,
-                  const std::wstring& client_watch = {}) {
+bool installed_client_running(const Options& options) {
+    const wchar_t* client = options.client_watch.empty() ? L"aimval.exe" : options.client_watch.c_str();
+    const auto versions = options.root / L"versions";
+    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    const std::unique_ptr<void, decltype(&CloseHandle)> processes(snapshot, CloseHandle);
+    PROCESSENTRY32W process{};
+    process.dwSize = sizeof(process);
+    std::wstring image(32768, L'\0');
+    for (BOOL found = Process32FirstW(snapshot, &process); found; found = Process32NextW(snapshot, &process)) {
+        if (_wcsicmp(process.szExeFile, client) != 0) continue;
+        const std::unique_ptr<void, decltype(&CloseHandle)> handle(
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process.th32ProcessID), CloseHandle);
+        if (!handle) {
+            if (GetLastError() == ERROR_ACCESS_DENIED) return true;
+            continue;
+        }
+        auto size = static_cast<DWORD>(image.size());
+        if (QueryFullProcessImageNameW(handle.get(), 0, image.data(), &size)) {
+            const fs::path path(std::wstring_view(image.data(), size));
+            std::error_code error;
+            if (fs::equivalent(path.parent_path().parent_path(), versions, error)) return true;
+        } else if (GetLastError() == ERROR_ACCESS_DENIED) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void lock_content(const Options& options, InstalledFilesLock& lock, UpdateControl& update, bool headless,
+                  const UpdatePause& pause = {}, const std::atomic<bool>* batch_cancel = nullptr) {
     struct GameWait {
         std::atomic<unsigned>& count;
         bool active{};
         ~GameWait() { if (active) --count; }
     } waiting{update.waiting_for_aimval};
-    const wchar_t* client = client_watch.empty() ? L"aimval.exe" : client_watch.c_str();
     const auto started = GetTickCount64();
     for (;;) {
         if (update.cancelled || (batch_cancel && *batch_cancel)) {
@@ -102,7 +129,7 @@ void lock_content(InstalledFilesLock& lock, UpdateControl& update, bool headless
             continue;
         }
         if (lock.acquire(250)) {
-            if (!av::running_executable(client)) return;
+            if (!installed_client_running(options)) return;
             lock.release();
             if (!waiting.active) {
                 waiting.active = true;
@@ -271,7 +298,7 @@ void obtain_one(const Options& options, DownloadSession& session, const Download
         std::optional<InstalledFilesLock> lock;
         if (item.shared_content) {
             lock.emplace();
-            lock_content(*lock, update, headless, {}, &cancel);
+            lock_content(options, *lock, update, headless, {}, &cancel);
         }
         if (move) {
             std::error_code error;
@@ -848,7 +875,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
                 std::optional<InstalledFilesLock> import_guard;
                 if (shared_content || !need_build) {
                     import_guard.emplace();
-                    lock_content(*import_guard, update, unattended, pause, nullptr, options.client_watch);
+                    lock_content(options, *import_guard, update, unattended, pause);
                 } else {
                     while (pause()) Sleep(250);
                 }
@@ -887,8 +914,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
         // A self-update can restart into an already current slot with uncompressed packs.
         InstalledFilesLock guard;
         guard.acquire();
-        const wchar_t* client = options.client_watch.empty() ? L"aimval.exe" : options.client_watch.c_str();
-        if (!av::running_executable(client)) {
+        if (!installed_client_running(options)) {
             update.shared_import = true;
             compress_packs(content / L"packs", progress, pause);
             update.shared_import = false;
@@ -925,8 +951,7 @@ bool apply_release(const Options& options, const Progress& progress, UpdateContr
         write(current, {{"version", manifest.version}, {"slot", slot},
               {"content", manifest.upstream_commit}, {"notes", manifest.notes}});
         // After the switch Play can only start the slot we are keeping.
-        const wchar_t* client = options.client_watch.empty() ? L"aimval.exe" : options.client_watch.c_str();
-        can_prune = !av::running_executable(client);
+        can_prune = !installed_client_running(options);
     }
     try {
         // Notes are auxiliary: a cache write failure must not fail a verified update.
