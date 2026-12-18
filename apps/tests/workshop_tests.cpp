@@ -79,6 +79,22 @@ TEST_CASE("Workshop play completion requires a current request")
     CHECK_FALSE(workshop_play_current(false, true, true, true, "token", "other"));
 }
 
+TEST_CASE("workshop score submission requires the original signed-in identity")
+{
+    using aimval::workshop_score_identity_current;
+    std::optional<av::workshop::WorkshopSession> session;
+    CHECK_FALSE(workshop_score_identity_current(session, "id"));
+    session = av::workshop::WorkshopSession{"", "", "", "id"};
+    CHECK_FALSE(workshop_score_identity_current(session, "id"));
+    session->token = "token";
+    session->account_id.reset();
+    CHECK_FALSE(workshop_score_identity_current(session, "id"));
+    session->account_id = "id";
+    CHECK_FALSE(workshop_score_identity_current(session, "other"));
+    CHECK_FALSE(workshop_score_identity_current(session, ""));
+    CHECK(workshop_score_identity_current(session, "id"));
+}
+
 TEST_CASE("Workshop origin follows the played scene")
 {
     const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
