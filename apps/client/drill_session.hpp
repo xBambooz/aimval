@@ -14,6 +14,7 @@
 #include "combat_report.hpp"
 #include "crosshair.hpp"
 #include "ingame_hud.hpp"
+#include "practice_timeline.hpp"
 #include "tracers.hpp"
 #include "viewmodel/procedural.hpp"
 
@@ -357,6 +358,7 @@ public:
     [[nodiscard]] bool fired() const { return result().shots != previous_shots_; }
     [[nodiscard]] bool hit_feedback() const { return hit_feedback_ > 0; }
     [[nodiscard]] const av::sim::DrillResult& result() const { return round_.result(); }
+    [[nodiscard]] const PracticeTimeline& timeline() const { return timeline_; }
     [[nodiscard]] const av::sim::MovementRules& movement() const { return movement_; }
     [[nodiscard]] const std::string& id() const { return drill_.item.shareCode; }
     [[nodiscard]] const av::sim::DrillFile& drill_file() const { return drill_; }
@@ -493,6 +495,7 @@ private:
     std::string agent_;
     std::string armor_kind_;
     av::sim::DrillRound round_;
+    PracticeTimeline timeline_;
     DrillLoadout loadout_;
     std::optional<int> pending_slot_;
     double equip_start_{}, equip_ready_{};
