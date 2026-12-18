@@ -1135,7 +1135,7 @@ void PlayerScreens::update_creator()
     for (const auto* id : {"workshop-scores", "workshop-scores-back"})
         if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", !workshop_scores_open_);
     set_text(document_, "workshop-page", std::to_string(workshop_page_));
-    set_text(document_, "workshop-sort", workshop_popular_ ? "Popular" : "Latest");
+    set_text(document_, "workshop-sort", workshop_sort_ == av::workshop::CatalogSort::popular ? "Popular" : workshop_sort_ == av::workshop::CatalogSort::weekly ? "Weekly" : "Latest");
     set_text(document_, "workshop-ranked", workshop_ranked_ ? "Ranked" : "All");
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
@@ -1492,11 +1492,11 @@ void PlayerScreens::request_workshop()
     const std::string query = query_field ? query_field->GetValue() : std::string{};
     const std::string map = map_field ? map_field->GetValue() : std::string{};
     const int page = workshop_page_;
-    const bool popular = workshop_popular_;
+    const auto sort = workshop_sort_;
     const bool ranked = workshop_ranked_;
     try {
-        workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular, ranked] {
-            auto result = av::workshop::catalog(query, map, page, popular, ranked);
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, sort, ranked] {
+            auto result = av::workshop::catalog(query, map, page, sort, ranked);
             if (ranked) {
                 try { result["boards"] = av::workshop::boards().at("boards"); } catch (...) {}
             }
@@ -1568,7 +1568,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         }
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
-        if (action == "workshop-sort") { workshop_popular_ = !workshop_popular_; workshop_page_ = 1; }
+        if (action == "workshop-sort") { workshop_sort_ = workshop_sort_ == av::workshop::CatalogSort::newest ? av::workshop::CatalogSort::popular : workshop_sort_ == av::workshop::CatalogSort::popular ? av::workshop::CatalogSort::weekly : av::workshop::CatalogSort::newest; workshop_page_ = 1; }
         if (action == "workshop-ranked") { workshop_ranked_ = !workshop_ranked_; workshop_page_ = 1; }
         if (action == "workshop-prev") workshop_page_ = std::max(1, workshop_page_ - 1);
         if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
