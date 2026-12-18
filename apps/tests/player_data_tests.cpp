@@ -920,6 +920,79 @@ TEST_CASE("An older settings-only migration marker still requires explicit force
     CHECK(json::parse(read_text(path)).size() == 1);
 }
 
+TEST_CASE("Migration practice history preserves records and skips invalid or conflicting IDs")
+{
+    const auto profile = scratch("migration-history-profile");
+    const auto root = scratch("migration-history-root");
+    const auto record = json::parse(R"({"id":"one","shareCode":"code","sceneHash":"hash","name":"Practice","end":"cleared","createdAt":100,"seconds":30,"score":10,"accuracy":0.5,"damage":null,"killed":null,"total":null,"deletedAt":123,"future":{"x":1}})");
+    auto second = record;
+    second["id"] = "two";
+    auto conflict = record;
+    conflict["score"] = 99;
+    auto invalid = record;
+    invalid.erase("accuracy");
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-workshop-runs-v1"), value(json::array({record, second, record, conflict, invalid}).dump())}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.history.size() == 2);
+    CHECK(preview.history_skipped == 3);
+    CHECK(preview.history.at(0).at("record") == record);
+    CHECK(preview.history.at(1).at("record") == second);
+    CHECK(aimval::apply_migration(root, preview).history_written == 2);
+    CHECK(json::parse(read_text(root / "openvaim-history.json")) == preview.history);
+}
+
+TEST_CASE("Migration practice history rechecks conflicts and rolls back on marker failure")
+{
+    const auto profile = scratch("migration-history-race-profile");
+    const auto root = scratch("migration-history-race-root");
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-workshop-runs-v1"), value(R"([{"id":"one","shareCode":"code","sceneHash":"hash","name":"Practice","end":"time","createdAt":100,"seconds":30,"score":10,"accuracy":0.5,"damage":null,"killed":null,"total":null}])")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    const auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.history.size() == 1);
+    auto existing = preview.history;
+    existing[0]["record"]["score"] = 77;
+    const auto path = root / "openvaim-history.json";
+    const auto old = existing.dump(2);
+    write_text(path, old);
+    CHECK(!aimval::apply_migration(root, preview).imported);
+    CHECK(read_text(path) == old);
+    existing[0]["record"]["id"] = "other";
+    const auto rollback_old = existing.dump(2);
+    write_text(path, rollback_old);
+    REQUIRE(fs::create_directories(aimval::migration_marker_path(root)));
+    CHECK_THROWS(aimval::apply_migration(root, preview));
+    CHECK(read_text(path) == rollback_old);
+}
+
+TEST_CASE("Migration practice history requires new confirmation for an old pending request")
+{
+    const auto profile = scratch("migration-history-pending-profile");
+    const auto root = scratch("migration-history-pending-root");
+    std::string log;
+    append_batch(log, 1, {{storage_key("al-workshop-runs-v1"), value(R"([{"id":"one","shareCode":"code","sceneHash":"hash","name":"Practice","end":"died","createdAt":100,"seconds":30,"score":10,"accuracy":0.5,"damage":null,"killed":null,"total":null}])")},
+                          {storage_key("es-mouse-dpi"), value("800")}});
+    write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
+    auto preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.history.size() == 1);
+    write_text(root / "pending-migration.json", json{{"source_hash", preview.source_hash}}.dump());
+    CHECK(aimval::consume_pending_migration(root, profile).imported);
+    CHECK(!fs::exists(root / "openvaim-history.json"));
+    write_text(root / "settings.json", R"({"dpi":1200})");
+    preview = aimval::preview_upstream_profile(profile, root);
+    REQUIRE(preview.applied);
+    const auto missing = aimval::preview_migration_missing(root, preview);
+    REQUIRE(missing.history.size() == 1);
+    CHECK(missing.settings.empty());
+    aimval::queue_pending_migration(root, missing);
+    CHECK(aimval::consume_pending_migration(root, profile).history_written == 1);
+    CHECK(json::parse(read_text(root / "settings.json")).at("dpi") == 1200);
+    CHECK(!aimval::consume_pending_migration(root, profile).imported);
+    CHECK(aimval::preview_migration_missing(root, aimval::preview_upstream_profile(profile, root)).history.empty());
+}
+
 TEST_CASE("Migration imports supported video preferences without resetting native choices")
 {
     const auto profile = scratch("migration-video-profile");
