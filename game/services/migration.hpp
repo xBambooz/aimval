@@ -69,6 +69,9 @@ struct MigrationResult {
 MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                                 const MigrationPreview& preview, bool force = false);
 
+MigrationResult apply_migration_missing(const std::filesystem::path& aimval_root,
+                                        const MigrationPreview& preview);
+
 std::filesystem::path migration_marker_path(const std::filesystem::path& aimval_root);
 
 }  // namespace aimval

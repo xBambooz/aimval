@@ -861,6 +861,31 @@ TEST_CASE("Migration apply is one time and keeps the source unchanged")
     CHECK(aimval::sha256_file(storage / "000001.log") == source_before);
 }
 
+TEST_CASE("Missing-only migration preserves current preferences")
+{
+    const auto root = scratch("migration-missing-only");
+    aimval::MigrationPreview preview;
+    preview.found = true;
+    preview.settings = {{"sensitivity", 0.3}, {"dpi", 1600}, {"video", {{"vsync", true}}},
+                        {"rawInput", true}, {"reflex", 2}};
+    preview.ui = {{"language", "ko"}, {"skins", {{"Vandal", "new"}, {"Ghost", "other"}}}};
+    write_text(root / "settings.json", R"({"sensitivity":0.7})");
+    write_text(root / "settings.ui.json", R"({"skins":{"Vandal":"existing"}})");
+    const auto result = aimval::apply_migration_missing(root, preview);
+    CHECK(result.imported);
+    const auto settings = json::parse(read_text(root / "settings.json"));
+    CHECK(settings.at("sensitivity").get<double>() == doctest::Approx(0.7));
+    CHECK(settings.at("dpi") == 1600);
+    CHECK(!settings.contains("video"));
+    CHECK(!settings.contains("rawInput"));
+    CHECK(!settings.contains("reflex"));
+    const auto ui = json::parse(read_text(root / "settings.ui.json"));
+    CHECK(ui.at("skins").at("Vandal") == "existing");
+    CHECK(ui.at("skins").at("Ghost") == "other");
+    CHECK(ui.at("language") == "ko");
+    CHECK(!aimval::apply_migration_missing(root, preview).imported);
+}
+
 TEST_CASE("Migration preview reports conflicts and unsupported shell settings")
 {
     const auto profile = scratch("migration-conflict-profile");
