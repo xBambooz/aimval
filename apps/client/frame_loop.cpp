@@ -1372,6 +1372,7 @@ nlohmann::json run(Options options, const Settings& settings,
     double buy_timed_gap = 0;
     std::string creator_ambience_map;
     unsigned flow_step = 0;
+    nlohmann::json practice_skin_test;
     // Scripted 2, 3, 1 slot test. Each stage sends a real bind edge through apply_input.
     struct SwitchStage {
         const char* action;
@@ -2769,6 +2770,40 @@ nlohmann::json run(Options options, const Settings& settings,
                     audio->mixer.stop();
                 }
                 menus->set_practice_held_key(drill && !online ? drill->skin_key() : std::string{});
+                if (flow_step == 1) {
+                    if (const char* requested = std::getenv("AIMVAL_TEST_PRACTICE_SKIN"); requested && *requested) {
+                        if (!drill || online) throw std::runtime_error("Practice skin test requires a local drill");
+                        const auto* session = &*drill;
+                        const int slot = drill->active_slot();
+                        const std::string key = drill->skin_key();
+                        const std::string weapon = drill->active_weapon();
+                        const std::string drill_id = drill->id();
+                        const auto previous_model = slot_viewmodels[slot];
+                        const std::string previous_id = slot_skins[slot].id;
+                        if (std::string_view(requested) == "default" || previous_id == requested ||
+                            !menus->try_practice_skin(key, requested) || !slot_viewmodels[slot] ||
+                            slot_viewmodels[slot] == previous_model || slot_skins[slot].id != requested ||
+                            &*drill != session || drill->id() != drill_id ||
+                            drill->active_slot() != slot || drill->active_weapon() != weapon) {
+                            throw std::runtime_error("Practice skin change regression failed");
+                        }
+                        const auto changed_model = slot_viewmodels[slot];
+                        const auto cache = weapon_presentations.find(weapon);
+                        if (cache == weapon_presentations.end() || cache->second.model != changed_model ||
+                            cache->second.skin.id != requested ||
+                            menus->try_practice_skin(key, "__aimval_nonexistent_skin_test__") ||
+                            slot_viewmodels[slot] != changed_model || slot_skins[slot].id != requested ||
+                            weapon_presentations.at(weapon).model != changed_model ||
+                            weapon_presentations.at(weapon).skin.id != requested ||
+                            &*drill != session || drill->id() != drill_id ||
+                            drill->active_slot() != slot || drill->active_weapon() != weapon) {
+                            throw std::runtime_error("Practice skin rejection regression failed");
+                        }
+                        practice_skin_test = {{"weapon", weapon}, {"key", key}, {"slot", slot},
+                            {"previous_id", previous_id}, {"id", requested},
+                            {"changed", true}, {"invalid_rejected", true}};
+                    }
+                }
                 menus->escape();
                 input.drain(false);
                 continue;
@@ -4104,6 +4139,7 @@ nlohmann::json run(Options options, const Settings& settings,
         throw std::runtime_error("Installed Duel smoke ended before the fight");
     }
     auto report = make_report(results, options, settings, latency, renderer, cap, input);
+    if (!practice_skin_test.is_null()) report["practice_skin_test"] = std::move(practice_skin_test);
 #ifdef AIMVAL_FRAME_WARP
     if (warp_benchmark) {
         const auto driver = latency.stats(benchmark_camera_offsets);
