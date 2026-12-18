@@ -28,6 +28,14 @@ TEST_CASE("workshop paths validate and encode input")
     CHECK_THROWS(download_path("123"));
 }
 
+TEST_CASE("workshop catalog accepts mapless drills")
+{
+    const auto page = nlohmann::json::parse(R"({"items":[{"mapId":"ascent"},{"mapId":null},{"mapId":"bind"}]})");
+    std::vector<std::string> maps;
+    for (const auto& item : page.at("items")) maps.push_back(av::workshop::catalog_map_id(item));
+    CHECK((maps == std::vector<std::string>{"ascent", "", "bind"}));
+}
+
 TEST_CASE("workshop saves drills without overwriting files")
 {
     const auto folder = std::filesystem::temp_directory_path() / ("aimval-workshop-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
