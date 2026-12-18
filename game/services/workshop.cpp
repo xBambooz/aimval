@@ -556,4 +556,33 @@ void save_drill(std::string_view code, const std::filesystem::path& folder, cons
         throw std::runtime_error("Could not write drill file");
     }
 }
+
+av::sim::DrillFile prepare_play_copy(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& published)
+{
+    const auto normalized = normalized_code(code);
+    auto drill = av::sim::parse_drill(published, "workshop.json");
+    if (normalized_code(drill.item.shareCode) != normalized)
+        throw std::runtime_error("Workshop share code does not match drill");
+    const auto path = folder / ("workshop-" + normalized + ".json");
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error("Could not open Workshop drill copy");
+        save_drill(code, folder, published);
+        return drill;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    LARGE_INTEGER size{};
+    const bool valid = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info) &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+        GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= 8 * 1024 * 1024;
+    std::string bytes(valid ? static_cast<size_t>(size.QuadPart) : 0, '\0');
+    DWORD read = 0;
+    const bool ok = valid && ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) && read == bytes.size();
+    CloseHandle(file);
+    if (!ok || nlohmann::json::parse(bytes, nullptr, false) != published)
+        throw std::runtime_error("Workshop drill copy is invalid or has been changed");
+    return drill;
+}
 }
