@@ -317,6 +317,7 @@ struct DrillLaunchOptions {
     std::optional<std::string> rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
+    std::optional<std::uint32_t> seed;
 };
 
 class DrillSession {
