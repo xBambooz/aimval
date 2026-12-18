@@ -1609,6 +1609,35 @@ TEST_CASE("Shield and heal kill refills follow refill-split-v1 rules")
     }
 }
 
+TEST_CASE("Replay movement transitions retain previous velocity")
+{
+    using namespace av::sim::drill_detail;
+    const test::DrillResources resources;
+    const SceneDoc scene;
+    const auto world = test::drill_world(scene, resources.movement.capsule().walkableNormal);
+    Settings settings{};
+    Frame frame{0, 0, {}, settings, world.collision, world.projectiles, world.ground,
+                resources.weapons, {}, false, {}};
+    ReplayBehavior replay;
+    replay.hz = 1;
+    replay.playback = "once";
+    replay.frames = {0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0};
+    for (const int code : {2, 3, 6, 1}) {
+        replay.recordedMoves = std::vector<double>{0, 0, 0, 0, 0, 0, 0, 0, double(code), 0.4921875, 0, 0};
+        SceneActor actor;
+        actor.behaviors.push_back({BehaviorKind::replay, replay});
+        Bot bot;
+        bot.actor = &actor;
+        bot.view.alive = true;
+        bot.replayClock = 1.25;
+        update_bot(bot, frame);
+        CHECK(bot.view.position.x == doctest::Approx(code == 1 ? 2.0 : 1.25));
+        bot.replayClock = 1.75;
+        update_bot(bot, frame);
+        CHECK(bot.view.position.x == doctest::Approx(code == 1 ? 4.0 : 3.25));
+    }
+}
+
 TEST_CASE("Hunter navigation grid, BFS field, walk height and pathfinder match upstream rules")
 {
     using namespace av::sim::drill_detail;
