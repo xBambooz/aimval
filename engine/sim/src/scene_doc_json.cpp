@@ -409,6 +409,15 @@ json spawner_json(const SceneSpawner& spawner)
             {"a", json{{"x", spawner.trigger->ax}, {"z", spawner.trigger->az}}},
             {"b", json{{"x", spawner.trigger->bx}, {"z", spawner.trigger->bz}}}};
     }
+    if (spawner.crosshairTrigger) {
+        const auto& ct = *spawner.crosshairTrigger;
+        const char* zone = ct.zone == CrosshairZone::head ? "head" : ct.zone == CrosshairZone::body ? "body" : "any";
+        object["crosshairTrigger"] = json{{"targets", ct.targets}, {"zone", zone},
+            {"coneDeg", ct.coneDeg}, {"requireSight", ct.requireSight},
+            {"dwell", range_json(ct.dwell)}, {"delay", range_json(ct.delay)},
+            {"resetOnLeave", ct.resetOnLeave}, {"repeatable", ct.repeatable},
+            {"holdShooter", ct.holdShooter}};
+    }
     if (!spawner.afterKill.empty()) {
         object["afterKill"] = spawner.afterKill;
     }

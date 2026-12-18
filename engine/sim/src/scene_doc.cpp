@@ -615,6 +615,9 @@ SceneSpawner parse_spawner(const json& value, std::string_view drill, const std:
     if (const auto* trigger = optional_member(object, "trigger")) {
         spawner.trigger = parse_trigger(*trigger, drill, path + ".trigger");
     }
+    if (const auto* ct = optional_member(object, "crosshairTrigger")) {
+        spawner.crosshairTrigger = parse_crosshair_trigger(*ct, drill, path + ".crosshairTrigger");
+    }
     if (const auto* afterKill = optional_member(object, "afterKill")) {
         spawner.afterKill = parse_string_array(*afterKill, drill, path + ".afterKill");
     }
@@ -634,7 +637,7 @@ SceneSpawner parse_spawner(const json& value, std::string_view drill, const std:
         {"id", "kind", "actorTemplateId", "position", "size", "maxAlive", "spawnDelay",
             "faceTarget", "groundSnap", "name", "rotationY", "pacing", "slotCount", "columns",
             "rows", "minShowGap", "minAngularGap", "minAngularGapFromPrevious", "trigger",
-            "afterKill", "afterKillFirst"});
+            "afterKill", "afterKillFirst", "crosshairTrigger"});
     return spawner;
 }
 
