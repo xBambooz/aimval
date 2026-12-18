@@ -259,6 +259,12 @@ export function createWorkshop({
             'COUNT(*) OVER () AS playerCount FROM rolling_scores s JOIN users u ON u.discord_id = s.user_id ' +
             'WHERE s.drill_id = ? AND s.created_at > ?) ' +
             'SELECT * FROM ranked WHERE rank <= ? OR user_id = ? ORDER BY rank'),
+        boards: database.prepare(
+            'WITH ranked AS (SELECT d.share_code, s.user_id, s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name, ' +
+            'ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY s.score DESC, s.seconds ASC, s.created_at ASC, s.id ASC) AS rank, ' +
+            'COUNT(*) OVER (PARTITION BY d.id) AS playerCount FROM rolling_scores s ' +
+            "JOIN drills d ON d.id = s.drill_id AND d.status = 'approved' JOIN users u ON u.discord_id = s.user_id " +
+            'WHERE s.created_at > ?) SELECT * FROM ranked WHERE rank = 1 OR user_id = ?'),
         top: database.prepare(
             'SELECT s.score, s.seconds, s.accuracy, s.killed, s.total, s.created_at, u.name ' +
             'FROM scores s JOIN users u ON u.discord_id = s.user_id WHERE s.drill_id = ? ' +
@@ -359,6 +365,17 @@ export function createWorkshop({
 
     async function api(request, response, url) {
         const segments = url.pathname.split('/').filter(Boolean);
+        if (request.method === 'GET' && url.pathname === '/v1/boards') {
+            const account = user(request);
+            const cutoff = new Date(now().getTime() - 14 * 86_400_000).toISOString();
+            const boards = {};
+            const mine = {};
+            for (const row of statements.boards.all(cutoff, account?.id ?? null)) {
+                if (row.rank === 1) boards[row.share_code] = { players: row.playerCount, leader: leaderboardRow(row) };
+                if (account && row.user_id === account.id) mine[row.share_code] = { ...leaderboardRow(row), rank: row.rank };
+            }
+            return reply(response, 200, { boards, mine, days: 14 });
+        }
         if (request.method === 'GET' && url.pathname === '/v1/health') {
             return reply(response, 200, {
                 ok: true, service: 'aimval-workshop', formatVersion: 1,

@@ -471,6 +471,38 @@ test('rolling scores expire at 14 days and preserve all-time best', async t => {
     assert.equal((await request(base, `${path}?period=rolling&limit=4`)).status, 400);
 });
 
+test('boards aggregate approved rolling scores without exposing identifiers', async t => {
+    let time = Date.parse('2026-01-01T00:00:00Z');
+    const { base } = await start(t, { now: () => new Date(time), exchange: async ({ code }) => ({ id: code, name: code }) });
+    const tokens = [];
+    for (const code of ['player1', 'player2']) {
+        tokens.push((await request(base, '/v1/auth/discord/exchange', {
+            method: 'POST', body: { code, verifier: 'v'.repeat(43) }
+        })).json.token);
+    }
+    const codes = [];
+    for (let i = 0; i < 3; i++) codes.push(await published(base, tokens[0]));
+    for (const code of codes) await approve(base, code);
+    const score = { score: 100, seconds: 10, accuracy: 0.5, killed: 1, total: 2 };
+    for (const code of codes) {
+        await request(base, `/v1/workshop/${code}/scores`, { method: 'POST', token: tokens[0], body: score });
+    }
+    await request(base, `/v1/workshop/${codes[0]}/scores`, { method: 'POST', token: tokens[1], body: { ...score, score: 200 } });
+    await request(base, `/v1/moderation/${codes[2]}`, { method: 'POST', admin: 'fixture-admin', body: { status: 'rejected' } });
+    const anonymous = (await request(base, '/v1/boards')).json;
+    assert.deepEqual(Object.keys(anonymous.boards).sort(), codes.slice(0, 2).sort());
+    assert.deepEqual(anonymous.mine, {});
+    assert.equal(anonymous.days, 14);
+    assert.equal(anonymous.boards[codes[0]].players, 2);
+    assert.equal(anonymous.boards[codes[0]].leader.name, 'player2');
+    const own = (await request(base, '/v1/boards', { token: tokens[0] })).json;
+    assert.equal(own.mine[codes[0]].rank, 2);
+    assert.equal(own.mine[codes[1]].rank, 1);
+    assert.equal(JSON.stringify(own).includes('user_id'), false);
+    time += 14 * 86_400_000;
+    assert.deepEqual((await request(base, '/v1/boards')).json.boards, {});
+});
+
 test('rolling leaderboard ranks rounded scores and leaves likes unchanged', async t => {
     const { base } = await start(t, { exchange: async ({ code }) => ({ id: code, name: code }) });
     const tokens = [];
