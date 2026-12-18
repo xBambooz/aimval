@@ -1539,6 +1539,7 @@ std::size_t Rooms::step(Tick now, const SendPacket& send)
                     room.botClient = std::make_unique<Client>(token,
                         [](PlayerState p, const sim::PlayerInput&) { return p; });
                     room.botClient->set_skins(room.bot->skins());
+                    room.simulation->enable_bot_peeks();
                 }
                 auto& client = *room.botClient;
                 if (const auto& duel = client.latest().duel; duel && duel->phase == DuelPhase::loading)

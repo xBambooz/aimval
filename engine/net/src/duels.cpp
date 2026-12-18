@@ -629,6 +629,7 @@ public:
         state_.flagFailures |= bit;
     }
     void set_solo(bool solo) override { solo_ = solo; }
+    void enable_bot_peeks() override { botPeeks_ = true; }
     std::size_t duel_storage_bytes() const override { return sizeof(*this); }
     std::string_view setup_id() const override { return scene_.id; }
     const sim::ProjectileWorld* projectile_world() const override
@@ -857,8 +858,10 @@ private:
         peeks_ = {};
         if (!moved) return;
         for (auto& side : scene_.sides) side.peek = (side.low + side.high) * 0.5;
-        // The peek search walks and casts rays for up to half a second; keep it off the tick
-        // thread. Only bots read the peek, and the fight waits for it in take_peeks.
+        // Only bots read the peek, so PvP rooms skip the search, which takes up to half a second.
+        // shortcut: a bot round still waits for it in take_peeks, cache peeks per spawn pair if
+        // one server hosts many bot rooms.
+        if (!botPeeks_) return;
         peeks_ = std::async(std::launch::async,
             [scene = scene_, map = map_.movement, rules = movement_]() mutable {
                 find_duel_peeks(std::span(&scene, 1), *map, rules);
@@ -1291,6 +1294,7 @@ private:
     std::uint16_t setup_ = 0;
     bool sessionWon_ = false;
     bool solo_ = false;
+    bool botPeeks_ = false;
     DuelPhase pausedPhase_ = waiting;
     Tick pausedAt_ = 0, pausedRemaining_ = 0;
     std::array<PlayerMove, roomCapacity> moves_;

@@ -1164,7 +1164,11 @@ TEST_CASE("Duel rounds draw spawns from the primary area and the extra areas")
     const sim::Vec3 far(12, 0, 5);
     scene.sides[0].alts.push_back({far, far, 0, 0, far});
     REQUIRE(f.publish(1, {scene}));
+    bool bot = false;
+    SUBCASE("PvP") {}
+    SUBCASE("bot") { bot = true; }
     f.start();
+    if (bot) f.room->enable_bot_peeks();
     bool sawPrimary = false, sawExtra = false;
     std::set<std::uint16_t> rounds;
     for (net::Tick tick = 1; tick < 200000 && !(sawPrimary && sawExtra); ++tick) {
@@ -1173,6 +1177,13 @@ TEST_CASE("Duel rounds draw spawns from the primary area and the extra areas")
         for (const auto& player : f.players) {
             if (player.movement.position.z <= 0) continue;
             (player.movement.position.x > 6 ? sawExtra : sawPrimary) = true;
+        }
+        if (sawExtra && f.room->duel_state()->round > 0) {
+            // A moved side keeps its spawn centre as the peek unless a bot needs the search.
+            f.at(tick + 1);
+            const auto hint = f.room->bot_hint(1);
+            REQUIRE(hint);
+            if (!bot) CHECK(hint->enemyPeek == hint->enemySpawn);
         }
     }
     CHECK(sawPrimary);

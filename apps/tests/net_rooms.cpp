@@ -1345,6 +1345,33 @@ TEST_CASE("server selects only a snapshot that this peer actually acked")
     CHECK(snapshot_header(5, delta.sequence).ack == 4);
 }
 
+TEST_CASE("Only rooms with a bot search peek waypoints")
+{
+    struct PeekFixture final : RoomSimulation {
+        bool* peeks;
+        explicit PeekFixture(bool* flag) : peeks(flag) {}
+        PlayerStates step(Tick, const std::array<PlayerMove, roomCapacity>&) override { return {}; }
+        Hitboxes hitboxes(const PlayerStates&) const override { return {}; }
+        std::uint64_t fire(const PlayerMove&, av::sim::ShotInput, const Hitboxes&) override { return 0; }
+        void enable_bot_peeks() override { *peeks = true; }
+    };
+    const std::filesystem::path data = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data";
+    for (const std::string_view rank : {"", "gold"}) {
+        bool peeks = false;
+        Exchange fixture(1, [&](auto, auto) { return std::make_unique<PeekFixture>(&peeks); },
+                         [&](std::string_view name) {
+            return std::make_unique<DuelBot>(BotProfile::load(data / "duels/bot-ranks.json", name), 42);
+        });
+        const auto room = fixture.create(fixture.create_request(0, "duels", rank), 0);
+        const UdpEndpoint player{41, 9001};
+        const auto proof = fixture.challenge(player, 0);
+        const auto token = issue_token(fixture.secret, room, 1030);
+        fixture.rooms.receive(player, fixture.connect(proof, token), 0, 1000, fixture.send);
+        fixture.rooms.step(1, fixture.send);
+        CHECK(peeks == !rank.empty());
+    }
+}
+
 TEST_CASE("AV20 and AV21 peers share a room with protocol-specific handshakes and snapshots")
 {
     struct DoorsFixture final : RoomSimulation {
