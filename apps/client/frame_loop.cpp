@@ -1625,9 +1625,10 @@ nlohmann::json run(Options options, const Settings& settings,
                 online->resume();
             } else if (online && online->host() && overlay_action == MatchOverlayAction::change_map) {
                 online->request_map(request.map);
-            } else if (!online && !active_creator_recording && overlay_action == MatchOverlayAction::change_map) {
+            } else if (!online && overlay_action == MatchOverlayAction::change_map) {
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
+                    !active_creator_recording &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
                     stop_render_thread();
                     menus->connecting_map = request.map;
@@ -2294,6 +2295,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (active_creator_recording) {
                         menus->finish_creator_recording(*active_creator_recording, drill->take_creator_recording());
                         active_creator_recording.reset();
+                        menus->recording_selection(nullptr);
                         if (audio) audio->stop_ambience();
                         drill.reset();
                     } else show_results({drill->id(), drill->result()});
@@ -2303,26 +2305,31 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (active_creator_recording) {
                     menus->finish_creator_recording(*active_creator_recording, std::nullopt);
                     active_creator_recording.reset();
+                    menus->recording_selection(nullptr);
                     drill.reset();
                 } else menus->set_screen(Screen::drills);
             } else if (action == MenuAction::start || action == MenuAction::resume) {
+                if (action == MenuAction::start) {
+                    if (active_creator_recording) {
+                        menus->finish_creator_recording(*active_creator_recording, std::nullopt);
+                        active_creator_recording.reset();
+                        menus->recording_selection(nullptr);
+                        drill.reset();
+                        continue;
+                    }
+                    active_creator_recording = menus->take_creator_launch();
+                    menus->recording_selection(active_creator_recording ? &active_creator_recording->drill : nullptr);
+                }
                 try {
                     const auto load_started = av::monotonic_ns();
                     if (action == MenuAction::start) {
-                        if (active_creator_recording) {
-                            menus->finish_creator_recording(*active_creator_recording, std::nullopt);
-                            active_creator_recording.reset();
-                            drill.reset();
-                            continue;
-                        }
-                        active_creator_recording = menus->take_creator_launch();
                         menus->connecting_map.clear();
                         menus->loading_step = 0;
                         menus->loading_fill = -1;
                         menus->draw_loading(renderer);
-                        const auto chosen = active_creator_recording ? active_creator_recording->drill : menus->selected();
+                        const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto launch = active_creator_recording ? DrillLaunchConfig{} : menus->drill_launch_config();
+                        const auto launch = menus->drill_launch_config();
                         const auto effective_weapon_utf8 = !launch.start_weapon.empty()
                             ? launch.start_weapon : chosen.weapon;
                         const auto map_id = std::wstring(chosen.map.begin(), chosen.map.end());
@@ -2395,9 +2402,9 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     if (action == MenuAction::start) {
                         menus->close_buy_menu();
-                        const auto chosen = active_creator_recording ? active_creator_recording->drill : menus->selected();
+                        const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto launch = active_creator_recording ? DrillLaunchConfig{} : menus->drill_launch_config();
+                        const auto launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
                         DrillLaunchOptions session_launch{
                             launch.start_weapon,
@@ -2461,6 +2468,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         if (audio) audio->stop_ambience();
                         menus->finish_creator_recording(*active_creator_recording, std::nullopt);
                         active_creator_recording.reset();
+                        menus->recording_selection(nullptr);
                         drill.reset();
                         menus->error(error.what());
                         continue;
@@ -4082,6 +4090,7 @@ nlohmann::json run(Options options, const Settings& settings,
             if (active_creator_recording && drill) {
                 menus->finish_creator_recording(*active_creator_recording, drill->take_creator_recording());
                 active_creator_recording.reset();
+                menus->recording_selection(nullptr);
                 if (audio) audio->stop_ambience();
                 drill.reset();
             } else show_results(*presentation->result);
