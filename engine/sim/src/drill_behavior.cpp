@@ -856,12 +856,14 @@ void update_bot(Bot& bot, const Frame& frame)
     bot.view.offset = {};
     const bool crosshairHold = bot.actor->crosshairTrigger && bot.view.alive && !crosshair_ready(bot, frame);
     for (const auto& behavior : bot.actor->behaviors) {
-        if (const auto* respawn = behavior.as<RespawnBehavior>()) {
-            respawn_step(bot, *respawn, frame);
-        } else if (crosshairHold) {
+        if (crosshairHold && !behavior.as<RespawnBehavior>()) {
             if (const auto* shooter = behavior.as<ShooterBehavior>(); shooter && !bot.actor->crosshairTrigger->holdShooter) {
                 update_shooter(bot, *shooter, frame);
             }
+            continue;
+        }
+        if (const auto* respawn = behavior.as<RespawnBehavior>()) {
+            respawn_step(bot, *respawn, frame);
         } else if (const auto* cross = behavior.as<CrossBehavior>()) {
             cross_step(bot, *cross, frame);
         } else if (const auto* path = behavior.as<PathBehavior>()) {
