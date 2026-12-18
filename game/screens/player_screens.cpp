@@ -1979,10 +1979,10 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
 void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
 {
     const auto action = element->GetAttribute<Rml::String>("action", {});
-    const int index = element->GetAttribute<int>("index", -1);
     if (screen_ == Screen::collection && menus_.return_to_ == Screen::pause &&
         (action == "creator" || action == "online" || action == "calibration" ||
          action == "settings" || action == "quit")) return;
+    const int index = element->GetAttribute<int>("index", -1);
     if (screen_ == Screen::drills && (action.starts_with("account-") ||
         action == "profile-open" || action == "profile-close")) {
         if (action == "account-save-name") {
