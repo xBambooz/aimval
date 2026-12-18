@@ -227,6 +227,7 @@ public:
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
     bool message(unsigned, std::uintptr_t, std::intptr_t);
+    void finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take);
     [[nodiscard]] std::optional<CreatorRecordingLaunch> take_creator_launch()
     {
         return std::exchange(creator_launch_, std::nullopt);
