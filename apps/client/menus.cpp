@@ -1110,7 +1110,7 @@ void Menus::keybinds()
         {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"inspect", "Inspect"},
         {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
         {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
-        {"allChat", "All chat (with Shift)"},
+        {"agentPicker", "Change agent"}, {"allChat", "All chat (with Shift)"},
     };
     ImGui::TextDisabled("Esc cancels. Delete clears the binding.");
     const int columns = ImGui::GetContentRegionAvail().x >= 950 ? 2 : 1;
