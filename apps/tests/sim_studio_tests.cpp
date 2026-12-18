@@ -559,6 +559,45 @@ TEST_CASE("Creator copycat trim preserves aligned movement")
     CHECK(av::sim::studio_detail::cut_track(track) == track);
 }
 
+TEST_CASE("Creator copycat compile transforms trimmed metadata")
+{
+    using nlohmann::json;
+    auto drill = av::sim::new_drill();
+    drill["start"] = {{"x", 10}, {"y", 0}, {"z", 20}};
+    auto bot = av::sim::new_bot("copycat", ScenePoint{10, 2, 10});
+    bot["mirror"] = true;
+    bot["track"] = {{"hz", 2}, {"secs", 1}, {"cut", json::array({0.5, 1})},
+        {"p", json::array({0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0})},
+        {"m", json::array({0,0,0,0, 1,2,1.5707963267948966,0, 3,4,0,0})},
+        {"agent", "neon"},
+        {"rz", json::array({json::array({0,1,1,2,3,4,5,6}),
+            json::array({0.5,1,1,2,3,4,5,6}), json::array({1,9,1,2,3,4,5,6}),
+            json::array({1,4,1,2,3,4,5,6}), json::array({1,1,nullptr,2,3,4,5,6})})}};
+    drill["items"].push_back(bot);
+    const auto replay = [&]() {
+        std::string type;
+        const auto doc = av::sim::studio_detail::compile_doc_json(drill, 1, type);
+        for (const auto& behavior : doc["actors"][0]["behaviors"])
+            if (behavior.value("kind", "") == "replay") return behavior;
+        return json{};
+    };
+    auto result = replay();
+    REQUIRE(result.contains("moves"));
+    CHECK(result["agent"] == "neon");
+    CHECK(result["moves"] == json::array({1,2,-1.57,-3.14, 3,4,-3.14,-3.14}));
+    CHECK(result["rz"] == json::array({0,1,11,4,13,4,5,6, 0.5,9,1,2,3,4,5,6,
+        0.5,4,1,2,3,4,5,6}));
+    drill["items"][0]["track"].erase("m");
+    drill["items"][0]["track"].erase("rz");
+    result = replay();
+    CHECK_FALSE(result.contains("moves"));
+    CHECK_FALSE(result.contains("agent"));
+    CHECK_FALSE(result.contains("rz"));
+    drill["items"][0]["track"]["m"] = json::array({1, 2});
+    result = replay();
+    CHECK_FALSE(result.contains("moves"));
+}
+
 TEST_CASE("Creator trades compile as spawnDelay with a top-level start")
 {
     // No spots: the trade is a spawner. studio-trade-start-v1 writes
