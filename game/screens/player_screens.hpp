@@ -342,6 +342,8 @@ private:
     std::future<std::optional<av::workshop::WorkshopSession>> workshop_sign_in_;
     std::optional<av::workshop::WorkshopSession> workshop_session_;
     std::future<void> workshop_logout_;
+    std::future<std::pair<std::string, bool>> workshop_like_;
+    bool workshop_like_stale_{};
     std::string workshop_account_status_;
     bool workshop_scores_open_{};
     unsigned workshop_scores_generation_{};
