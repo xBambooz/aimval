@@ -1072,7 +1072,7 @@ MigrationResult apply_migration(const std::filesystem::path& aimval_root,
                 if (!plain_path(directory) || !fs::is_directory(directory))
                     throw std::runtime_error("Invalid run directory");
             }
-            auto write_items = [&](const auto& items, const fs::path& directory, bool drafts) {
+            auto write_items = [&](const json& items, const fs::path& directory, bool drafts) {
               if (items.empty()) return;
               if (!fs::exists(directory)) fs::create_directory(directory);
               if (!plain_path(directory) || !fs::is_directory(directory))
