@@ -317,6 +317,8 @@ button:disabled { opacity: 0.45; cursor: default; }
     position: absolute;
     width: 8px;
     height: 8px;
+    margin-left: -4px;
+    margin-top: -4px;
     border-radius: 4px;
     background-color: #ffffff;
 }
@@ -333,6 +335,18 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 .replay-controls input {
     flex: 1;
+    height: 32px;
+}
+.replay-controls input slidertrack {
+    height: 6px;
+    margin-top: 13px;
+    background-color: #343b4a;
+}
+.replay-controls input sliderbar {
+    width: 16px;
+    height: 16px;
+    margin-top: 8px;
+    background-color: #ff4655;
 }
 .replay-panel.is-hidden, .recap-actions button.is-hidden {
     display: none;

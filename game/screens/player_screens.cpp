@@ -1586,7 +1586,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         menus_.replay_last_ns_ = now;
         const auto& playback = menus_.practice_playback_;
         document_->GetElementById("replay-panel")->SetClass("is-hidden", !menus_.replay_open_);
-        document_->GetElementById("replay-open")->SetClass("is-hidden", menus_.practice_timeline_.samples().empty());
+        document_->GetElementById("replay-open")->SetClass("is-hidden", menus_.replay_open_ || menus_.practice_timeline_.samples().empty());
         if (menus_.replay_open_) {
             std::string markers;
             if (const auto* sample = playback.current_sample(menus_.practice_timeline_)) {
