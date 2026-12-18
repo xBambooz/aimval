@@ -359,6 +359,7 @@ public:
     [[nodiscard]] bool hit_feedback() const { return hit_feedback_ > 0; }
     [[nodiscard]] const av::sim::DrillResult& result() const { return round_.result(); }
     [[nodiscard]] const PracticeTimeline& timeline() const { return timeline_; }
+    [[nodiscard]] PracticeTimeline take_timeline() { return std::exchange(timeline_, {}); }
     [[nodiscard]] const av::sim::MovementRules& movement() const { return movement_; }
     [[nodiscard]] const std::string& id() const { return drill_.item.shareCode; }
     [[nodiscard]] const av::sim::DrillFile& drill_file() const { return drill_; }
