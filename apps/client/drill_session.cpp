@@ -1083,7 +1083,13 @@ void DrillSession::advance(double elapsed, DrillAudio* audio)
             previous_bot_poses_.emplace(bot.id, av::sim::bot_pose(bot));
         }
         const auto kills = result().kills;
+        const auto tick = round_.tick();
+        const auto shots = result().shots;
         round_.step(input);
+        if (round_.tick() != tick) {
+            timeline_.record(round_.tick(), round_.player().position, round_.player().view.yaw,
+                             round_.bots(), result().shots != shots);
+        }
         if (walk_log_ && *walk_log_) {
             const auto& pos = round_.player().position;
             const auto eye = round_.pose().eye;
