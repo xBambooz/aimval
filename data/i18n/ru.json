@@ -5212,7 +5212,7 @@
  "Everyone plays {}. Players can't switch agent in this drill.": "Все играют за {}. В этой тренировке агента сменить нельзя.",
  "Loading the Creator · {}/{}": "Загрузка редактора · {}/{}",
  "Import OpenVAIM settings": "Импорт настроек OpenVAIM",
- "Missing settings, skins and playlists import next launch. Existing choices are kept.": "Отсутствующие настройки, скины и плейлисты будут импортированы при следующем запуске. Текущие выборы сохранятся.",
+ "Missing items import next launch. Existing choices are kept.": "Отсутствующие элементы будут импортированы при следующем запуске. Текущие выборы сохранятся.",
  "Import scheduled for next launch.": "Импорт запланирован на следующий запуск.",
  "OpenVAIM profile not found.": "Профиль OpenVAIM не найден.",
  "This profile was already imported.": "Этот профиль уже импортирован.",
