@@ -20,6 +20,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -235,6 +236,27 @@ TEST_CASE("Player data backup keeps the inventory and hashes")
     }
     CHECK(aimval::sha256_file(root / "settings.json") == before);
     CHECK(fs::file_size(backup / "drills.sqlite3") > 0);
+}
+
+TEST_CASE("Player backup finalizes after a temporary directory lock clears")
+{
+    const auto root = scratch("locked-backup");
+    write_text(root / "settings.json", "{}");
+    const auto stage = root / "backups" / (".stage-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(stage);
+    const auto lock = CreateFileW(stage.c_str(), FILE_LIST_DIRECTORY,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    REQUIRE(lock != INVALID_HANDLE_VALUE);
+    std::jthread release([&](std::stop_token stop) {
+        std::error_code error;
+        while (!stop.stop_requested() && !fs::exists(stage / "backup.json", error)) Sleep(5);
+        if (!stop.stop_requested()) Sleep(100);
+        CloseHandle(lock);
+    });
+    const auto backup = aimval::create_player_backup(root, "manual", "20260101T010203Z");
+    CHECK(fs::is_regular_file(backup / "backup.json"));
+    CHECK(read_text(backup / "settings.json") == "{}");
 }
 
 TEST_CASE("Player data launch retention keeps ten and spares other reasons")
