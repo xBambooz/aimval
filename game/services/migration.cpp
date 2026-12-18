@@ -1086,6 +1086,11 @@ MigrationPreview preview_migration_missing(const fs::path& root, const Migration
     };
     filter(filtered.settings, root / L"settings.json", nullptr);
     filter(filtered.ui, root / L"settings.ui.json", "skins");
+    if (!filtered.playlists.empty()) {
+        const auto path = root / playlist_filename;
+        const auto existing = fs::exists(path) ? av::read_json(path) : json::array();
+        filtered.playlists = playlist_additions(filtered.playlists, existing);
+    }
     return filtered;
 }
 
