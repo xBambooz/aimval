@@ -4,6 +4,7 @@
 #include "player_settings.hpp"
 
 #include "av/core/json.hpp"
+#include "av/sim/studio.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -713,53 +714,66 @@ bool plain_path(const fs::path& path)
 
 void preview_runs(MigrationPreview& preview, const fs::path& root, std::string& hash_input)
 {
-    const auto directory = preview.source / L"studio-runs";
-    if (!plain_path(preview.source) || !plain_path(directory)) return;
-    std::error_code ec;
-    std::vector<fs::path> files;
-    for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
-        const auto name = it->path().filename().string();
-        if (name.size() == 21 && name.substr(16) == ".json" &&
-            std::all_of(name.begin(), name.begin() + 16, [](char c) {
-                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            })) files.push_back(it->path());
-    }
-    std::sort(files.begin(), files.end());
-    for (const auto& path : files) {
-        try {
-            if (!plain_path(path) || !fs::is_regular_file(path) || fs::file_size(path) > 16 * 1024 * 1024)
-                throw std::runtime_error("Invalid run file");
-            const auto bytes = read_bytes(path);
-            hash_input += std::string("\0run\0", 5) + path.filename().string() + '\0' + bytes + '\0';
-            const auto run = json::parse(bytes);
-            const auto id = path.stem().string();
-            if (!run.is_object() || !run.contains("id") || run.at("id") != id ||
-                !run.contains("name") || !run.at("name").is_string() || run.at("name").get<std::string>().empty() ||
-                !run.contains("track") || !run.at("track").is_object()) throw std::runtime_error("Invalid run");
-            const auto& track = run.at("track");
-            auto finite = [](const json& n) { return n.is_number() && std::isfinite(n.get<double>()); };
-            if (!track.contains("hz") || !finite(track.at("hz")) || track.at("hz").get<double>() <= 0 ||
-                !track.contains("secs") || !finite(track.at("secs")) || !track.contains("p") ||
-                !track.at("p").is_array() || track.at("p").empty() || track.at("p").size() % 6 ||
-                !std::all_of(track.at("p").begin(), track.at("p").end(), finite)) throw std::runtime_error("Invalid track");
-            if (track.contains("m") && (!track.at("m").is_array() || track.at("m").size() != track.at("p").size() / 6 * 4 ||
-                !std::all_of(track.at("m").begin(), track.at("m").end(), finite))) throw std::runtime_error("Invalid movement");
-            if (track.contains("agent")) {
-                if (!track.at("agent").is_string()) throw std::runtime_error("Invalid agent");
-                const auto agent = track.at("agent").get<std::string>();
-                if (agent.empty() || agent.size() > 16 || !std::all_of(agent.begin(), agent.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
-                    throw std::runtime_error("Invalid agent");
-            }
-            const auto creator = root / L"creator";
-            const auto runs = creator / L"runs";
-            if ((fs::exists(creator) && !plain_path(creator)) ||
-                (fs::exists(runs) && !plain_path(runs)) ||
-                GetFileAttributesW((runs / path.filename()).c_str()) != INVALID_FILE_ATTRIBUTES) {
-                ++preview.runs_skipped;
-                continue;
-            }
-            preview.runs.push_back(run);
-        } catch (const std::exception&) { ++preview.runs_skipped; }
+    if (!plain_path(preview.source)) return;
+    for (const bool draft : {false, true}) {
+        const auto directory = preview.source / (draft ? L"studio-drills" : L"studio-runs");
+        if (!plain_path(directory)) continue;
+        std::error_code ec;
+        std::vector<fs::path> files;
+        for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto name = it->path().filename().string();
+            if (name.size() == 21 && name.substr(16) == ".json" &&
+                std::all_of(name.begin(), name.begin() + 16, [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                })) files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+        for (const auto& path : files) {
+            try {
+                if (!plain_path(path) || !fs::is_regular_file(path) || fs::file_size(path) > 16 * 1024 * 1024)
+                    throw std::runtime_error("Invalid run file");
+                const auto bytes = read_bytes(path);
+                hash_input += (draft ? std::string("\0draft\0", 7) : std::string("\0run\0", 5)) + path.filename().string() + '\0' + bytes + '\0';
+                const auto run = json::parse(bytes);
+                const auto id = path.stem().string();
+                const auto creator = root / L"creator";
+                const auto destination = creator / (draft ? L"drafts" : L"runs");
+                if ((fs::exists(creator) && !plain_path(creator)) ||
+                    (fs::exists(destination) && !plain_path(destination)) ||
+                    GetFileAttributesW((destination / path.filename()).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    ++(draft ? preview.drafts_skipped : preview.runs_skipped);
+                    continue;
+                }
+                if (draft) {
+                    if (!run.is_object() || !run.contains("item") || !run.at("item").is_object() ||
+                        !run.contains("drill") || !run.at("drill").is_object() ||
+                        !run.at("item").contains("shareCode") || run.at("item").at("shareCode") != id ||
+                        !run.at("drill").contains("code") || run.at("drill").at("code") != id)
+                        throw std::runtime_error("Invalid draft");
+                    (void)av::sim::import_creator_draft(run);
+                    preview.drafts.push_back(json{{"item", run.at("item")}, {"drill", run.at("drill")}});
+                    continue;
+                }
+                if (!run.is_object() || !run.contains("id") || run.at("id") != id ||
+                    !run.contains("name") || !run.at("name").is_string() || run.at("name").get<std::string>().empty() ||
+                    !run.contains("track") || !run.at("track").is_object()) throw std::runtime_error("Invalid run");
+                const auto& track = run.at("track");
+                auto finite = [](const json& n) { return n.is_number() && std::isfinite(n.get<double>()); };
+                if (!track.contains("hz") || !finite(track.at("hz")) || track.at("hz").get<double>() <= 0 ||
+                    !track.contains("secs") || !finite(track.at("secs")) || !track.contains("p") ||
+                    !track.at("p").is_array() || track.at("p").empty() || track.at("p").size() % 6 ||
+                    !std::all_of(track.at("p").begin(), track.at("p").end(), finite)) throw std::runtime_error("Invalid track");
+                if (track.contains("m") && (!track.at("m").is_array() || track.at("m").size() != track.at("p").size() / 6 * 4 ||
+                    !std::all_of(track.at("m").begin(), track.at("m").end(), finite))) throw std::runtime_error("Invalid movement");
+                if (track.contains("agent")) {
+                    if (!track.at("agent").is_string()) throw std::runtime_error("Invalid agent");
+                    const auto agent = track.at("agent").get<std::string>();
+                    if (agent.empty() || agent.size() > 16 || !std::all_of(agent.begin(), agent.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+                        throw std::runtime_error("Invalid agent");
+                }
+                preview.runs.push_back(run);
+            } catch (const std::exception&) { ++(draft ? preview.drafts_skipped : preview.runs_skipped); }
+        }
     }
 }
 }
@@ -813,7 +827,8 @@ MigrationPreview preview_upstream_profile(const std::filesystem::path& profile,
     }
     const auto target_root = aimval_root.empty() ? player_data_root() : aimval_root;
     preview_runs(preview, target_root, hash_input);
-    preview.found = has_storage || !preview.runs.empty() || preview.runs_skipped > 0;
+    preview.found = has_storage || !preview.runs.empty() || preview.runs_skipped > 0 ||
+                    !preview.drafts.empty() || preview.drafts_skipped > 0;
     if (!preview.found) return preview;
     preview.source_hash = fnv1a(hash_input);
     const auto marker_path = migration_marker_path(target_root);
