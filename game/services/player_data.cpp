@@ -436,9 +436,14 @@ std::filesystem::path create_player_backup(const std::filesystem::path& root,
         for (int suffix = 2; fs::exists(target); ++suffix) {
             target = backups / (name + "-" + std::to_string(suffix));
         }
-        if (!MoveFileExW(stage.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
-            throw std::system_error(GetLastError(), std::system_category(),
-                                    "Cannot finalize backup");
+        // A reader can briefly block the staging directory rename after the manifest closes.
+        for (int retry = 0; !MoveFileExW(stage.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH);
+             ++retry) {
+            const auto error = GetLastError();
+            if (retry == 15 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)) {
+                throw std::system_error(error, std::system_category(), "Cannot finalize backup");
+            }
+            Sleep(50);
         }
         if (reason == "launch") prune_launch_backups(root, 10);
         return target;
