@@ -276,7 +276,7 @@ Options parse(int argc, wchar_t** argv)
             } else if (value == L"calibration" || value == L"calibration-dashboard") {
                 result.menu_capture = Screen::calibration;
                 result.rml_ui = true;
-            } else if (value == L"creator" || value == L"workshop" || value == L"workshop-scores" || value == L"workshop-ranked" || value == L"workshop-anonymous" || value == L"workshop-publish") {
+            } else if (value == L"creator" || value == L"workshop" || value == L"workshop-week" || value == L"workshop-scores" || value == L"workshop-ranked" || value == L"workshop-anonymous" || value == L"workshop-publish") {
                 result.menu_capture = Screen::creator;
             } else if (value == L"online") {
                 result.menu_capture = Screen::online;
@@ -639,6 +639,7 @@ Options parse(int argc, wchar_t** argv)
         result.menu_capture == Screen::servers ||
             (result.menu_capture == Screen::drills && !result.online.lobby.empty()), menu_size);
     const bool buddies_capture = menu_screen_name == L"buddies-anonymous" || menu_screen_name == L"buddies-locked" || menu_screen_name == L"buddies-earned";
+    if (menu_screen_name == L"workshop-week" && !result.output) throw std::runtime_error("Workshop captures require --out");
     if (buddies_capture && !result.output) throw std::runtime_error("Buddies captures require --out");
     Menus::configure_lobby_capture(
         (menu_screen_name == L"movement-result" || menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
@@ -648,7 +649,7 @@ Options parse(int argc, wchar_t** argv)
          menu_screen_name == L"practice-pause" || menu_screen_name == L"practice-collection" ||
          menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
          menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard" ||
-         menu_screen_name == L"workshop" || menu_screen_name == L"workshop-scores" || menu_screen_name == L"workshop-ranked" || menu_screen_name == L"workshop-anonymous" || menu_screen_name == L"workshop-publish" || buddies_capture)
+         menu_screen_name == L"workshop" || menu_screen_name == L"workshop-week" || menu_screen_name == L"workshop-scores" || menu_screen_name == L"workshop-ranked" || menu_screen_name == L"workshop-anonymous" || menu_screen_name == L"workshop-publish" || buddies_capture)
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
     if (menu_screen_name == L"account-modal") Menus::configure_account_capture("modal");
