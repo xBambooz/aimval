@@ -480,12 +480,6 @@ void Menus::configure_startup_import(StartupImport mode) { startup_import_mode =
 
 StartupImport Menus::startup_import() { return startup_import_mode; }
 
-bool Menus::should_auto_restart(bool player_died) const
-{
-    return screen_ == Screen::results && ui_prefs_.should_auto_restart(
-        result_.saved_run.has_value(), player_screens_ && player_screens_->playlist_running(), player_died);
-}
-
 bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 {
     if (match_chat_open_.load()) {
@@ -1020,6 +1014,12 @@ void Menus::draw_buy_menu(const av::D3D11Renderer& renderer, double fov, bool re
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     ImGui::SetCurrentContext(previous);
+}
+
+bool Menus::should_auto_restart(bool player_died) const
+{
+    return screen_ == Screen::results && ui_prefs_.should_auto_restart(
+        result_.saved_run.has_value(), player_screens_ && player_screens_->playlist_running(), player_died);
 }
 
 void Menus::results(DrillResult result)

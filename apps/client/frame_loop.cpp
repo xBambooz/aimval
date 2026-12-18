@@ -1794,7 +1794,9 @@ nlohmann::json run(Options options, const Settings& settings,
             MenuAction action = MenuAction::none;
             const bool auto_restart = std::exchange(pending_auto_restart, false);
             // While connecting, the loop shows the waiting screen and ignores menu input.
-            if (!menus->connecting) {
+            if (auto_restart) {
+                action = MenuAction::start;
+            } else if (!menus->connecting) {
                 if (online_in_summary) online->poll_history(menus->settings().profile_directory);
                 if (online && menus->match_settings()) {
                     const auto now = av::monotonic_ns();
@@ -1822,7 +1824,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     renderer.clear(bg);
                 }
                 renderer.set_width_scale(1); // The menus use the whole window.
-                action = auto_restart ? MenuAction::start : menus->draw(renderer, settings.fov_16_9, latency.available());
+                action = menus->draw(renderer, settings.fov_16_9, latency.available());
                 if (menus->take_local_start()) action = MenuAction::connect;
                 update_audio_volume();
                 if (std::exchange(duel_smoke_begin, false)) {
