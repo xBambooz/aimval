@@ -1534,14 +1534,14 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
                     workshop_ranked_ = true;
                     workshop_sort_ = av::workshop::CatalogSort::weekly;
                     if (capture_view == "workshop-ranked")
-                        workshop_session_ = av::workshop::WorkshopSession{"", "Capture player", ""};
+                        workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
                     else
                         workshop_session_.reset();
                     std::promise<nlohmann::json> fixture;
                     workshop_catalog_ = fixture.get_future();
                     fixture.set_value({{"page", 1}, {"pageSize", 20}, {"total", 2},
                         {"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Ranked practice"}, {"ranked", true}, {"liked", true}, {"likes", 7}},
-                                   {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", true}, {"liked", false}, {"likes", 0}}}},
+                                   {{"shareCode", "fedcba9876543210"}, {"title", "Fresh practice"}, {"ranked", false}, {"liked", false}, {"likes", 0}}}},
                         {"boards", {{"0123456789abcdef", {{"players", 12}, {"leader", {{"name", "Ace & Co"}, {"score", 1250}}}}}}}});
                 }
                 if (capture_view == "workshop-scores") {
