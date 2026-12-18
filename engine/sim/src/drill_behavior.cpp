@@ -729,23 +729,16 @@ std::optional<double> ground(const Frame& frame, Vec3 position, double above, do
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 47324-47326) @f74986c
-bool crosshair_ready(Bot& bot, const Frame& frame)
+bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& state,
+                           Random& rng, std::span<const Bot> bots, const Frame& frame, bool consume)
 {
-    const auto& cfg = *bot.actor->crosshairTrigger;
-    auto& state = bot.crosshairSensor;
-    if (state.born != bot.view.bornTick) {
-        state.born = bot.view.bornTick;
-        if (cfg.repeatable) {
-            state.dwell = 0.0;
-            state.dwellTarget.reset();
-            state.readyAt.reset();
-            state.fired = false;
-        }
-    }
-    if (state.fired) return true;
+    if (state.fired) return !consume;
     if (state.readyAt) {
         if (frame.elapsed < *state.readyAt) return false;
-        state.fired = true;
+        state.readyAt.reset();
+        state.dwell = 0.0;
+        state.dwellTarget.reset();
+        state.fired = !(consume && cfg.repeatable);
         return true;
     }
     const double cp = std::cos(frame.playerPitch);
@@ -754,7 +747,7 @@ bool crosshair_ready(Bot& bot, const Frame& frame)
     bool hit = false;
     if (frame.bodies) {
         DrillBodies::Shapes shapes;
-        for (const auto& target : frame.actors) {
+        for (const auto& target : bots) {
             if (!target.view.alive || !target.view.body ||
                 std::ranges::find(cfg.targets, target.view.templateId) == cfg.targets.end()) continue;
             for (const auto& shape : frame.bodies->place(*target.view.body, bot_pose(target.view), shapes)) {
@@ -779,11 +772,16 @@ bool crosshair_ready(Bot& bot, const Frame& frame)
         }
     }
     if (hit) {
-        if (!state.dwellTarget) state.dwellTarget = bot.rng.range(cfg.dwell);
+        if (!state.dwellTarget) state.dwellTarget = rng.range(cfg.dwell);
         state.dwell += tick_seconds;
         if (state.dwell >= *state.dwellTarget) {
-            const double delay = bot.rng.range(cfg.delay);
-            if (delay <= 0.0) return state.fired = true;
+            const double delay = rng.range(cfg.delay);
+            if (delay <= 0.0) {
+                state.dwell = 0.0;
+                state.dwellTarget.reset();
+                state.fired = !(consume && cfg.repeatable);
+                return true;
+            }
             state.readyAt = frame.elapsed + delay;
         }
     } else if (cfg.resetOnLeave) {
@@ -791,6 +789,22 @@ bool crosshair_ready(Bot& bot, const Frame& frame)
         state.dwellTarget.reset();
     }
     return false;
+}
+
+bool crosshair_ready(Bot& bot, const Frame& frame)
+{
+    const auto& cfg = *bot.actor->crosshairTrigger;
+    auto& state = bot.crosshairSensor;
+    if (state.born != bot.view.bornTick) {
+        state.born = bot.view.bornTick;
+        if (cfg.repeatable) {
+            state.dwell = 0.0;
+            state.dwellTarget.reset();
+            state.readyAt.reset();
+            state.fired = false;
+        }
+    }
+    return step_crosshair_sensor(cfg, state, bot.rng, frame.actors, frame, false);
 }
 
 void initialize(Bot& bot, const Frame& frame)

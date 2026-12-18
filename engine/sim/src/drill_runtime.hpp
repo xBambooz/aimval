@@ -564,6 +564,8 @@ double tag_scale(const Bot& bot, const Settings& settings);
 std::optional<double> ground(const Frame& frame, Vec3 position, double up, double down);
 
 struct SpawnGate {
+    std::optional<CrosshairTrigger> crosshairTrigger;
+    Bot::CrosshairSensor crosshairSensor;
     std::optional<SpawnerTrigger> trigger;
     std::optional<Vec3> lastEye;
     bool crossed = false;
@@ -573,6 +575,9 @@ struct SpawnGate {
     std::int64_t killSeen = -1;
     bool initialized = false;
 };
+
+bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& state,
+                           Random& rng, std::span<const Bot> bots, const Frame& frame, bool consume);
 
 struct Spawner {
     const SceneSpawner* node;
