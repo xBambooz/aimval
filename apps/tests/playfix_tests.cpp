@@ -2343,3 +2343,37 @@ TEST_CASE("Iso and Reyna selections reach the drill sim")
         CHECK(session.round().ability_state().agent == agent_from_string(agent));
     }
 }
+
+TEST_CASE("Iso cast returns to the configured weapon")
+{
+    for (const bool strongest : {false, true}) {
+        for (const auto slot : {DrillWeaponSlot::secondary, DrillWeaponSlot::melee}) {
+            CAPTURE(strongest, slot);
+            DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1, "iso");
+            PlayerSettings player;
+            player.binds = av::read_json(source / "data/input/default-binds.json");
+            player.auto_equip_strongest = strongest;
+            player.auto_equip_skip_melee = false;
+            Settings settings{};
+            const auto press = [&](const char* action) {
+                const auto key = player.binds.at(action).at(0).get<unsigned>();
+                av::InputSample input;
+                input.edges.push_back({key, true, 0});
+                session.apply_input(input, player, settings);
+                session.advance(tick_seconds, nullptr);
+                input.edges = {{key, false, 0}};
+                session.apply_input(input, player, settings);
+                session.advance(tick_seconds, nullptr);
+            };
+            for (int i = 0; i < 80; ++i) session.advance(tick_seconds, nullptr);
+            press(slot == DrillWeaponSlot::secondary ? "equipSecondary" : "equipMelee");
+            REQUIRE(session.active_slot() == static_cast<int>(slot));
+            for (int i = 0; i < 160; ++i) session.advance(tick_seconds, nullptr);
+            press("ability3");
+            REQUIRE(session.round().abilities().isoHandsBusy);
+            for (int i = 0; i < 160; ++i) session.advance(tick_seconds, nullptr);
+            CHECK_FALSE(session.round().abilities().isoHandsBusy);
+            CHECK(session.active_slot() == static_cast<int>(strongest ? DrillWeaponSlot::primary : slot));
+        }
+    }
+}
