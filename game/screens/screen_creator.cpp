@@ -1320,7 +1320,7 @@ void PlayerScreens::update_creator()
         } catch (...) { if (current) creator_status_ = "Scores failed."; }
         it = workshop_scores_.erase(it);
     }
-    if (workshop_scores_.empty() && workshop_open_ && workshop_scores_open_ && !workshop_scores_pending_.empty()) {
+    if (workshop_scores_.empty() && workshop_open_ && workshop_scores_open_ && !workshop_scores_pending_.empty() && !workshop_identity_.valid()) {
         auto code = std::exchange(workshop_scores_pending_, {});
         try {
             const std::string token = workshop_session_ && workshop_session_->account_id && !workshop_session_->account_id->empty() && !workshop_identity_.valid() && !workshop_identity_stale_ ? workshop_session_->token : std::string{};
