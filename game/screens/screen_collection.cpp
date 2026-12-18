@@ -39,7 +39,47 @@ void PlayerScreens::update_collection()
     tabs_rml += std::format(
         "<button action='col-tab' field='agents' class='{}'>{}</button>",
         collection_tab_ == "agents" ? "es-primary" : "es-control", t("Agents"));
+    tabs_rml += std::format("<button action='col-tab' field='buddies' class='{}'>Buddies</button>",
+                            collection_tab_ == "buddies" ? "es-primary" : "es-control");
     set_text(document_, "col-tabs", tabs_rml);
+
+    if (collection_tab_ == "buddies") {
+        constexpr const char* weapons[] = {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"};
+        constexpr const char* ids[] = {"none", "immortal", "radiant"};
+        constexpr const char* names[] = {"None", "Immortal", "Radiant"};
+        if (collection_preview_id_ != "none" && collection_preview_id_ != "immortal" && collection_preview_id_ != "radiant")
+            collection_preview_id_ = "none";
+        const bool signed_in = workshop_session_ && workshop_session_->account_id && !workshop_session_->account_id->empty();
+        const auto equipped = signed_in ? av::workshop::equipped_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, collection_buddy_weapon_) : "none";
+        std::string guns;
+        for (const auto* id : weapons) {
+            const auto* weapon = catalog_.find_weapon(id);
+            guns += std::format("<button action='col-buddy-weapon' field='{}' class='{}'>{}</button>", id,
+                                collection_buddy_weapon_ == id ? "es-primary" : "es-control", weapon ? t(weapon->label) : id);
+        }
+        std::string tiles;
+        for (int i = 0; i < 3; ++i) {
+            const bool unlocked = i == 0 || (signed_in && std::any_of(workshop_session_->buddies.begin(), workshop_session_->buddies.end(),
+                [&](const auto& award) { return award.id == ids[i]; }));
+            tiles += std::format("<button action='col-pick' field='{}' class='col-tile es-control {}'><span class='col-tile-name es-text'>{}</span><span class='col-tile-tag'>{}</span></button>",
+                                 ids[i], collection_preview_id_ == ids[i] ? "es-red-line es-red-wash" : "es-line", names[i],
+                                 !unlocked ? "Locked" : equipped == ids[i] ? "Equipped" : "");
+        }
+        const bool unlocked = collection_preview_id_ == "none" || (signed_in && std::any_of(workshop_session_->buddies.begin(), workshop_session_->buddies.end(),
+            [&](const auto& award) { return award.id == collection_preview_id_; }));
+        const char* name = collection_preview_id_ == "immortal" ? "Immortal" : collection_preview_id_ == "radiant" ? "Radiant" : "None";
+        set_text(document_, "col-title", "Buddies");
+        set_text(document_, "col-preview", std::format("<h2 class='es-text'>{}</h2>", name));
+        set_text(document_, "col-info", std::format(
+            "<div class='col-variants'>{}</div><p>Immortal: finish in the top ten of a ranked season with at least 30 players. Radiant: finish first in a ranked season with at least 30 players.</p>{}"
+            "<button action='col-buddy-equip' class='col-equip es-primary' {}>Equip</button>"
+            "<button action='col-buddy-all' class='col-equip es-control' {}>Apply to all</button>",
+            guns, signed_in ? "" : "<p>Sign in through Workshop to use earned buddies.</p>",
+            signed_in && unlocked && equipped != collection_preview_id_ ? "" : "disabled",
+            signed_in && unlocked ? "" : "disabled"));
+        set_text(document_, "col-tiles", tiles);
+        return;
+    }
 
     if (collection_tab_ == "agents") {
         const auto* current_agent = catalog_.find_agent(menus_.ui_prefs_.agent);
@@ -241,6 +281,17 @@ void PlayerScreens::update_collection()
 bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Element* element)
 {
     const std::string field = element->GetAttribute<Rml::String>("field", {});
+    if (action == "col-buddy-weapon") {
+        for (const auto* id : {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"}) {
+            if (field == id) { collection_buddy_weapon_ = field; return true; }
+        }
+        return false;
+    }
+    if ((action == "col-buddy-equip" || action == "col-buddy-all") && collection_tab_ == "buddies" && workshop_session_) {
+        if (av::workshop::equip_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, collection_buddy_weapon_, collection_preview_id_, action == "col-buddy-all"))
+            menus_.save_ui_prefs();
+        return true;
+    }
     if (action == "col-tab" && !field.empty()) {
         collection_tab_ = field;
         collection_preview_id_.clear();
