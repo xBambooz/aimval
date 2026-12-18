@@ -315,10 +315,10 @@ struct DrillLaunchOptions {
     std::string start_weapon;
     std::string secondary_weapon;
     std::string primary_weapon;
+    std::optional<WorkshopOrigin> workshop;
     std::optional<std::string> rank_id;
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
-    std::optional<WorkshopOrigin> workshop;
 };
 
 class DrillSession {

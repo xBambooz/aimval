@@ -2305,7 +2305,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus->draw_loading(renderer);
                         const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto launch = menus->take_drill_launch_config();
+                        const auto& launch = menus->drill_launch_config();
                         const auto effective_weapon_utf8 = !launch.start_weapon.empty()
                             ? launch.start_weapon : chosen.weapon;
                         const auto map_id = std::wstring(chosen.map.begin(), chosen.map.end());
@@ -2380,16 +2380,16 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus->close_buy_menu();
                         const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto launch = menus->drill_launch_config();
+                        const auto& launch = menus->drill_launch_config();
                         const int rank = menus->settings().rank;
                         DrillLaunchOptions session_launch{
                             launch.start_weapon,
                             launch.secondary_weapon,
                             launch.primary_weapon,
+                            menus->take_workshop_origin(),
                             launch.rank_id.empty() ? std::nullopt : std::optional(launch.rank_id),
                             launch.tweaks,
                             launch.aim_rush,
-                            launch.workshop,
                         };
                         menus->loading_step = 1;
                         menus->draw_loading(renderer);
@@ -2438,6 +2438,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
                 } catch (const std::exception& error) {
+                    if (action == MenuAction::start) (void)menus->take_workshop_origin();
                     if (options.menu_flow || options.play_test) {
                         throw;
                     }
