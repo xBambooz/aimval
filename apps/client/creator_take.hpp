@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <cstdint>
 #include <utility>
+#include <array>
 
 namespace av::client {
 
@@ -60,7 +61,45 @@ public:
         rows_[tick] = nlohmann::json::array({p.position.x, p.position.y, p.position.z,
                                             p.crouchAmount, fire ? 1 : 0, p.grounded ? 0 : 1,
                                             state, at, r4(p.view.yaw), r4(direction), agent});
+        auto& row = rows_[tick];
+        const auto event = [&](int kind, double x = 0, double y = 0, double z = 0,
+                               double u = 0, double v = 0, double w = 0) {
+            const auto round = [&](double value) { return agent == 3 ? std::round(value * 1000) / 1000 : r4(value); };
+            for (double value : {double(kind), round(x), round(y), round(z), round(u), round(v), round(w)}) row.push_back(value);
+        };
+        if (agent == 3) {
+            const auto& r = a.raze;
+            const auto& s = r.satchel;
+            const std::array<std::int64_t, 6> now{r.throwAt, s && s->stuck ? std::int64_t(s->id) : -1,
+                r.satchelBoomTick, r.equipAt, r.fireAt, r.rocketBoom ? r.rocketBoomTick : -1};
+            const auto old = active_ && last_ + 1 == tick && last_agent_ == agent ? raze_events_ : std::array<std::int64_t, 6>{-1,-1,-1,-1,-1,-1};
+            if (now[2] != old[2] && now[2] == t && r.satchelBoom) event(3, r.satchelBoom->x, r.satchelBoom->y, r.satchelBoom->z, r.satchelBoomArmed ? 1 : 0);
+            if (now[0] != old[0] && now[0] == t && s && s->born == t) event(1, s->position.x, s->position.y, s->position.z, s->velocity.x, s->velocity.y, s->velocity.z);
+            if (now[1] != old[1] && now[1] >= 0) event(2, s->position.x, s->position.y, s->position.z, s->normal.x, s->normal.y, s->normal.z);
+            if (now[3] != old[3] && now[3] == t) event(4, r.quick ? 1 : 0);
+            if (now[4] != old[4] && now[4] == t && r.rocket) event(5, r.rocket->position.x, r.rocket->position.y, r.rocket->position.z, r.rocket->direction.x, r.rocket->direction.y, r.rocket->direction.z);
+            if (now[5] != old[5] && now[5] == t && r.rocketBoom) event(6, r.rocketBoom->x, r.rocketBoom->y, r.rocketBoom->z);
+            if (old[3] >= 0 && now[3] < 0 && now[4] < 0 && old[4] < 0 && now[0] != t) event(7);
+            raze_events_ = now;
+        }
+        if (agent == 1) {
+            const bool prior = active_ && last_ + 1 == tick && last_agent_ == agent && jett_active_;
+            if (a.bladestormActive && !prior) event(8);
+            if (a.bladestormActive && prior && a.blades < jett_blades_) {
+                const double c = std::cos(p.view.pitch);
+                event(9, -std::sin(p.view.yaw) * c, std::sin(p.view.pitch), -std::cos(p.view.yaw) * c, 1);
+            }
+            if (!a.bladestormActive && prior) event(11);
+            if (a.cloudburst.phase == 1 && a.cloudburst.since == t && (!active_ || last_ + 1 != tick || last_agent_ != agent || cloudburst_since_ != t)) event(12);
+            jett_active_ = a.bladestormActive;
+            jett_blades_ = a.blades;
+            cloudburst_since_ = a.cloudburst.phase == 1 ? a.cloudburst.since : -1;
+        }
+        for (const auto& zone : a.cloudburst.zones) {
+            if (zone.bornTick == t) { smokes_[std::to_string(tick)] = {zone.position.x, zone.position.y, zone.position.z}; break; }
+        }
         last_ = tick;
+        last_agent_ = agent;
         active_ = true;
         return true;
     }
@@ -68,11 +107,17 @@ public:
     nlohmann::json finish()
     {
         nlohmann::json take{{"dt", av::sim::tick_seconds}, {"last", last_},
-                            {"ticks", std::move(rows_)}, {"smokes", nlohmann::json::object()}};
+                            {"ticks", std::move(rows_)}, {"smokes", std::move(smokes_)}};
         rows_ = nlohmann::json::array();
         last_ = 0;
         active_ = false;
         raze_start_ = -1;
+        smokes_ = nlohmann::json::object();
+        raze_events_ = {-1,-1,-1,-1,-1,-1};
+        jett_active_ = false;
+        jett_blades_ = 5;
+        cloudburst_since_ = -1;
+        last_agent_ = 0;
         return take;
     }
 
@@ -81,6 +126,12 @@ private:
     std::uint64_t last_ = 0;
     bool active_ = false;
     std::int64_t raze_start_ = -1;
+    nlohmann::json smokes_ = nlohmann::json::object();
+    std::array<std::int64_t, 6> raze_events_{-1,-1,-1,-1,-1,-1};
+    bool jett_active_ = false;
+    int jett_blades_ = 5;
+    std::int64_t cloudburst_since_ = -1;
+    int last_agent_ = 0;
 };
 
 }
