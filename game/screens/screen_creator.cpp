@@ -1035,6 +1035,8 @@ void PlayerScreens::update_creator()
             auto session = workshop_sign_in_.get();
             if (session && !workshop_sign_in_stop_.stop_requested() && workshop_open_) {
                 if (save_workshop_session(menus_.account_directory(), *session)) {
+                    workshop_score_cache_.reset();
+                    ++workshop_score_generation_;
                     workshop_session_ = std::move(session);
                     workshop_account_status_.clear();
                     set_text(document_, "workshop-results", "");
@@ -1046,8 +1048,14 @@ void PlayerScreens::update_creator()
     if (workshop_identity_.valid() && workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             auto [token, response] = workshop_identity_.get();
-            if (!workshop_identity_stale_ && workshop_session_)
-                av::workshop::apply_identity(*workshop_session_, token, response);
+            if (!workshop_identity_stale_ && workshop_session_) {
+                const auto previous_account = workshop_session_->account_id;
+                if (av::workshop::apply_identity(*workshop_session_, token, response) &&
+                    previous_account && previous_account != workshop_session_->account_id) {
+                    workshop_score_cache_.reset();
+                    ++workshop_score_generation_;
+                }
+            }
         } catch (...) {}
     }
     if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
@@ -1555,6 +1563,8 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 workshop_play_stale_ = true;
                 workshop_like_stale_ = true;
                 workshop_identity_stale_ = true;
+                workshop_score_cache_.reset();
+                ++workshop_score_generation_;
                 workshop_session_.reset();
                 workshop_account_status_.clear();
                 if (workshop_open_) {
@@ -1607,9 +1617,17 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_status_ = "Loading scores...";
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-ranked" || action == "workshop-prev" || action == "workshop-next") {
         if (action == "creator-workshop") {
-            workshop_session_ = load_workshop_session(menus_.account_directory());
+            auto session = load_workshop_session(menus_.account_directory());
+            if (session && workshop_session_ && session->token == workshop_session_->token) {
+                session->account_id = workshop_session_->account_id;
+            } else {
+                workshop_score_cache_.reset();
+                ++workshop_score_generation_;
+                workshop_identity_stale_ = true;
+            }
+            workshop_session_ = std::move(session);
             workshop_account_status_.clear();
-            if (workshop_session_ && !workshop_session_->account_id && !workshop_session_->token.empty() && !workshop_identity_.valid()) {
+            if (workshop_session_ && !workshop_session_->token.empty() && !workshop_identity_.valid()) {
                 const auto token = workshop_session_->token;
                 workshop_identity_stale_ = false;
                 try {
