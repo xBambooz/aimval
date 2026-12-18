@@ -1244,7 +1244,7 @@ TEST_CASE("Remaining melee sound sets resolve every action and wrap the attack c
         unsigned attacks;
         bool inspect;
     };
-    const std::array<Set, 12> sets{{
+    const Set sets[]{
         {"melee-tactical", "default", 4, false},
         {"melee-prime-axe", "prime-axe", 4, false},
         {"melee-soulstrife", "soulstrife", 4, true},
@@ -1258,7 +1258,7 @@ TEST_CASE("Remaining melee sound sets resolve every action and wrap the attack c
         {"melee-vct-2026", "vct-2026-sigil-green", 5, true},
         {"melee-ruined-king-blade", "ruined-king-blade-purple", 3, true},
         {"melee-onimaru-kunitsuna", "onimaru-kunitsuna-standard", 11, true},
-    }};
+    };
 
     const Bank bank(test::root);
 
