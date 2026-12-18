@@ -592,6 +592,14 @@ button.st-import {
     line-height: 42px;
     text-align: center;
 }
+.col-buddy-disabled {
+    opacity: 0.5;
+}
+.col-buddy-requirement {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+}
 .col-strip {
     display: block;
     width: 100%;
