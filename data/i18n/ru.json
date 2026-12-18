@@ -1,4 +1,11 @@
 {
+  "Movement": "Движение",
+  "Clean shots": "Точные выстрелы",
+  "Deadzone shots": "Выстрелы в мёртвой зоне",
+  "Crouch shots": "Выстрелы в приседе",
+  "Average strafe": "Средний стрейф",
+  "Average burst": "Средняя очередь",
+  "Key overlaps": "Одновременные нажатия",
   "Movement HUD": "HUD ????????",
   "HUD + Pacer": "HUD + ????",
   "ADS multiplier": "Множитель прицеливания",

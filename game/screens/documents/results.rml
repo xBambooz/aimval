@@ -22,6 +22,7 @@
             <h2 id="lbl-records">Rank records</h2>
             <div id="records" class="records-list es-muted"></div>
         </div>
+        <div id="movement-summary"></div>
         <div class="toolbar recap-actions">
             <button id="btn-retry" action="retry" class="es-primary">Play again</button>
             <button id="btn-leave" action="leave" class="es-control">Drills</button>

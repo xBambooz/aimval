@@ -1,4 +1,11 @@
 {
+  "Movement": "Movimento",
+  "Clean shots": "Tiros precisos",
+  "Deadzone shots": "Tiros na zona morta",
+  "Crouch shots": "Tiros agachado",
+  "Average strafe": "Deslocamento médio",
+  "Average burst": "Rajada média",
+  "Key overlaps": "Teclas simultâneas",
   "Movement HUD": "HUD de movimento",
   "HUD + Pacer": "HUD + ritmo",
   "ADS multiplier": "Multiplicador de mira",
