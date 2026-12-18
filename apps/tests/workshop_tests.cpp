@@ -1,3 +1,6 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <doctest/doctest.h>
 #include "../../game/services/workshop.hpp"
