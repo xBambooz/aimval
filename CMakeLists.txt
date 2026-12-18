@@ -299,6 +299,9 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/crosshair.cpp
     )
     target_include_directories(av_render PUBLIC engine/render)
+    # Pairs with the pragmas in the file, which keep Debug map loads fast.
+    set_source_files_properties(engine/render/src/map_overlap.cpp PROPERTIES
+        COMPILE_OPTIONS "$<$<CONFIG:Debug>:/Ob2>")
     target_compile_definitions(av_render PRIVATE
         AV_RENDER_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/engine/render/shaders"
     )
