@@ -495,12 +495,28 @@ test('boards aggregate approved rolling scores without exposing identifiers', as
     assert.equal(anonymous.days, 14);
     assert.equal(anonymous.boards[codes[0]].players, 2);
     assert.equal(anonymous.boards[codes[0]].leader.name, 'player2');
+    assert.equal(anonymous.boards[codes[0]].leader.score, 200);
     const own = (await request(base, '/v1/boards', { token: tokens[0] })).json;
     assert.equal(own.mine[codes[0]].rank, 2);
+    assert.equal(own.mine[codes[0]].name, 'player1');
     assert.equal(own.mine[codes[1]].rank, 1);
-    assert.equal(JSON.stringify(own).includes('user_id'), false);
-    time += 14 * 86_400_000;
-    assert.deepEqual((await request(base, '/v1/boards')).json.boards, {});
+    const other = (await request(base, '/v1/boards', { token: tokens[1] })).json;
+    assert.equal(other.mine[codes[0]].rank, 1);
+    assert.equal(other.mine[codes[0]].name, 'player2');
+    assert.deepEqual(Object.keys(other.mine), [codes[0]]);
+    for (const result of [anonymous, own, other]) {
+        for (const row of [...Object.values(result.boards).map(board => board.leader), ...Object.values(result.mine)]) {
+            assert.deepEqual(Object.keys(row).sort(), (row.rank ?
+                ['accuracy', 'createdUtc', 'killed', 'name', 'rank', 'score', 'seconds', 'total'] :
+                ['accuracy', 'createdUtc', 'killed', 'name', 'score', 'seconds', 'total']).sort());
+        }
+    }
+    time += 14 * 86_400_000 - 1;
+    assert.equal((await request(base, '/v1/boards')).json.boards[codes[0]].players, 2);
+    time++;
+    const expired = (await request(base, '/v1/boards', { token: tokens[0] })).json;
+    assert.deepEqual(expired.boards, {});
+    assert.deepEqual(expired.mine, {});
 });
 
 test('rolling leaderboard ranks rounded scores and leaves likes unchanged', async t => {
