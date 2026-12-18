@@ -2,6 +2,11 @@
    minimap picture with item markers drawn over it. */
 .creator-screen { display: flex; flex-direction: column; }
 .creator-screen .bar { flex-shrink: 0; }
+.workshop-panel { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; padding: 14px 16px; gap: 8px; }
+.workshop-panel.is-hidden { display: none; }
+.workshop-row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.workshop-row h2 { flex-grow: 1; }
+.workshop-results { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .creator-shell {
     display: flex;
     flex-direction: row;
