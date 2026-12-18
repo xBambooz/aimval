@@ -331,6 +331,7 @@ private:
     bool workshop_open_{};
     bool workshop_stale_{};
     bool workshop_popular_{};
+    bool workshop_ranked_{};
     int workshop_page_{1};
     int workshop_total_{};
     int workshop_page_size_{1};

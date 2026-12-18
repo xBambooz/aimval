@@ -32,6 +32,8 @@ TEST_CASE("workshop paths validate and encode input")
     using namespace av::workshop;
     CHECK(catalog_path("a &b", "map/one", 2, true) ==
         L"/aimval/workshop/v1/workshop?page=2&q=a%20%26b&map=map%2Fone&sort=popular");
+    CHECK(catalog_path("a &b", "map/one", 2, true, true) ==
+        L"/aimval/workshop/v1/workshop?page=2&q=a%20%26b&map=map%2Fone&sort=popular&ranked=1");
     CHECK_THROWS(catalog_path("", "", 0, false));
     CHECK_THROWS(catalog_path(std::string(129, 'x'), "", 1, false));
     CHECK_NOTHROW(catalog_path(std::string(128, 'x'), std::string(32, 'm'), 1, false));
