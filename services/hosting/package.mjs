@@ -44,6 +44,7 @@ function releaseFeed(file, map) {
 export function pack(target, binary, published, output, node) {
     if (!['win-x64','linux-x64','linux-arm64'].includes(target)) throw Error('Unknown server target.');
     const win = target === 'win-x64';
+    const version = JSON.parse(readFileSync(join(root,'vcpkg.json'),'utf8'))['version-string'];
     const maps = readdirSync(published).filter(name => /^[a-z0-9-]+\.json$/.test(name))
         .map(name => name.slice(0,-5)).filter(map => map !== 'random' && mapInfo(map)?.id === map);
     if (!maps.length) throw Error('No approved scenes found. Supply the published export directory.');
@@ -57,7 +58,7 @@ export function pack(target, binary, published, output, node) {
         mkdirSync(dirname(dest),{recursive:true});
         copyFileSync(source,dest);
     }
-    for (const name of ['game','host','main']) copy('services/hosting/' + name + '.mjs');
+    for (const name of ['game','host','main','update']) copy('services/hosting/' + name + '.mjs');
     for (const name of ['community','game-status','rooms','result-delivery']) copy('services/lobby/' + name + '.mjs');
     for (const name of ['index.html','ui.js','style.css']) copy('apps/server_manager/' + name);
     mkdirSync(join(output,'data','duels'),{recursive:true});
@@ -66,7 +67,7 @@ export function pack(target, binary, published, output, node) {
     copy('data/map-doors.json');
     copy('data/duels/bot-ranks.json');
     copy('README.md',join(root,'services/hosting/README.md'));
-    writeFileSync(join(output,'catalog.json'),JSON.stringify({maps,hashes,rules,agents:supportedAgents,capacity:64,target}));
+    writeFileSync(join(output,'catalog.json'),JSON.stringify({maps,hashes,rules,agents:supportedAgents,capacity:64,target,version}));
     if (win) {
         copy('aimval_server.exe',binary);
         for (const dll of windowsDlls) copy(dll,join(dirname(binary),dll));
