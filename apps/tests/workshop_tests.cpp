@@ -112,6 +112,15 @@ TEST_CASE("cancelled workshop callback does not open authorization")
     CHECK_FALSE(opened);
 }
 
+TEST_CASE("cancelled workshop sign in does not open authorization")
+{
+    std::stop_source stop;
+    stop.request_stop();
+    bool opened = false;
+    CHECK_FALSE(av::workshop::sign_in(stop.get_token(), [&](const std::string&) { opened = true; }));
+    CHECK_FALSE(opened);
+}
+
 TEST_CASE("workshop session exchange validates offline inputs")
 {
     using namespace av::workshop;
