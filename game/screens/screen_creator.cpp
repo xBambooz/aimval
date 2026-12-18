@@ -1098,6 +1098,7 @@ void PlayerScreens::update_creator()
         if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", !workshop_scores_open_);
     set_text(document_, "workshop-page", std::to_string(workshop_page_));
     set_text(document_, "workshop-sort", workshop_popular_ ? "Popular" : "Latest");
+    set_text(document_, "workshop-ranked", workshop_ranked_ ? "Ranked" : "All");
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
         creator_map_ = load_creator_map(data_, place);
@@ -1454,8 +1455,9 @@ void PlayerScreens::request_workshop()
     const std::string map = map_field ? map_field->GetValue() : std::string{};
     const int page = workshop_page_;
     const bool popular = workshop_popular_;
+    const bool ranked = workshop_ranked_;
     try {
-        workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular] { return av::workshop::catalog(query, map, page, popular); });
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, popular, ranked] { return av::workshop::catalog(query, map, page, popular, ranked); });
         creator_status_ = "Loading workshop...";
     } catch (const std::exception& error) {
         set_text(document_, "workshop-results", "");
@@ -1487,10 +1489,11 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         set_text(document_, "workshop-scores", "");
         workshop_scores_pending_ = code;
         creator_status_ = "Loading scores...";
-    } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-prev" || action == "workshop-next") {
+    } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-ranked" || action == "workshop-prev" || action == "workshop-next") {
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
         if (action == "workshop-sort") { workshop_popular_ = !workshop_popular_; workshop_page_ = 1; }
+        if (action == "workshop-ranked") { workshop_ranked_ = !workshop_ranked_; workshop_page_ = 1; }
         if (action == "workshop-prev") workshop_page_ = std::max(1, workshop_page_ - 1);
         if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
         request_workshop();

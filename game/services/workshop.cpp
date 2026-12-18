@@ -74,12 +74,12 @@ nlohmann::json get(const std::wstring& path)
 }
 }
 
-std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular)
+std::wstring catalog_path(std::string_view search, std::string_view map, int page, bool popular, bool ranked)
 {
     if (page < 1 || !valid_filter(search, 128) || !valid_filter(map, 32))
         throw std::invalid_argument("Invalid Workshop search");
     return L"/aimval/workshop/v1/workshop?page=" + std::to_wstring(page) + L"&q=" + encode(search) +
-        L"&map=" + encode(map) + L"&sort=" + (popular ? L"popular" : L"newest");
+        L"&map=" + encode(map) + L"&sort=" + (popular ? L"popular" : L"newest") + (ranked ? L"&ranked=1" : L"");
 }
 
 std::wstring download_path(std::string_view code)
@@ -89,8 +89,8 @@ std::wstring download_path(std::string_view code)
     return L"/aimval/workshop/v1/scenes/" + std::wstring(code.begin(), code.end()) + L"?format=drill";
 }
 
-nlohmann::json catalog(std::string_view search, std::string_view map, int page, bool popular)
-{ return get(catalog_path(search, map, page, popular)); }
+nlohmann::json catalog(std::string_view search, std::string_view map, int page, bool popular, bool ranked)
+{ return get(catalog_path(search, map, page, popular, ranked)); }
 
 std::string catalog_map_id(const nlohmann::json& item)
 { return item.contains("mapId") && item.at("mapId").is_null() ? std::string{} : item.value("mapId", std::string{}); }
