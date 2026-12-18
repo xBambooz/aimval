@@ -1582,6 +1582,13 @@ MaterialDraw StaticMap::Impl::material(const assets::Material& src, const Atlas*
     if (extras.is_object() && extras.value("aimvalIgnoreVertexColor", false)) {
         data.flags[0] |= 512;
     }
+    if (extras.is_object() && extras.value("aimvalUnlit", false)) {
+        data.flags[0] |= 131072;
+    }
+    if (extras.is_object()) {
+        // Source "Use Alpha Power": opacity is the diffuse alpha raised to Mask Blend Power.
+        data.emission_params[2] = extras.value("aimvalOpacityPower", 0.f);
+    }
     if (const char* dbg = std::getenv("AIMVAL_MAP_DEBUG_VIEW"); dbg && *dbg) {
         const std::string_view mode(dbg);
         if (mode == "albedo") {

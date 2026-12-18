@@ -475,6 +475,9 @@ float4 shade(Pixel input, bool front, bool masked) {
         if (!(flags.x & 64) && layerParams.z > 0) {
             sampled.a = pow(saturate(sampled.a), layerParams.z);
         }
+        if (emissionParams.z > 0) {
+            sampled.a = pow(saturate(sampled.a), emissionParams.z);
+        }
         diffuseAlpha = sampled.a;
         color *= sampled;
     }
@@ -603,6 +606,11 @@ float4 shade(Pixel input, bool front, bool masked) {
     } else if (lightmap.x <= 0) {
         glow = emissive.rgb * ((flags.x & 1) ?
             albedo.Sample(colorSampler, uv_for(input, 0)).rgb : float3(1, 1, 1));
+    }
+    if (flags.x & 131072) {
+        // Unlit source materials output their colour as emission only.
+        rgb = 0;
+        glow = color.rgb * emissive.rgb;
     }
     float visibility = agent_ground_visibility(input.world, geometric, agentShadows);
     rgb *= visibility;
