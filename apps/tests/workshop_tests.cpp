@@ -409,6 +409,26 @@ TEST_CASE("workshop saves drills without overwriting files")
     std::filesystem::remove_all(folder);
 }
 
+TEST_CASE("Workshop play copy preserves edited files")
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("aimval-workshop-play-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    auto source = av::sim::new_drill();
+    source["items"].push_back(av::sim::new_bot("still", {0, 0, -2}));
+    auto published = av::sim::export_scenario(source);
+    published["item"]["shareCode"] = "0123456789ABCDEF";
+    CHECK_THROWS(av::workshop::prepare_play_copy("fedcba9876543210", folder, published));
+    CHECK_NOTHROW(av::workshop::prepare_play_copy("0123456789abcdef", folder, published));
+    CHECK_NOTHROW(av::workshop::prepare_play_copy("0123456789ABCDEF", folder, published));
+    const auto path = folder / "workshop-0123456789abcdef.json";
+    { std::ofstream out(path, std::ios::binary | std::ios::trunc); out << "edited"; }
+    CHECK_THROWS(av::workshop::prepare_play_copy("0123456789abcdef", folder, published));
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    CHECK(bytes == "edited");
+    in.close();
+    std::filesystem::remove_all(folder);
+}
+
 TEST_CASE("workshop likes validate offline")
 {
     using namespace av::workshop;

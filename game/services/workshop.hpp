@@ -9,6 +9,7 @@
 #include <functional>
 #include <stop_token>
 
+namespace av::sim { struct DrillFile; }
 namespace av::workshop {
 
 struct PendingAuth { std::string state; std::string verifier; std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); };
@@ -47,5 +48,6 @@ void validate_like(const nlohmann::json& value);
 nlohmann::json set_liked(std::string_view code, std::string_view token, bool liked);
 nlohmann::json download(std::string_view code);
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents);
+av::sim::DrillFile prepare_play_copy(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& published);
 
 }
