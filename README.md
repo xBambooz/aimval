@@ -1,6 +1,9 @@
 <p align="center">
   <img src="https://bambooz.dev/aimval/images/aimval-logo.svg" height="64" alt="">
-  <img src="https://bambooz.dev/aimval/images/aimval-text-logo.svg" height="64" alt="AimVal">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="https://bambooz.dev/aimval/images/aimval-text-logo-dark.svg">
+    <img src="https://bambooz.dev/aimval/images/aimval-text-logo-white.svg" height="64" alt="AimVal">
+  </picture>
 </p>
 
 **aimval** is a native Windows C++20 and DirectX 11 VALORANT aim trainer and online 1v1 Duels client built on top of [openVaim](https://github.com/unkwsr/open-aim). Unlike the browser-based Electron and Three.js upstream, aimval reimplements the simulation, renderer, audio mixer, and netcode in native C++ and Rust with RmlUi menus, 128 Hz Valorant-calibrated movement and gunplay, buffered raw mouse input with NVIDIA Reflex, and dedicated server multiplayer Duels.
