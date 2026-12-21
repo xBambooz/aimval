@@ -1,4 +1,7 @@
-# aimval
+<p align="center">
+  <img src="https://bambooz.dev/aimval/images/aimval-logo.svg" height="64" alt="">
+  <img src="https://bambooz.dev/aimval/images/aimval-text-logo.svg" height="64" alt="AimVal">
+</p>
 
 **aimval** is a native Windows C++20 and DirectX 11 VALORANT aim trainer and online 1v1 Duels client built on top of [openVaim](https://github.com/unkwsr/open-aim). Unlike the browser-based Electron and Three.js upstream, aimval reimplements the simulation, renderer, audio mixer, and netcode in native C++ and Rust with RmlUi menus, 128 Hz Valorant-calibrated movement and gunplay, buffered raw mouse input with NVIDIA Reflex, and dedicated server multiplayer Duels.
 
@@ -27,7 +30,7 @@ aimval is built on **[openVaim](https://github.com/unkwsr/open-aim)** by **unkws
 - **Online 1v1, Arena, and Solo Duels**: Adds networked PvP Duels with private room codes, an always-on public Arena and server browser, self-hostable Windows and Linux servers, randomized spawn sides, TDM-tier loadouts, KAY/O emissive color variants, Valorant-style killfeed and combat report, and offline Solo Duel bots ranked from Iron to Radiant.
 - **128 Hz Valorant-Calibrated Simulation & Input Pipeline**: Runs a fixed 128 Hz movement and combat step (`valorant` ruleset by default, with `upstream` selectable for drill parity), ordered buffered raw mouse input with click-time shot aim, NVIDIA Reflex integration, live video setting changes without restarting, and Alt+Tab responsiveness fixes.
 - **Rendering, VFX, and Telemetry Upgrades**: Includes PVS object culling, calibrated map lighting, depth-aware enemy tracers with 100 ms self-tracer fade, a data-driven skin and agent VFX system (including flash, blade, and world effects), explicit DXGI device-loss reporting, and optional Tracy CPU profiling (`AIMVAL_TRACY`).
-- **VALORANT Settings Import, Migration, and Launcher**: Copies sensitivity, scoped multipliers, crosshair, and keybinds directly from local VALORANT config without ever opening VALORANT, Riot Client, or Vanguard; migrates compatible openVaim playlists; and ships a lightweight Windows installer (`AimValSetup.exe`) and delta-updating launcher (`AimValLauncher`) with Live and Dev channels.
+- **VALORANT Settings Import, Migration, and Launcher**: Copies sensitivity, scoped multipliers, crosshair, and keybinds directly from local VALORANT config without ever opening VALORANT, Riot Client, or Vanguard; migrates compatible openVaim playlists; and ships a lightweight Windows installer (`AimValSetup.exe`) and delta-updating launcher (`AimValLauncher`).
 
 ## Training, Duels, and Customization
 
@@ -39,7 +42,7 @@ aimval is built on **[openVaim](https://github.com/unkwsr/open-aim)** by **unkws
 
 1. Download [AimValSetup.exe](https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe) and run it (no administrator prompt required).
 2. The first install downloads roughly 2.5 GB of runtime assets.
-3. Launch AimVal to train or duel. The built-in launcher keeps the client updated across Live and Dev channels.
+3. Launch AimVal to train or duel. The built-in launcher keeps the client updated automatically.
 
 **Requirements**: Windows 10 or Windows 11 (64-bit) and a DirectX 11 compatible GPU. AimVal is free and never interacts with VALORANT, the Riot Client, or Vanguard.
 
