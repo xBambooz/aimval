@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbambooz.dev%2Faimval%2Fapi%2Fdownloads.json" alt="Estimated downloads">
+  <img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbambooz.dev%2Faimval%2Fapi%2Fdownloads.json&amp;cacheSeconds=300" alt="Estimated downloads" title="Includes an estimate for earlier downloads">
   <img src="https://img.shields.io/github/v/release/xBambooz/aimval?label=Release&color=ff5361" alt="Release">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1b252d" alt="Windows 10 or 11">
 </p>
