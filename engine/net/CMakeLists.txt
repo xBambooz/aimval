@@ -59,20 +59,15 @@ target_include_directories(av_net PRIVATE
 )
 target_sources(av_net PRIVATE
     src/client.cpp
+    src/client_rules.cpp
     src/combat_loadout.cpp
-    src/duel_bot.cpp
-    src/duel_setup.cpp
-    src/duels.cpp
     src/events.cpp
     src/map_assets.cpp
     src/moves.cpp
-    src/rewind.cpp
-    src/rooms.cpp
-    src/simulation.cpp
     src/smokes.cpp
     src/snapshots.cpp
 )
-# Transport compiles without simulation headers. Replication and rooms share game rules.
+# Transport compiles without simulation headers.
 add_library(av_transport STATIC src/transport.cpp src/udp_socket.cpp)
 target_include_directories(av_transport PUBLIC include PRIVATE "${PROJECT_SOURCE_DIR}/rust/av_net_codec/include")
 target_link_libraries(av_transport PRIVATE OpenSSL::Crypto av_net_codec)

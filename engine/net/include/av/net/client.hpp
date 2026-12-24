@@ -1,7 +1,7 @@
 #pragma once
 
 #include "av/net/moves.hpp"
-#include "av/net/rooms.hpp"
+#include "av/net/client_types.hpp"
 #include "av/net/snapshots.hpp"
 #include "av/sim/collision.hpp"
 

@@ -8,7 +8,7 @@
 #include "scoreboard.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
-#include "av/net/duels.hpp"
+#include "av/net/client_types.hpp"
 #include "av/net/smokes.hpp"
 #include "av/net/udp_socket.hpp"
 #include "viewmodel/procedural.hpp"
@@ -22,98 +22,59 @@
 
 namespace aimval {
 
-struct LocalDuel;
-class QuickPeer;
-
 struct RoomConnection {
     std::string code, map, mode, weapon;
     av::net::RoomToken token;
     av::net::UdpEndpoint server;
     std::shared_ptr<av::net::MovementMap> terrain;
-    std::shared_ptr<LocalDuel> local;
     std::string ticket;
     bool bot{};
     std::wstring lobby;
-    std::shared_ptr<QuickPeer> quick_peer;
     std::string bot_rank;
-    bool this_pc{};
 };
 
-class QuickPeer {
-public:
-    QuickPeer();
-    ~QuickPeer();
-    QuickPeer(const QuickPeer&) = delete;
-    QuickPeer& operator=(const QuickPeer&) = delete;
-
-    static constexpr std::size_t maxPacketBytes = 2048;
-    static constexpr std::size_t maxQueueDepth = 256;
-    static constexpr std::size_t maxPacketsPerSecond = 512;
-
-    [[nodiscard]] bool send_packet(std::string_view bytes);
-    [[nodiscard]] bool send_token(const av::net::RoomToken& token);
-    void drain_packets(std::vector<std::string>& out);
-    [[nodiscard]] std::optional<av::net::RoomToken> take_guest_token();
-    [[nodiscard]] bool is_open() const;
-    [[nodiscard]] bool is_closed() const;
-    [[nodiscard]] std::size_t dropped_packets() const;
-    [[nodiscard]] std::uint32_t child_process_id() const;
-    void close();
-
-    struct Impl;
-private:
-    friend class QuickHostSession;
-    std::unique_ptr<Impl> impl_;
-};
-
+// Hosting from this PC is only in the AimVal download, so every attempt fails with that message.
 class QuickHostSession {
 public:
     enum class Role { host, guest };
     enum class State { idle, hosting, joining, connecting, connected, failed, closed };
 
-    QuickHostSession();
-    ~QuickHostSession();
-    QuickHostSession(const QuickHostSession&) = delete;
-    QuickHostSession& operator=(const QuickHostSession&) = delete;
+    void start_host(const std::filesystem::path&, RoomRequest, std::string, int, std::wstring_view,
+                    bool = false, bool = false)
+    {
+        state_ = State::failed;
+    }
+    void start_join(const std::filesystem::path&, std::string, std::string, int, std::wstring_view,
+                    bool = false, bool = false)
+    {
+        role_ = Role::guest;
+        state_ = State::failed;
+    }
+    void poll() {}
+    void cancel() { state_ = State::closed; }
+    [[nodiscard]] State state() const { return state_; }
+    [[nodiscard]] Role role() const { return role_; }
+    [[nodiscard]] const std::string& invite() const { return empty_; }
+    [[nodiscard]] std::string invite_link() const { return {}; }
+    [[nodiscard]] const std::string& status_text() const { return empty_; }
+    [[nodiscard]] const std::string& error() const { return error_; }
+    [[nodiscard]] const std::string& opponent_name() const { return empty_; }
+    [[nodiscard]] int opponent_color() const { return 1; }
+    [[nodiscard]] bool ready_to_connect() const { return false; }
+    [[nodiscard]] RoomConnection take_connection() { throw std::runtime_error(error_); }
 
-    void start_host(const std::filesystem::path& root, RoomRequest request,
-                    std::string name, int color, std::wstring_view lobby_override,
-                    bool relay_only = false, bool as_guest = false);
-    void start_join(const std::filesystem::path& root, std::string invite,
-                    std::string name, int color, std::wstring_view lobby_override,
-                    bool relay_only = false, bool as_guest = false);
-    void poll();
-    void cancel();
-
-    [[nodiscard]] State state() const;
-    [[nodiscard]] Role role() const;
-    [[nodiscard]] bool relay_only() const;
-    [[nodiscard]] const std::string& invite() const;
-    [[nodiscard]] std::string invite_link() const;
-    [[nodiscard]] const std::string& status_text() const;
-    [[nodiscard]] const std::string& error() const;
-    [[nodiscard]] const std::string& map() const;
-    [[nodiscard]] const std::string& weapon() const;
-    [[nodiscard]] const std::string& opponent_name() const;
-    [[nodiscard]] int opponent_color() const;
-    [[nodiscard]] bool ready_to_connect() const;
-    [[nodiscard]] RoomConnection take_connection();
-
-    struct Impl;
 private:
-    std::unique_ptr<Impl> impl_;
+    State state_ = State::idle;
+    Role role_ = Role::host;
+    std::string empty_, error_ = "Hosting on this PC needs the AimVal download";
 };
 
-// Rollout availability from the lobby: available, relay, guest, signInRequired. Null when unreachable.
-[[nodiscard]] nlohmann::json quick_host_capabilities(const std::filesystem::path& root,
-                                                     std::wstring_view lobby_override);
-[[nodiscard]] bool valid_quick_invite(std::string_view value);
-[[nodiscard]] std::string parse_quick_invite(std::string_view value);
-[[nodiscard]] RoomConnection connect_quick_local_duel(
-    const std::filesystem::path& root, std::string map, std::string weapon,
-    std::shared_ptr<QuickPeer> peer, av::net::RoomToken& guest_token_out,
-    std::shared_ptr<av::net::MovementMap> terrain = {},
-    std::optional<std::uint32_t> seed = std::nullopt);
+[[nodiscard]] inline nlohmann::json quick_host_capabilities(const std::filesystem::path&,
+                                                            std::wstring_view)
+{
+    return {{"available", false}};
+}
+[[nodiscard]] inline bool valid_quick_invite(std::string_view) { return false; }
 
 [[nodiscard]] nlohmann::json duel_lobby_request(const std::filesystem::path& root,
                                                 const nlohmann::json& command,
@@ -121,10 +82,6 @@ private:
 [[nodiscard]] RoomConnection connect_room(const std::filesystem::path& root, RoomRequest request,
                                           std::wstring_view lobby_override);
 [[nodiscard]] bool valid_room_loadout(std::string_view weapon);
-[[nodiscard]] RoomConnection connect_local_duel(const std::filesystem::path& root,
-    RoomRequest request, std::shared_ptr<av::net::MovementMap> terrain = {},
-    std::optional<std::uint32_t> seed = std::nullopt,
-    av::net::LoadDuelMap load_map = {});
 [[nodiscard]] RoomConnection renew_room_token(const std::filesystem::path& root,
                                               RoomConnection connection,
                                               std::wstring_view lobby_override);
@@ -184,7 +141,7 @@ public:
     [[nodiscard]] std::optional<av::net::DuelState> duel_state() const { return client_.latest().duel; }
     [[nodiscard]] std::string opponent_label() const
     {
-        if (connection_.bot || connection_.local) return killfeed::duel_bot_name(connection_.bot_rank);
+        if (connection_.bot) return killfeed::duel_bot_name(connection_.bot_rank);
         return opponent_name_;
     }
     [[nodiscard]] const std::string& weapon() const { return loadout_.weapon().id; }
@@ -232,7 +189,7 @@ public:
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
     [[nodiscard]] int reserve() const { return loadout_.weapon().reserveAmmo; }
-    [[nodiscard]] bool preview() const { return bool(connection_.local) && !connection_.quick_peer && !connection_.this_pc; }
+    [[nodiscard]] bool preview() const { return false; }
     [[nodiscard]] bool minimap_enemy_visible() const { return enemy_visible_on_minimap_; }
     [[nodiscard]] std::optional<av::sim::DuelSessionSummary> take_summary()
     {

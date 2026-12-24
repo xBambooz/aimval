@@ -63,14 +63,10 @@
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev", "jobs": 4 },
     { "name": "release", "configurePreset": "release", "jobs": 4 },
-    { "name": "windows-replay", "configurePreset": "windows-replay", "targets": ["aimval_tests", "aimval_netbot"], "jobs": 4 },
-    { "name": "linux-replay", "configurePreset": "linux-replay", "targets": ["aimval_tests", "aimval_netbot"], "jobs": 2 },
-    { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "targets": ["aimval_tests", "aimval_netbot"], "jobs": 2 },
-    { "name": "linux-server", "configurePreset": "linux-server", "targets": ["aimval_server"],
-      "jobs": 2 },
-    { "name": "linux-server-check", "configurePreset": "linux-server",
-      "targets": ["aimval_server", "aimval_netbot", "aimval_tests"],
-      "jobs": 2 }
+    { "name": "windows-replay", "configurePreset": "windows-replay", "targets": ["aimval_tests"], "jobs": 4 },
+    { "name": "linux-replay", "configurePreset": "linux-replay", "targets": ["aimval_tests"], "jobs": 2 },
+    { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "targets": ["aimval_tests"], "jobs": 2 },
+    { "name": "linux-server", "configurePreset": "linux-server", "targets": ["aimval_tests"], "jobs": 2 }
   ],
   "testPresets": [
     {

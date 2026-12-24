@@ -197,10 +197,7 @@ target_sources(av_sim PRIVATE
     engine/sim/src/studio_export.cpp
 )
 aimval_module(net engine/net av_core)
-add_subdirectory(apps/server)
-add_subdirectory(apps/netbot)
-add_subdirectory(apps/bot)
-add_subdirectory(apps/loadbot)
+add_subdirectory(engine/net)
 
 if(NOT AIMVAL_HEADLESS)
     aimval_module(platform engine/platform av_core)
@@ -380,14 +377,10 @@ if(NOT AIMVAL_HEADLESS)
     else()
         add_subdirectory(apps/setup)
     endif()
-    add_subdirectory(apps/server_setup)
     if(AIMVAL_TRACY)
         find_package(Tracy CONFIG REQUIRED)
     endif()
     aimval_resolve(AV_SMOKE_DRAW apps/client/smoke_draw.cpp)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" av_manifest)
-    string(JSON AV_QUICK_HOST_VERSION GET "${av_manifest}" version-string)
-    add_subdirectory(apps/quick_host)
     add_subdirectory(apps/client)
     set_property(SOURCE apps/common/aimval.rc
         TARGET_DIRECTORY aimval AimValLauncher AimValSetup

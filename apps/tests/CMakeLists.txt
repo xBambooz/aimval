@@ -28,13 +28,7 @@ add_executable(aimval_tests
     sim_abilities.cpp
     sim_ability_trace.cpp
     net_moves.cpp
-    duel_round.cpp
-    duel_smokes.cpp
-    net_duel.cpp
     net_movement_snapshot.cpp
-    net_rewind.cpp
-    net_arena.cpp
-    net_rooms.cpp
     net_transport.cpp
 )
 # Allow the trace entry point to dispatch normal doctest invocations.
@@ -42,7 +36,6 @@ set_property(SOURCE core_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimv
 set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_movement_main)
 set_property(SOURCE sim_weapon_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_weapon_main)
 target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_net unofficial::sqlite3::sqlite3)
-# The Debug Arena tests (Rooms with several pods) used about 900 KB of the default 1 MB stack on dev; AV19 smokes pushed them over.
 if(MSVC)
     target_link_options(aimval_tests PRIVATE /STACK:8388608)
 endif()
@@ -75,8 +68,6 @@ if(NOT AIMVAL_HEADLESS)
         ${AV_IMPORT_INPUTS}
         input_tests.cpp
         latency_tests.cpp
-        server_tests.cpp
-        ../server/map_cache.cpp
         render_free_camera_tests.cpp
         alloc_probe_tests.cpp
         render_pvs_tests.cpp
@@ -106,23 +97,11 @@ if(NOT AIMVAL_HEADLESS)
         ../client/raze_vfx.cpp raze_vfx_tests.cpp
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
-    find_package(LibJuice CONFIG REQUIRED)
-    target_link_libraries(aimval_tests PRIVATE LibJuice::LibJuice)
-    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp quick_host_tests.cpp
-        ../client/online_session.cpp ../client/quick_host_process.cpp ../client/quick_host_session.cpp
+    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp
+        ../client/online_session.cpp
         ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
         ../client/duel_announcer.cpp ../client/kill_banner.cpp kill_banner_tests.cpp)
     target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp wintrust crypt32 advapi32 d3dcompiler)
-    target_compile_definitions(aimval_tests PRIVATE AV_QUICK_HOST_VERSION="${AV_QUICK_HOST_VERSION}")
-    add_custom_target(aimval_tests_copy_quick_host
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:aimval_quick_host>"
-            "$<TARGET_FILE_DIR:aimval_tests>"
-        DEPENDS aimval_quick_host
-        VERBATIM
-    )
-    target_include_directories(aimval_tests PRIVATE "${PROJECT_BINARY_DIR}/apps/quick_host")
-    add_dependencies(aimval_tests quick_host_digest aimval_tests_copy_quick_host)
     if(AIMVAL_ALLOC_PROBE)
         target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
         target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)
@@ -150,7 +129,6 @@ if(NOT AIMVAL_HEADLESS)
             COMMAND aimval_tests "--test-case=Map*shadow*shaders*,Map*VFX*cards*,Map*without*visual*sidecar*,Shadow*cascade*projections*,Arena*SSAO*,Agent*shadow*config*,Agent*enemy*highlight*")
     endif()
     add_test(NAME aimval_online_launch COMMAND aimval_tests --test-case=online_launch)
-    add_test(NAME aimval_mode_presentation COMMAND aimval_tests --test-case=mode_presentation)
     add_test(NAME aimval_death_camera COMMAND aimval_tests --test-case=*Death*camera*)
 endif()
 add_test(NAME aimval_map_collision COMMAND aimval_tests --check-map-collision)
@@ -180,10 +158,6 @@ set_property(SOURCE sim_scene_doc_cli.cpp APPEND PROPERTY
 target_link_libraries(aimval_drills PRIVATE av_sim av_core)
 target_compile_definitions(aimval_drills PRIVATE AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
 
-add_test(NAME aimval_net_simulator COMMAND aimval_netbot --simulate)
-set_tests_properties(aimval_net_simulator PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    SKIP_RETURN_CODE 77 RESOURCE_LOCK map_terrain LABELS slow)
-
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 add_test(NAME aimval_rust_net_codec_tests
     COMMAND "${CARGO_EXECUTABLE}" test --locked --manifest-path "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
@@ -193,7 +167,7 @@ set_tests_properties(aimval_rust_net_codec_tests PROPERTIES TIMEOUT 60)
 # fail when the map or drill data needed to exercise those traces is missing.
 option(AIMVAL_REQUIRE_REPLAYS "Treat missing replay fixtures as failures" OFF)
 get_property(registered_tests DIRECTORY PROPERTY TESTS)
-list(FILTER registered_tests INCLUDE REGEX "^aimval_(trace_.*|shot_.*|drill_traces|ability_traces|net_simulator)$")
+list(FILTER registered_tests INCLUDE REGEX "^aimval_(trace_.*|shot_.*|drill_traces|ability_traces)$")
 set_property(TEST ${registered_tests} APPEND PROPERTY LABELS replay)
 if(AIMVAL_REQUIRE_REPLAYS)
     set_property(TEST ${registered_tests} PROPERTY SKIP_RETURN_CODE)
@@ -249,13 +223,6 @@ target_compile_definitions(aimval_audio_local_skin_tests PRIVATE
 add_test(NAME aimval_audio_local_skin_tests COMMAND aimval_audio_local_skin_tests)
 
 find_program(AIMVAL_NODE node REQUIRED)
-add_test(NAME aimval_workshop_service
-    COMMAND "${AIMVAL_NODE}" --test
-        "${PROJECT_SOURCE_DIR}/services/workshop/test/workshop.test.js")
-add_test(NAME aimval_lobby_service
-    COMMAND "${AIMVAL_NODE}" --test
-        "${PROJECT_SOURCE_DIR}/services/lobby/test/lobby.test.js")
-set_tests_properties(aimval_workshop_service aimval_lobby_service PROPERTIES TIMEOUT 60)
 if(EXISTS "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs")
     add_test(NAME aimval_studio_upstream
         COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs"

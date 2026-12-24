@@ -1,5 +1,4 @@
 #include "online_session.hpp"
-#include "../quick_host/ipc.hpp"
 #include "observer_crosshair.hpp"
 #include "lobby_http.hpp"
 #include "combat_report.hpp"
@@ -11,8 +10,6 @@
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "av/net/map_assets.hpp"
-#include "av/net/duel_bot.hpp"
-#include "av/net/duels.hpp"
 #include "av/net/lobby_protocol.hpp"
 
 #include <glm/geometric.hpp>
@@ -31,20 +28,12 @@
 
 namespace aimval {
 
-struct LocalDuel {
-    av::sim::MovementRules rules = av::net::network_movement_rules();
-    std::unique_ptr<av::net::Rooms> rooms;
-};
-
 namespace {
 
 constexpr auto radians = std::numbers::pi / 180;
 constexpr auto angle_units = 65536.0 / 360;
 constexpr std::string_view code_chars =
     "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjklmnpqrstuvwxyz";
-constexpr av::net::UdpEndpoint local_endpoint{0, 1};
-constexpr av::net::UdpEndpoint guest_endpoint{0, 2};
-constexpr std::uint64_t local_time = 1;
 
 std::string_view flag_name(av::net::DuelFlagReason reason)
 {
@@ -91,72 +80,6 @@ av::net::RoomToken parse_token(std::string_view hex)
 
 }
 
-RoomConnection connect_local_duel(const std::filesystem::path& root, RoomRequest request,
-    std::shared_ptr<av::net::MovementMap> terrain, std::optional<std::uint32_t> seed,
-    av::net::LoadDuelMap load_map)
-{
-    using namespace av::net;
-    if (!map_assets(request.map)) throw std::runtime_error("Unsupported Duel map");
-    const auto data = root / "data";
-    if (!terrain) terrain = load_online_terrain(root, request.map);
-    auto stages = request.local ? load_duel_setups(data / "duels", request.map, false)
-                                : parse_duel_setups(request.preview, request.map);
-    if (stages.empty()) {
-        throw std::runtime_error(request.local
-            ? "No local duel scenes for this map. Pick Official (NAE) as the bot server."
-            : "No duel scenes for this map");
-    }
-    auto setups = std::make_shared<std::vector<DuelSetup>>(std::move(stages));
-    auto duel_rules = std::make_shared<DuelRules>(data / "rulesets");
-    auto local = std::make_shared<LocalDuel>();
-    find_duel_peeks(*setups, *terrain, local->rules);
-    const auto* movement = &local->rules;
-    const auto profile = BotProfile::load(data / "duels/bot-ranks.json", request.bot);
-    const auto secret = random_secret();
-    const auto weapon = request.weapon.empty() ? std::string("vandal") : request.weapon;
-    const auto factory = [terrain, movement, duel_rules, setups, weapon, seed,
-                          map_name = request.map, load_map = std::move(load_map)](
-                             std::string_view, std::string_view) {
-        if (load_map) {
-            auto lists = std::make_shared<DuelSceneLists>();
-            lists->publish(std::make_shared<DuelSceneList>(DuelSceneList{1, *setups}));
-            return make_duel_simulation(DuelMap{terrain, std::move(lists)}, *movement, duel_rules,
-                                        seed ? *seed : std::random_device{}(), weapon,
-                                        map_name, load_map);
-        }
-        return make_duel_simulation(terrain, *movement, duel_rules, setups,
-                                    seed ? *seed : std::random_device{}(), weapon);
-    };
-    const auto bot = [profile, seed](std::string_view) {
-        return std::make_unique<DuelBot>(profile, seed ? *seed : std::random_device{}());
-    };
-    local->rooms = std::make_unique<Rooms>(1, secret, factory, RewindMode::enabled, bot);
-    std::string reply;
-    const SendPacket receive = [&](UdpEndpoint, std::string_view bytes) { reply = bytes; };
-    const auto nonce = random_tag();
-    local->rooms->admin(local_endpoint, hello(Kind::adminHello, nonce), 0, receive);
-    Reader reader(reply);
-    if (read_kind(reader) != Kind::adminChallenge) {
-        throw std::runtime_error("Duel preview handshake failed");
-    }
-    const auto proof = read_challenge(reader);
-    if (!proof) throw std::runtime_error("Duel preview handshake failed");
-    local->rooms->admin(local_endpoint, create_room_request(
-        *proof, secret, request.map, "duels", request.bot), 0, receive);
-    reader = Reader(reply);
-    Tag reply_nonce{}, id{};
-    if (read_kind(reader) != Kind::roomCreated || !reader.get(reply_nonce) ||
-        reply_nonce != nonce || !reader.get(id) || id == Tag{}) {
-        throw std::runtime_error("Could not start Duel preview");
-    }
-    RoomConnection result{{}, std::move(request.map), "duels", weapon,
-        issue_token(secret, id, local_time + 30), {}, std::move(terrain), std::move(local)};
-    result.bot = true;
-    result.this_pc = request.local;
-    result.bot_rank = std::move(request.bot);
-    return result;
-}
-
 std::shared_ptr<av::net::MovementMap> load_online_terrain(const std::filesystem::path& root,
                                                         std::string_view map)
 {
@@ -185,7 +108,8 @@ bool valid_room_loadout(std::string_view weapon)
 RoomConnection connect_room(const std::filesystem::path& root, RoomRequest request,
                             std::wstring_view lobby_override)
 {
-    if (request.local || !request.preview.is_null()) return connect_local_duel(root, std::move(request));
+    if (request.local || !request.preview.is_null())
+        throw std::runtime_error("Duels on this PC need the AimVal download. Pick an official server.");
     const auto connect_started = std::chrono::steady_clock::now();
     const auto elapsed_ms = [](auto since) {
         return std::chrono::duration<double, std::milli>(
@@ -226,7 +150,7 @@ RoomConnection connect_room(const std::filesystem::path& root, RoomRequest reque
     }
     // Terrain and the visual map load in parallel once the map is known.
     RoomConnection result{std::move(request.code), map, mode, weapon, {}, {}, {},
-                          {}, std::move(request.ticket),
+                          std::move(request.ticket),
                           join.contains("bot") || !request.bot.empty()};
     if (const auto it = join.find("bot"); it != join.end() && it->is_string())
         result.bot_rank = it->get<std::string>();
@@ -319,7 +243,7 @@ OnlineSession::OnlineSession(RoomConnection connection, const std::filesystem::p
             }
         }
     }
-    if (!connection_.local && !connection_.quick_peer) socket_.emplace().bind(0);
+    socket_.emplace().bind(0);
 }
 
 void OnlineSession::set_replicated_ability(std::size_t seat, ReplicatedAbilityState ability)
@@ -873,25 +797,6 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     }
     client_.set_remote_buffer_ticks(static_cast<av::net::Tick>(
         network_buffering_ticks(player.network_buffering)));
-    if (duel_sync_ == DuelSync::playing && connection_.quick_peer &&
-        connection_.quick_peer->is_closed()) {
-        duel_sync_ = DuelSync::expired;
-    }
-    if (connection_.quick_peer) {
-        std::vector<std::string> incoming;
-        connection_.quick_peer->drain_packets(incoming);
-        const av::net::SendPacket send_to_peer = [&](av::net::UdpEndpoint to, std::string_view reply) {
-            if (to == local_endpoint) client_.receive(reply, tick_ + 1);
-            else if (to == guest_endpoint) (void)connection_.quick_peer->send_packet(reply);
-        };
-        for (const auto& pkt : incoming) {
-            if (connection_.local) {
-                connection_.local->rooms->receive(guest_endpoint, pkt, tick_ + 1, local_time, send_to_peer);
-            } else {
-                client_.receive(pkt, tick_ + 1);
-            }
-        }
-    }
     std::array<char, av::net::maxDatagram> buffer;
     av::net::UdpEndpoint sender{};
     for (int i = 0; socket_ && i < av::net::tickRate; ++i) {
@@ -1182,24 +1087,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         }
         input.buttons &= static_cast<std::uint32_t>(MoveButton::crouch) |
                          static_cast<std::uint32_t>(MoveButton::walk);
-        if (auto& local = connection_.local) {
-            const av::net::SendPacket send_to_peer = [&](av::net::UdpEndpoint to, std::string_view reply) {
-                if (to == local_endpoint) client_.receive(reply, tick_);
-                else if (to == guest_endpoint && connection_.quick_peer) {
-                    (void)connection_.quick_peer->send_packet(reply);
-                }
-            };
-            if (!packet.empty()) local->rooms->receive(local_endpoint, packet, tick_, local_time, send_to_peer);
-            (void)local->rooms->step(tick_, send_to_peer);
-        } else if (connection_.quick_peer) {
-            if (!packet.empty()) (void)connection_.quick_peer->send_packet(packet);
-            if (tick_ % av::net::tickRate == 0) {
-                const auto report = client_.movement_report();
-                if (!report.empty()) (void)connection_.quick_peer->send_packet(report);
-                const auto name = client_.arena_name(own_name_);
-                if (!name.empty()) (void)connection_.quick_peer->send_packet(name);
-            }
-        } else if (socket_ && !packet.empty()) {
+        if (socket_ && !packet.empty()) {
             (void)socket_->send(connection_.server, packet);
             if (pending_choice_) {
                 auto& pending = *pending_choice_;
@@ -2153,87 +2041,5 @@ std::string OnlineSession::status() const
     }
     return round + suffix;
 }
-
-bool valid_quick_invite(std::string_view value)
-{
-    try {
-        (void)parse_quick_invite(value);
-        return true;
-    } catch (const std::exception&) {
-        return false;
-    }
-}
-
-std::string parse_quick_invite(std::string_view value)
-{
-    auto trimmed = quick_host::trim_copy(value);
-    constexpr std::string_view prefix = "aimval://quick/";
-    if (trimmed.starts_with(prefix)) trimmed.erase(0, prefix.size());
-    if (trimmed.size() < 20 || trimmed.size() > 64) {
-        throw std::runtime_error("Invalid quick invite");
-    }
-    for (const char ch : trimmed) {
-        const auto uch = static_cast<unsigned char>(ch);
-        if (!std::isalnum(uch) && ch != '-' && ch != '_') {
-            throw std::runtime_error("Invalid quick invite");
-        }
-    }
-    return trimmed;
-}
-
-RoomConnection connect_quick_local_duel(
-    const std::filesystem::path& root, std::string map, std::string weapon,
-    std::shared_ptr<QuickPeer> peer, av::net::RoomToken& guest_token_out,
-    std::shared_ptr<av::net::MovementMap> terrain, std::optional<std::uint32_t> seed)
-{
-    using namespace av::net;
-    if (!map_assets(map)) throw std::runtime_error("Unsupported Duel map");
-    if (!valid_room_loadout(weapon)) throw std::runtime_error("Invalid duel weapon");
-    const auto data = root / "data";
-    auto stages = load_duel_setups(data / "duels", map, false);
-    if (stages.empty()) {
-        throw std::runtime_error("No approved local duel scenes for this map");
-    }
-    if (!terrain) terrain = load_online_terrain(root, map);
-    auto setups = std::make_shared<std::vector<DuelSetup>>(std::move(stages));
-    auto duel_rules = std::make_shared<DuelRules>(data / "rulesets");
-    auto local = std::make_shared<LocalDuel>();
-    find_duel_peeks(*setups, *terrain, local->rules);
-    const auto* movement = &local->rules;
-    const auto secret = random_secret();
-    const auto effective_weapon = weapon.empty() ? std::string("vandal") : weapon;
-    const auto factory = [terrain, movement, duel_rules, setups, effective_weapon, seed](
-                             std::string_view, std::string_view) {
-        return make_duel_simulation(terrain, *movement, duel_rules, setups,
-                                    seed ? *seed : std::random_device{}(), effective_weapon);
-    };
-    local->rooms = std::make_unique<Rooms>(1, secret, factory, RewindMode::enabled);
-    std::string reply;
-    const SendPacket receive = [&](UdpEndpoint, std::string_view bytes) { reply = bytes; };
-    const auto nonce = random_tag();
-    local->rooms->admin(local_endpoint, hello(Kind::adminHello, nonce), 0, receive);
-    Reader reader(reply);
-    if (read_kind(reader) != Kind::adminChallenge) {
-        throw std::runtime_error("Quick host room handshake failed");
-    }
-    const auto proof = read_challenge(reader);
-    if (!proof) throw std::runtime_error("Quick host room handshake failed");
-    const auto host_seat = random_tag();
-    auto guest_seat = random_tag();
-    while (guest_seat == host_seat) guest_seat = random_tag();
-    local->rooms->admin(local_endpoint, create_room_request(
-        *proof, secret, map, "duels", {}, {host_seat, guest_seat}), 0, receive);
-    reader = Reader(reply);
-    Tag reply_nonce{}, id{};
-    if (read_kind(reader) != Kind::roomCreated || !reader.get(reply_nonce) ||
-        reply_nonce != nonce || !reader.get(id) || id == Tag{}) {
-        throw std::runtime_error("Could not start Quick Host room");
-    }
-    guest_token_out = issue_token(secret, id, local_time + 60, guest_seat);
-    return {{}, std::move(map), "duels", effective_weapon,
-            issue_token(secret, id, local_time + 60, host_seat),
-            {}, std::move(terrain), std::move(local), {}, false, {}, std::move(peer)};
-}
-
 
 }

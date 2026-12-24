@@ -1,4 +1,4 @@
-#include "arena_kits.hpp"
+#include "kit_state.hpp"
 #include "av/net/client.hpp"
 
 #include <algorithm>

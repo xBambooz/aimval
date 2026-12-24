@@ -1,7 +1,7 @@
+#include "net_fixture.hpp"
 #include "av/net/client.hpp"
 #include "av/net/transport.hpp"
 #include "av/net/lobby_protocol.hpp"
-#include "../server/status.hpp"
 
 #include <doctest/doctest.h>
 
@@ -33,10 +33,6 @@ TEST_CASE("lobby preflight requires all three matching protocol versions")
 
 TEST_CASE("UDP transport separates game and admin versions")
 {
-    const auto status = av::server::status_json({}, "0.1.0", "abc123", 0, std::chrono::seconds(0));
-    CHECK(status.at("gameUdpVersion") == "AV21");
-    CHECK(status.at("adminProtocolVersion") == "AV3");
-    CHECK(status.at("movementRuleset") == "valorant");
     for (const auto [prefix, kind] : {std::pair{"AV21", Kind::hello},
                                       std::pair{"AV3", Kind::adminHello}}) {
         std::string legacy(prefix);
@@ -125,40 +121,6 @@ TEST_CASE("UDP batch send keeps every datagram whole and in order")
         }
         CHECK(received == expected[to]);
     }
-}
-
-TEST_CASE("short and truncated UDP status requests elicit no reply")
-{
-    using namespace std::chrono_literals;
-    const UdpSocket client;
-    UdpSocket server;
-    server.bind(0, true);
-    const auto endpoint = UdpSocket::resolve("127.0.0.1", server.port());
-    auto oversized = std::string(av::server::statusQuery);
-    oversized.push_back('\0');
-    REQUIRE(client.send(endpoint, av::server::statusPrefix));
-    REQUIRE(client.send(endpoint, oversized));
-    REQUIRE(client.send(endpoint, av::server::statusQuery));
-
-    std::array<char, maxDatagram> buffer{};
-    UdpEndpoint from{};
-    int statuses = 0;
-    std::vector<std::string> replies;
-    const auto deadline = std::chrono::steady_clock::now() + 200ms;
-    while (std::chrono::steady_clock::now() < deadline) {
-        av::server::handle_status_requests(server, [&] {
-            ++statuses;
-            return std::string{"{\"status\":\"ready\"}"};
-        });
-        while (const auto reply = client.receive(buffer, from)) {
-            CHECK(from == endpoint);
-            replies.emplace_back(*reply);
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    CHECK(statuses == 1);
-    REQUIRE(replies.size() == 1);
-    CHECK(replies.front() == "{\"status\":\"ready\"}");
 }
 
 TEST_CASE("UDP transport rejects truncated headers, unknown kinds and version mismatches")

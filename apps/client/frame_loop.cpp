@@ -2219,7 +2219,7 @@ nlohmann::json run(Options options, const Settings& settings,
                                       std::future_status::ready) {
                 try {
                     auto connection = connecting.get();
-                    if (!connection.token.expires || connection.local || connection.quick_peer) {
+                    if (!connection.token.expires) {
                         const auto connect_ready_ns = av::monotonic_ns();
                         if (connect_started) {
                             av::log(av::LogLevel::info, std::format(
@@ -2233,7 +2233,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             return (av::monotonic_ns() - since) / 1'000'000.0;
                         };
                         const auto connect_origin = connect_started.value_or(connect_ready_ns);
-                        if (!connection.terrain && !connection.local && !connection.quick_peer) {
+                        if (!connection.terrain) {
                             const auto map_name = connection.map;
                             const auto terrain_started = std::chrono::steady_clock::now();
                             terrain_load = std::async(std::launch::async,
@@ -2328,11 +2328,9 @@ nlohmann::json run(Options options, const Settings& settings,
                         warm_weapon_audio();
                         (void)audio->start_ambience(connection.map);
                         // A cold map can outlast the short join token.
-                        if (!connection.local && !connection.quick_peer) {
-                            connecting = std::async(std::launch::async, renew_room_token, root,
-                                                    std::move(connection), options.online.lobby);
-                            continue;
-                        }
+                        connecting = std::async(std::launch::async, renew_room_token, root,
+                                                std::move(connection), options.online.lobby);
+                        continue;
                     }
                     online = std::make_unique<OnlineSession>(std::move(connection), root);
                     online->set_opponent_name(menus->room_request.opponent_name);

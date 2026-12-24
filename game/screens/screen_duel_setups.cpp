@@ -3,7 +3,7 @@
 #include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
-#include "av/net/duels.hpp"
+#include "av/net/client_types.hpp"
 #include "av/net/map_assets.hpp"
 
 #include <RmlUi/Core.h>
@@ -30,11 +30,21 @@ std::string_view side_name(bool defender)
     return defender ? "defender" : "attacker";
 }
 
+void check_setups(const Json& document, const std::string& map)
+{
+    if (document.at("map") != map) throw std::runtime_error("Duel setups are for another map");
+    for (const auto& entry : document.at("setups")) {
+        (void)entry.at("id").get_ref<const std::string&>();
+        for (const bool defender : {false, true})
+            (void)entry.at("sides").at(side_name(defender)).at("spawn").at("area").at(1);
+    }
+}
+
 Json read_setups(const std::filesystem::path& path, const std::string& map)
 {
     if (!std::filesystem::exists(path)) return {{"map", map}, {"setups", Json::array()}};
     auto document = av::read_json(path);
-    (void)av::net::parse_duel_setups(document, map);
+    check_setups(document, map);
     return document;
 }
 
@@ -80,12 +90,6 @@ void PlayerScreens::load_duel_setups(std::string map)
 void PlayerScreens::validate_duel_setups()
 {
     duel_rejected_reasons_.clear();
-    if (!duel_collision_ || duel_map_id_.empty()) return;
-    const auto rules = av::net::network_movement_rules();
-    av::net::validate_duel_spawns(duel_drafts_, duel_map_id_, *duel_collision_, rules,
-        [&](std::string_view id, std::string_view reason) {
-            duel_rejected_reasons_.try_emplace(std::string(id), std::string(reason));
-        });
 }
 
 void PlayerScreens::update_duel_setups()
@@ -183,7 +187,7 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
         } else if (action == "duel-side") {
             duel_defender_ = !duel_defender_;
         } else if (action == "duel-save") {
-            (void)av::net::parse_duel_setups(duel_drafts_, duel_map_id_);
+            check_setups(duel_drafts_, duel_map_id_);
             save_player_json(user_setups() / (duel_map_id_ + ".draft.json"), duel_drafts_);
         } else {
             auto& drafts = duel_drafts_.at("setups");
@@ -205,7 +209,7 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
                     entries.push_back(setup);
                     save_player_json(user_setups() / (duel_map_id_ + ".draft.json"), duel_drafts_);
                 }
-                (void)av::net::parse_duel_setups(approved, duel_map_id_);
+                check_setups(approved, duel_map_id_);
                 save_player_json(user_setups() / (duel_map_id_ + ".json"), approved);
                 duel_approved_ = std::move(approved);
             } else if (action == "duel-delete") {
@@ -270,7 +274,7 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
                     for (auto& angle : yaw) angle = angle.get<double>() + delta;
                 }
                 edited.erase("reason");
-                (void)av::net::parse_duel_setups({{"map", duel_map_id_},
+                check_setups({{"map", duel_map_id_},
                     {"setups", Json::array({edited})}}, duel_map_id_);
                 setup = std::move(edited);
                 validate_duel_setups();

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "av/net/simulation.hpp"
+#include "av/net/client_types.hpp"
 
 namespace av::net {
 
