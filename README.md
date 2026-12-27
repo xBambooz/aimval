@@ -74,6 +74,6 @@ For a release build, run `cmake --build --preset release`. See [CMakePresets.jso
 
 [openVaim](https://github.com/unkwsr/open-aim) now uses the AimVal engine. Thanks to **unkwsr** and the openVaim contributors for the drill format, practice scenarios, map geometry, and agent and skin data that AimVal uses.
 
-AimVal's source code is available under the MIT License.
+AimVal's source code is available under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). The [openVaim MIT notice](THIRD_PARTY_NOTICES.md) applies to material from openVaim.
 
 VALORANT and its maps, models, and audio belong to Riot Games. AimVal is an independent project. Riot Games does not sponsor or endorse it.
