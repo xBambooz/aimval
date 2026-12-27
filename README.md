@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-**AimVal** is a free aim trainer for VALORANT on Windows. Practice clearing corners on familiar maps, warm up against bots, or challenge a friend to a 1v1.
+**AIMVAL** is a free aim trainer for VALORANT on Windows. Practice mechanics in a deathmatch that has no score limit. Practice proper angle clearing on actual maps, warm up against bots, other players, or even challenge a friend to a 1v1 duel.
 
 <p align="center">
   <a href="https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-ff5361?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
