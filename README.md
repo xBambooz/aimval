@@ -28,7 +28,7 @@
 You'll need a 64-bit version of Windows 10 or 11 and a graphics card that supports DirectX 11.
 
 1. Download and run [AimValSetup.exe](https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe).
-2. Open AimVal and let the launcher finish downloading the game files. It handles future updates automatically.
+2. Open AIMVAL and let the launcher finish downloading the game files. It handles future updates automatically.
 3. Import your VALORANT settings to use your usual sensitivity, crosshair, and key bindings. You can do this without opening VALORANT.
 
 ## Ways to practice
@@ -56,7 +56,7 @@ The [latest release](https://github.com/xBambooz/aimval/releases/latest) also in
 </details>
 
 <details>
-<summary>Build AimVal from source</summary>
+<summary>Build AIMVAL from source</summary>
 
 To build the Windows client, install CMake 3.25 or later, Ninja, MSVC with C++20 support, vcpkg, and Rust with Cargo. Set `VCPKG_ROOT` to your vcpkg installation and use the `x64-windows` triplet.
 
@@ -72,8 +72,8 @@ For a release build, run `cmake --build --preset release`. See [CMakePresets.jso
 
 ## Credits
 
-[openVaim](https://github.com/unkwsr/open-aim) now uses the AimVal engine. Thanks to **unkwsr** and the openVaim contributors for the drill format, practice scenarios, map geometry, and agent and skin data that AimVal uses.
+[openVaim](https://github.com/unkwsr/open-aim) now uses the AIMVAL engine. Thanks to **unkwsr** and the openVaim contributors for the drill format, drill practice scenarios, and workshop/leaderboard support.
 
-AimVal's source code is available under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). The [openVaim MIT notice](THIRD_PARTY_NOTICES.md) applies to material from openVaim.
+AIMVAL's source code is available under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only).
 
-VALORANT and its maps, models, and audio belong to Riot Games. AimVal is an independent project. Riot Games does not sponsor or endorse it.
+VALORANT and its maps, models, and audio belong to Riot Games. AIMVAL is an independent project. Riot Games does not sponsor or endorse it.
