@@ -288,6 +288,12 @@ target_link_libraries(av_agent_rig PUBLIC av_asset_pack)
 aimval_module(net engine/net av_core)
 add_subdirectory(engine/net)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT AIMVAL_HEADLESS)
+    enable_testing()
+    add_subdirectory(apps/client/linux)
+    return()
+endif()
+
 if(NOT AIMVAL_HEADLESS)
     aimval_module(platform engine/platform av_core)
     aimval_module(input engine/input av_core)

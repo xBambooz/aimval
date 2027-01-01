@@ -74,6 +74,22 @@
       }
     },
     {
+      "name": "linux-client",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VCPKG_MANIFEST_DIR": "${sourceDir}",
+        "VCPKG_TARGET_TRIPLET": "x64-linux"
+      }
+    },
+    {
       "name": "linux-server",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
@@ -91,6 +107,7 @@
     }
   ],
   "buildPresets": [
+    { "name": "linux-client", "configurePreset": "linux-client", "targets": ["aimval"], "jobs": 4 },
     { "name": "dev", "configurePreset": "dev", "jobs": 4 },
     { "name": "release", "configurePreset": "release", "jobs": 4 },
     { "name": "release-noipo", "configurePreset": "release-noipo", "targets": ["aimval"], "jobs": 4 },

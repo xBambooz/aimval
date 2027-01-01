@@ -32,6 +32,20 @@ You'll need a 64-bit version of Windows 10 or 11 and a graphics card that suppor
 2. Open AIMVAL and let the launcher finish downloading the game files. It handles future updates automatically.
 3. Import your VALORANT settings to use your usual sensitivity, crosshair, and key bindings. You can do this without opening VALORANT.
 
+## Native Linux practice client
+
+The Linux client plays **Arena targets** and **Surge tracking** offline using AimVal’s drill simulation and an OpenGL renderer. The full menus, map packs, audio, Workshop, and online modes are currently Windows client features.
+
+To build on x86-64 Linux, install a C++20 compiler, CMake 3.25+, Ninja, Rust with Cargo, vcpkg, and the SDL3, OpenGL and GLU development packages. With `VCPKG_ROOT` pointing to your vcpkg checkout, run these commands from the source directory.
+
+```sh
+cmake --preset linux-client
+cmake --build --preset linux-client
+./build/linux-client/apps/client/linux/aimval
+```
+
+Use the mouse to aim and left-click to fire. WASD moves where the drill permits it. F1 opens Arena targets, F2 opens Surge tracking, Enter restarts the round, and Esc quits. Run `ctest --test-dir build/linux-client --output-on-failure` for both offscreen round tests with Mesa software rendering.
+
 ## Ways to practice
 
 - Line up your crosshair before you peek a corner or practice retaking a site in **map drills**.
